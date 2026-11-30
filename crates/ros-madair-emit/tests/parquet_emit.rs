@@ -221,6 +221,7 @@ fn tile_row_parquet_carries_promoted_columns_and_chunks() {
             partition_by_nodegroup: false,
             nodegroup_hierarchical_order: false,
             render_fields: vec![],
+            text: None,
         },
     );
 
@@ -377,6 +378,7 @@ fn nodegroup_partitioning_isolates_each_nodegroup_into_its_own_file() {
             partition_by_nodegroup: true,
             nodegroup_hierarchical_order: false,
             render_fields: vec![],
+            text: None,
         },
     );
 

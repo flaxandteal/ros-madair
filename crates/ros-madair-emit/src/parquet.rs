@@ -1488,12 +1488,15 @@ impl TileStage {
         // whenever the model's index is on — even with zero postings — so a reader can
         // tell "indexed, no text" from "not indexed".
         let text_postings = match &cfg.text {
-            Some(_) => crate::text::write_text_store(
+            Some(text_cfg) => crate::text::write_text_store(
                 &self.conn,
                 slug,
                 graph_id,
                 &sibling(ros_madair_format::text::TEXT_FILE_PREFIX.trim_end_matches('_')),
-                rgs,
+                text_cfg
+                    .row_group_size
+                    .unwrap_or(ros_madair_format::text::DEFAULT_TEXT_ROW_GROUP_SIZE)
+                    .max(1),
             )?,
             None => 0,
         };

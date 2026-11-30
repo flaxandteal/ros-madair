@@ -121,7 +121,6 @@ fn emit(input: &Path, out: &Path, text: Option<TextIndexConfig>) -> Vec<ParquetM
             GRAPH.to_string(),
             ClusterConfig {
                 text,
-                // Small row groups so the 600-resource corpus spans several.
                 row_group_size: 2048,
                 ..Default::default()
             },
@@ -140,6 +139,8 @@ fn emit(input: &Path, out: &Path, text: Option<TextIndexConfig>) -> Vec<ParquetM
 fn all_strings() -> Option<TextIndexConfig> {
     Some(TextIndexConfig {
         all_string_nodes: true,
+        // Small row groups so the 600-resource corpus spans several.
+        row_group_size: Some(2048),
         ..Default::default()
     })
 }

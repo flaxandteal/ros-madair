@@ -43,7 +43,8 @@ use duckdb::Connection;
 use ros_madair_compile::{sql_lit, text_term_cond};
 use ros_madair_format::text::{
     is_text_datatype, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION,
-    FIELD_NAME, KV_STATS, KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
+    DEFAULT_TEXT_ROW_GROUP_SIZE, FIELD_NAME, KV_STATS, KV_TOKENIZER, TEXT_FILE_PREFIX,
+    TOKENIZER_ID,
 };
 use ros_madair_query::{Descriptor, OntologyExpansion, Query, TextField};
 
@@ -739,7 +740,8 @@ impl DuckReader {
         self.conn.execute_batch(&format!(
             "COPY (SELECT {COLS} FROM _rm_text_slice \
                    ORDER BY term, resource_id, nodegroup_id, node_id) \
-             TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE 8192, \
+             TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {DEFAULT_TEXT_ROW_GROUP_SIZE}, \
+                      WRITE_BLOOM_FILTER false, \
                       KV_METADATA {{'{KV_TOKENIZER}': '{}', '{KV_STATS}': '{}'}}); \
              DROP TABLE _rm_text_slice;",
             sql_lit(&path.display().to_string()),

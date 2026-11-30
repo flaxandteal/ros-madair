@@ -46,6 +46,10 @@ pub struct TextIndexConfig {
     /// Index EVERY `string` / `non-localized-string` node of the model (then
     /// `fields` adds nothing).
     pub all_string_nodes: bool,
+    /// Rows per Parquet row group of the text store; `None` =
+    /// [`ros_madair_format::text::DEFAULT_TEXT_ROW_GROUP_SIZE`]. Independent of
+    /// the model's `ClusterConfig::row_group_size` (see that constant for why).
+    pub row_group_size: Option<usize>,
 }
 
 impl Default for TextIndexConfig {
@@ -54,6 +58,7 @@ impl Default for TextIndexConfig {
             descriptors: true,
             fields: Vec::new(),
             all_string_nodes: false,
+            row_group_size: None,
         }
     }
 }
@@ -91,6 +96,7 @@ impl TextIndexConfig {
             descriptors: true,
             fields,
             all_string_nodes: all,
+            row_group_size: None,
         })
     }
 
@@ -292,6 +298,16 @@ pub(crate) fn kv_metadata(stats: &TextStats) -> Result<String, EmitError> {
 /// store's. `seq` ends the key so the order is total even if a resource id occurs
 /// twice in the input. Returns the number of postings written.
 ///
+/// **No Bloom filters** (`WRITE_BLOOM_FILTER false`). DuckDB writes one per row
+/// group for every dictionary-encoded column, and its reader probes it for any
+/// equality filter the min/max cannot decide — column by column, before another
+/// column's statistics get to prune the row group. Every text query carries
+/// `graph_id = …` (constant per file, so never decided by min/max): over HTTP
+/// that was one 47-byte request PER ROW GROUP on a reader's first query
+/// (measured: 297 requests, 1.6 s on localhost, for a 9.7M-posting store). The
+/// filters buy nothing here — `term` is the sort key, so its min/max prune
+/// exactly — so they are not written.
+///
 /// The footer carries the tokeniser id and the statistics BM25 needs (document
 /// count; per field, document count and total length) as key-value metadata —
 /// see `docs/design/text-index.md` for why the footer and not reserved rows.
@@ -303,23 +319,59 @@ pub(crate) fn write_text_store(
     row_group_size: usize,
 ) -> Result<usize, EmitError> {
     let lit = |s: &str| s.replace('\'', "''");
+    let started = std::time::Instant::now();
     let stats = stage_stats(conn, slug)?;
-    conn.execute_batch(&format!(
+    let stats_secs = started.elapsed().as_secs_f64();
+    let copy = format!(
         "COPY (SELECT term, resource_id, '{gid}' AS graph_id, nodegroup_id, node_id, tf, dl \
          FROM text_stage WHERE model_slug = '{slug}' \
          ORDER BY term, resource_id, nodegroup_id, node_id, seq) \
-         TO '{path}' (FORMAT PARQUET, ROW_GROUP_SIZE {row_group_size}, {kv});",
+         TO '{path}' (FORMAT PARQUET, ROW_GROUP_SIZE {row_group_size}, \
+                      WRITE_BLOOM_FILTER false, {kv});",
         gid = lit(graph_id),
         slug = lit(slug),
         path = lit(&path.display().to_string()),
         kv = kv_metadata(&stats)?,
-    ))
-    .map_err(|e| format!("duckdb COPY (text): {e}"))?;
+    );
+    if let Err(first) = conn.execute_batch(&copy) {
+        // The postings are the emitter's LARGEST sort by row count (one row per
+        // distinct term per field per resource). Under the default 512MB cap and
+        // DuckDB's default thread count (one sort run per core) it runs out of
+        // memory at around 10M postings, where 2 threads fit — measured, see
+        // docs/design/text-index.md. So an out-of-memory COPY is retried ONCE at 2
+        // threads (the emitter's floor: a 1-thread COPY cuts row groups
+        // differently). The bytes written do not depend on the thread count
+        // (`TileStage::write_model`'s determinism note), so the retry cannot change
+        // the head; it only trades speed for fitting.
+        if !first.to_string().contains("Out of Memory") {
+            return Err(format!("duckdb COPY (text): {first}").into());
+        }
+        let threads: i64 =
+            conn.query_row("SELECT current_setting('threads')::BIGINT", [], |r| r.get(0))?;
+        if threads <= 2 {
+            return Err(format!("duckdb COPY (text): {first}").into());
+        }
+        eprintln!(
+            "ros-madair-emit: text index sort ran out of memory at {threads} threads; \
+             retrying at 2 (raise --memory-limit to keep it parallel)"
+        );
+        conn.execute_batch("SET threads=2;")?;
+        let retried = conn.execute_batch(&copy);
+        conn.execute_batch(&format!("SET threads={threads};"))?;
+        retried.map_err(|e| format!("duckdb COPY (text), retried at 2 threads: {e}"))?;
+    }
     let n: i64 = conn.query_row(
         "SELECT count(*) FROM text_stage WHERE model_slug = ?",
         params![slug],
         |r| r.get(0),
     )?;
+    if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
+        eprintln!(
+            "ros-madair-emit: text_{graph_id}.parquet: {n} postings in {:.3}s \
+             (statistics {stats_secs:.3}s)",
+            started.elapsed().as_secs_f64()
+        );
+    }
     Ok(n.max(0) as usize)
 }
 

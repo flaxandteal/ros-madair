@@ -53,6 +53,15 @@ pub const TOKENIZER_ID: &str = "rm-fold-1";
 /// query both cut, so a longer word still matches on its first 64 characters.
 pub const MAX_TOKEN_CHARS: usize = 64;
 
+/// Default row-group size of a text store. Larger than the other stores' 8192
+/// on purpose: the postings table has by far the most rows (one per distinct
+/// term per field per resource), and at 8192 a 10M-posting store has ~1200 row
+/// groups — a 1.2 MB footer, and a per-query walk over that many statistics
+/// that costs more than the one row group a rare-term probe then reads
+/// (measured: docs/design/text-index.md). 32768 quarters both; a probe still
+/// reads one row group (~0.25 MB of postings).
+pub const DEFAULT_TEXT_ROW_GROUP_SIZE: usize = 32_768;
+
 /// File-name prefix of the text store: `text_<graphid>.parquet`.
 pub const TEXT_FILE_PREFIX: &str = "text_";
 
