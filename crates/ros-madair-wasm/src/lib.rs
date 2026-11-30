@@ -101,17 +101,19 @@ impl Compiler {
         let query: Query =
             serde_json::from_str(query_json).map_err(|e| format!("query JSON: {e}"))?;
         let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
-        let primary = self
-            .graphs
-            .iter()
-            .find(|g| g.graphid == query.model)
-            .ok_or_else(|| {
-                format!(
-                    "query model '{}' is not among the {} supplied graph(s)",
-                    query.model,
-                    self.graphs.len()
-                )
-            })?;
+        // A class-addressed query ranges over every supplied model of the class;
+        // the compiler picks them, so any graph serves as the nominal primary.
+        let primary = match query.model.as_id() {
+            Some(id) => self.graphs.iter().find(|g| g.graphid == id),
+            None => self.graphs.first(),
+        }
+        .ok_or_else(|| {
+            format!(
+                "query model '{}' is not among the {} supplied graph(s)",
+                query.model,
+                self.graphs.len()
+            )
+        })?;
         ros_madair_compile::compile_query(
             &query,
             primary,

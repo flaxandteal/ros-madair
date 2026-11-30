@@ -1719,6 +1719,7 @@ version = "0.1.0-alpha.34"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",
+ "ros-madair-handlers",
  "serde",
  "serde_json",
 ]

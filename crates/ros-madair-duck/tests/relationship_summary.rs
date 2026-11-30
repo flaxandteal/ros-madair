@@ -21,7 +21,7 @@ use ros_madair_duck::{
     ShapeStep, SummaryAnswer, SummaryRow,
 };
 use ros_madair_handlers::default_registry;
-use ros_madair_query::{by_class, by_property, Expr, Measure, Query};
+use ros_madair_query::{by_class, by_property, Expr, FieldRef, Measure, ModelRef, Query};
 use serde_json::{json, Value};
 
 const P14: &str = "http://www.cidoc-crm.org/cidoc-crm/P14_carried_out_by";
@@ -446,7 +446,12 @@ fn load_graphs(annotated: bool) -> Vec<StaticGraph> {
 
 /// The engine's answer: ids of `model` (a graph id or `by_class`) matching `w`,
 /// with `scope` as the graph in hand.
-fn engine_ids(duck: &DuckReader, scope: &str, model: &str, w: Expr) -> Vec<String> {
+fn engine_ids(
+    duck: &DuckReader,
+    scope: &str,
+    model: impl Into<ModelRef>,
+    w: Expr,
+) -> Vec<String> {
     let all = load_graphs(true);
     let root = all.iter().find(|g| g.graphid == scope).unwrap();
     let linked: Vec<&StaticGraph> = all.iter().filter(|g| g.graphid != scope).collect();
@@ -472,7 +477,7 @@ fn everything() -> Box<Expr> {
     Box::new(Expr::All(vec![]))
 }
 /// "its `path` link points at a `model` record matching `w`".
-fn on_link(path: &str, model: &str, w: Box<Expr>) -> Expr {
+fn on_link(path: impl Into<FieldRef>, model: impl Into<ModelRef>, w: Box<Expr>) -> Expr {
     Expr::OnLink {
         path: path.into(),
         model: model.into(),

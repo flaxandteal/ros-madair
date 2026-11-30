@@ -977,7 +977,7 @@ fn compile_ir(ir: &Value, seed: &str, schema: &Schema, params: &Value, head: &He
     let v = ir_subst(ir, schema, params);
     let txt = v.to_string().replace("$SEED", seed);
     let q: ros_madair_query::Query = serde_json::from_str(&txt).expect("IR parse");
-    let graph = &schema.graphs[&q.model];
+    let graph = &schema.graphs[q.model.as_id().expect("a model, not a class")];
     let all: Vec<&alizarin_core::graph::StaticGraph> = std::iter::once(graph)
         .chain(schema.graphs.iter().filter(|(g, _)| **g != q.model).map(|(_, v)| v))
         .collect();
@@ -1613,7 +1613,8 @@ fn main() {
                 };
                 let mut e2e_lab = None;
                 if let Some(query) = query {
-                    let graph = &schema.graphs[&query.model];
+                    let graph =
+                        &schema.graphs[query.model.as_id().expect("a model, not a class")];
                     let linked: Vec<&alizarin_core::graph::StaticGraph> = schema
                         .graphs
                         .iter()

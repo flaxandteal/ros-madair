@@ -90,8 +90,8 @@ fn rewrite_models(e: &mut Expr, name2gid: &HashMap<String, String>) {
         }
         Expr::Not(b) => rewrite_models(b, name2gid),
         Expr::OnLink { model, r#where, .. } | Expr::OnBacklink { model, r#where, .. } => {
-            if let Some(g) = name2gid.get(model.as_str()) {
-                *model = g.clone();
+            if let Some(g) = model.as_id().and_then(|m| name2gid.get(m)) {
+                *model = g.as_str().into();
             }
             rewrite_models(r#where, name2gid);
         }
@@ -128,8 +128,8 @@ impl Ctx {
             }
         }
         let mut q: Query = serde_json::from_str(&text).unwrap_or_else(|e| die(format!("IR: {e}")));
-        if let Some(g) = self.name2gid.get(q.model.as_str()) {
-            q.model = g.clone();
+        if let Some(g) = q.model.as_id().and_then(|m| self.name2gid.get(m)) {
+            q.model = g.as_str().into();
         }
         if let Some(w) = q.r#where.as_mut() {
             rewrite_models(w, &self.name2gid);
