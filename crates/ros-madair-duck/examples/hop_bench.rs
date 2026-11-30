@@ -44,6 +44,29 @@ fn die(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1)
 }
 
+/// SPIKE (--src-sorted): point every forward hop at `edges_src`. A forward hop is exactly
+/// `FROM edges WHERE src_node = '<uuid>' AND src_nodegroup = '<uuid>' AND src_resource IN`;
+/// target-bound reads (`… AND target_resource …`) keep the target-sorted `edges`.
+fn forward_hops_to_edges_src(sql: &str) -> String {
+    const HEAD: &str = "FROM edges WHERE src_node = '";
+    const MID: &str = "' AND src_nodegroup = '";
+    const TAIL: &str = "' AND src_resource IN";
+    let mut out = String::with_capacity(sql.len() + 64);
+    let mut rest = sql;
+    while let Some(i) = rest.find(HEAD) {
+        let after = &rest[i + HEAD.len()..];
+        let is_fwd = after.len() >= 36 + MID.len() + 36 + TAIL.len()
+            && after.is_char_boundary(36)
+            && after[36..].starts_with(MID)
+            && after[36 + MID.len() + 36..].starts_with(TAIL);
+        out.push_str(&rest[..i]);
+        out.push_str(if is_fwd { "FROM edges_src WHERE src_node = '" } else { HEAD });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn lit(s: &str) -> String {
     s.replace('\'', "''")
 }
@@ -88,6 +111,8 @@ struct Ctx {
     has_ordered: bool,
     has_grid: bool,
     params: Value,
+    /// SPIKE (--src-sorted): forward hops read the source-sorted `edges_src` view.
+    src_sorted: bool,
 }
 
 impl Ctx {
@@ -165,6 +190,13 @@ impl Ctx {
     }
 
     fn run_sql(&self, sql: &str) -> Vec<String> {
+        let rewritten;
+        let sql = if self.src_sorted {
+            rewritten = forward_hops_to_edges_src(sql);
+            rewritten.as_str()
+        } else {
+            sql
+        };
         let mut stmt = self
             .conn
             .prepare(sql)
@@ -230,6 +262,8 @@ fn main() {
     let mut threads_flag: Option<usize> = None;
     let mut dump_sql: Option<PathBuf> = None;
     let mut native: Option<String> = None;
+    let mut src_sorted: Option<PathBuf> = None;
+    let mut sets: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -250,6 +284,15 @@ fn main() {
                 only = Some(args[i].split(',').map(String::from).collect());
             }
             "--verify-csv" => verify_csv = true,
+            "--set" => {
+                // SPIKE: `--set name=value` runs `SET name=value` on the timed connection.
+                i += 1;
+                sets.push(args[i].clone());
+            }
+            "--src-sorted" => {
+                i += 1;
+                src_sorted = Some(PathBuf::from(&args[i]));
+            }
             "--native" => {
                 i += 1;
                 native = Some(args[i].clone());
@@ -336,6 +379,19 @@ fn main() {
     // The DuckReader cross-check connection is untouched, so its answers still come from
     // the Parquet files and are compared with the native ones.
     let mut native_note = String::new();
+    for kv in &sets {
+        conn.execute_batch(&format!("SET {kv};"))
+            .unwrap_or_else(|e| die(format!("--set {kv}: {e}")));
+        native_note.push_str(&format!(" [SPIKE SET {kv}]"));
+    }
+    if let Some(dir) = &src_sorted {
+        // SPIKE: a source-sorted copy of the edge files (src_node, src_resource, target_resource),
+        // written outside the head by an external script; see results/spike-srcsort/README.md.
+        let g = format!("{}/*.parquet", dir.display());
+        conn.execute_batch(&format!("CREATE VIEW edges_src AS SELECT * FROM read_parquet('{}') base;", lit(&g)))
+            .unwrap_or_else(|e| die(format!("--src-sorted: {e}")));
+        native_note.push_str(&format!(" [SPIKE src-sorted edges from {}]", dir.display()));
+    }
     if let Some(spec) = &native {
         let parts: Vec<&str> = spec.split(',').collect();
         let has = |k: &str| parts.contains(&k);
@@ -415,10 +471,10 @@ fn main() {
         let mem: i64 = conn
             .query_row("SELECT sum(memory_usage_bytes)::BIGINT FROM duckdb_memory()", [], |r| r.get(0))
             .unwrap_or(-1);
-        native_note = format!(
+        native_note.push_str(&format!(
             " [SPIKE native={spec}: load {load_ms:.0} ms, index {index_ms:.0} ms, DuckDB memory {:.0} MiB]",
             mem as f64 / 1048576.0
-        );
+        ));
         eprintln!("{native_note}");
     }
     // --threads N: limit DuckDB on the connection every TIMED statement runs on. The value
@@ -517,6 +573,7 @@ fn main() {
         has_ordered: flags["ordered_index"],
         has_grid: flags["grid"],
         params,
+        src_sorted: src_sorted.is_some(),
     };
     eprintln!(
         "opened {} in {open_ms:.1} ms ({trust_short}); duckdb {duck_version}; threads={threads}; edges={edges_total}",

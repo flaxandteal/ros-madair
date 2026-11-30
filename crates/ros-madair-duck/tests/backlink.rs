@@ -31,7 +31,11 @@ const T: &str = "ffff0000-0000-4000-8000-0000000000ff"; // the link target
 const OTHER: &str = "eeee0000-0000-4000-8000-0000000000ee";
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rm-backlink-{tag}-{}", std::process::id()));
+    // Per-call counter: the tests in this binary run in parallel and must not share a dir.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rm-backlink-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
