@@ -45,7 +45,7 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
 
-use duckdb::{params, Connection};
+use duckdb::{params, Appender, Connection};
 
 use crate::EmitError;
 
@@ -575,9 +575,10 @@ pub fn write_model_parquet(
     let stage = TileStage::new(&scratch)?;
     // This batch helper emits a full (untiered) model; no nodegroup exclusions.
     let no_exclusions = std::collections::HashSet::new();
+    let mut appenders = StageAppenders::new(&stage)?;
     for r in resources {
         append_resource(
-            &stage,
+            &mut appenders,
             slug,
             r,
             graph,
@@ -588,6 +589,7 @@ pub fn write_model_parquet(
             &no_exclusions,
         )?;
     }
+    appenders.finish()?;
     write_ng_sidecar(&ng_intervals, cfg, path)?;
     let summary = stage.write_model(slug, &graph.graphid, cfg, path)?;
     drop(stage);
@@ -721,7 +723,39 @@ fn build_render_summary(cache: Option<&serde_json::Value>) -> Option<String> {
 
 #[allow(clippy::too_many_arguments)]
 fn append_resource(
-    stage: &TileStage,
+    stage: &mut StageAppenders<'_>,
+    model_slug: &str,
+    r: &StaticResource,
+    graph: &StaticGraph,
+    cfg: &ClusterConfig,
+    registry: &ExtensionTypeRegistry,
+    value_to_concept: &HashMap<String, String>,
+    ng_intervals: &HashMap<String, (i64, i64)>,
+    exclude_nodegroups: &std::collections::HashSet<String>,
+) -> Result<(), EmitError> {
+    append_resource_rows(
+        stage,
+        model_slug,
+        r,
+        graph,
+        cfg,
+        registry,
+        value_to_concept,
+        ng_intervals,
+        exclude_nodegroups,
+    )?;
+    // Counted for EVERY resource (tile-less ones still append an entry row), so the
+    // appender buffers stay bounded whatever the corpus shape.
+    stage.appended_resources += 1;
+    if stage.appended_resources.is_multiple_of(STAGE_FLUSH_EVERY) {
+        stage.flush()?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_resource_rows(
+    stage: &mut StageAppenders<'_>,
     model_slug: &str,
     r: &StaticResource,
     graph: &StaticGraph,
@@ -772,8 +806,8 @@ fn append_resource(
         centroid.map(|(lng, lat)| format!(r#"{{"type":"Point","coordinates":[{lng},{lat}]}}"#))
     });
     {
-        let mut ra = stage.conn.appender("resources_stage")?;
-        ra.append_row(params![
+        let seq = stage.next_seq();
+        stage.resources.append_row(params![
             model_slug,
             rid,
             gid,
@@ -783,7 +817,8 @@ fn append_resource(
             &geo_descriptor,
             &summary,
             &fields,
-            &description
+            &description,
+            seq
         ])?;
     }
 
@@ -812,16 +847,17 @@ fn append_resource(
         // `summary`, `fields` and `geo_descriptor` are computed once per resource above (the
         // render row) and carried inline here too, so the cell-pruned spatial scan draws cards
         // and pins without touching the tiles.
-        let mut ga = stage.conn.appender("grid_stage")?;
         for cell in cells {
-            ga.append_row(params![
+            let seq = stage.next_seq();
+            stage.grid.append_row(params![
                 model_slug,
                 cell,
                 rid,
                 &name,
                 &geo_descriptor,
                 &summary,
-                &fields
+                &fields,
+                seq
             ])?;
         }
     }
@@ -829,14 +865,13 @@ fn append_resource(
     let Some(tiles) = r.tiles.as_ref() else {
         return Ok(());
     };
-    let mut app = stage.conn.appender("stage")?;
     // Edge rows collected across this resource's tiles: one per (linking tile,
-    // target). Appended after the tile appender flushes (below) — same links as
+    // target). Appended after this resource's tile rows (below) — same links as
     // `link_targets`, unpivoted into the columnar edge table the path/multi-hop
     // compiler and reverse lookups query.
     let mut edge_rows: Vec<(String, String, String, Option<String>, String)> = Vec::new();
     // Melted per-node axis rows, collected across this resource's tiles and appended
-    // after the tile appender flushes (exactly like edge_rows). Concepts and dates are
+    // after this resource's tile rows (exactly like edge_rows). Concepts and dates are
     // no longer crammed into a per-tile concept_ids/q_ordered blob on the tile row —
     // each node's value melts into its own store (concepts_<slug>/ordered_<slug>), so a
     // Concept/Range filter is node-scoped (no cross-node conflation) and range/zone-map
@@ -1018,7 +1053,8 @@ fn append_resource(
         // not promoted onto the tile row — so the tile row is the 1:1 axis only
         // (geo bbox, cluster_key, hydration `data`), and facet/range filters hit their
         // own node/value-sorted store instead of scanning this geo-clustered row.
-        app.append_row(params![
+        let seq = stage.next_seq();
+        stage.tiles.append_row(params![
             model_slug,
             tile.resourceinstance_id,
             name,
@@ -1033,39 +1069,104 @@ fn append_resource(
             geo.map(|g| g.2),
             geo.map(|g| g.3),
             data_json,
+            seq,
         ])?;
     }
-    app.flush()?;
-    drop(app);
-    if !edge_rows.is_empty() {
-        let mut eapp = stage.conn.appender("edges")?;
-        for (src_resource, src_node, src_nodegroup, src_tile, target) in &edge_rows {
-            eapp.append_row(params![
-                model_slug,
-                src_resource,
-                src_node,
-                src_nodegroup,
-                src_tile,
-                target,
-            ])?;
-        }
-        eapp.flush()?;
+    // Each table's rows are appended in the same per-resource order as before (the
+    // long-lived appenders only batch the commits); `seq` records that order.
+    for (src_resource, src_node, src_nodegroup, src_tile, target) in &edge_rows {
+        let seq = stage.next_seq();
+        stage.edges.append_row(params![
+            model_slug,
+            src_resource,
+            src_node,
+            src_nodegroup,
+            src_tile,
+            target,
+            seq,
+        ])?;
     }
-    if !concept_rows.is_empty() {
-        let mut capp = stage.conn.appender("concepts_stage")?;
-        for (resource, tile, ng, node, concept) in &concept_rows {
-            capp.append_row(params![model_slug, resource, tile, ng, node, concept])?;
-        }
-        capp.flush()?;
+    for (resource, tile, ng, node, concept) in &concept_rows {
+        let seq = stage.next_seq();
+        stage
+            .concepts
+            .append_row(params![model_slug, resource, tile, ng, node, concept, seq])?;
     }
-    if !ordered_rows.is_empty() {
-        let mut oapp = stage.conn.appender("ordered_stage")?;
-        for (resource, tile, ng, node, q) in &ordered_rows {
-            oapp.append_row(params![model_slug, resource, tile, ng, node, q])?;
-        }
-        oapp.flush()?;
+    for (resource, tile, ng, node, q) in &ordered_rows {
+        let seq = stage.next_seq();
+        stage
+            .ordered
+            .append_row(params![model_slug, resource, tile, ng, node, q, seq])?;
     }
     Ok(())
+}
+
+/// Resources between stage-appender flushes. Each `Appender::flush` is a DuckDB
+/// commit (WAL write + fsync on the file-backed stage); flushing six appenders per
+/// resource made the ingest commit-bound (~2.9 ms/resource). Batching the commits
+/// keeps the rows streaming to disk — the appenders' buffers hold at most this many
+/// resources' rows — while amortizing the commit to a negligible per-resource cost.
+const STAGE_FLUSH_EVERY: usize = 2048;
+
+/// One long-lived [`Appender`] per stage table, for the whole ingest. Creating and
+/// flushing an appender per resource per table was the emit's throughput floor; these
+/// are created once, flushed every [`STAGE_FLUSH_EVERY`] resources, and flushed a final
+/// time by [`finish`](Self::finish) before [`TileStage::write_model`] reads the stage.
+/// Each table still receives the same rows in the same per-resource sequence, and every
+/// row carries `seq` — a stage-wide counter in ingest order, which is deterministic
+/// (`business_data_files` sorts the input; each file streams in document order). Batching
+/// DOES change the stage's physical row-group layout (commit boundaries), and DuckDB's
+/// sort is not stable, so output order must never rest on layout: `write_model` ends
+/// every sort key with `seq`. See there for what is (and is not) guaranteed.
+pub(crate) struct StageAppenders<'a> {
+    resources: Appender<'a>,
+    grid: Appender<'a>,
+    tiles: Appender<'a>,
+    edges: Appender<'a>,
+    concepts: Appender<'a>,
+    ordered: Appender<'a>,
+    appended_resources: usize,
+    /// Next `seq` value (stage-wide, strictly increasing across all tables).
+    seq: u64,
+}
+
+impl<'a> StageAppenders<'a> {
+    fn new(stage: &'a TileStage) -> Result<Self, EmitError> {
+        Ok(Self {
+            resources: stage.conn.appender("resources_stage")?,
+            grid: stage.conn.appender("grid_stage")?,
+            tiles: stage.conn.appender("stage")?,
+            edges: stage.conn.appender("edges")?,
+            concepts: stage.conn.appender("concepts_stage")?,
+            ordered: stage.conn.appender("ordered_stage")?,
+            appended_resources: 0,
+            seq: 0,
+        })
+    }
+
+    /// The ingest-order sequence number for the next staged row (any table).
+    fn next_seq(&mut self) -> u64 {
+        let s = self.seq;
+        self.seq += 1;
+        s
+    }
+
+    fn flush(&mut self) -> Result<(), EmitError> {
+        self.resources.flush()?;
+        self.grid.flush()?;
+        self.tiles.flush()?;
+        self.edges.flush()?;
+        self.concepts.flush()?;
+        self.ordered.flush()?;
+        Ok(())
+    }
+
+    /// Flush every pending row and release the appenders. Must run (and succeed)
+    /// before the stage is queried; an un-finished drop would flush silently,
+    /// swallowing any error.
+    fn finish(mut self) -> Result<(), EmitError> {
+        self.flush()
+    }
 }
 
 /// A file-backed DuckDB staging table for tile rows. Rows STREAM in via the
@@ -1089,8 +1190,10 @@ impl TileStage {
         // fat `data` column exceeds 512MB even with disk spill) raises it via
         // `ROS_MADAIR_EMIT_MEMORY_LIMIT` (any DuckDB size literal, e.g. `8GB`).
         // `ROS_MADAIR_EMIT_THREADS` optionally caps sort threads (lower = less peak
-        // memory). Partitioning by nodegroup (CLI `--partition-by-nodegroup`) is the
-        // orthogonal lever: it shrinks each sort so a modest cap suffices.
+        // memory), but is CLAMPED to >= 2 (see the clamp below — at 1 thread DuckDB
+        // writes different Parquet row groups, so the head's bytes and snapshot id would
+        // depend on the setting). Partitioning by nodegroup (CLI `--partition-by-nodegroup`)
+        // is the orthogonal lever: it shrinks each sort so a modest cap suffices.
         let mem_limit = std::env::var("ROS_MADAIR_EMIT_MEMORY_LIMIT")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -1109,28 +1212,48 @@ impl TileStage {
                nodegroup_id VARCHAR, tileid VARCHAR, parenttile_id VARCHAR,
                sortorder INTEGER, cluster_key UBIGINT, ng_order BIGINT,
                geo_min_lng DOUBLE, geo_min_lat DOUBLE, geo_max_lng DOUBLE, geo_max_lat DOUBLE,
-               data VARCHAR);
+               data VARCHAR, seq UBIGINT);
              CREATE TABLE edges (
                model_slug VARCHAR, src_resource VARCHAR, src_node VARCHAR,
-               src_nodegroup VARCHAR, src_tile VARCHAR, target_resource VARCHAR);
+               src_nodegroup VARCHAR, src_tile VARCHAR, target_resource VARCHAR, seq UBIGINT);
              CREATE TABLE concepts_stage (
                model_slug VARCHAR, resource_id VARCHAR, tile_id VARCHAR,
-               nodegroup_id VARCHAR, node_id VARCHAR, concept_id VARCHAR);
+               nodegroup_id VARCHAR, node_id VARCHAR, concept_id VARCHAR, seq UBIGINT);
              CREATE TABLE ordered_stage (
                model_slug VARCHAR, resource_id VARCHAR, tile_id VARCHAR,
-               nodegroup_id VARCHAR, node_id VARCHAR, q_ordered BIGINT);
+               nodegroup_id VARCHAR, node_id VARCHAR, q_ordered BIGINT, seq UBIGINT);
              CREATE TABLE resources_stage (
                model_slug VARCHAR, resource_id VARCHAR, graph_id VARCHAR,
                legacyid VARCHAR, descriptor VARCHAR, cluster_key UBIGINT,
                geo_descriptor VARCHAR, render_summary VARCHAR, render_fields VARCHAR,
-               descriptor_description VARCHAR);
+               descriptor_description VARCHAR, seq UBIGINT);
              CREATE TABLE grid_stage (
                model_slug VARCHAR, cell BIGINT, resource_id VARCHAR,
                descriptor VARCHAR, geo_descriptor VARCHAR, render_summary VARCHAR,
-               render_fields VARCHAR);",
+               render_fields VARCHAR, seq UBIGINT);",
             sql_lit(&scratch.display().to_string())
         ))
         .map_err(|e| format!("duckdb stage schema: {e}"))?;
+        // Clamp to >= 2 threads (whether 1 came from ROS_MADAIR_EMIT_THREADS or from a
+        // single-core default). DuckDB plans `COPY … TO parquet` differently at exactly
+        // one thread: `PhysicalPlanGenerator::UseBatchIndex` returns false when
+        // `NumberOfThreads() == 1`, so the writer takes REGULAR_COPY_TO_FILE (cuts a row
+        // group at every ROW_GROUP_SIZE rows) instead of BATCH_COPY_TO_FILE (repartitions
+        // the sort's output batches, and keeps a batch within one vector of ROW_GROUP_SIZE
+        // whole). E.g. an 8505-row file is one row group at >=2 threads but [8192, 313] at
+        // 1 — same rows, same order, different bytes and snapshot id. 2 threads keeps the
+        // low-memory profile (~0.5 GB peak at 1M edges vs ~0.36 GB at 1).
+        let threads: i64 = conn
+            .query_row("SELECT current_setting('threads')::BIGINT", [], |r| r.get(0))
+            .map_err(|e| format!("duckdb threads: {e}"))?;
+        if threads < 2 {
+            eprintln!(
+                "ros-madair-emit: DuckDB threads={threads} raised to 2 (a 1-thread COPY \
+                 writes different Parquet row groups, so the head would not be reproducible)"
+            );
+            conn.execute_batch("SET threads=2;")
+                .map_err(|e| format!("duckdb threads: {e}"))?;
+        }
         Ok(Self { conn })
     }
 
@@ -1143,10 +1266,30 @@ impl TileStage {
         cfg: &ClusterConfig,
         path: &Path,
     ) -> Result<ParquetModelSummary, EmitError> {
+        // DETERMINISM — what is guaranteed, and on what grounds:
+        // * ROW ORDER is fixed by the data. Every sort key below is the layout key (what
+        //   row-group pruning relies on), then identifying columns, then the stage's `seq`
+        //   (ingest order, deterministic — see `StageAppenders`). `seq` is unique, so each
+        //   key is a TOTAL order even with NULL tileids or duplicate resource ids. That
+        //   matters because DuckDB's sort is not stable: without it, tie order would
+        //   follow the stage's physical layout (commit batching) and the sort's threads.
+        //   `seq` is a stage-only column — never in a SELECT list, so no output schema
+        //   carries it.
+        // * ROW-GROUP CUTS: `TileStage::new` clamps DuckDB to >= 2 threads, so every COPY
+        //   takes BATCH_COPY_TO_FILE. Reading the bundled DuckDB (1.5.x) source, its cuts
+        //   are a function of the file's row count alone: the sort source emits fixed
+        //   partitions of min(total, 122880) rows (one batch each), and the repartitioner
+        //   slices batches at ROW_GROUP_SIZE (keeping a batch within one vector of it
+        //   whole). That is version-specific source reading, checked empirically at
+        //   2/3/4/20 threads — not a documented DuckDB contract, so re-verify on a DuckDB
+        //   bump. A 1-thread COPY cuts differently (hence the clamp).
+        // * NOT covered: the `--partition-by-nodegroup` tiles path. DuckDB plans a
+        //   PARTITION_BY copy without preserving insertion order (PARALLEL_COPY_TO_FILE),
+        //   so row order inside each partition file is not guaranteed by the ORDER BY.
         let order = if cfg.nodegroup_hierarchical_order {
-            "ng_order, cluster_key, resource_id, sortorder"
+            "ng_order, cluster_key, resource_id, sortorder, nodegroup_id, tileid, seq"
         } else {
-            "cluster_key, resource_id, nodegroup_id, sortorder"
+            "cluster_key, resource_id, nodegroup_id, sortorder, tileid, seq"
         };
         // NB: model_slug is excluded from the output — it is a stage-only routing
         // column, not part of the frozen tile-row schema.
@@ -1222,7 +1365,7 @@ impl TileStage {
         self.conn
             .execute_batch(&format!(
                 "COPY (SELECT src_resource, src_node, src_nodegroup, src_tile, target_resource \
-                 FROM edges WHERE model_slug = '{slug_lit}' ORDER BY src_node, target_resource) \
+                 FROM edges WHERE model_slug = '{slug_lit}' ORDER BY src_node, target_resource, src_resource, src_tile, src_nodegroup, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 edge_path.display()
             ))
@@ -1245,7 +1388,7 @@ impl TileStage {
         self.conn
             .execute_batch(&format!(
                 "COPY (SELECT src_resource, src_node, src_nodegroup, src_tile, target_resource \
-                 FROM edges WHERE model_slug = '{slug_lit}' ORDER BY target_resource, src_node) \
+                 FROM edges WHERE model_slug = '{slug_lit}' ORDER BY target_resource, src_node, src_resource, src_tile, src_nodegroup, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 edge_rev_path.display()
             ))
@@ -1258,7 +1401,7 @@ impl TileStage {
         self.conn
             .execute_batch(&format!(
                 "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, concept_id \
-                 FROM concepts_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, concept_id) \
+                 FROM concepts_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, concept_id, resource_id, tile_id, nodegroup_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 concept_path.display()
             ))
@@ -1271,7 +1414,7 @@ impl TileStage {
         self.conn
             .execute_batch(&format!(
                 "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, q_ordered \
-                 FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, q_ordered) \
+                 FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, q_ordered, resource_id, tile_id, nodegroup_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 ordered_path.display()
             ))
@@ -1287,7 +1430,7 @@ impl TileStage {
             .execute_batch(&format!(
                 "COPY (SELECT resource_id, graph_id, legacyid, descriptor, cluster_key, \
                  geo_descriptor, render_summary, render_fields, descriptor_description \
-                 FROM resources_stage WHERE model_slug = '{slug_lit}' ORDER BY resource_id) \
+                 FROM resources_stage WHERE model_slug = '{slug_lit}' ORDER BY resource_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 resources_path.display()
             ))
@@ -1302,7 +1445,7 @@ impl TileStage {
         self.conn
             .execute_batch(&format!(
                 "COPY (SELECT cell, resource_id, descriptor, geo_descriptor, render_summary, render_fields \
-                 FROM grid_stage WHERE model_slug = '{slug_lit}' ORDER BY cell) \
+                 FROM grid_stage WHERE model_slug = '{slug_lit}' ORDER BY cell, resource_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 grid_path.display()
             ))
@@ -1484,6 +1627,7 @@ pub fn emit_parquet_with_progress(
     // model routing tags each row with `model_slug`.
     let scratch = out.join(".rmstage");
     let stage = TileStage::new(&scratch)?;
+    let mut appenders = StageAppenders::new(&stage)?;
     let mut nonempty = vec![false; models.len()];
     // Progress: tick every PROGRESS_STEP resources through the (long) ingest. total
     // is unknown while streaming, so report `done` with total:0; the caller maps it
@@ -1575,7 +1719,7 @@ pub fn emit_parquet_with_progress(
                     );
                 }
                 if let Err(e) = append_resource(
-                    &stage,
+                    &mut appenders,
                     &models[gi].slug,
                     &r,
                     &models[gi].graph,
@@ -1614,6 +1758,8 @@ pub fn emit_parquet_with_progress(
             continue;
         }
     }
+    // Commit the last partial batch before the stage is read by `write_model`.
+    appenders.finish()?;
     // Land the ingest bar on the true resource count before the write phase.
     let _ = on_progress(crate::EmitProgress::Streaming { done, total: 0 });
 
