@@ -11,7 +11,8 @@ DIR holds stats.json, seeds.json and params.json (C1 bbox). Neo4j must already b
 
 Corpus guard: refuses to run unless every n_<Model>/e_<pred> count in the DuckDB file (and
 every Neo4j label/type count) equals DIR/stats.json. scale_edges = stats.json edges_total.
-Every record carries corpus_fingerprint = sha1(stats.json bytes + seeds.json bytes).
+Every record carries corpus_fingerprint = sha256(stats.json bytes + seeds.json bytes), the
+value make_corpus.sh writes into READY (corpus_fingerprint_sha1 kept for older records).
 
 Timing: per (system, query), one global warm-up pass over every seed first (JIT / caches);
 then per seed, 1 warm-up then --runs timed executions; the seed's time is the median of
@@ -276,7 +277,12 @@ def main():
         sys.exit(f"{stats_p} missing: refusing to run without a corpus to check the load against")
     stats_raw = open(stats_p, "rb").read()
     stats = json.loads(stats_raw)
-    fingerprint = hashlib.sha1(stats_raw + open(os.path.join(a.corpus, "seeds.json"), "rb").read()).hexdigest()
+    seeds_raw = open(os.path.join(a.corpus, "seeds.json"), "rb").read()
+    fingerprint = hashlib.sha256(stats_raw + seeds_raw).hexdigest()
+    fingerprint_sha1 = hashlib.sha1(stats_raw + seeds_raw).hexdigest()
+    ready = os.path.join(a.corpus, "READY")
+    if os.path.exists(ready) and open(ready).read().strip() not in ("", fingerprint):
+        sys.exit(f"CORPUS GUARD: READY fingerprint does not match stats.json+seeds.json ({fingerprint[:12]})")
     scale_edges = stats["edges_total"]
     want_n = dict(stats["resources"])
     want_e = {k.split("__")[2]: v for k, v in stats["edges"].items()}
@@ -384,6 +390,7 @@ def main():
                 "hop_frontier_p50": hop_fr, "warm": True,
                 "notes": " | ".join(n for n in notes if n),
                 "corpus_fingerprint": fingerprint,
+                "corpus_fingerprint_sha1": fingerprint_sha1,
             }
             if system == "neo4j":
                 rec["server_p50_ms"] = round(pct(server, 0.5), 3) if server else None
