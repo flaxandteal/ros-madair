@@ -22,5 +22,5 @@ UNION
 (SELECT resource_id FROM _rm7)
 UNION
 (SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '03b00003-0000-4000-8000-000000000000' AND src_nodegroup = '03c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT resource_id FROM _rm7)))
-INTERSECT
-(SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '03c00000-0000-4000-8000-000000000000' EXCEPT (SELECT DISTINCT src_resource AS resource_id FROM edges WHERE src_node = '03b00003-0000-4000-8000-000000000000'))
+EXCEPT
+(SELECT DISTINCT src_resource AS resource_id FROM edges WHERE src_node = '03b00003-0000-4000-8000-000000000000')

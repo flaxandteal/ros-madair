@@ -532,3 +532,110 @@ fn resource_leaf_selects_the_ids_within_the_model() {
         "seed and its edge both live in the overlay"
     );
 }
+
+/// `Not` beside a typed positive inside an `All` is a RELATIVE complement
+/// (`P EXCEPT N`, no scan of the model): it removes N from the positive siblings'
+/// result and does not by itself re-check model membership. That only shows when
+/// the link data breaks its declared target model, pinned down here on purpose:
+/// P7's `carer` link (Person → Person by the schema) points at a BUILDING.
+#[test]
+fn not_beside_a_typed_positive_does_not_recheck_model_membership() {
+    const P7: &str = "0c000000-0000-4000-8000-000000000007";
+    let head = emit(
+        "xmodel",
+        vec![building(B1, &[P1]), building(B2, &[])],
+        vec![
+            person(P1, Some(P2), Some(B2)),
+            person(P2, None, None),
+            person(P5, None, None),
+            // The off-schema link: a Person's carer that is a Building.
+            person(P7, Some(B1), None),
+        ],
+    );
+    let res = |xs: &[&str]| Expr::Resource {
+        ids: xs.iter().map(|s| s.to_string()).collect(),
+    };
+    let not = |e: Expr| Expr::Not(Box::new(e));
+    let cared_for_by = |seed: &str| Expr::OnBacklink {
+        path: "carer".into(),
+        model: G_P.into(),
+        r#where: Box::new(res(&[seed])),
+    };
+
+    for duck in [
+        open_glob(&head),
+        DuckReader::open_layers(&[head.as_path()]).expect("open_layers"),
+    ] {
+        // The reverse hop alone has always returned its targets as the data has
+        // them — here a Building, on a Person query.
+        assert_eq!(ids(&duck, false, Some(cared_for_by(P7))), set(&[B1]));
+        // With a Not sibling the answer is that same set minus N: B1 stays. (The
+        // universe lowering used to intersect it away.)
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![cared_for_by(P7), not(res(&[P5]))]))
+            ),
+            set(&[B1]),
+            "relative complement: consistent with the hop alone"
+        );
+        // Re-checking membership is explicit: intersect with the model.
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![
+                    cared_for_by(P7),
+                    Expr::All(vec![]),
+                    not(res(&[P5]))
+                ]))
+            ),
+            Vec::<String>::new(),
+            "All([]) as a positive sibling restricts to Persons"
+        );
+        // Well-typed data is unaffected: P1's carer target is P2, minus nothing /
+        // minus itself.
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![cared_for_by(P1), not(res(&[P5]))]))
+            ),
+            set(&[P2])
+        );
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![cared_for_by(P1), not(res(&[P2]))]))
+            ),
+            Vec::<String>::new()
+        );
+        // An UNTYPED positive keeps the universe lowering: referrers of P1 are B1
+        // (keyholder); beside a Not they are restricted to the query's model.
+        let to_p1 = || Expr::Backlink { target: P1.into() };
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![to_p1(), not(res(&[P5]))]))
+            ),
+            Vec::<String>::new(),
+            "All([Backlink, Not]) on Person: no Person references P1"
+        );
+        assert_eq!(
+            ids(&duck, true, Some(Expr::All(vec![to_p1(), not(res(&[B2]))]))),
+            set(&[B1])
+        );
+        // Only Nots: still the complement within the model.
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![not(res(&[P1])), not(res(&[P2]))]))
+            ),
+            set(&[P5, P7])
+        );
+    }
+}

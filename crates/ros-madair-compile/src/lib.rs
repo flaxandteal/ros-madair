@@ -102,6 +102,24 @@ fn model_resources_sql(graph: &StaticGraph) -> String {
 /// exception is the untyped [`Expr::Backlink`], which is deliberately NOT scoped:
 /// it answers "what references this resource, of ANY model, through ANY
 /// predicate". To restrict it, intersect it: `All([Backlink{..}, All([])])`.
+///
+/// **`Not` inside an `All`.** On its own, `Not(N)` is "the resources of the model
+/// in scope that do not match N" (`universe EXCEPT N`). Inside an `All` that has a
+/// TYPED positive sibling it is a relative complement instead: `All([P…, Not(N)…])`
+/// lowers to `((P1) INTERSECT (P2) …) EXCEPT (N1) EXCEPT (N2) …`, with no scan of
+/// the model's universe. There, `Not(N)` removes N from the positive siblings'
+/// result and does NOT by itself re-check model membership. That is the same
+/// answer whenever the positives are within the model, which source-side leaves
+/// (`HasLink`, `Concept`/`Range`/`Bbox`/`GridBox`, `OnTile`, `OnLink`, `Resource`)
+/// are by construction. An `OnBacklink` yields the hop's TARGETS, which are in the
+/// model only if the link data respects its declared target model: where the data
+/// holds a link to a resource of another model, `All([OnBacklink…, Not(N)])` keeps
+/// that resource — exactly as `where: OnBacklink…` alone always has.
+///
+/// "Typed" means anything but a bare untyped `Backlink` (see [`is_typed`]). With
+/// no typed positive sibling — only `Not`s, or only untyped `Backlink` positives —
+/// the universe lowering is kept, so `All([Backlink{..}, Not(..)])` still returns
+/// referrers of the query's model only.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_query(
     query: &Query,
@@ -421,6 +439,55 @@ impl<'a> Lowering<'a> {
         Ok(Frag::join(parts, "(", &format!(")\n{op}\n("), ")"))
     }
 
+    /// Lower a non-empty `All`.
+    ///
+    /// With no `Not` child it is the plain intersection. With `Not` children AND a
+    /// typed positive sibling (see [`is_typed`]) it is a RELATIVE complement,
+    ///
+    /// ```text
+    /// ((P1) INTERSECT (P2) …) EXCEPT (N1) EXCEPT (N2) …
+    /// ```
+    ///
+    /// so the negations never touch the model's universe (a scan of every tile of
+    /// the model, which dominated `All([hops…, Not(seed)])`). `EXCEPT` chains
+    /// left-to-right, each subtrahend and the whole positive group are
+    /// parenthesized, and the group's own operands are too, so DuckDB's
+    /// INTERSECT-over-EXCEPT precedence cannot regroup anything. Positives and
+    /// subtrahends go through the same interning as every other sub-plan: a seed
+    /// used on both sides is still ONE shared CTE.
+    ///
+    /// Otherwise — only `Not`s, or positives that are all untyped `Backlink`s —
+    /// each `Not` keeps its own `universe EXCEPT …` lowering, which is what
+    /// restricts an untyped positive to the model in scope. See the "`Not` inside
+    /// an `All`" section on [`compile_query`] for the semantics.
+    fn all(&mut self, children: &[Expr], graph: &StaticGraph) -> Result<Frag, CompileError> {
+        let (negated, positive): (Vec<&Expr>, Vec<&Expr>) =
+            children.iter().partition(|c| matches!(c, Expr::Not(_)));
+        if negated.is_empty() || !positive.iter().any(|p| is_typed(p)) {
+            return self.set_op(children, graph, "INTERSECT");
+        }
+        let mut parts = Vec::with_capacity(positive.len());
+        for p in &positive {
+            let mut part = Frag::default();
+            part.push_ref(self.set(p, graph)?);
+            parts.push(part);
+        }
+        let mut out = if parts.len() == 1 {
+            Frag::join(parts, "(", "", ")")
+        } else {
+            Frag::join(parts, "((", ")\nINTERSECT\n(", "))")
+        };
+        for n in negated {
+            let Expr::Not(inner) = n else { unreachable!() };
+            // The same soundness refusal a standalone `Not` applies.
+            refuse_coarse_negation(inner, self.spatial)?;
+            out.push("\nEXCEPT\n(");
+            out.push_ref(self.set(inner, graph)?);
+            out.push(")");
+        }
+        Ok(out)
+    }
+
     /// The hop's other-side model, by graph id.
     fn hop_model(&self, model: &str, what: &str) -> Result<&'a StaticGraph, CompileError> {
         self.graphs
@@ -440,7 +507,7 @@ impl<'a> Lowering<'a> {
         let spatial = self.spatial;
         match expr {
             // (`All([])` never reaches here — `set` answers it with the universe.)
-            Expr::All(children) => self.set_op(children, graph, "INTERSECT"),
+            Expr::All(children) => self.all(children, graph),
             Expr::Any(children) => {
                 if children.is_empty() {
                     return Ok(Frag::sql("SELECT resource_id FROM tiles WHERE false"));
@@ -456,14 +523,7 @@ impl<'a> Lowering<'a> {
                 // rather than mis-answer — the exact analogue of the head compiler's
                 // `NegatedCoarsePredicate`. With spatial loaded a Bbox is exact and
                 // this passes, so a Bbox under `Not` REQUIRES spatial.
-                if let Some(path) = first_coarse_path(inner, spatial) {
-                    return Err(CompileError(format!(
-                        "cannot negate the bbox predicate on '{path}' without the spatial \
-                         extension: bbox-overlap over-approximates, so EXCEPT would drop \
-                         matching resources; open with the spatial extension (exact \
-                         ST_Intersects) to negate a spatial predicate"
-                    )));
-                }
+                refuse_coarse_negation(inner, spatial)?;
                 // The minuend is the MODEL IN SCOPE (see `model_resources_sql`), never
                 // the whole head: `Not(x)` on Building is "the Buildings that do not
                 // match x", not "every resource of every model that does not".
@@ -1095,6 +1155,56 @@ fn tile_nodegroup(
     }
 }
 
+/// Refuse to negate a COARSE predicate (see the `Not` arm of the lowering): the
+/// one check both forms of negation — `universe EXCEPT N` and the relative
+/// complement inside an `All` — must pass.
+fn refuse_coarse_negation(inner: &Expr, spatial: bool) -> Result<(), CompileError> {
+    if let Some(path) = first_coarse_path(inner, spatial) {
+        return Err(CompileError(format!(
+            "cannot negate the bbox predicate on '{path}' without the spatial \
+             extension: bbox-overlap over-approximates, so EXCEPT would drop \
+             matching resources; open with the spatial extension (exact \
+             ST_Intersects) to negate a spatial predicate"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `expr`'s result is TYPED: bounded by the model in scope rather than
+/// open to every model in the head. Only the untyped [`Expr::Backlink`] is not —
+/// it returns referrers of any model. This decides whether a `Not` sibling inside
+/// an `All` may be lowered as a relative complement (see [`Lowering::all`]):
+///
+/// - `Backlink` — untyped.
+/// - `All(cs)` — typed if ANY child is (an intersection is bounded by its
+///   tightest operand). `All([])` is the model's universe: typed. A `Not` child
+///   counts as typed here: with a typed positive sibling the `All` is bounded by
+///   that sibling, and without one the `Not` lowers to `universe EXCEPT …`, which
+///   is within the model.
+/// - `Any(cs)` — typed only if EVERY branch is (one untyped branch lets other
+///   models into the union). `Any([])` is empty: typed.
+/// - `Not(_)` — typed (standing alone it is `universe EXCEPT …`).
+/// - every other leaf and hop — typed. That includes `OnBacklink`, whose result
+///   is the hop's targets: in the model as far as the link data respects its
+///   declared target model (see [`compile_query`]).
+fn is_typed(expr: &Expr) -> bool {
+    match expr {
+        Expr::Backlink { .. } => false,
+        Expr::All(children) => children.is_empty() || children.iter().any(is_typed),
+        Expr::Any(children) => children.iter().all(is_typed),
+        Expr::Not(_)
+        | Expr::Concept { .. }
+        | Expr::HasLink { .. }
+        | Expr::Range { .. }
+        | Expr::Bbox { .. }
+        | Expr::GridBox { .. }
+        | Expr::OnLink { .. }
+        | Expr::OnTile(_)
+        | Expr::OnBacklink { .. }
+        | Expr::Resource { .. } => true,
+    }
+}
+
 /// The bbox predicate for a geometry node: the coarse zone-map overlap (a sound
 /// SUPERSET of true intersection) AND — when the spatial extension is loaded — an
 /// exact `ST_Intersects` against EVERY feature of the tile's FeatureCollection.
@@ -1387,7 +1497,8 @@ mod tests {
     fn set_operands_are_parenthesized() {
         // Without the parens, `a INTERSECT b EXCEPT c INTERSECT d` regroups under
         // DuckDB precedence to `(a ∩ b) EXCEPT (c ∩ d)` — the bug that made an
-        // All[…] grow when a Not was added. Each operand must be wrapped.
+        // All[…] grow when a Not was added. Each operand must be wrapped, and so
+        // must the positive group the negation is subtracted from.
         let leaf = |t: &str| {
             format!(
                 "SELECT DISTINCT src_resource AS resource_id FROM edges \
@@ -1402,12 +1513,133 @@ mod tests {
         assert_eq!(
             sql,
             format!(
-                "({})\nINTERSECT\n({UNIVERSE} EXCEPT ({}))\nINTERSECT\n({})",
+                "(({})\nINTERSECT\n({}))\nEXCEPT\n({})",
                 leaf("a"),
-                leaf("x"),
-                leaf("c")
+                leaf("c"),
+                leaf("x")
             )
         );
+    }
+
+    #[test]
+    fn not_beside_a_typed_positive_is_a_relative_complement() {
+        let leaf = |t: &str| {
+            format!(
+                "SELECT DISTINCT src_resource AS resource_id FROM edges \
+                 WHERE src_node = 'n-link' AND target_resource = '{t}'"
+            )
+        };
+        let backlink = |t: &str| {
+            format!(
+                "SELECT DISTINCT src_resource AS resource_id FROM edges_rev \
+                 WHERE target_resource = '{t}'"
+            )
+        };
+        let not = |e: Expr| Expr::Not(Box::new(e));
+        let untyped = |t: &str| Expr::Backlink { target: t.into() };
+
+        // One typed positive, two negations: chained EXCEPTs, no universe scan.
+        assert_eq!(
+            lower(&Expr::All(vec![
+                not(links_to("x")),
+                links_to("a"),
+                not(links_to("y")),
+            ])),
+            format!(
+                "({})\nEXCEPT\n({})\nEXCEPT\n({})",
+                leaf("a"),
+                leaf("x"),
+                leaf("y")
+            )
+        );
+        // `All([])` as the positive side IS the universe — once, as the minuend.
+        assert_eq!(
+            lower(&Expr::All(vec![Expr::All(vec![]), not(links_to("x"))])),
+            format!("({UNIVERSE})\nEXCEPT\n({})", leaf("x"))
+        );
+
+        // No typed positive: the universe lowering stays, so an untyped Backlink is
+        // still restricted to the model by its Not sibling.
+        assert_eq!(
+            lower(&Expr::All(vec![untyped("t"), not(links_to("x"))])),
+            format!(
+                "({})\nINTERSECT\n({UNIVERSE} EXCEPT ({}))",
+                backlink("t"),
+                leaf("x")
+            )
+        );
+        // Only Nots: likewise (each is its own complement within the model, and
+        // they share the one universe scan).
+        let only_nots = lower(&Expr::All(vec![not(links_to("x")), not(links_to("y"))]));
+        assert_eq!(only_nots.matches("FROM tiles").count(), 1, "{only_nots}");
+        assert_eq!(only_nots.matches(" EXCEPT (").count(), 2, "{only_nots}");
+
+        // Classification of nested connectives.
+        let typed = |e: &Expr| {
+            !lower(&Expr::All(vec![e.clone(), not(links_to("x"))])).contains("FROM tiles")
+        };
+        // An untyped positive beside a typed one: the All is bounded by the typed one.
+        assert!(typed(&Expr::All(vec![untyped("t"), links_to("a")])));
+        // Any: typed only if every branch is.
+        assert!(typed(&Expr::Any(vec![links_to("a"), links_to("b")])));
+        assert!(!typed(&Expr::Any(vec![links_to("a"), untyped("t")])));
+        assert!(!typed(&Expr::Any(vec![untyped("t")])));
+        // A nested All of untyped + Not is within the model (its own Not keeps the
+        // universe), so it is typed for the OUTER All; that inner universe remains.
+        let nested = lower(&Expr::All(vec![
+            Expr::All(vec![untyped("t"), not(links_to("y"))]),
+            not(links_to("x")),
+        ]));
+        assert_eq!(nested.matches("FROM tiles").count(), 1, "{nested}");
+        assert!(
+            nested.ends_with(&format!("\nEXCEPT\n({})", leaf("x"))),
+            "{nested}"
+        );
+        // Hops are typed, in both directions.
+        assert!(typed(&hop(links_to("a"))));
+        assert!(typed(&Expr::OnBacklink {
+            path: "related".into(),
+            model: "g".into(),
+            r#where: Box::new(links_to("a")),
+        }));
+    }
+
+    #[test]
+    fn a_coarse_predicate_is_refused_under_both_forms_of_not() {
+        // No geometry node in this graph is needed: the refusal precedes path
+        // resolution. Bbox without spatial is a superset, so neither
+        // `universe EXCEPT bbox` nor `P EXCEPT bbox` is sound.
+        let bbox = Expr::Bbox {
+            path: "label".into(),
+            min_lng: 0.0,
+            min_lat: 0.0,
+            max_lng: 1.0,
+            max_lat: 1.0,
+        };
+        let g = graph();
+        let registry = ros_madair_handlers::default_registry();
+        let compile = |e: &Expr| {
+            compile_expr(
+                e,
+                &g,
+                &[&g],
+                &registry,
+                false,
+                true,
+                false,
+                false,
+                false,
+                false,
+            )
+        };
+        let alone = compile(&Expr::Not(Box::new(bbox.clone()))).unwrap_err();
+        let relative =
+            compile(&Expr::All(vec![links_to("a"), Expr::Not(Box::new(bbox))])).unwrap_err();
+        assert!(
+            alone.0.starts_with("cannot negate the bbox predicate"),
+            "{alone}"
+        );
+        assert_eq!(alone, relative);
     }
 
     #[test]
@@ -1477,8 +1709,8 @@ mod tests {
                  (SELECT DISTINCT target_resource AS resource_id FROM edges \
                  WHERE src_node = 'n-link' AND src_nodegroup = 'ng-link' \
                  AND src_resource IN (SELECT resource_id FROM _rm1))\n\
-                 INTERSECT\n\
-                 ({UNIVERSE} EXCEPT (SELECT resource_id FROM _rm1))"
+                 EXCEPT\n\
+                 (SELECT resource_id FROM _rm1)"
             )
         );
         // Exact, so it negates; and it is a valid same-tile condition.
