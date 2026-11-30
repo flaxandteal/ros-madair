@@ -1,0 +1,709 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! One server session: the opened reader, the models, and what is derived from
+//! them once and kept for the session's life (the vocabulary, each concept
+//! field's scope, the label map hydration uses).
+
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
+use alizarin_core::graph::{StaticGraph, StaticNode};
+use ros_madair_duck::{
+    DuckReader, HeadTrust, LabelSource, ManifestStatus, OntologyExpansion, SummaryAnswer,
+    TrustPolicy,
+};
+use ros_madair_handlers::{default_registry, ontology};
+use ros_madair_query::{FacetKey, FacetSpec, FieldRef, Measure, ModelCatalog, NodePredicate, Query};
+use ros_madair_resolve::{Index, IndexOptions, Item, LabelKind, Params};
+use serde_json::{json, Value};
+
+/// How the server was asked to open.
+pub struct Config {
+    /// Layer directories, base first.
+    pub layers: Vec<PathBuf>,
+    /// Directories (or files) of model graphs.
+    pub graphs: Vec<PathBuf>,
+    pub policy: TrustPolicy,
+    /// Preferred display languages, best first.
+    pub languages: Vec<String>,
+    /// Caller-supplied sub-class / sub-property / inverse lists. Empty = exact
+    /// matching only; nothing is ever inferred.
+    pub expansion: OntologyExpansion,
+}
+
+/// One queryable field of a model.
+#[derive(Debug, Clone)]
+pub struct Field {
+    /// Dotted alias path from the model root.
+    pub path: String,
+    pub alias: String,
+    /// What a query names it by: the bare alias (the IR's usual form).
+    pub reference: String,
+    pub name: String,
+    pub node_id: String,
+    pub nodegroup: Option<String>,
+    pub datatype: String,
+    pub predicate: NodePredicate,
+    /// Whether the full-text index can cover it.
+    pub text: bool,
+    /// The field's own node class(es) (its range).
+    pub classes: Vec<String>,
+    /// Its parent node's class(es) (its domain).
+    pub domain_classes: Vec<String>,
+    /// Every ontology property recorded for it (node, schema edge, link config).
+    pub properties: Vec<String>,
+    /// Link fields: the models its config says it may point at.
+    pub target_models: Vec<String>,
+    /// Concept fields: the collection its config names, if any.
+    pub collection: Option<String>,
+    pub description: Option<String>,
+}
+
+pub struct Model {
+    pub graph: StaticGraph,
+    pub graph_id: String,
+    pub name: String,
+    pub slug: String,
+    pub classes: Vec<String>,
+    pub fields: Vec<Field>,
+    /// Records of this model, from the layers' summaries (an upper bound under
+    /// overlays). `None` when no summary says.
+    pub records: Option<u64>,
+}
+
+impl Model {
+    /// Describe one model graph (`records` from the layers' summaries, if known).
+    pub fn from_graph(graph: StaticGraph, registry: &ExtensionTypeRegistry, records: Option<u64>) -> Model {
+        let name = graph.display_name();
+        Model {
+            graph_id: graph.graph_id().to_string(),
+            slug: slugify(&name),
+            classes: ontology::model_classes(&graph),
+            fields: fields_of(&graph, registry),
+            records,
+            name,
+            graph,
+        }
+    }
+
+    pub fn field(&self, reference: &str) -> Option<&Field> {
+        self.fields
+            .iter()
+            .find(|f| f.alias == reference || f.path == reference)
+    }
+}
+
+/// What the vocabulary says about one concept.
+#[derive(Debug, Clone, Default)]
+pub struct ConceptInfo {
+    pub labels: Vec<(LabelKind, String)>,
+    pub note: Option<String>,
+    pub collections: Vec<String>,
+    pub parents: Vec<String>,
+}
+
+/// The head's vocabulary, loaded once.
+pub struct Vocab {
+    pub source: LabelSource,
+    pub concepts: HashMap<String, ConceptInfo>,
+    /// Collection id → (label, number of concepts), when the head says.
+    pub collections: BTreeMap<String, (String, usize)>,
+    pub has_collections: bool,
+    pub has_notes: bool,
+    /// Every concept (and each collection, as context only).
+    pub index: Index,
+}
+
+pub fn collection_item_id(id: &str) -> String {
+    format!("collection:{id}")
+}
+
+impl Vocab {
+    pub fn label(&self, id: &str) -> Option<&str> {
+        self.concepts
+            .get(id)
+            .and_then(|c| c.labels.first())
+            .map(|l| l.1.as_str())
+    }
+
+    /// The matcher item for one concept; one with no label is named by its id.
+    fn item(&self, id: &str, selectable: bool) -> Item {
+        let mut item = Item::new(id);
+        match self.concepts.get(id) {
+            Some(info) => {
+                for (kind, text) in &info.labels {
+                    item = item.label(*kind, text.clone());
+                }
+                if info.labels.is_empty() {
+                    item = item.label(LabelKind::Identifier, id);
+                }
+                for p in &info.parents {
+                    item = item.parent(p.clone());
+                }
+                if let Some(note) = &info.note {
+                    item = item.note(note.clone());
+                }
+            }
+            None => item = item.label(LabelKind::Identifier, id),
+        }
+        if !selectable {
+            item = item.context_only();
+        }
+        item
+    }
+
+    fn collection_item(&self, id: &str) -> Item {
+        let label = self.collections.get(id).map(|c| c.0.as_str()).unwrap_or(id);
+        Item::new(collection_item_id(id))
+            .label(LabelKind::Preferred, label)
+            .context_only()
+    }
+}
+
+/// The vocabulary a concept field draws from: declared ∪ observed.
+pub struct Scope {
+    /// The in-scope concepts, the ancestors and collections that give them
+    /// context, and nothing else.
+    pub index: Index,
+    /// Per item: records of the field's model(s) carrying the concept or one
+    /// beneath it (the roll-up count), 0 when it does not occur.
+    pub records: Vec<u64>,
+    pub declared: Vec<bool>,
+    pub observed: Vec<bool>,
+    /// The collection the model declares for the field, if it does.
+    pub declared_collection: Option<String>,
+    /// Whether the head could list that collection's members.
+    pub declared_usable: bool,
+    pub observed_count: usize,
+    pub declared_count: usize,
+    /// Whether counts are rolled up through the hierarchy.
+    pub rollup: bool,
+}
+
+impl Scope {
+    pub fn in_scope(&self, i: usize) -> bool {
+        self.declared[i] || self.observed[i]
+    }
+    pub fn origin(&self, i: usize) -> &'static str {
+        match (self.declared[i], self.observed[i]) {
+            (true, true) => "declared+observed",
+            (true, false) => "declared",
+            (false, true) => "observed",
+            (false, false) => "none",
+        }
+    }
+}
+
+pub struct Session {
+    pub reader: DuckReader,
+    pub registry: ExtensionTypeRegistry,
+    pub models: Vec<Model>,
+    pub languages: Vec<String>,
+    pub expansion: OntologyExpansion,
+    pub params: Params,
+    layer_names: Vec<String>,
+    vocab: OnceCell<Vocab>,
+    scopes: RefCell<HashMap<String, Rc<Scope>>>,
+    labels: OnceCell<HashMap<String, String>>,
+}
+
+fn slugify(name: &str) -> String {
+    let mut s: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    while s.contains("--") {
+        s = s.replace("--", "-");
+    }
+    s.trim_matches('-').to_string()
+}
+
+/// Read every model graph under `paths` (a directory of `*.json`, or a file).
+/// A file is `{"graph": [ … ]}` (the Arches export) or a bare graph object.
+pub fn load_graphs(paths: &[PathBuf]) -> Result<Vec<StaticGraph>, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            let mut dir = p.clone();
+            if dir.join("graphs").is_dir() {
+                dir = dir.join("graphs");
+            }
+            if dir.join("resource_models").is_dir() {
+                dir = dir.join("resource_models");
+            }
+            let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .map_err(|e| format!("reading {}: {e}", dir.display()))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|f| {
+                    f.extension().is_some_and(|x| x == "json")
+                        && !f.file_stem().is_some_and(|s| s.to_string_lossy().starts_with('_'))
+                })
+                .collect();
+            found.sort();
+            files.extend(found);
+        } else {
+            files.push(p.clone());
+        }
+    }
+    let mut graphs: Vec<StaticGraph> = Vec::new();
+    for f in files {
+        let text = std::fs::read_to_string(&f).map_err(|e| format!("reading {}: {e}", f.display()))?;
+        let raw: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+        let docs: Vec<Value> = match raw.get("graph").and_then(Value::as_array) {
+            Some(list) => list.clone(),
+            None => vec![raw],
+        };
+        for doc in docs {
+            let mut graph: StaticGraph =
+                serde_json::from_value(doc).map_err(|e| format!("{}: not a model graph: {e}", f.display()))?;
+            graph.build_indices();
+            if !graphs.iter().any(|g| g.graph_id() == graph.graph_id()) {
+                graphs.push(graph);
+            }
+        }
+    }
+    Ok(graphs)
+}
+
+fn collection_of(node: &StaticNode) -> Option<String> {
+    ["rdmCollection", "controlledList"]
+        .iter()
+        .find_map(|k| node.config.get(*k).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn fields_of(graph: &StaticGraph, registry: &ExtensionTypeRegistry) -> Vec<Field> {
+    let catalog = ModelCatalog::build(graph, Some(registry));
+    let mut alias_count: HashMap<&str, usize> = HashMap::new();
+    for p in &catalog.paths {
+        *alias_count.entry(p.alias.as_str()).or_default() += 1;
+    }
+    catalog
+        .paths
+        .iter()
+        .filter_map(|p| {
+            let node = graph.find_node_by_alias(&p.alias)?;
+            let mut properties = ontology::link_properties(graph, node);
+            if let Some(prop) = &p.property {
+                if !properties.contains(prop) {
+                    properties.insert(0, prop.clone());
+                }
+            }
+            Some(Field {
+                path: p.path.clone(),
+                alias: p.alias.clone(),
+                reference: if alias_count[p.alias.as_str()] == 1 {
+                    p.alias.clone()
+                } else {
+                    p.path.clone()
+                },
+                name: node.name.clone(),
+                node_id: node.nodeid.clone(),
+                nodegroup: node.nodegroup_id.clone(),
+                datatype: p.datatype.clone(),
+                predicate: p.predicate,
+                text: ros_madair_handlers::text::is_text_datatype(&p.datatype),
+                classes: p.classes.clone(),
+                domain_classes: ontology::link_domain_classes(graph, node),
+                properties,
+                target_models: p.target_models.clone(),
+                collection: collection_of(node),
+                description: node
+                    .description
+                    .as_ref()
+                    .map(|d| d.to_string_default())
+                    .filter(|d| !d.trim().is_empty()),
+            })
+        })
+        .collect()
+}
+
+impl Session {
+    pub fn open(config: &Config) -> Result<Session, String> {
+        if config.layers.is_empty() {
+            return Err("no layer directory given".into());
+        }
+        let dirs: Vec<&Path> = config.layers.iter().map(PathBuf::as_path).collect();
+        let reader = DuckReader::open_layers_with_policy(&dirs, &config.policy).map_err(|e| e.to_string())?;
+        let registry = default_registry();
+        let graphs = load_graphs(&config.graphs)?;
+        if graphs.is_empty() {
+            return Err("no model graph found (give --graphs <dir>)".into());
+        }
+        let counts: HashMap<String, u64> = match reader.models(None) {
+            SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => {
+                list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
+            }
+        };
+        let models = graphs
+            .into_iter()
+            .map(|graph| {
+                let records = counts.get(graph.graph_id()).copied();
+                Model::from_graph(graph, &registry, records)
+            })
+            .collect();
+        Ok(Session {
+            reader,
+            registry,
+            models,
+            languages: if config.languages.is_empty() {
+                vec!["en".into()]
+            } else {
+                config.languages.clone()
+            },
+            expansion: config.expansion.clone(),
+            params: Params::default(),
+            layer_names: config.layers.iter().map(|p| p.display().to_string()).collect(),
+            vocab: OnceCell::new(),
+            scopes: RefCell::new(HashMap::new()),
+            labels: OnceCell::new(),
+        })
+    }
+
+    pub fn model_index(&self, graph_id: &str) -> Option<usize> {
+        self.models.iter().position(|m| m.graph_id == graph_id)
+    }
+
+    /// `(graph, every other model)` for a compile whose scope is model `m`.
+    pub fn graphs_around(&self, m: usize) -> (&StaticGraph, Vec<&StaticGraph>) {
+        (
+            &self.models[m].graph,
+            self.models
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != m)
+                .map(|(_, x)| &x.graph)
+                .collect(),
+        )
+    }
+
+    /// Whether a field's nodegroup was cut by the tier; the refusal, if so, in
+    /// the compiler's own words.
+    pub fn denied(&self, field: &Field) -> Option<String> {
+        let ng = field.nodegroup.as_deref()?;
+        self.reader.excluded_nodegroups().contains(ng).then(|| {
+            format!(
+                "denied: '{}' is out of scope for this tier (nodegroup '{ng}' was excluded at emit)",
+                field.reference
+            )
+        })
+    }
+
+    /// The concept id → label map hydration renders references with.
+    pub fn labels(&self) -> Result<&HashMap<String, String>, String> {
+        if self.labels.get().is_none() {
+            let map = self.reader.concept_labels().map_err(|e| e.to_string())?;
+            let _ = self.labels.set(map);
+        }
+        Ok(self.labels.get().unwrap())
+    }
+
+    pub fn vocab(&self) -> Result<&Vocab, String> {
+        if self.vocab.get().is_none() {
+            let v = self.load_vocab()?;
+            let _ = self.vocab.set(v);
+        }
+        Ok(self.vocab.get().unwrap())
+    }
+
+    fn load_vocab(&self) -> Result<Vocab, String> {
+        let rows = self.reader.vocabulary().map_err(|e| e.to_string())?;
+        let mut concepts: HashMap<String, ConceptInfo> = HashMap::new();
+        let mut collections: BTreeMap<String, (String, usize)> = BTreeMap::new();
+        // Labels in the preferred languages first, so the first preferred label
+        // is the display label.
+        let rank = |lang: &Option<String>| -> usize {
+            lang.as_ref()
+                .and_then(|l| {
+                    self.languages
+                        .iter()
+                        .position(|want| l == want || l.starts_with(&format!("{want}-")))
+                })
+                .unwrap_or(self.languages.len())
+        };
+        let mut labels = rows.labels.clone();
+        labels.sort_by_key(|l| rank(&l.lang));
+        let mut notes: HashMap<String, Vec<String>> = HashMap::new();
+        for l in &labels {
+            if l.kind == "collection" {
+                collections
+                    .entry(l.concept_id.clone())
+                    .or_insert_with(|| (l.text.clone(), 0));
+                continue;
+            }
+            let info = concepts.entry(l.concept_id.clone()).or_default();
+            if let Some(c) = &l.collection_id {
+                if !info.collections.contains(c) {
+                    info.collections.push(c.clone());
+                }
+            }
+            // The parent in this collection: how a concept in two collections
+            // keeps both chains.
+            if let Some(p) = &l.parent_id {
+                if *p != l.concept_id && !info.parents.contains(p) {
+                    info.parents.push(p.clone());
+                }
+            }
+            if l.text.trim().is_empty() {
+                // A concept with no label: membership only.
+                continue;
+            }
+            let kind = match l.kind.as_str() {
+                "pref" => LabelKind::Preferred,
+                "alt" => LabelKind::Alternative,
+                "hidden" => LabelKind::Hidden,
+                "note" => {
+                    notes.entry(l.concept_id.clone()).or_default().push(l.text.clone());
+                    continue;
+                }
+                _ => LabelKind::Alternative,
+            };
+            if !info.labels.iter().any(|(k, t)| *k == kind && *t == l.text) {
+                info.labels.push((kind, l.text.clone()));
+            }
+        }
+        for (id, texts) in notes {
+            concepts.entry(id).or_default().note = Some(texts.join(" "));
+        }
+        for info in concepts.values_mut() {
+            // Stable: preferred labels (already language-ranked) before the rest.
+            info.labels.sort_by_key(|(k, _)| *k != LabelKind::Preferred);
+        }
+        // Parents from the DFS intervals: the nearest enclosing interval. A
+        // concept with several rows (the unlayered view of a concept in two
+        // collections) gets a parent from each.
+        let mut rows_sorted: Vec<&ros_madair_duck::ConceptInterval> = rows.intervals.iter().collect();
+        rows_sorted.sort_by(|a, b| a.dfs_enter.cmp(&b.dfs_enter).then(b.dfs_leave.cmp(&a.dfs_leave)));
+        let mut stack: Vec<(i64, &str)> = Vec::new();
+        for r in rows_sorted {
+            while stack.last().is_some_and(|(leave, _)| *leave < r.dfs_enter) {
+                stack.pop();
+            }
+            let info = concepts.entry(r.concept_id.clone()).or_default();
+            if let Some((_, parent)) = stack.last() {
+                if *parent != r.concept_id && !info.parents.iter().any(|p| p == parent) {
+                    info.parents.push(parent.to_string());
+                }
+            }
+            stack.push((r.dfs_leave, &r.concept_id));
+        }
+        // A collection is the parent of its members that have no parent inside it.
+        let member_of: HashMap<String, Vec<String>> = concepts
+            .iter()
+            .map(|(id, info)| (id.clone(), info.collections.clone()))
+            .collect();
+        for (id, info) in concepts.iter_mut() {
+            for c in member_of[id].iter() {
+                if let Some(entry) = collections.get_mut(c) {
+                    entry.1 += 1;
+                } else {
+                    collections.insert(c.clone(), (c.clone(), 1));
+                }
+                let has_parent_inside = info
+                    .parents
+                    .iter()
+                    .any(|p| member_of.get(p).is_some_and(|cs| cs.contains(c)));
+                if !has_parent_inside {
+                    info.parents.push(collection_item_id(c));
+                }
+            }
+        }
+        let has_collections = rows.has_collections();
+        let has_notes = rows.has_notes();
+        let mut vocab = Vocab {
+            source: rows.source,
+            concepts,
+            collections,
+            has_collections,
+            has_notes,
+            index: Index::build(Vec::new(), &IndexOptions::default()),
+        };
+        let mut ids: Vec<&String> = vocab.concepts.keys().collect();
+        ids.sort();
+        let mut items: Vec<Item> = vocab.collections.keys().map(|c| vocab.collection_item(c)).collect();
+        items.extend(ids.into_iter().map(|id| vocab.item(id, true)));
+        vocab.index = Index::build(items, &IndexOptions::default());
+        Ok(vocab)
+    }
+
+    /// The vocabulary scope of a concept field (or of the same-named field in
+    /// several models): declared ∪ observed, computed once per session.
+    pub fn scope(&self, fields: &[(usize, usize)]) -> Result<Rc<Scope>, String> {
+        let key = fields
+            .iter()
+            .map(|(m, f)| format!("{}|{}", self.models[*m].graph_id, self.models[*m].fields[*f].node_id))
+            .collect::<Vec<_>>()
+            .join(",");
+        if let Some(s) = self.scopes.borrow().get(&key) {
+            return Ok(s.clone());
+        }
+        let vocab = self.vocab()?;
+        let rollup = self.reader.has_concept_catalog();
+        let mut observed: HashMap<String, u64> = HashMap::new();
+        let mut declared: HashSet<String> = HashSet::new();
+        let mut declared_collection = None;
+        let mut declared_usable = false;
+        for (m, f) in fields {
+            let model = &self.models[*m];
+            let field = &model.fields[*f];
+            if let Some(refusal) = self.denied(field) {
+                return Err(refusal);
+            }
+            if self.reader.has_concept_store() {
+                let query = Query {
+                    model: model.graph_id.as_str().into(),
+                    r#where: None,
+                    measures: vec![Measure::CountRecords],
+                    limit: None,
+                };
+                let (graph, linked) = self.graphs_around(*m);
+                let spec = FacetSpec::Concept {
+                    field: FieldRef::Alias(field.reference.clone()),
+                    limit: None,
+                    rollup,
+                    under: None,
+                };
+                let res = self
+                    .reader
+                    .facet_counts_linked_expanding(&query, graph, &linked, &self.registry, &self.expansion, &[spec])
+                    .map_err(|e| e.to_string())?;
+                for b in res.facets.into_iter().flat_map(|f| f.buckets) {
+                    if let FacetKey::Concept(id) = b.key {
+                        *observed.entry(id).or_default() += b.count;
+                    }
+                }
+            }
+            if let Some(c) = &field.collection {
+                declared_collection = Some(c.clone());
+                if vocab.has_collections {
+                    let members: Vec<&String> = vocab
+                        .concepts
+                        .iter()
+                        .filter(|(_, info)| info.collections.contains(c))
+                        .map(|(id, _)| id)
+                        .collect();
+                    declared_usable |= !members.is_empty();
+                    declared.extend(members.into_iter().cloned());
+                }
+            }
+        }
+        // In scope, plus every ancestor (context, or itself in scope).
+        let mut ids: Vec<String> = observed.keys().chain(declared.iter()).cloned().collect();
+        ids.sort();
+        ids.dedup();
+        let mut all: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut open: Vec<String> = ids;
+        while let Some(id) = open.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(info) = vocab.concepts.get(&id) {
+                open.extend(info.parents.iter().cloned());
+            }
+            all.push(id);
+        }
+        all.sort();
+        let items: Vec<Item> = all
+            .iter()
+            .map(|id| match id.strip_prefix("collection:") {
+                Some(c) => vocab.collection_item(c),
+                None => vocab.item(id, observed.contains_key(id) || declared.contains(id)),
+            })
+            .collect();
+        let index = Index::build(items, &IndexOptions::default());
+        let n = index.len();
+        let mut scope = Scope {
+            records: vec![0; n],
+            declared: vec![false; n],
+            observed: vec![false; n],
+            declared_collection,
+            declared_usable,
+            observed_count: observed.len(),
+            declared_count: declared.len(),
+            rollup,
+            index,
+        };
+        for i in 0..n {
+            let id = &scope.index.item(i).id;
+            if let Some(c) = observed.get(id) {
+                scope.records[i] = *c;
+                scope.observed[i] = true;
+            }
+            scope.declared[i] = declared.contains(id);
+        }
+        let scope = Rc::new(scope);
+        self.scopes.borrow_mut().insert(key, scope.clone());
+        Ok(scope)
+    }
+
+    /// The `source` block carried by every answer: what each layer's trust is,
+    /// and, when text was searched, which layers have no text index.
+    pub fn source(&self, text_used: bool) -> Value {
+        let trust = self.reader.layer_trust();
+        let layers: Vec<Value> = trust
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let state = match (&t.manifest, &t.trust) {
+                    (ManifestStatus::Missing, _) => "no manifest (nothing checked)".to_string(),
+                    (ManifestStatus::Unreadable(why), _) => format!("manifest unreadable (nothing checked): {why}"),
+                    (_, HeadTrust::Verified { .. }) => "verified".to_string(),
+                    (_, HeadTrust::Unsigned) => "unsigned".to_string(),
+                    (_, HeadTrust::Slice { .. }) => "offline slice (device-signed)".to_string(),
+                    (_, HeadTrust::Failed { reason }) => format!("failed: {reason}"),
+                };
+                let mut o = json!({
+                    "layer": self.layer_names.get(i).cloned().unwrap_or_else(|| t.source.clone()),
+                    "trust": state,
+                });
+                if t.source != o["layer"].as_str().unwrap_or("") {
+                    o["dir"] = json!(t.source);
+                }
+                let signers = t.signer_key_ids();
+                if !signers.is_empty() {
+                    o["signers"] = json!(signers);
+                }
+                if !t.snapshot_id.is_empty() {
+                    o["snapshot"] = json!(t.snapshot_id);
+                }
+                o
+            })
+            .collect();
+        let mut out = json!({ "layers": layers });
+        // Say what vocabulary detail these layers carry when it is less than all of it.
+        let has_store = self.reader.has_concept_store();
+        match (self.reader.has_concept_labels(), self.reader.has_concept_catalog()) {
+            (true, _) => {}
+            (false, true) => {
+                out["vocabulary"] = json!("catalogue only: one label per concept; no collections, alternative labels or scope notes, so a field's vocabulary is what its records use");
+            }
+            (false, false) if has_store => {
+                out["vocabulary"] = json!("none carried by these layers (an offline slice carries none): concepts are known by id only, a field's vocabulary is what its records use, and broader/narrower terms are not available");
+            }
+            (false, false) => {}
+        }
+        if text_used {
+            let gaps = self.reader.text_unindexed();
+            if !gaps.is_empty() {
+                out["text_unindexed"] = Value::Array(
+                    gaps.iter()
+                        .map(|g| {
+                            let model = self
+                                .model_index(&g.store)
+                                .map(|m| self.models[m].name.clone())
+                                .unwrap_or_else(|| g.store.clone());
+                            json!({"layer": g.layer, "model": model})
+                        })
+                        .collect(),
+                );
+                out["text_note"] = json!("text matches are not exhaustive: the layers listed hold records with no text index");
+            }
+        }
+        out
+    }
+}

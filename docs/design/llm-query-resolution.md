@@ -1,7 +1,11 @@
 # Resolving LLM queries: flow, tools and what must be built
 
-*2026-11-30. A proposal; nothing in it is built. It supersedes Clódóir
-(`magic/Clódóir`) as the way a model queries a Rós Madair head. Evidence for the
+*2026-11-30. Steps 1 to 3 of "What must be built" are built: the resolver
+(`crates/ros-madair-resolve`, `crates/ros-madair-mcp`), the MCP server
+(`ros-madair-mcp`) and the vocabulary side file (`concept_labels.parquet`).
+The sections up to "What Clódóir found" are the proposal as written, with
+corrections marked "As built"; "Steps 1 and 2 as built" and "Step 3 as built"
+say what exists. It supersedes Clódóir (`magic/Clódóir`). Evidence for the
 matching method is in `term-resolution-spike.md`; that test set was written with
 the labels in view, so its numbers are direction, not proof. Nothing here has
 been run against a real model.*
@@ -86,7 +90,9 @@ wire form, to be settled when built:
 - `guess` is free text. `under` is an optional hierarchy hint, itself free text;
   a path form (`"metals > gold"`) means the same.
 - A `property` or `class` given beside a guess is a constraint, not a hint: only
-  fields carrying it are candidates.
+  fields carrying it are candidates. **As built this is true of `class` only.**
+  A `property` is strong evidence, not a filter, because most models leave it
+  unrecorded on most fields; see "Steps 1 and 2 as built".
 - A guess that names a description rather than a name ("the precious yellow
   metal") is flagged by the caller (`"kind": "description"`). The spike's
   automatic router sent 19% of ordinary phrases the wrong way.
@@ -222,10 +228,11 @@ In order; each step is usable without the next.
 
 1. **Resolver over what a head has today**: lexical + hierarchy matching on
    catalogue labels and model graphs; observed scope; ambiguity rule;
-   `resolved_as`; per-condition counts. No format change.
+   `resolved_as`; per-condition counts. No format change. **Built**; see
+   "Steps 1 and 2 as built".
 2. **The MCP server**: a Rust binary (`ros-madair-mcp`) with the four tools,
    opening layers through the trust policy and reporting `layer_trust()` and
-   unindexed layers with every answer.
+   unindexed layers with every answer. **Built.**
 3. **Vocabulary detail in the head**: collection id per catalogue row, all
    labels in every language, scope notes. Built as the additive side file
    `concept_labels.parquet`; see "Step 3 as built" below. It is what makes
@@ -233,6 +240,388 @@ In order; each step is usable without the next.
 4. **Membership check in the compiler**: refuse a concept that is in neither
    scope of its field, naming both.
 5. **Optional vector file**, if step 1 measured on real guesses falls short.
+
+## Steps 1 and 2 as built
+
+Three pieces, each usable without the next:
+
+| crate | what | depends on |
+|---|---|---|
+| `ros-madair-resolve` | the matcher: labelled items with parent links in, scored candidates and a status out. No I/O; builds for `wasm32-unknown-unknown` | `ros-madair-handlers` (the tokeniser) |
+| `ros-madair-duck::vocab` | what a resolver needs from a reader: `vocabulary()` (labels + DFS intervals as rows), `excluded_nodegroups()`, `resolve_page()`, `count_records_linked_expanding()` | nothing new |
+| `ros-madair-mcp` | request types with guess slots, resolution in dependency order, the four tools, the stdio loop; a library and the `ros-madair-mcp` binary | the two above, `serde`, `serde_json` |
+
+No format version change, no change to an emitted file, no change to the
+compiler. Run it: `crates/ros-madair-mcp/README.md`.
+
+### The matcher
+
+A port of the spike's "C lexical + hierarchy" (`bench/terms/run.py`,
+`m_compose` with `mode="lex"`), with these rules kept as measured:
+
+- **Normalisation**: the text index's tokeniser
+  (`ros_madair_handlers::text::tokenize`: NFKD, Latin diacritics and case
+  folded), after a split at camelCase boundaries; a trailing `s` dropped from a
+  token of more than three characters not ending `ss`; the spike's English stop
+  list, used only to tell content words in a flat guess.
+- **Lexical score** of a guess against one label: 1.0 on equality after
+  normalising and stemming, else `0.9 · max(token F1, trigram Dice, 1 − OSA
+  distance / length)`, the edit distance computed only where Dice ≥ 0.3 and
+  the lengths are within 3.
+- **Leaf** = best over the candidate's labels of weight × score; a preferred
+  label weighs 1.0, every other kind (alternative, hidden, alias, ontology
+  label) 0.95.
+- **Context** = best over ALL ancestors (every parent chain) of decay × match
+  of the hint against the ancestor's preferred label, where match is the
+  lexical score or 0.9 × the share of the hint's content words the label
+  contains. Several hint segments (`a > b`) are averaged.
+- **A flat guess** ("gold metal") is read whole and, per label sharing a word
+  with it, split into name and residual hint, blended by `coverage^β`. A label
+  that accounts for the whole guess gets full context credit, which is why
+  identical labels with no hint tie exactly.
+- **Ambiguity**: candidates within 1e-6 of the top total whose leaf is the
+  top's (within 0.02) are a tie; two or more are returned as `ambiguous`.
+
+Differences from the spike:
+
+- Several parents per item.
+- A second decay, **narrowing**: an ancestor weighs `ln(N / items beneath it) /
+  ln(N)`, whatever its distance.
+- **Alternatives**: `guess` and `under` each take a list (the caller's own
+  other names for the one thing). Every (name, hint) pair is scored and a
+  candidate keeps its best: a maximum, never a sum. The tie rule applies to the
+  combined result. The product owner asked for this so that resolution does not
+  depend on a maintained synonym list.
+- **`accept`**: the top candidate needs at least this much leaf evidence or the
+  slot is `unmatched`. The spike had no such threshold (its router was a
+  different thing).
+- **`context_floor`** (off by default): see "Known weaknesses".
+- A path is written `a > b` on the wire. The spike's `/` is not treated as a
+  path separator; the evaluation converts it.
+
+Defaults (`ros_madair_resolve::Params`): **λ = 0.3, decay = geometric γ = 1.0,
+β = 1.0, accept = 0.6, context floor 0**.
+
+### Measured against the spike
+
+`cargo run --release -p ros-madair-resolve --example resolve_eval` loads the
+spike's vocabulary (5,563 AAT concepts plus the four-row Gold graft), schema
+(872 elements) and queries (328 and 128), uses its dev/test split (MD5 of the
+query) and its pessimistic ranks.
+
+**The port reproduces the spike.** With the spike's own tuned parameters every
+figure of its two "C lex-path" rows comes out identical (top-1 / top-5):
+
+| | name (84) | homonym + context (144) | bare (26) | describe (74) |
+|---|---:|---:|---:|---:|
+| spike, no alt labels (λ 0.1, γ 0.8, β 0.5) | 0.71 / 0.80 | 0.84 / 1.00 | 1.00 / 1.00 | 0.00 / 0.00 |
+| this code, same parameters | 0.71 / 0.80 | 0.84 / 1.00 | 1.00 / 1.00 | 0.00 / 0.00 |
+| spike, alt labels (λ 0.8, γ 1.0, β 1.0) | 0.89 / 0.96 | 0.85 / 1.00 | 1.00 / 1.00 | 0.05 / 0.12 |
+| this code, same parameters | 0.89 / 0.96 | 0.85 / 1.00 | 1.00 / 1.00 | 0.05 / 0.12 |
+
+So are the test-half rows, the schema rows (with and without ontology labels),
+the Gold cases column (1 2 1 1 1, 1 1 2 1 1, 1 1 1 1 2, all three tied) and the
+ambiguity figures (26 / 26 exactly, 0.85, 0.06 controls, 0.05 paraphrases; the
+spike's table prints the controls figure as 0.07).
+
+**With the shipped defaults** (one λ for every case, not the spike's
+per-switch tuning):
+
+| | name | homonym + context | bare | describe |
+|---|---:|---:|---:|---:|
+| no alt labels, all queries | 0.74 / 0.80 | 0.85 / 1.00 | 1.00 / 1.00 | 0.00 / 0.00 |
+| alt labels, all queries | 0.90 / 0.96 | 0.84 / 1.00 | 1.00 / 1.00 | 0.04 / 0.12 |
+| alt labels, test half | 0.90 / 1.00 | 0.84 / 1.00 | 1.00 / 1.00 | 0.00 / 0.00 |
+
+Within 3 points of the spike's rows in every cell. Ambiguity rule, alt labels,
+all queries: 26 of 26 bare homonyms flagged with exactly their senses; homonym
+with context right and not flagged 0.84 (121 / 144); controls falsely flagged
+0.06 (5 / 84; 0.10 on the test half, 4 / 42); paraphrases flagged 0.05. Gold
+cases: the same ranks as the spike's column. Schema, with alias and ontology
+labels: name 1.00, hinted names 0.78 / 0.97 (spike 0.81 / 0.97, one query),
+bare 1.00 / 0.70, ontology-anchored 0.75 / 0.90.
+
+**Decay: geometric against narrowing** (λ 0.3, β 1.0, alt labels; the
+objective is the spike's, mean over the groups of top-1):
+
+| decay | dev | test | homonym + context top-1, all |
+|---|---:|---:|---:|
+| geometric γ = 0.6 | 0.6845 | 0.6762 | 0.785 |
+| geometric γ = 0.8 | 0.6954 | 0.6795 | 0.812 |
+| geometric γ = 1.0 | 0.7026 | 0.6862 | 0.840 |
+| narrowing | 0.6990 | 0.6862 | 0.833 |
+
+γ = 1.0 (no decay with distance) is the best on dev and is the default;
+narrowing is one dev query behind it and level on the test half, and identical
+without alt labels. On the schema set narrowing is better on the
+ontology-anchored class (0.85 against 0.75, two queries). This vocabulary does
+not separate the two. The guess that narrowing suits vocabularies of uneven
+depth is still untested; it is a parameter.
+
+**`accept`** was chosen on the dev half: at 0.6, 107 of 111 real name guesses
+are accepted (0.93 of them right) and 16 of 46 blind paraphrases, against 21 of
+46 at 0.5 and 6 of 46 at 0.7 (which refuses 5 real guesses).
+
+**Caller-side alternates** (the 18 synonym queries, class `alt`:
+quicksilver, hessian, perspex, …; alternates in
+`bench/terms/queries/synonym_alternates.psv`):
+
+| labels in the head | guess | top-1 | top-5 | resolved and right | resolved and wrong | ambiguous | unmatched |
+|---|---|---:|---:|---:|---:|---:|---:|
+| preferred only | as written | 0 / 18 | 1 / 18 | 0 | 7 | 3 | 8 |
+| preferred only | with alternates | 12 / 18 | 18 / 18 | 12 | 0 | 6 | 0 |
+| preferred + alternative | as written | 15 / 18 | 15 / 18 | 15 | 1 | 0 | 2 |
+| preferred + alternative | with alternates | 12 / 18 | 18 / 18 | 12 | 0 | 6 | 0 |
+
+With no stored synonyms, a caller's two or three alternates take the right
+concept from never first to first in 12 of 18 and into the list in all 18, and
+remove every wrong outright resolution. The six that are not first are
+ambiguous by the rule above: two alternates each name a different concept
+exactly (`polyvinyl chloride` and `vinyl`; `acrylic` and
+`polymethyl methacrylate`), so the caller is asked. That is also why alternates
+make a head that DOES store synonyms look worse on top-1 (15 to 12): three
+clean resolutions become choices. The leak: the alternates were written by the
+resolver's author, a language model, from general knowledge with only the query
+column in view; one target (`fool's gold` → pyrite) had been seen, and the
+author had read the spike's AAT-derived result tables. 18 queries.
+
+### Wire form
+
+A request is the typed IR's JSON with a guess object allowed wherever a model,
+a field path or a concept value appears (`ros_madair_mcp::request`, serde):
+
+```json
+{ "model": {"guess": "monument", "class": "E22"},
+  "where": {"concept": {
+      "path":  {"guess": "construction material", "property": "P45_consists_of"},
+      "op": "descendant_or_self_of",
+      "value": {"guess": ["gold", "aurum"], "under": "metals"} }},
+  "facets": [{"concept": {"field": {"guess": "period"}}}],
+  "limit": 10, "offset": 0, "count_only": false }
+```
+
+A guess object:
+
+| key | |
+|---|---|
+| `guess` | a string, or a list of alternative names for the one thing meant |
+| `under` | a broader term or a path `a > b`; a list gives alternatives |
+| `kind` | `name` (default) or `description` |
+| `class` | hard constraint. Model slot: the model's root class. Field slot: the field's own node class |
+| `domain_class` | field slot: hard constraint on the class of the field's parent node |
+| `property` | field slot: evidence, not a constraint |
+
+- **Exact references are unchanged.** A plain string (graph id, slug, name;
+  alias or dotted path; concept id) and the typed `{"class": IRI}` /
+  `{"property": IRI}` are tried exactly as today and never fuzzy-matched when
+  they resolve. `{"class"}` and `{"property"}` keep exact string semantics
+  (plus a supplied `OntologyExpansion`).
+- **A plain string that names nothing is read as a guess**, and the answer's
+  `notes` say so. (A string shaped like a UUID or an IRI is never guessed at.)
+  This is what lets a model write `"value": "Church"`, Clódóir's best habit.
+- `op` may be omitted: `descendant_or_self_of` when the head has a concept
+  catalogue, else `is`. `descendant_or_self` and `under` are accepted spellings.
+- `range` takes the IR's quantised `lo` / `hi`, or human `from` / `to`
+  (`"1850"`, `"1850-06-01"`, `12.5`), quantised with the compiler's
+  `quantize_ordered`; either end may be left out.
+- `on_link` may omit `model` when the field links to one model only (declared
+  or observed).
+- `text` at the top level is shorthand for a `text` condition ANDed in.
+- Facets are `FacetSpec` with a field slot, a concept slot for `under`, and
+  human boundaries for `ordered`.
+
+### Resolution order and structure checks
+
+`ros_madair_mcp::resolve`, as in "The flow": the model; then each field within
+the model(s) in scope; then each concept within that field's scope; a slot that
+depends on a pending one is not evaluated. Either a typed `Query` results and
+is run, or only the pending slots come back.
+
+- **Operator fits the field**: a field guess only considers fields of the kind
+  the condition needs (concept / link / date-or-number / geometry); an exact
+  alias of the wrong kind is refused, naming the fields that would fit.
+- **A hop can exist**: for a hop to a model, the relationship summary's rows
+  for that field are read; it is refused only when every layer has a summary
+  and no row (external ones included) reaches the target, and the answer lists
+  what the field does reach. A class-addressed hop uses `can_reach`.
+- **Tier**: a field in an excluded nodegroup is refused with the compiler's
+  wording (`denied: '<alias>' is out of scope for this tier (nodegroup '<id>'
+  was excluded at emit)`), whether named exactly, guessed, faceted or asked of
+  `get`. `browse` does not list such fields and says how many are absent.
+
+**Models** match on name, slug and the labels of their classes.
+
+**Fields** match on the node name, the alias, the labels of the node's class
+and properties, and the names of the nodes above (as hierarchy). Ontology terms
+are accepted as the full IRI, the local name (`E53_Place`), a prefixed name
+(`crm:E53_Place`, `schema:name`), the bare code (`E53`) or the label without
+its code (`Place`, `consists of`), in any case
+(`ros_madair_resolve::onto`). No namespace is assumed. A short form that names
+two different IRIs among the candidates is itself reported as an ambiguous
+slot (`<slot>.class`, `<slot>.property`).
+
+- `class` / `domain_class`: candidates must carry it (or a class a supplied
+  `OntologyExpansion` lists under it). Nothing is inferred otherwise. A class
+  no candidate carries is an `unmatched` slot listing the classes they do
+  carry.
+- `property`: a candidate that carries it gains 0.6
+  (`fields::PROPERTY_EVIDENCE`), one that carries a different property loses
+  0.6, one with no property recorded is untouched. So it outranks a better
+  name on a field annotated otherwise, and an unannotated field can still win
+  on its name. Properties are read from all three places a model keeps them
+  (`ontology::link_properties`). If no candidate carries it the slot resolves
+  on the other evidence and `notes` says `"property": "…" is not recorded on
+  any candidate; used as a hint only`.
+
+**Concepts** match within the field's scope, **declared ∪ observed**:
+
+- *declared*: the node's `config.rdmCollection` or `controlledList`, when the
+  labels view lists that collection's members;
+- *observed*: the concepts under that field in `concept_index` plus their
+  ancestors with roll-up record counts, from the facet code
+  (`FacetSpec::Concept { rollup }`), computed once per field per session.
+
+Each candidate says `declared`, `observed` or `declared+observed`. A concept
+outside both is not offered; when the guess names one exactly the slot says
+that such concepts exist outside the field's scope.
+
+- `ambiguous`: every tied candidate (up to 20, then `more`).
+- `unmatched`: recall first, since the caller is a model that can choose: up to
+  20 in-scope candidates, the nearest first and then the field's most used
+  terms, with paths and counts, and a line saying `browse` walks the field's
+  vocabulary.
+- `described`: for `"kind": "description"`, the scope notes in scope ranked by
+  BM25; never resolved, always a list. When the scope has no notes the slot is
+  `unmatched` with no candidates and says a description cannot be matched.
+
+### Responses
+
+Success:
+
+```json
+{ "count": 1, "results": [{"id": "…", "name": "Gold Hall"}], "more": 0,
+  "resolved_as": {
+    "model": "<graph id>",
+    "where": {"concept": {"path": "material", "op": "descendant_or_self_of", "value": "<concept id>"}},
+    "slots": [{"slot": "where.concept.value", "guess": ["aurum", "gold"], "id": "…", "label": "gold",
+               "path": "Materials > metal > gold", "matched": "alternative label \"aurum\", via \"aurum\" (declared+observed)",
+               "records": 1}],
+    "names": {"<concept id>": "gold", "<graph id>": "Site"} },
+  "source": {"layers": [{"layer": "<dir>", "trust": "verified", "signers": ["<key id>"], "snapshot": "…"}]} }
+```
+
+`resolved_as.model` + `.where` is a valid request with exact references.
+`count` is the true total; `results` is a page (`limit` default 10, at most
+100; `more` = records beyond it).
+
+A choice (nothing was run):
+
+```json
+{ "status": "needs_choice",
+  "needs_choice": [{ "slot": "where.concept.value", "guess": "gold", "status": "ambiguous",
+    "candidates": [
+      {"id": "…", "label": "gold", "path": "Materials > metal > gold", "matched": "preferred label",
+       "records": 1, "in_scope": "declared+observed"},
+      {"id": "…", "label": "gold", "path": "Materials > plastic > gold", "matched": "preferred label",
+       "records": 1, "in_scope": "declared+observed"}],
+    "note": "…" }],
+  "resolved_so_far": [ … ], "next": "…", "source": { … } }
+```
+
+An empty result adds:
+
+```json
+"empty": { "model_records": 5,
+  "conditions": [
+    {"condition": {"concept": {…}}, "count": 0,
+     "broader": {"id": "…", "label": "metal", "records": 3}},
+    {"condition": {"range": {…}}, "count": 1} ] }
+```
+
+"Top-level condition" is each child of a top-level `all`, or the whole `where`.
+`broader` is the nearest ancestor of a no-record concept that has records on
+that field.
+
+`source` is on every answer: per layer the trust state (`verified`, `unsigned`,
+`offline slice (device-signed)`, or that there was no manifest and nothing was
+checked), signer key ids and snapshot id from `layer_trust()`; `text_unindexed`
+(layer and model) when text was used and some layer has no text index; and
+`vocabulary` when the layers carry less than the full vocabulary detail
+(catalogue only, or none, as an offline slice).
+
+Output is compact JSON with no nulls; candidate lists stop at 20 and browse
+pages at 50 (200 at most) with `more`; a path longer than five steps is shown
+as `root > … > last three`; a record over 24,000 characters is not returned
+whole by `get`, which lists its top-level fields instead.
+
+### The tools
+
+| tool | arguments | returns |
+|---|---|---|
+| `overview` | none | `models` (name, id, slug, classes, records, number of fields), `relationships` (from, field, property, to, links), `vocabularies` (id, label, concepts; or one total where the head has no collections), `text_search`. From the summary and the vocabulary; no record reads |
+| `query` | `model` (required), `where`, `text`, `facets`, `limit`, `offset`, `count_only` | as above |
+| `browse` | `{model}`: its fields (alias, name, path, datatype, which filter it takes, class, property, link targets with counts, and for concept fields the observed and declared scope sizes). `{model, field}`: the top of that field's vocabulary with roll-up counts; `+ concept`: the terms directly beneath it. `{concept}` alone: what is beneath it in the whole vocabulary, without counts. `limit`, `offset` | a page and `more` |
+| `get` | `id`, optional `fields` (aliases or guesses) | the record; with `fields`, only the tiles of those fields' nodegroups are hydrated |
+
+The schemas are in `ros_madair_mcp::tools::tool_list`. The server
+`instructions` are the system prompt above with one line added: when unsure of
+a name, give two or three alternative names.
+
+Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0, hand-written and
+synchronous (every call is one blocking DuckDB query, so an async SDK would add
+a runtime for nothing): `initialize`, `notifications/initialized`, `ping`,
+`tools/list`, `tools/call`. A refusal or a bad argument is a tool result with
+`isError: true` that the model can read; only a malformed message, an unknown
+method or an unknown tool is a JSON-RPC error. Logs go to stderr.
+
+### What the check of the two side findings showed
+
+`crates/ros-madair-duck/tests/vocabulary_claims.rs`, against the real emitter:
+
+- **A concept of the wrong vocabulary compiles and returns nothing.** True for
+  both operators. Nothing distinguishes it from "no record has that value".
+- **A concept in two collections gets two catalogue rows; the layered view
+  keeps one.** True, and it changes answers: the concept is then a descendant
+  of only one of its two parents, so a record carrying it is missing from the
+  other parent's `descendant_or_self_of`. The unlayered opener
+  (`open_with_catalog`) keeps both rows and instead fails
+  `descendant_or_self_of` on the concept itself (a scalar subquery returns two
+  rows). Not fixed.
+
+### Known faults and weaknesses
+
+- **A concept in two collections.** The resolver shows both of its parent
+  chains (the labels view states a parent per collection) and its own record
+  count is right, but roll-up counts, `browse` counts and the "nearest broader
+  concept" go through the facet code and the layered catalogue view, so its
+  records are rolled up to one parent only. Pinned in
+  `ros-madair-mcp/tests/tools.rs`; in that fixture the surviving interval was
+  the right one for the field tested, and the other outcome is accepted by the
+  test rather than observed.
+- **A weak hint can break a tie.** Context is scored with trigram overlap too,
+  so `"under": "heritage"` gives a sliver of context to concepts under
+  `Materials` (shared trigram `eri`) and an otherwise exact tie is resolved on
+  it. `Params::context_floor` removes that, but any floor from 0.2 to 0.6 costs
+  homonym accuracy on the dev half (0.841 to 0.826 at 0.3), because weak
+  lookalike hints usually help (`colour` against `colors`). Left off; pinned in
+  `ros-madair-resolve/tests/matcher.rs`.
+- **English.** The stem and the stop list are English; Irish initial mutations
+  are not folded.
+- **A head with no vocabulary** (the 1M bench head; any offline slice):
+  concepts are known by id only, scope is observed only, there is no
+  hierarchy, and `source.vocabulary` says so. Where the ids are words
+  (`Shelter`) a guess still matches them.
+
+### Not done
+
+- No ranking of text results (`text` is the set-valued `Expr::Text`; the
+  reader's BM25 `search` is not exposed).
+- `get` hydrates only the named fields' nodegroups but still reads all of the
+  record's tiles first (`resource_tiles`); the reader has no narrower read.
+- No guess slots for text `fields`, `backlink.target` or `resource.ids`.
+- Observed scope is cached per field for the session and never invalidated.
+- Membership check in the compiler (step 4) and vectors (step 5).
+- Nothing has been run against a real model.
 
 ## Step 3 as built: `concept_labels.parquet`
 
@@ -359,6 +748,9 @@ scheme's concepts again in its collections makes shared concepts the norm.
 - **Other languages.** Irish initial mutations will hurt label matching; the
   tokeniser folds accents, not mutations.
 - **Concepts with several parents.** The spike followed one parent per concept.
+  The matcher now uses every parent and the labels view gives a parent per
+  collection, but record roll-ups for a concept in two collections still go
+  through the catalogue's single surviving interval (see "Known faults").
 - **Writes**, and **per-user access**. Tier exclusions apply as they do to any reader.
 - **Cost of observed scope** on a large head: it is a facet over the field, so
   the whole-model figure above applies until roll-ups are precomputed or cached

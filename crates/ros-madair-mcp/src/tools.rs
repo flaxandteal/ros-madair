@@ -1,0 +1,893 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The four tools: `overview`, `query`, `browse`, `get`. Each returns one
+//! compact JSON object and always carries a `source` block.
+
+use std::collections::HashMap;
+
+use ros_madair_duck::SummaryAnswer;
+use ros_madair_query::{Expr, FacetKey, FacetSpec, Measure, ModelRef, Query};
+use ros_madair_resolve::{decide_ranked, ranked, score, Guess, Status};
+use serde_json::{json, Map, Value};
+
+use crate::fields::{filter_of, Want};
+use crate::request::{BrowseRequest, GFacet, GetRequest, QueryRequest, Scalar, Slot};
+use crate::resolve::{Plan, Resolver};
+use crate::session::{Scope, Session};
+use crate::slots::{CandidateOut, Log, Pick, CANDIDATE_CAP};
+
+/// Rows a `query` returns when `limit` is not given, and the most it will.
+pub const DEFAULT_LIMIT: u32 = 10;
+pub const MAX_LIMIT: u32 = 100;
+/// Entries a `browse` page holds by default, and at most.
+pub const DEFAULT_PAGE: u32 = 50;
+pub const MAX_PAGE: u32 = 200;
+/// A `get` answer larger than this (JSON characters) is not returned whole.
+pub const MAX_RECORD_CHARS: usize = 24_000;
+
+/// The server `instructions`: the generic system prompt of the design note.
+pub const INSTRUCTIONS: &str = "You can query a knowledge base through the tools below. You do not know its \
+schema or vocabularies in advance.\n\
+\n\
+1. Call `overview` once to see the kinds of record, how they relate, and counts.\n\
+2. Write your query with your best guess at names, as {\"guess\": \"…\"}. Use standard ontology terms \
+(e.g. CIDOC-CRM classes and properties) where you know them. For a vocabulary term, give the word and, \
+if you can, a broader term it falls under ({\"guess\": \"gold\", \"under\": \"metals\"}).\n\
+3. When unsure of a name, give two or three alternative names for the same thing \
+({\"guess\": [\"quicksilver\", \"mercury\"]}); the best match is used.\n\
+4. Call `query`. If it answers, check the \"resolved_as\" section says what you meant. If it returns \
+\"needs_choice\", pick by path and record count, and call again with the ids.\n\
+5. If a result is empty, read the per-condition counts in \"empty\" before rephrasing.\n\
+Never invent ids. Use `browse` to walk a field's vocabulary or a model's fields. Every answer has a \
+\"source\" block saying which layers it came from and whether they are signed; report it if asked.";
+
+fn slot_schema(what: &str) -> Value {
+    json!({
+        "description": format!("{what}: an exact reference (string) or a guess object."),
+        "anyOf": [
+            {"type": "string"},
+            {"type": "object", "properties": {
+                "guess": {"description": "A name, or a list of alternative names for the one thing meant.",
+                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "under": {"description": "A broader term or a path 'a > b' it falls under; a list gives alternatives.",
+                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "kind": {"enum": ["name", "description"], "description": "'description' matches scope notes instead of names; the result is always a list to choose from."},
+                "class": {"type": "string", "description": "Ontology class the candidate MUST carry (model: its root class; field: the field's own class). Full IRI, local name, prefixed name, bare code (E53) or label (Place)."},
+                "domain_class": {"type": "string", "description": "Field guesses only: class the field's parent node must carry."},
+                "property": {"type": "string", "description": "Field guesses only: ontology property (P45, 'consists of', schema:name). Strong evidence, not a filter."}
+            }, "required": ["guess"]},
+            {"type": "object", "description": "The typed forms {\"class\": IRI} (model) or {\"property\": IRI} (link field), matched exactly."}
+        ]
+    })
+}
+
+/// `tools/list`.
+pub fn tool_list() -> Value {
+    let where_doc = "Filter tree. One of: \
+{\"concept\": {\"path\": FIELD, \"value\": CONCEPT, \"op\": \"descendant_or_self_of\"|\"is\"}} (op defaults to including narrower terms); \
+{\"range\": {\"path\": FIELD, \"from\": \"1850\", \"to\": \"1900-12-31\"}} (dates or numbers; either end optional); \
+{\"text\": {\"query\": \"words\"}}; \
+{\"has_link\": {\"path\": FIELD, \"target\": RECORD_ID?}}; \
+{\"on_link\": {\"path\": FIELD, \"model\": MODEL?, \"where\": FILTER}} (records linking to records that match); \
+{\"on_backlink\": {\"path\": FIELD_OF_OTHER_MODEL, \"model\": OTHER_MODEL, \"where\": FILTER}} (records linked FROM records that match); \
+{\"backlink\": {\"target\": RECORD_ID}}; {\"resource\": {\"ids\": [..]}}; \
+{\"bbox\": {\"path\": FIELD, \"min_lng\":…, \"min_lat\":…, \"max_lng\":…, \"max_lat\":…}}; \
+{\"on_tile\": [FILTER, …]} (all on the same sub-record); \
+{\"all\": [..]}, {\"any\": [..]}, {\"not\": FILTER}. \
+FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"guess\": \"name\" | [\"name\", \"other name\"], \"under\": \"broader term\"}. \
+A field guess may add \"class\" (required) and \"property\" (evidence).";
+    json!({"tools": [
+        {
+            "name": "overview",
+            "description": "Start here, once. Lists the kinds of record (models) with their names, ids, ontology classes and record counts; the links between models with link counts; the vocabularies with sizes; and whether full-text search is available. Reads no records.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "query",
+            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name), \"resolved_as\" (the query with real ids, to check and reuse), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
+            "inputSchema": {"type": "object", "properties": {
+                "model": slot_schema("The kind of record to find"),
+                "where": {"type": "object", "description": where_doc},
+                "text": {"type": "string", "description": "Shorthand: records containing all these words (needs a text index; see overview)."},
+                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20}}, {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}}, {\"link\": {\"field\": FIELD}}, or \"model\".", "items": {}},
+                "limit": {"type": "integer", "minimum": 0, "maximum": MAX_LIMIT, "description": format!("Rows to return (default {DEFAULT_LIMIT}). 0 = count only.")},
+                "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip, for the next page."},
+                "count_only": {"type": "boolean", "description": "Return only the count (and facets)."}
+            }, "required": ["model"], "additionalProperties": false}
+        },
+        {
+            "name": "browse",
+            "description": "Walk the schema or a vocabulary one level at a time. {\"model\": M} lists that model's fields (alias, datatype, which filter it takes, ontology class/property, link targets, and for concept fields how many terms are in its vocabulary). {\"model\": M, \"field\": F} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {\"concept\": C} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower.",
+            "inputSchema": {"type": "object", "properties": {
+                "model": slot_schema("The model"),
+                "field": slot_schema("A concept field of the model"),
+                "concept": slot_schema("The term whose narrower terms to list"),
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": format!("Entries per page (default {DEFAULT_PAGE}).")},
+                "offset": {"type": "integer", "minimum": 0}
+            }, "additionalProperties": false}
+        },
+        {
+            "name": "get",
+            "description": "Read one record by id (from `query` results). Give \"fields\" (aliases or guesses) to read only those; without it the whole record is returned, which can be large.",
+            "inputSchema": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "The record id."},
+                "fields": {"type": "array", "description": "Field aliases (or guess objects) to return.", "items": slot_schema("A field")}
+            }, "required": ["id"], "additionalProperties": false}
+        }
+    ]})
+}
+
+/// Run one tool. `Err` is a refusal or a bad request, shown to the caller as
+/// an error result.
+pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String> {
+    let args = if args.is_null() { json!({}) } else { args };
+    match name {
+        "overview" => overview(session),
+        "query" => {
+            let req: QueryRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `query`: {e}"))?;
+            query(session, &req)
+        }
+        "browse" => {
+            let req: BrowseRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `browse`: {e}"))?;
+            browse(session, &req)
+        }
+        "get" => {
+            let req: GetRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `get`: {e}"))?;
+            get(session, &req)
+        }
+        other => Err(format!("unknown tool '{other}'; the tools are overview, query, browse, get")),
+    }
+}
+
+// ---------------------------------------------------------------- overview
+
+fn overview(s: &Session) -> Result<Value, String> {
+    let models: Vec<Value> = s
+        .models
+        .iter()
+        .map(|m| {
+            let mut o = Map::new();
+            o.insert("name".into(), json!(m.name));
+            o.insert("id".into(), json!(m.graph_id));
+            if m.slug != m.name {
+                o.insert("slug".into(), json!(m.slug));
+            }
+            if !m.classes.is_empty() {
+                o.insert("classes".into(), json!(m.classes));
+            }
+            if let Some(n) = m.records {
+                o.insert("records".into(), json!(n));
+            }
+            o.insert("fields".into(), json!(m.fields.len()));
+            Value::Object(o)
+        })
+        .collect();
+    let (known, rows) = match s.reader.relationships(None, None, None) {
+        SummaryAnswer::Known(r) => (true, r),
+        SummaryAnswer::Unknown { partial } => (false, partial),
+    };
+    // One line per (field, target model), layers added up.
+    let mut links: Vec<(String, String, Option<String>, u64)> = Vec::new();
+    for r in &rows {
+        match links.iter_mut().find(|l| l.0 == r.src_node && l.2 == r.tgt_graph) {
+            Some(l) => l.3 += r.edge_count,
+            None => links.push((r.src_node.clone(), r.src_graph.clone(), r.tgt_graph.clone(), r.edge_count)),
+        }
+    }
+    let name_of = |g: &str| s.model_index(g).map(|m| s.models[m].name.clone()).unwrap_or_else(|| g.to_string());
+    let relationships: Vec<Value> = links
+        .iter()
+        .map(|(node, src, tgt, n)| {
+            let field = s
+                .model_index(src)
+                .and_then(|m| s.models[m].fields.iter().find(|f| f.node_id == *node));
+            let mut o = Map::new();
+            o.insert("from".into(), json!(name_of(src)));
+            o.insert("field".into(), json!(field.map(|f| f.reference.clone()).unwrap_or_else(|| node.clone())));
+            if let Some(p) = field.and_then(|f| f.properties.first()) {
+                o.insert("property".into(), json!(p));
+            }
+            o.insert(
+                "to".into(),
+                json!(tgt.as_deref().map(name_of).unwrap_or_else(|| "(records not in this layer)".into())),
+            );
+            o.insert("links".into(), json!(n));
+            Value::Object(o)
+        })
+        .collect();
+    let vocab = s.vocab()?;
+    let vocabularies = if vocab.has_collections {
+        json!(vocab
+            .collections
+            .iter()
+            .map(|(id, (label, n))| json!({"id": id, "label": label, "concepts": n}))
+            .collect::<Vec<_>>())
+    } else if vocab.concepts.is_empty() {
+        json!({"concepts": 0, "note": "these layers carry no vocabulary; a concept field's terms are known by id only (see `browse` for a field's terms)"})
+    } else {
+        json!({"concepts": vocab.concepts.len(), "note": "this head does not group concepts into vocabularies; `browse` a model's concept field to see the terms it uses"})
+    };
+    let mut out = json!({
+        "models": models,
+        "relationships": relationships,
+        "vocabularies": vocabularies,
+        "text_search": s.reader.has_text_index(),
+    });
+    if !known {
+        out["relationships_note"] = json!("some layers carry no relationship summary: the list and the record counts are incomplete");
+    }
+    out["source"] = s.source(s.reader.has_text_index());
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- query
+
+fn log_json(log: &Log, out: &mut Map<String, Value>) {
+    if !log.notes.is_empty() {
+        out.insert("notes".into(), json!(log.notes));
+    }
+}
+
+fn choices(s: &Session, log: &Log) -> Value {
+    let mut out = Map::new();
+    out.insert("status".into(), json!("needs_choice"));
+    out.insert(
+        "needs_choice".into(),
+        Value::Array(log.pending.iter().map(|p| p.to_json()).collect()),
+    );
+    if !log.resolved.is_empty() {
+        out.insert(
+            "resolved_so_far".into(),
+            Value::Array(log.resolved.iter().map(|r| r.to_json()).collect()),
+        );
+    }
+    out.insert(
+        "next".into(),
+        json!("nothing was run. For each slot pick a candidate and call again with its id in place of the guess (or refine the guess)."),
+    );
+    log_json(log, &mut out);
+    out.insert("source".into(), s.source(log.text_used));
+    Value::Object(out)
+}
+
+fn resolved_as(plan: &Plan, log: &Log) -> Value {
+    let mut q = serde_json::to_value(&plan.query).unwrap_or(Value::Null);
+    if let Some(o) = q.as_object_mut() {
+        o.remove("measures");
+        o.remove("limit");
+        if !log.resolved.is_empty() {
+            o.insert("slots".into(), Value::Array(log.resolved.iter().map(|r| r.to_json()).collect()));
+        }
+        if !log.names.is_empty() {
+            o.insert("names".into(), Value::Object(log.names.clone()));
+        }
+    }
+    q
+}
+
+/// The concept field a condition names, among the plan's models.
+fn concept_field(s: &Session, models: &[usize], alias: &str) -> Vec<(usize, usize)> {
+    models
+        .iter()
+        .filter_map(|&m| {
+            s.models[m]
+                .fields
+                .iter()
+                .position(|f| f.alias == alias || f.path == alias)
+                .map(|f| (m, f))
+        })
+        .collect()
+}
+
+/// Why a result is empty: each top-level condition counted on its own, and for
+/// a concept with no records the nearest broader concept that has some.
+fn explain_empty(s: &Session, plan: &Plan) -> Result<Value, String> {
+    let m = plan.models[0];
+    let (graph, linked) = s.graphs_around(m);
+    let count = |w: Option<Expr>| -> Result<usize, String> {
+        let q = Query {
+            model: plan.query.model.clone(),
+            r#where: w,
+            measures: vec![Measure::CountRecords],
+            limit: None,
+        };
+        s.reader
+            .count_records_linked_expanding(&q, graph, &linked, &s.registry, &s.expansion)
+            .map_err(|e| e.to_string())
+    };
+    let total = count(None)?;
+    let conditions: Vec<Expr> = match &plan.query.r#where {
+        Some(Expr::All(parts)) => parts.clone(),
+        Some(other) => vec![other.clone()],
+        None => Vec::new(),
+    };
+    let mut rows = Vec::new();
+    for c in conditions {
+        let n = count(Some(c.clone()))?;
+        let mut row = json!({"condition": c, "count": n});
+        if n == 0 {
+            if let Expr::Concept { path, value, .. } = &c {
+                let fields = concept_field(s, &plan.models, path);
+                if !fields.is_empty() {
+                    let scope = s.scope(&fields)?;
+                    match scope.index.position(value) {
+                        Some(i) => {
+                            let broader = scope
+                                .index
+                                .ancestors(i)
+                                .iter()
+                                .map(|a| a.item as usize)
+                                .find(|&a| scope.index.item(a).selectable && scope.records[a] > 0);
+                            match broader {
+                                Some(a) => {
+                                    row["broader"] = json!({
+                                        "id": scope.index.item(a).id,
+                                        "label": scope.index.label(a),
+                                        "records": scope.records[a],
+                                    });
+                                }
+                                None => {
+                                    row["note"] = json!("no record of this model carries this term or any broader one on this field");
+                                }
+                            }
+                        }
+                        None => {
+                            row["note"] = json!("this term is not in the field's vocabulary (neither declared for it nor used by any record)");
+                        }
+                    }
+                }
+            }
+        }
+        rows.push(row);
+    }
+    let mut out = json!({"model_records": total, "conditions": rows});
+    if total == 0 {
+        out["note"] = json!("this model has no records in these layers");
+    } else if rows_all_positive(&out) {
+        out["note"] = json!("each condition matches some records, but no record matches all of them together");
+    }
+    Ok(out)
+}
+
+fn rows_all_positive(v: &Value) -> bool {
+    v["conditions"]
+        .as_array()
+        .is_some_and(|rows| rows.len() > 1 && rows.iter().all(|r| r["count"].as_u64().unwrap_or(0) > 0))
+}
+
+fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, String> {
+    let m = plan.models[0];
+    let (graph, linked) = s.graphs_around(m);
+    let res = s
+        .reader
+        .facet_counts_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion, &plan.facets)
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for ((spec, result), asked) in plan.facets.iter().zip(&res.facets).zip(&req.facets) {
+        let mut o = Map::new();
+        let field = match spec {
+            FacetSpec::Concept { field, .. } | FacetSpec::Ordered { field, .. } | FacetSpec::Link { field, .. } => {
+                Some(field.to_string())
+            }
+            FacetSpec::Model => None,
+        };
+        o.insert("facet".into(), json!(field.unwrap_or_else(|| "model".into())));
+        let link_ids: Vec<String> = result
+            .buckets
+            .iter()
+            .filter_map(|b| match &b.key {
+                FacetKey::Resource(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let names = if link_ids.is_empty() {
+            HashMap::new()
+        } else {
+            s.reader.descriptors(&link_ids).map_err(|e| e.to_string())?
+        };
+        let raw_bounds: Vec<String> = match asked {
+            GFacet::Ordered { boundaries, .. } => boundaries.iter().map(Scalar::raw).collect(),
+            _ => Vec::new(),
+        };
+        let buckets: Vec<Value> = result
+            .buckets
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let mut e = Map::new();
+                match &b.key {
+                    FacetKey::Concept(id) => {
+                        e.insert("id".into(), json!(id));
+                        if let Some(l) = &b.label {
+                            e.insert("label".into(), json!(l));
+                        }
+                    }
+                    FacetKey::Range { .. } => {
+                        if i > 0 {
+                            if let Some(lo) = raw_bounds.get(i - 1) {
+                                e.insert("from".into(), json!(lo));
+                            }
+                        }
+                        if let Some(hi) = raw_bounds.get(i) {
+                            e.insert("before".into(), json!(hi));
+                        }
+                    }
+                    FacetKey::Resource(id) => {
+                        e.insert("id".into(), json!(id));
+                        if let Some(n) = names.get(id) {
+                            e.insert("name".into(), json!(n));
+                        }
+                    }
+                    FacetKey::Model(id) => {
+                        e.insert("id".into(), json!(id));
+                        if let Some(m) = s.model_index(id) {
+                            e.insert("name".into(), json!(s.models[m].name));
+                        }
+                    }
+                }
+                e.insert("count".into(), json!(b.count));
+                Value::Object(e)
+            })
+            .collect();
+        let more = result.bucket_count.saturating_sub(result.buckets.len() as u64);
+        o.insert("buckets".into(), Value::Array(buckets));
+        if more > 0 {
+            o.insert("more".into(), json!(more));
+        }
+        if result.missing > 0 {
+            o.insert("missing".into(), json!(result.missing));
+        }
+        out.push(Value::Object(o));
+    }
+    Ok(Value::Array(out))
+}
+
+fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
+    let mut resolver = Resolver::new(s);
+    let plan = resolver.request(req)?;
+    let log = resolver.log;
+    let Some(plan) = plan else {
+        return Ok(choices(s, &log));
+    };
+    let m = plan.models[0];
+    let (graph, linked) = s.graphs_around(m);
+    let count = s
+        .reader
+        .count_records_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion)
+        .map_err(|e| e.to_string())?;
+    let limit = req.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT) as usize;
+    let offset = req.offset.unwrap_or(0) as usize;
+    let mut out = Map::new();
+    out.insert("count".into(), json!(count));
+    if !req.count_only && limit > 0 && count > 0 {
+        let ids = s
+            .reader
+            .resolve_page(&plan.query, graph, &linked, &s.registry, &s.expansion, limit, offset)
+            .map_err(|e| e.to_string())?;
+        let entries = s.reader.resource_entries(&ids).map_err(|e| e.to_string())?;
+        let several = plan.models.len() > 1;
+        let results: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let mut o = Map::new();
+                o.insert("id".into(), json!(id));
+                if let Some((graph_id, _, name, _)) = entries.get(id) {
+                    if let Some(n) = name.as_deref().filter(|n| !n.is_empty() && *n != id) {
+                        o.insert("name".into(), json!(n));
+                    }
+                    if several {
+                        let model = s.model_index(graph_id).map(|m| s.models[m].name.clone());
+                        o.insert("model".into(), json!(model.unwrap_or_else(|| graph_id.clone())));
+                    }
+                }
+                Value::Object(o)
+            })
+            .collect();
+        let shown = offset + results.len();
+        out.insert("results".into(), Value::Array(results));
+        if count > shown {
+            out.insert("more".into(), json!(count - shown));
+        }
+    }
+    out.insert("resolved_as".into(), resolved_as(&plan, &log));
+    if !plan.facets.is_empty() {
+        out.insert("facets".into(), facets_json(s, &plan, req)?);
+    }
+    if count == 0 {
+        out.insert("empty".into(), explain_empty(s, &plan)?);
+    }
+    if let ModelRef::Class(_) = &plan.query.model {
+        out.insert(
+            "models".into(),
+            json!(plan.models.iter().map(|m| s.models[*m].name.clone()).collect::<Vec<_>>()),
+        );
+    }
+    log_json(&log, &mut out);
+    out.insert("source".into(), s.source(log.text_used));
+    Ok(Value::Object(out))
+}
+
+// ---------------------------------------------------------------- browse
+
+fn page<T>(all: Vec<T>, req: &BrowseRequest) -> (Vec<T>, usize) {
+    let limit = req.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE) as usize;
+    let offset = req.offset.unwrap_or(0) as usize;
+    let total = all.len();
+    let kept: Vec<T> = all.into_iter().skip(offset).take(limit).collect();
+    let more = total.saturating_sub(offset + kept.len());
+    (kept, more)
+}
+
+fn child_json(scope: &Scope, i: usize) -> Value {
+    let narrower = scope
+        .index
+        .children(i)
+        .iter()
+        .filter(|c| scope.in_scope(**c as usize))
+        .count();
+    let mut o = Map::new();
+    o.insert("id".into(), json!(scope.index.item(i).id));
+    let label = scope.index.label(i);
+    if label != scope.index.item(i).id {
+        o.insert("label".into(), json!(label));
+    }
+    o.insert("records".into(), json!(scope.records[i]));
+    if narrower > 0 {
+        o.insert("narrower".into(), json!(narrower));
+    }
+    o.insert("in_scope".into(), json!(scope.origin(i)));
+    Value::Object(o)
+}
+
+fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
+    let mut resolver = Resolver::new(s);
+    let Some(model_slot) = &req.model else {
+        // The whole vocabulary beneath one concept: no field, so no counts.
+        let Some(slot) = &req.concept else {
+            return Err("browse: give \"model\" (its fields), \"model\" and \"field\" (that field's vocabulary), or \"concept\" (what is beneath it)".into());
+        };
+        if req.field.is_some() {
+            return Err("browse: \"field\" needs \"model\"".into());
+        }
+        let vocab = s.vocab()?;
+        let at = match slot {
+            Slot::Exact(id) if vocab.index.position(id).is_some() => vocab.index.position(id).unwrap(),
+            other => {
+                let names = match other {
+                    Slot::Exact(id) => vec![id.clone()],
+                    Slot::Guess(g) => g.names(),
+                };
+                let mut guess = Guess::any(names.clone());
+                if let Slot::Guess(g) = other {
+                    for h in g.hints() {
+                        guess = guess.under(h);
+                    }
+                }
+                let scores = score(&vocab.index, &guess, &s.params);
+                let all = ranked(&vocab.index, &scores, &|_| true);
+                let outcome = decide_ranked(&all, &s.params, CANDIDATE_CAP);
+                if outcome.status != Status::Resolved {
+                    let list: Vec<Value> = outcome
+                        .candidates
+                        .iter()
+                        .take(CANDIDATE_CAP)
+                        .map(|c| {
+                            CandidateOut {
+                                id: vocab.index.item(c.item).id.clone(),
+                                label: vocab.index.label(c.item).to_string(),
+                                path: vocab.index.path_string(c.item),
+                                ..Default::default()
+                            }
+                            .to_json()
+                        })
+                        .collect();
+                    return Ok(json!({
+                        "status": "needs_choice",
+                        "needs_choice": [{"slot": "concept", "guess": names,
+                            "status": if outcome.status == Status::Ambiguous { "ambiguous" } else { "unmatched" },
+                            "candidates": list}],
+                        "source": s.source(false)
+                    }));
+                }
+                outcome.candidates[0].item
+            }
+        };
+        let mut kids: Vec<usize> = vocab.index.children(at).iter().map(|c| *c as usize).collect();
+        kids.sort_by(|a, b| vocab.index.label(*a).cmp(vocab.index.label(*b)));
+        let (kept, more) = page(kids, req);
+        let mut out = json!({
+            "concept": {"id": vocab.index.item(at).id, "label": vocab.index.label(at), "path": vocab.index.path_string(at)},
+            "narrower": kept.iter().map(|&i| {
+                let n = vocab.index.children(i).len();
+                let mut o = json!({"id": vocab.index.item(i).id, "label": vocab.index.label(i)});
+                if n > 0 { o["narrower"] = json!(n); }
+                o
+            }).collect::<Vec<_>>(),
+            "note": "no record counts without a field: give \"model\" and \"field\" to see how many records use each term",
+        });
+        if more > 0 {
+            out["more"] = json!(more);
+        }
+        out["source"] = s.source(false);
+        return Ok(out);
+    };
+
+    let picked = crate::fields::resolve_model(&s.models, model_slot, "model", &s.params, &s.expansion, &mut resolver.log)?;
+    let Pick::Done(model) = picked else {
+        return Ok(choices(s, &resolver.log));
+    };
+    let Some(field_slot) = &req.field else {
+        if req.concept.is_some() {
+            return Err("browse: \"concept\" with \"model\" needs \"field\" (whose vocabulary is meant)".into());
+        }
+        // The fields of the model(s).
+        let mut rows: Vec<(usize, usize)> = Vec::new();
+        let mut cut = 0;
+        for &m in &model.models {
+            for f in 0..s.models[m].fields.len() {
+                // Grouping nodes hold no value; they show up as the path of
+                // the fields beneath them.
+                if s.models[m].fields[f].datatype == "semantic" {
+                    continue;
+                }
+                if s.denied(&s.models[m].fields[f]).is_some() {
+                    cut += 1;
+                } else {
+                    rows.push((m, f));
+                }
+            }
+        }
+        let (rel_known, rel) = match s.reader.relationships(None, None, None) {
+            SummaryAnswer::Known(r) => (true, r),
+            SummaryAnswer::Unknown { partial } => (false, partial),
+        };
+        let _ = rel_known;
+        let (kept, more) = page(rows, req);
+        let mut list = Vec::new();
+        for (m, f) in kept {
+            let field = &s.models[m].fields[f];
+            let mut o = Map::new();
+            o.insert("id".into(), json!(field.reference));
+            if field.name != field.reference {
+                o.insert("name".into(), json!(field.name));
+            }
+            if field.path != field.reference {
+                o.insert("path".into(), json!(field.path));
+            }
+            o.insert("datatype".into(), json!(field.datatype));
+            o.insert("filter".into(), json!(filter_of(field)));
+            if !field.classes.is_empty() {
+                o.insert("class".into(), json!(field.classes.join(", ")));
+            }
+            if !field.properties.is_empty() {
+                o.insert("property".into(), json!(field.properties.join(", ")));
+            }
+            if model.models.len() > 1 {
+                o.insert("model".into(), json!(s.models[m].name));
+            }
+            match filter_of(field) {
+                "link" => {
+                    let mut to: Vec<Value> = Vec::new();
+                    let mut seen: Vec<Option<String>> = Vec::new();
+                    for r in rel.iter().filter(|r| r.src_node == field.node_id) {
+                        if seen.contains(&r.tgt_graph) {
+                            continue;
+                        }
+                        seen.push(r.tgt_graph.clone());
+                        let n: u64 = rel
+                            .iter()
+                            .filter(|x| x.src_node == field.node_id && x.tgt_graph == r.tgt_graph)
+                            .map(|x| x.edge_count)
+                            .sum();
+                        let name = r
+                            .tgt_graph
+                            .as_deref()
+                            .map(|g| s.model_index(g).map(|i| s.models[i].name.clone()).unwrap_or_else(|| g.to_string()))
+                            .unwrap_or_else(|| "(records not in this layer)".into());
+                        to.push(json!({"model": name, "links": n}));
+                    }
+                    for d in &field.target_models {
+                        if !seen.contains(&Some(d.clone())) {
+                            let name = s.model_index(d).map(|i| s.models[i].name.clone()).unwrap_or_else(|| d.clone());
+                            to.push(json!({"model": name, "links": 0}));
+                        }
+                    }
+                    if !to.is_empty() {
+                        o.insert("links_to".into(), Value::Array(to));
+                    }
+                }
+                "concept" => {
+                    let scope = s.scope(&[(m, f)])?;
+                    let mut v = Map::new();
+                    v.insert("observed".into(), json!(scope.observed_count));
+                    match (&scope.declared_collection, scope.declared_usable) {
+                        (Some(c), true) => {
+                            v.insert("declared".into(), json!(scope.declared_count));
+                            v.insert("collection".into(), json!(c));
+                        }
+                        (Some(c), false) => {
+                            v.insert(
+                                "declared".into(),
+                                json!(format!("the model names collection {c}, but these layers do not list its members")),
+                            );
+                        }
+                        (None, _) => {}
+                    }
+                    o.insert("vocabulary".into(), Value::Object(v));
+                }
+                _ => {}
+            }
+            list.push(Value::Object(o));
+        }
+        let mut out = json!({
+            "model": model.models.iter().map(|m| json!({"id": s.models[*m].graph_id, "name": s.models[*m].name})).collect::<Vec<_>>(),
+            "fields": list,
+        });
+        if more > 0 {
+            out["more"] = json!(more);
+        }
+        if cut > 0 {
+            out["out_of_scope"] = json!(format!("{cut} field(s) of this model are out of scope for this tier (excluded at emit) and are not in these layers"));
+        }
+        log_json(&resolver.log, out.as_object_mut().unwrap());
+        out["source"] = s.source(false);
+        return Ok(out);
+    };
+
+    // A field's vocabulary: its top terms, or the terms beneath one.
+    let Pick::Done(field) = resolver.field(&model.models, field_slot, Want::Concept, "field")? else {
+        return Ok(choices(s, &resolver.log));
+    };
+    let scope = s.scope(&field.fields)?;
+    let (at, mut kids): (Option<usize>, Vec<usize>) = match &req.concept {
+        Some(slot) => {
+            let Pick::Done(id) = resolver.concept(&field.fields, slot, "concept")? else {
+                return Ok(choices(s, &resolver.log));
+            };
+            let Some(i) = scope.index.position(&id) else {
+                return Err(format!("browse: concept '{id}' is not in this field's vocabulary"));
+            };
+            (
+                Some(i),
+                scope.index.children(i).iter().map(|c| *c as usize).filter(|c| scope.in_scope(*c)).collect(),
+            )
+        }
+        None => (
+            None,
+            (0..scope.index.len())
+                .filter(|&i| {
+                    scope.in_scope(i) && !scope.index.parents(i).iter().any(|p| scope.in_scope(*p as usize))
+                })
+                .collect(),
+        ),
+    };
+    kids.sort_by(|a, b| {
+        scope.records[*b]
+            .cmp(&scope.records[*a])
+            .then_with(|| scope.index.label(*a).cmp(scope.index.label(*b)))
+    });
+    let (kept, more) = page(kids, req);
+    let mut out = Map::new();
+    out.insert(
+        "field".into(),
+        json!(field.fields.iter().map(|(m, f)| format!("{}.{}", s.models[*m].name, s.models[*m].fields[*f].reference)).collect::<Vec<_>>().join(", ")),
+    );
+    if let Some(i) = at {
+        out.insert(
+            "concept".into(),
+            json!({"id": scope.index.item(i).id, "label": scope.index.label(i), "path": scope.index.path_string(i), "records": scope.records[i]}),
+        );
+    }
+    out.insert(
+        if at.is_some() { "narrower" } else { "top" }.into(),
+        Value::Array(kept.iter().map(|&i| child_json(&scope, i)).collect()),
+    );
+    if more > 0 {
+        out.insert("more".into(), json!(more));
+    }
+    let mut v = Map::new();
+    v.insert("observed".into(), json!(scope.observed_count));
+    if let Some(c) = &scope.declared_collection {
+        if scope.declared_usable {
+            v.insert("declared".into(), json!(scope.declared_count));
+        } else {
+            v.insert("declared".into(), json!(format!("collection {c} is named by the model, but these layers do not list its members")));
+        }
+    }
+    v.insert(
+        "counts".into(),
+        json!(if scope.rollup { "records carrying the term or a narrower one" } else { "records carrying exactly this term (no hierarchy in these layers)" }),
+    );
+    out.insert("vocabulary".into(), Value::Object(v));
+    log_json(&resolver.log, &mut out);
+    out.insert("source".into(), s.source(false));
+    Ok(Value::Object(out))
+}
+
+// ---------------------------------------------------------------- get
+
+fn drop_nulls(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            o.retain(|_, x| !x.is_null());
+            o.values_mut().for_each(drop_nulls);
+        }
+        Value::Array(a) => a.iter_mut().for_each(drop_nulls),
+        _ => {}
+    }
+}
+
+fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
+    let entries = s.reader.resource_entries(std::slice::from_ref(&req.id)).map_err(|e| e.to_string())?;
+    let Some((graph_id, _, name, description)) = entries.get(&req.id) else {
+        return Err(format!("no record with id '{}' in these layers", req.id));
+    };
+    let Some(m) = s.model_index(graph_id) else {
+        return Err(format!(
+            "record '{}' belongs to model {graph_id}, whose graph the server was not given",
+            req.id
+        ));
+    };
+    let model = &s.models[m];
+    let mut resolver = Resolver::new(s);
+    let mut tiles = s.reader.resource_tiles(&req.id).map_err(|e| e.to_string())?;
+    let mut wanted: Vec<String> = Vec::new();
+    if !req.fields.is_empty() {
+        // Only the named fields' nodegroups are hydrated.
+        let mut groups: Vec<String> = Vec::new();
+        for (i, slot) in req.fields.iter().enumerate() {
+            let Pick::Done(pick) = resolver.field(&[m], slot, Want::Any, &format!("fields[{i}]"))? else {
+                continue;
+            };
+            for (fm, f) in &pick.fields {
+                let field = &s.models[*fm].fields[*f];
+                wanted.push(field.reference.clone());
+                // The field's nodegroup and those of the nodes above it.
+                let parts: Vec<&str> = field.path.split('.').collect();
+                for k in 1..=parts.len() {
+                    let prefix = parts[..k].join(".");
+                    if let Some(ng) = model.fields.iter().find(|x| x.path == prefix).and_then(|x| x.nodegroup.clone()) {
+                        if !groups.contains(&ng) {
+                            groups.push(ng);
+                        }
+                    }
+                }
+            }
+        }
+        if !resolver.log.pending.is_empty() {
+            return Ok(choices(s, &resolver.log));
+        }
+        tiles.retain(|t| groups.contains(&t.nodegroup_id));
+    }
+    let langs: Vec<&str> = s.languages.iter().map(String::as_str).collect();
+    let mut tree = ros_madair_duck::hydrate_tiles_with_labels(&tiles, &req.id, &model.graph, s.labels()?, &langs)
+        .map_err(|e| format!("hydrate: {e}"))?;
+    // Already said above as `id` and `model`; and no nulls in an answer.
+    if let Some(o) = tree.as_object_mut() {
+        o.remove("graph_id");
+        o.remove("resourceinstanceid");
+    }
+    drop_nulls(&mut tree);
+    let mut out = Map::new();
+    out.insert("id".into(), json!(req.id));
+    out.insert("model".into(), json!(model.name));
+    if let Some(n) = name.as_deref().filter(|n| !n.is_empty()) {
+        out.insert("name".into(), json!(n));
+    }
+    if let Some(d) = description.as_deref().filter(|d| !d.is_empty()) {
+        out.insert("description".into(), json!(d));
+    }
+    let size = tree.to_string().chars().count();
+    if size > MAX_RECORD_CHARS {
+        let keys: Vec<String> = tree.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        out.insert("too_large".into(), json!(format!("the record is {size} characters; name the fields you need in \"fields\"")));
+        out.insert("fields_present".into(), json!(keys));
+    } else {
+        out.insert("record".into(), tree);
+    }
+    if !wanted.is_empty() {
+        out.insert("fields".into(), json!(wanted));
+    }
+    log_json(&resolver.log, &mut out);
+    out.insert("source".into(), s.source(false));
+    Ok(Value::Object(out))
+}

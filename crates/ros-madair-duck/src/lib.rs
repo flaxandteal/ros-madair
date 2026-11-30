@@ -51,6 +51,9 @@ pub use hydrate::hydrate_tiles_with_labels;
 mod text;
 pub use text::{SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextGap, BM25_B, BM25_K1};
 
+mod vocab;
+pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
+
 mod summary;
 pub use summary::{
     FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,

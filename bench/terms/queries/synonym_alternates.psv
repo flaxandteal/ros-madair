@@ -1,0 +1,34 @@
+# Caller-side alternates for the synonym class (`alt`) of concepts.psv.
+#
+# Format:  query | alternate[; alternate ...]
+#
+# NOT part of the term-resolution spike. Added with the resolver (step 1 of
+# docs/design/llm-query-resolution.md) to measure how much a caller's own
+# alternative names recover when the head stores NO alternative labels.
+#
+# How they were written, and what leaked: by the resolver's author (a language
+# model), from general knowledge, with only the QUERY column of the 18 `alt`
+# rows on screen, before the target column of those rows was read and before
+# any run. Known leaks: the row `fool's gold -> pyrite` had been seen earlier
+# (it is in the first lines of concepts.psv); the spike note says the
+# vocabulary is the Getty AAT and mentions that `lime` is an alt label of
+# `linden`; and the author had seen the AAT-derived result tables of the spike
+# (not these rows). The alternates were not edited after the first run.
+quicksilver | mercury; hydrargyrum
+whalebone | baleen
+hessian | burlap; jute cloth; sackcloth
+PVC | polyvinyl chloride; vinyl
+lycra | spandex; elastane
+petrol | gasoline; motor spirit
+catgut | gut; gut string
+nacre | mother of pearl
+fool's gold | pyrite; iron pyrites
+china clay | kaolin; kaolinite
+brimstone | sulfur; sulphur
+plumbago | graphite; black lead
+perspex | acrylic; polymethyl methacrylate; plexiglas
+limewood | lime; linden; basswood
+gilt bronze | ormolu; gilded bronze
+German silver | nickel silver; alpaca
+elastane | spandex; lycra
+saltpetre | potassium nitrate; niter; nitre
