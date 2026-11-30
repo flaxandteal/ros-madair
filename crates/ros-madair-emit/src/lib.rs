@@ -34,7 +34,7 @@ mod manifest;
 mod parquet;
 
 #[cfg(feature = "attest")]
-pub use attest::{seal_and_sign, sign_head, verify_head, SigningIdentity};
+pub use attest::{seal_and_sign, sign_head, sign_slice, verify_head, SigningIdentity};
 pub use closure::{build_closure, Closure, ClosureEntry};
 #[cfg(feature = "attest")]
 pub use ros_madair_format::attest::{
