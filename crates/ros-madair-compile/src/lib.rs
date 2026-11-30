@@ -24,7 +24,7 @@ use ros_madair_handlers::ontology::{
     link_declared_targets as declared_targets, link_properties, model_classes,
 };
 pub use ros_madair_query::OntologyExpansion;
-use ros_madair_query::{field_ref, model_ref, ConceptOp, Expr, FieldRef, ModelRef, Query};
+use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown
 /// path alias, a datatype not indexed for the predicate, a coarse predicate under a
@@ -250,8 +250,8 @@ pub fn compile_query_expanding(
     };
     // The models the query ranges over: the caller's `graph`, or — addressed by
     // class — every supplied model of that class.
-    let roots: Vec<&StaticGraph> = match model_ref(&query.model) {
-        ModelRef::Model(_) => vec![graph],
+    let roots: Vec<&StaticGraph> = match &query.model {
+        ModelRef::Id(_) => vec![graph],
         ModelRef::Class(class) => graphs_of_class(graphs, class, expansion)?,
     };
     let mut plans = Vec::with_capacity(roots.len());
@@ -311,11 +311,19 @@ fn check_tier(
              (nodegroup '{ng}' was excluded at emit)"
         ))
     };
-    let check_path = |path: &str| -> Result<(), CompileError> {
+    let check_alias = |path: &str| -> Result<(), CompileError> {
+        if let Ok((_, ng)) = resolve(graph, path) {
+            if excluded.contains(&ng) {
+                return Err(refuse(path, &ng));
+            }
+        }
+        Ok(())
+    };
+    let check_path = |path: &FieldRef| -> Result<(), CompileError> {
         // A property-addressed path stands for every link field carrying the
         // property: refuse if ANY of them is cut (fail closed — the expansion
         // would otherwise quietly read around the excluded field).
-        if let FieldRef::Property(property) = field_ref(path) {
+        if let FieldRef::Property(property) = path {
             let forward = link_nodes_with_property(graph, property, registry, expansion);
             let inverse = inverse_fields_toward(graphs, property, graph, registry, expansion);
             for node in forward
@@ -324,18 +332,16 @@ fn check_tier(
             {
                 if let Some(ng) = node.nodegroup_id.as_ref() {
                     if excluded.contains(ng) {
-                        return Err(refuse(path, ng));
+                        return Err(refuse(&path.to_string(), ng));
                     }
                 }
             }
             return Ok(());
         }
-        if let Ok((_, ng)) = resolve(graph, path) {
-            if excluded.contains(&ng) {
-                return Err(refuse(path, &ng));
-            }
+        match path {
+            FieldRef::Alias(alias) => check_alias(alias),
+            FieldRef::Property(_) => Ok(()),
         }
-        Ok(())
     };
     match expr {
         Expr::All(children) | Expr::Any(children) | Expr::OnTile(children) => {
@@ -345,21 +351,20 @@ fn check_tier(
         }
         Expr::Not(inner) => check_tier(inner, graph, excluded, graphs, registry, expansion)?,
         Expr::Concept { path, .. }
-        | Expr::HasLink { path, .. }
         | Expr::Range { path, .. }
         | Expr::Bbox { path, .. }
-        | Expr::GridBox { path, .. }
-        | Expr::OnLink { path, .. } => check_path(path)?,
+        | Expr::GridBox { path, .. } => check_alias(path)?,
+        Expr::HasLink { path, .. } | Expr::OnLink { path, .. } => check_path(path)?,
         // A reverse hop's alias names a field of ANOTHER model (scoped by that
         // head's tier, not this one) — but addressed by property it may resolve, as
         // an inverse, to a field of THIS model, which the cut does govern.
         Expr::OnBacklink { path, .. } => {
-            if let FieldRef::Property(property) = field_ref(path) {
+            if let FieldRef::Property(property) = path {
                 for toward in graphs {
                     for node in inverse_fields_of(graph, property, toward, registry, expansion) {
                         if let Some(ng) = node.nodegroup_id.as_ref() {
                             if excluded.contains(ng) {
-                                return Err(refuse(path, ng));
+                                return Err(refuse(&path.to_string(), ng));
                             }
                         }
                     }
@@ -688,14 +693,14 @@ impl<'a> Lowering<'a> {
         let (registry, expansion) = (self.registry, self.expansion);
         match expr {
             Expr::HasLink { path, target } => {
-                let FieldRef::Property(property) = field_ref(path) else {
+                let FieldRef::Property(property) = path else {
                     return Ok(None);
                 };
                 let mut out: Vec<Expr> =
                     link_nodes_with_property(graph, property, registry, expansion)
                         .into_iter()
                         .map(|n| Expr::HasLink {
-                            path: node_path(graph, n),
+                            path: node_path(graph, n).into(),
                             target: target.clone(),
                         })
                         .collect();
@@ -705,8 +710,8 @@ impl<'a> Lowering<'a> {
                     inverse_fields_toward(self.graphs, property, graph, registry, expansion)
                 {
                     out.push(Expr::OnBacklink {
-                        path: node_path(source, node),
-                        model: source.graphid.clone(),
+                        path: node_path(source, node).into(),
+                        model: source.graphid.as_str().into(),
                         r#where: Box::new(match target {
                             Some(t) => Expr::Resource {
                                 ids: vec![t.clone()],
@@ -726,8 +731,8 @@ impl<'a> Lowering<'a> {
                 model,
                 r#where,
             } => {
-                let (field, far) = (field_ref(path), model_ref(model));
-                if matches!((field, far), (FieldRef::Alias(_), ModelRef::Model(_))) {
+                let (field, far) = (path, model);
+                if matches!((field, far), (FieldRef::Alias(_), ModelRef::Id(_))) {
                     return Ok(None);
                 }
                 let fields: Vec<(String, Vec<&str>)> = match field {
@@ -743,7 +748,7 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 let targets: Vec<&str> = match far {
-                    ModelRef::Model(id) => vec![id],
+                    ModelRef::Id(id) => vec![id.as_str()],
                     ModelRef::Class(class) => graphs_of_class(self.graphs, class, expansion)?
                         .into_iter()
                         .map(|g| g.graphid.as_str())
@@ -757,8 +762,8 @@ impl<'a> Lowering<'a> {
                             continue;
                         }
                         out.push(Expr::OnLink {
-                            path: field_path.clone(),
-                            model: target.to_string(),
+                            path: field_path.as_str().into(),
+                            model: (*target).into(),
                             r#where: r#where.clone(),
                         });
                     }
@@ -773,8 +778,8 @@ impl<'a> Lowering<'a> {
                         inverse_candidates += 1;
                         if targets.contains(&source.graphid.as_str()) {
                             out.push(Expr::OnBacklink {
-                                path: node_path(source, node),
-                                model: source.graphid.clone(),
+                                path: node_path(source, node).into(),
+                                model: source.graphid.as_str().into(),
                                 r#where: r#where.clone(),
                             });
                         }
@@ -795,7 +800,7 @@ impl<'a> Lowering<'a> {
                         targets.join(", "),
                         fields
                             .iter()
-                            .map(|(f, d)| format!("{} -> [{}]", display_path(f), d.join(", ")))
+                            .map(|(f, d)| format!("{} -> [{}]", display_alias(f), d.join(", ")))
                             .collect::<Vec<_>>()
                             .join("; ")
                     )));
@@ -809,12 +814,12 @@ impl<'a> Lowering<'a> {
                 model,
                 r#where,
             } => {
-                let (field, far) = (field_ref(path), model_ref(model));
-                if matches!((field, far), (FieldRef::Alias(_), ModelRef::Model(_))) {
+                let (field, far) = (path, model);
+                if matches!((field, far), (FieldRef::Alias(_), ModelRef::Id(_))) {
                     return Ok(None);
                 }
                 let sources: Vec<&StaticGraph> = match far {
-                    ModelRef::Model(id) => vec![self.hop_model(id, "reverse on-link source")?],
+                    ModelRef::Id(id) => vec![self.hop_model(id, "reverse on-link source")?],
                     ModelRef::Class(class) => graphs_of_class(self.graphs, class, expansion)?,
                 };
                 let mut out = Vec::new();
@@ -833,8 +838,8 @@ impl<'a> Lowering<'a> {
                             continue;
                         }
                         out.push(Expr::OnBacklink {
-                            path: node_path(source, node),
-                            model: source.graphid.clone(),
+                            path: node_path(source, node).into(),
+                            model: source.graphid.as_str().into(),
                             r#where: r#where.clone(),
                         });
                     }
@@ -845,8 +850,8 @@ impl<'a> Lowering<'a> {
                         for node in inverse_fields_of(graph, property, source, registry, expansion)
                         {
                             out.push(Expr::OnLink {
-                                path: node_path(graph, node),
-                                model: source.graphid.clone(),
+                                path: node_path(graph, node).into(),
+                                model: source.graphid.as_str().into(),
                                 r#where: r#where.clone(),
                             });
                         }
@@ -1110,6 +1115,7 @@ impl<'a> Lowering<'a> {
                 )))
             }
             Expr::HasLink { path, target } => {
+                let path = link_alias(path)?;
                 if !self.has_edges {
                     return Err(CompileError(format!(
                         "has-link on '{path}' needs the edge table — this reader has no \
@@ -1173,6 +1179,7 @@ impl<'a> Lowering<'a> {
                 model,
                 r#where,
             } => {
+                let (path, model) = (link_alias(path)?, model_id(model)?);
                 if !self.has_edges {
                     return Err(CompileError(format!(
                         "on-link path '{path}' needs the edge table — this reader has no \
@@ -1213,6 +1220,7 @@ impl<'a> Lowering<'a> {
                 model,
                 r#where,
             } => {
+                let (path, model) = (link_alias(path)?, model_id(model)?);
                 if !self.has_edges {
                     return Err(CompileError(format!(
                         "reverse on-link path '{path}' needs the edge table — this reader \
@@ -1432,6 +1440,7 @@ impl<'a> Lowering<'a> {
                 )))
             }
             Expr::HasLink { path, target } => {
+                let path = link_alias(path)?;
                 if !self.has_edges {
                     return Err(CompileError(format!(
                         "has-link on '{path}' needs the edge table"
@@ -1461,6 +1470,7 @@ impl<'a> Lowering<'a> {
                 model,
                 r#where,
             } => {
+                let (path, model) = (link_alias(path)?, model_id(model)?);
                 if !self.has_edges {
                     return Err(CompileError(format!(
                         "on-link path '{path}' needs the edge table"
@@ -1542,7 +1552,7 @@ fn tile_nodegroup(
         }
         Expr::Not(inner) => tile_nodegroup(inner, graph, acc),
         Expr::HasLink { path, .. } | Expr::OnLink { path, .. }
-            if matches!(field_ref(path), FieldRef::Property(_)) =>
+            if matches!(path, FieldRef::Property(_)) =>
         {
             Err(CompileError(format!(
                 "a property-addressed link path ({}) cannot be an on_tile child — a tile \
@@ -1551,17 +1561,24 @@ fn tile_nodegroup(
                 display_path(path)
             )))
         }
-        Expr::OnLink { model, .. } if matches!(model_ref(model), ModelRef::Class(_)) => {
+        Expr::OnLink { model, .. } if matches!(model, ModelRef::Class(_)) => {
             Err(CompileError(format!(
                 "a class-addressed hop model ('{model}') is not supported inside on_tile; \
                  name the target model there"
             )))
         }
-        Expr::Concept { path, .. }
-        | Expr::Range { path, .. }
-        | Expr::Bbox { path, .. }
-        | Expr::HasLink { path, .. }
-        | Expr::OnLink { path, .. } => {
+        Expr::Concept { .. }
+        | Expr::Range { .. }
+        | Expr::Bbox { .. }
+        | Expr::HasLink { .. }
+        | Expr::OnLink { .. } => {
+            let path: &str = match expr {
+                Expr::Concept { path, .. } | Expr::Range { path, .. } | Expr::Bbox { path, .. } => {
+                    path
+                }
+                Expr::HasLink { path, .. } | Expr::OnLink { path, .. } => link_alias(path)?,
+                _ => unreachable!(),
+            };
             let (_, ng) = resolve(graph, path)?;
             match acc {
                 None => *acc = Some(ng),
@@ -1813,21 +1830,45 @@ fn describe_model(graph: &StaticGraph) -> String {
 }
 
 /// A path as the caller wrote it, for messages (never the internal node-id form).
-fn display_path(path: &str) -> String {
-    match field_ref(path) {
+fn display_path(path: &FieldRef) -> String {
+    match path {
         FieldRef::Property(property) => format!("property '{property}'"),
-        FieldRef::Alias(alias) => match alias.strip_prefix(NODE_ID_PATH) {
-            Some(id) => format!("node {id}"),
-            None => format!("'{alias}'"),
-        },
+        FieldRef::Alias(alias) => display_alias(alias),
     }
 }
 
+/// An alias path for messages: quoted, or `node <id>` for the internal form.
+fn display_alias(alias: &str) -> String {
+    match alias.strip_prefix(NODE_ID_PATH) {
+        Some(id) => format!("node {id}"),
+        None => format!("'{alias}'"),
+    }
+}
+
+/// The alias of a link path being LOWERED. A property path never gets here: the
+/// expansion has already replaced it with its alias branches.
+fn link_alias(path: &FieldRef) -> Result<&str, CompileError> {
+    path.as_alias().ok_or_else(|| {
+        CompileError(format!(
+            "internal: property-addressed path '{path}' reached the lowering unexpanded"
+        ))
+    })
+}
+
+/// The graph id of a hop model being LOWERED (see [`link_alias`]).
+fn model_id(model: &ModelRef) -> Result<&str, CompileError> {
+    model.as_id().ok_or_else(|| {
+        CompileError(format!(
+            "internal: class-addressed model '{model}' reached the lowering unexpanded"
+        ))
+    })
+}
+
 /// `property 'P' -> class 'C'` etc., for hop error messages.
-fn describe_hop(path: &str, model: &str) -> String {
-    let model = match model_ref(model) {
+fn describe_hop(path: &FieldRef, model: &ModelRef) -> String {
+    let model = match model {
         ModelRef::Class(class) => format!("class '{class}'"),
-        ModelRef::Model(id) => format!("model '{id}'"),
+        ModelRef::Id(id) => format!("model '{id}'"),
     };
     format!("{} -> {model}", display_path(path))
 }
@@ -2008,12 +2049,6 @@ fn resolve_node<'g>(graph: &'g StaticGraph, path: &str) -> Result<&'g StaticNode
             .iter()
             .find(|n| n.nodeid == id)
             .ok_or_else(|| CompileError(format!("unknown node id '{id}'")));
-    }
-    if let FieldRef::Property(property) = field_ref(path) {
-        return Err(CompileError(format!(
-            "'{property}' is an ontology property; only link predicates \
-             (has_link / on_link / on_backlink, outside on_tile) can address a field by property"
-        )));
     }
     let components: Vec<&str> = path.split('.').collect();
     if components.len() == 1 {
@@ -2506,7 +2541,7 @@ mod tests {
     }
     fn onto_query(
         scope: &str,
-        model: &str,
+        model: impl Into<ModelRef>,
         r#where: Option<Expr>,
         expansion: &OntologyExpansion,
         excluded: &HashSet<String>,
@@ -2537,45 +2572,50 @@ mod tests {
     fn onto_lower(scope: &str, expr: &Expr) -> String {
         onto_lower_with(scope, expr, &OntologyExpansion::default()).expect("compiles")
     }
-    fn by_p(property: &str) -> String {
+    fn by_p(property: &str) -> FieldRef {
         ros_madair_query::by_property(property)
     }
-    fn by_c(class: &str) -> String {
+    fn by_c(class: &str) -> ModelRef {
         ros_madair_query::by_class(class)
     }
+
     fn any_person() -> Box<Expr> {
         Box::new(Expr::All(vec![]))
     }
 
     #[test]
     fn a_property_path_is_the_union_of_the_fields_that_carry_it() {
-        let has = |path: &str| Expr::HasLink {
-            path: path.into(),
-            target: None,
-        };
+        fn has(path: impl Into<FieldRef>) -> Expr {
+            Expr::HasLink {
+                path: path.into(),
+                target: None,
+            }
+        }
         // One match: byte-identical to the alias form.
         assert_eq!(
-            onto_lower("event", &has(&by_p(P14))),
+            onto_lower("event", &has(by_p(P14))),
             onto_lower("event", &has("carried_out_by"))
         );
         assert_eq!(
-            onto_lower("person", &has(&by_p(P107I))),
+            onto_lower("person", &has(by_p(P107I))),
             onto_lower("person", &has("member_of"))
         );
         // Several: the Any of the alias forms, in graph order.
         assert_eq!(
-            onto_lower("survey", &has(&by_p(P14))),
+            onto_lower("survey", &has(by_p(P14))),
             onto_lower("survey", &Expr::Any(vec![has("surveyor"), has("lead")]))
         );
         // Forward hop by property to a named model: only the fields that can
         // target it (`lead` and `surveyor` declare person; all do here).
-        let hop = |path: &str, model: &str| Expr::OnLink {
-            path: path.into(),
-            model: model.into(),
-            r#where: any_person(),
-        };
+        fn hop(path: impl Into<FieldRef>, model: impl Into<ModelRef>) -> Expr {
+            Expr::OnLink {
+                path: path.into(),
+                model: model.into(),
+                r#where: any_person(),
+            }
+        }
         assert_eq!(
-            onto_lower("survey", &hop(&by_p(P14), "person")),
+            onto_lower("survey", &hop(by_p(P14), "person")),
             onto_lower(
                 "survey",
                 &Expr::Any(vec![hop("surveyor", "person"), hop("lead", "person")])
@@ -2583,26 +2623,28 @@ mod tests {
         );
         // `lead` declares only person, so toward org it drops out.
         assert_eq!(
-            onto_lower("survey", &hop(&by_p(P14), "org")),
+            onto_lower("survey", &hop(by_p(P14), "org")),
             onto_lower("survey", &hop("surveyor", "org"))
         );
     }
 
     #[test]
     fn a_class_model_is_the_union_of_the_models_of_that_class() {
-        let hop = |path: &str, model: &str| Expr::OnLink {
-            path: path.into(),
-            model: model.into(),
-            r#where: any_person(),
-        };
+        fn hop(path: impl Into<FieldRef>, model: impl Into<ModelRef>) -> Expr {
+            Expr::OnLink {
+                path: path.into(),
+                model: model.into(),
+                r#where: any_person(),
+            }
+        }
         // Exact class: one model, identical to naming it.
         assert_eq!(
-            onto_lower("survey", &hop("surveyor", &by_c(E21))),
+            onto_lower("survey", &hop("surveyor", by_c(E21))),
             onto_lower("survey", &hop("surveyor", "person"))
         );
         // Property + class: "follow P14 to a Person, whatever the field is called".
         assert_eq!(
-            onto_lower("survey", &hop(&by_p(P14), &by_c(E21))),
+            onto_lower("survey", &hop(by_p(P14), by_c(E21))),
             onto_lower(
                 "survey",
                 &Expr::Any(vec![hop("surveyor", "person"), hop("lead", "person")])
@@ -2610,13 +2652,15 @@ mod tests {
         );
         // REVERSE hop by property + class, from the target side: every activity
         // model (Event is E5|E7, Survey E7), every P14 field of each.
-        let back = |path: &str, model: &str| Expr::OnBacklink {
-            path: path.into(),
-            model: model.into(),
-            r#where: Box::new(Expr::All(vec![])),
-        };
+        fn back(path: impl Into<FieldRef>, model: impl Into<ModelRef>) -> Expr {
+            Expr::OnBacklink {
+                path: path.into(),
+                model: model.into(),
+                r#where: Box::new(Expr::All(vec![])),
+            }
+        }
         assert_eq!(
-            onto_lower("person", &back(&by_p(P14), &by_c(E7))),
+            onto_lower("person", &back(by_p(P14), by_c(E7))),
             onto_lower(
                 "person",
                 &Expr::Any(vec![
@@ -2628,7 +2672,7 @@ mod tests {
         );
         // …toward org, `lead` (person only) drops out; event declares nothing.
         assert_eq!(
-            onto_lower("org", &back(&by_p(P14), &by_c(E7))),
+            onto_lower("org", &back(by_p(P14), by_c(E7))),
             onto_lower(
                 "org",
                 &Expr::Any(vec![
@@ -2639,24 +2683,26 @@ mod tests {
         );
         // An alias with a class: models of the class lacking the alias are skipped.
         assert_eq!(
-            onto_lower("person", &back("surveyor", &by_c(E7))),
+            onto_lower("person", &back("surveyor", by_c(E7))),
             onto_lower("person", &back("surveyor", "survey"))
         );
     }
 
     #[test]
     fn sub_property_and_sub_class_lists_widen_the_match() {
-        let has = |path: &str| Expr::HasLink {
-            path: path.into(),
-            target: None,
-        };
+        fn has(path: impl Into<FieldRef>) -> Expr {
+            Expr::HasLink {
+                path: path.into(),
+                target: None,
+            }
+        }
         let mut x = OntologyExpansion::default();
         x.sub_properties.insert(P14.into(), vec![ASSISTED.into()]);
         x.sub_classes
             .insert(E39.into(), vec![E21.into(), E74.into()]);
         // P14 now also means `assistant` (graph order: surveyor, assistant, lead).
         assert_eq!(
-            onto_lower_with("survey", &has(&by_p(P14)), &x).unwrap(),
+            onto_lower_with("survey", &has(by_p(P14)), &x).unwrap(),
             onto_lower(
                 "survey",
                 &Expr::Any(vec![has("surveyor"), has("assistant"), has("lead")])
@@ -2664,23 +2710,25 @@ mod tests {
         );
         // …and only downward: the sub-property does not match its parent.
         assert_eq!(
-            onto_lower_with("survey", &has(&by_p(ASSISTED)), &x).unwrap(),
+            onto_lower_with("survey", &has(by_p(ASSISTED)), &x).unwrap(),
             onto_lower("survey", &has("assistant"))
         );
         // E39_Actor is nobody's stored class; with the list it is Person and Org.
-        let hop = |path: &str, model: &str| Expr::OnLink {
-            path: path.into(),
-            model: model.into(),
-            r#where: any_person(),
-        };
+        fn hop(path: impl Into<FieldRef>, model: impl Into<ModelRef>) -> Expr {
+            Expr::OnLink {
+                path: path.into(),
+                model: model.into(),
+                r#where: any_person(),
+            }
+        }
         assert!(onto_lower_with(
             "survey",
-            &hop("surveyor", &by_c(E39)),
+            &hop("surveyor", by_c(E39)),
             &OntologyExpansion::default()
         )
         .is_err());
         assert_eq!(
-            onto_lower_with("survey", &hop("surveyor", &by_c(E39)), &x).unwrap(),
+            onto_lower_with("survey", &hop("surveyor", by_c(E39)), &x).unwrap(),
             onto_lower(
                 "survey",
                 &Expr::Any(vec![hop("surveyor", "person"), hop("surveyor", "org")])
@@ -2701,13 +2749,13 @@ mod tests {
         // `graph` (the first argument) is irrelevant for a class query.
         for scope in ["event", "person"] {
             assert_eq!(
-                onto_query(scope, &by_c(E7), Some(has_p14.clone()), &x, &none).unwrap(),
+                onto_query(scope, by_c(E7), Some(has_p14.clone()), &x, &none).unwrap(),
                 format!("({})\nUNION\n({})", per_model("event"), per_model("survey"))
             );
         }
         // No filter: the union of the models' universes.
         assert_eq!(
-            onto_query("event", &by_c(E7), None, &x, &none).unwrap(),
+            onto_query("event", by_c(E7), None, &x, &none).unwrap(),
             "(SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = 'event-carried_out_by-ng')\n\
              UNION\n\
              (SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id IN \
@@ -2715,7 +2763,7 @@ mod tests {
         );
         // One model of the class: exactly that model's query.
         assert_eq!(
-            onto_query("event", &by_c(E5), Some(has_p14.clone()), &x, &none).unwrap(),
+            onto_query("event", by_c(E5), Some(has_p14.clone()), &x, &none).unwrap(),
             per_model("event")
         );
     }
@@ -2771,14 +2819,16 @@ mod tests {
 
     #[test]
     fn ontology_errors_say_what_would_match() {
-        let has = |path: &str| Expr::HasLink {
-            path: path.into(),
-            target: None,
-        };
+        fn has(path: impl Into<FieldRef>) -> Expr {
+            Expr::HasLink {
+                path: path.into(),
+                target: None,
+            }
+        }
         let x = OntologyExpansion::default();
         let err = |scope: &str, e: &Expr| onto_lower_with(scope, e, &x).unwrap_err().0;
         assert_eq!(
-            err("survey", &has(&by_p(P107I))),
+            err("survey", &has(by_p(P107I))),
             format!(
                 "no link field of model 'survey' (survey) carries property '{P107I}'; its link \
                  fields carry: surveyor: {P14}, assistant: {ASSISTED}, lead: {P14}; as an \
@@ -2786,7 +2836,7 @@ mod tests {
             )
         );
         assert_eq!(
-            err("org", &has(&by_p(P14))),
+            err("org", &has(by_p(P14))),
             format!(
                 "no link field of model 'org' (org) carries property '{P14}'; its link fields \
                  carry: (it has no link fields); as an inverse it is reachable by: (nothing)"
@@ -2834,24 +2884,13 @@ mod tests {
         // The unknown-alias error is unchanged.
         assert_eq!(err("survey", &has("nope")), "unknown path alias 'nope'");
         // A class query over no matching model.
-        assert!(onto_query("event", &by_c(E39), None, &x, &HashSet::new())
+        assert!(onto_query("event", by_c(E39), None, &x, &HashSet::new())
             .unwrap_err()
             .0
             .starts_with(&format!("no supplied model has class '{E39}'")));
-        // Not inside on_tile; not on a non-link predicate.
-        let e = err("survey", &Expr::OnTile(vec![has(&by_p(P14))]));
+        // Not inside on_tile.
+        let e = err("survey", &Expr::OnTile(vec![has(by_p(P14))]));
         assert!(e.contains("cannot be an on_tile child"), "{e}");
-        let e = err(
-            "survey",
-            &Expr::Bbox {
-                path: by_p(P14),
-                min_lng: 0.0,
-                min_lat: 0.0,
-                max_lng: 1.0,
-                max_lat: 1.0,
-            },
-        );
-        assert!(e.contains("only link predicates"), "{e}");
     }
 
     #[test]
@@ -2861,12 +2900,14 @@ mod tests {
         // exactly as naming `lead` would be.
         let cut: HashSet<String> = ["survey-lead-ng".to_string()].into();
         let x = OntologyExpansion::default();
-        let has = |path: &str| Expr::HasLink {
-            path: path.into(),
-            target: None,
-        };
+        fn has(path: impl Into<FieldRef>) -> Expr {
+            Expr::HasLink {
+                path: path.into(),
+                target: None,
+            }
+        }
         let by_alias = onto_query("survey", "survey", Some(has("lead")), &x, &cut).unwrap_err();
-        let by_prop = onto_query("survey", "survey", Some(has(&by_p(P14))), &x, &cut).unwrap_err();
+        let by_prop = onto_query("survey", "survey", Some(has(by_p(P14))), &x, &cut).unwrap_err();
         assert!(
             by_alias.0.starts_with("denied: 'lead' is out of scope"),
             "{by_alias}"
@@ -2874,9 +2915,9 @@ mod tests {
         assert!(by_prop.0.starts_with("denied: "), "{by_prop}");
         assert!(by_prop.0.contains("survey-lead-ng"), "{by_prop}");
         // A property whose fields are all in scope still compiles.
-        assert!(onto_query("survey", "survey", Some(has(&by_p(ASSISTED))), &x, &cut).is_ok());
+        assert!(onto_query("survey", "survey", Some(has(by_p(ASSISTED))), &x, &cut).is_ok());
         // …and through a class-addressed query the check runs per model.
-        assert!(onto_query("event", &by_c(E7), Some(has(&by_p(P14))), &x, &cut).is_err());
+        assert!(onto_query("event", by_c(E7), Some(has(by_p(P14))), &x, &cut).is_err());
     }
 
     #[test]
@@ -2955,7 +2996,7 @@ mod tests {
         .unwrap();
         g.build_indices();
         let registry = ros_madair_handlers::default_registry();
-        let lower = |path: String| {
+        let lower = |path: FieldRef| {
             compile_expr(
                 &Expr::HasLink { path, target: None },
                 &g,
@@ -3007,14 +3048,14 @@ mod tests {
         x.inverse_properties.insert(P107.into(), P107I.into());
         x
     }
-    fn back(path: &str, model: &str, w: Expr) -> Expr {
+    fn back(path: impl Into<FieldRef>, model: impl Into<ModelRef>, w: Expr) -> Expr {
         Expr::OnBacklink {
             path: path.into(),
             model: model.into(),
             r#where: Box::new(w),
         }
     }
-    fn fwd(path: &str, model: &str, w: Expr) -> Expr {
+    fn fwd(path: impl Into<FieldRef>, model: impl Into<ModelRef>, w: Expr) -> Expr {
         Expr::OnLink {
             path: path.into(),
             model: model.into(),
@@ -3109,7 +3150,7 @@ mod tests {
             target: None,
         };
         assert_eq!(
-            low("person", &fwd(&by_p(P14I), "survey", assisted())),
+            low("person", &fwd(by_p(P14I), "survey", assisted())),
             low(
                 "person",
                 &Expr::Any(vec![
@@ -3120,7 +3161,7 @@ mod tests {
         );
         // …or of every model of a class.
         assert_eq!(
-            low("person", &fwd(&by_p(P14I), &by_c(E7), all())),
+            low("person", &fwd(by_p(P14I), by_c(E7), all())),
             low(
                 "person",
                 &Expr::Any(vec![
@@ -3134,11 +3175,11 @@ mod tests {
         // OnBacklink: "is what a Person matching W performed" = has a P14 link TO
         // such a Person — a FORWARD hop over this model's own fields.
         assert_eq!(
-            low("event", &back(&by_p(P14I), "person", w())),
+            low("event", &back(by_p(P14I), "person", w())),
             low("event", &fwd("carried_out_by", "person", w()))
         );
         assert_eq!(
-            low("survey", &back(&by_p(P14I), &by_c(E21), w())),
+            low("survey", &back(by_p(P14I), by_c(E21), w())),
             low(
                 "survey",
                 &Expr::Any(vec![
@@ -3172,13 +3213,15 @@ mod tests {
         // P14 field pointing at a Person.
         let mut x = OntologyExpansion::default();
         x.inverse_properties.insert(P14.into(), P107I.into());
-        let has = |path: &str| Expr::HasLink {
-            path: path.into(),
-            target: None,
-        };
+        fn has(path: impl Into<FieldRef>) -> Expr {
+            Expr::HasLink {
+                path: path.into(),
+                target: None,
+            }
+        }
         let all = || Expr::All(vec![]);
         assert_eq!(
-            onto_lower_with("person", &has(&by_p(P107I)), &x).unwrap(),
+            onto_lower_with("person", &has(by_p(P107I)), &x).unwrap(),
             onto_lower(
                 "person",
                 &Expr::Any(vec![
@@ -3190,7 +3233,7 @@ mod tests {
             )
         );
         // The error lists the inverse-reachable properties with their source field.
-        let e = onto_lower_with("person", &has(&by_p(ASSISTED)), &inverses())
+        let e = onto_lower_with("person", &has(by_p(ASSISTED)), &inverses())
             .unwrap_err()
             .0;
         assert_eq!(
@@ -3248,13 +3291,13 @@ mod tests {
         let e = onto_query("person", "person", Some(performed.clone()), &x, &cut).unwrap_err();
         assert!(e.0.starts_with("denied: "), "{e}");
         assert!(e.0.contains("event-carried_out_by-ng"), "{e}");
-        let hop = fwd(&by_p(P14I), "survey", Expr::All(vec![]));
+        let hop = fwd(by_p(P14I), "survey", Expr::All(vec![]));
         assert!(onto_query("person", "person", Some(hop), &x, &cut).is_err());
         // On Event, the reverse-hop form resolves (inversely) to Event's own cut field.
         let e = onto_query(
             "event",
             "event",
-            Some(back(&by_p(P14I), "person", Expr::All(vec![]))),
+            Some(back(by_p(P14I), "person", Expr::All(vec![]))),
             &x,
             &cut,
         )

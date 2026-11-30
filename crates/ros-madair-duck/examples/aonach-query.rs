@@ -53,8 +53,8 @@ fn rewrite_hop_models(e: &mut Expr, name2gid: &HashMap<String, String>) {
         }
         Expr::Not(b) => rewrite_hop_models(b, name2gid),
         Expr::OnLink { model, r#where, .. } | Expr::OnBacklink { model, r#where, .. } => {
-            if let Some(gid) = name2gid.get(&norm(model)) {
-                *model = gid.clone();
+            if let Some(gid) = model.as_id().and_then(|m| name2gid.get(&norm(m))) {
+                *model = gid.as_str().into();
             }
             rewrite_hop_models(r#where, name2gid);
         }
@@ -82,7 +82,9 @@ fn collect_models(e: &Expr, out: &mut Vec<String>) {
         }
         Expr::Not(b) => collect_models(b, out),
         Expr::OnLink { model, r#where, .. } | Expr::OnBacklink { model, r#where, .. } => {
-            out.push(norm(model));
+            if let Some(m) = model.as_id() {
+                out.push(norm(m));
+            }
             collect_models(r#where, out);
         }
         _ => {}
@@ -156,7 +158,7 @@ fn main() {
     );
 
     // collect linked model keys (by name) BEFORE rewriting on_link.model -> graph id
-    let root_key = norm(&query.model);
+    let root_key = norm(query.model.as_id().unwrap_or_default());
     let mut link_keys = Vec::new();
     if let Some(w) = &query.r#where {
         collect_models(w, &mut link_keys);

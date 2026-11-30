@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use alizarin_core::graph::StaticGraph;
 use ros_madair_duck::{DuckReader, OntologyExpansion};
 use ros_madair_handlers::default_registry;
-use ros_madair_query::{by_class, by_property, Expr, Measure, Query};
+use ros_madair_query::{by_class, by_property, Expr, FieldRef, Measure, ModelRef, Query};
 use serde_json::{json, Value};
 
 const P14: &str = "http://www.cidoc-crm.org/cidoc-crm/P14_carried_out_by";
@@ -278,7 +278,7 @@ fn set(xs: &[&str]) -> Vec<String> {
 fn run(
     duck: &DuckReader,
     scope: &str,
-    model: &str,
+    model: impl Into<ModelRef>,
     w: Option<Expr>,
     expansion: &OntologyExpansion,
 ) -> Result<Vec<String>, String> {
@@ -329,7 +329,7 @@ fn everything() -> Box<Expr> {
     Box::new(Expr::All(vec![]))
 }
 /// "is the `path` target of a `model` record" (any such record).
-fn done_by(path: &str, model: &str) -> Expr {
+fn done_by(path: impl Into<FieldRef>, model: impl Into<ModelRef>) -> Expr {
     Expr::OnBacklink {
         path: path.into(),
         model: model.into(),
@@ -337,7 +337,7 @@ fn done_by(path: &str, model: &str) -> Expr {
     }
 }
 /// "its `path` link points at a `model` record" (any such record).
-fn points_at(path: &str, model: &str) -> Expr {
+fn points_at(path: impl Into<FieldRef>, model: impl Into<ModelRef>) -> Expr {
     Expr::OnLink {
         path: path.into(),
         model: model.into(),
@@ -375,7 +375,7 @@ fn a_hop_by_property_unions_the_fields_that_carry_it() {
         ids(
             &duck,
             G_PERSON,
-            in_model(done_by(&by_property(P14), &by_class(E7)))
+            in_model(done_by(by_property(P14), by_class(E7)))
         ),
         set(&[P1, P2]),
         "Persons who carried out an Event or a Survey"
@@ -385,13 +385,13 @@ fn a_hop_by_property_unions_the_fields_that_carry_it() {
         ids(
             &duck,
             G_ORG,
-            in_model(done_by(&by_property(P14), &by_class(E7)))
+            in_model(done_by(by_property(P14), by_class(E7)))
         ),
         set(&[O1])
     );
     // The hop alone returns the targets as the data has them, of either model.
     assert_eq!(
-        ids(&duck, G_PERSON, done_by(&by_property(P14), &by_class(E7))),
+        ids(&duck, G_PERSON, done_by(by_property(P14), by_class(E7))),
         set(&[O1, P1, P2])
     );
     // Property with a NAMED model, and a class naming ONE model (E5 is Event only).
@@ -399,7 +399,7 @@ fn a_hop_by_property_unions_the_fields_that_carry_it() {
         ids(
             &duck,
             G_PERSON,
-            in_model(done_by(&by_property(P14), G_SURVEY))
+            in_model(done_by(by_property(P14), G_SURVEY))
         ),
         set(&[P2])
     );
@@ -407,7 +407,7 @@ fn a_hop_by_property_unions_the_fields_that_carry_it() {
         ids(
             &duck,
             G_PERSON,
-            in_model(done_by(&by_property(P14), &by_class(E5)))
+            in_model(done_by(by_property(P14), by_class(E5)))
         ),
         set(&[P1])
     );
@@ -431,7 +431,7 @@ fn a_hop_by_property_unions_the_fields_that_carry_it() {
             Expr::OnBacklink {
                 path: by_property(P107I),
                 model: by_class(E21),
-                r#where: Box::new(done_by(&by_property(P14), &by_class(E7))),
+                r#where: Box::new(done_by(by_property(P14), by_class(E7))),
             }
         ),
         set(&[O2])
@@ -446,21 +446,21 @@ fn a_hop_by_property_and_class_restricts_to_the_matching_model() {
     let p14 = by_property(P14);
 
     assert_eq!(
-        ids(&duck, G_SURVEY, points_at(&p14, &by_class(E21))),
+        ids(&duck, G_SURVEY, points_at(&p14, by_class(E21))),
         set(&[S1]),
         "Surveys carried out by a Person"
     );
     assert_eq!(
-        ids(&duck, G_SURVEY, points_at(&p14, &by_class(E74))),
+        ids(&duck, G_SURVEY, points_at(&p14, by_class(E74))),
         set(&[S2]),
         "Surveys carried out by an Organisation"
     );
     assert_eq!(
-        ids(&duck, G_EVENT, points_at(&p14, &by_class(E21))),
+        ids(&duck, G_EVENT, points_at(&p14, by_class(E21))),
         set(&[EV1])
     );
     assert_eq!(
-        ids(&duck, G_EVENT, points_at(&p14, &by_class(E74))),
+        ids(&duck, G_EVENT, points_at(&p14, by_class(E74))),
         set(&[EV2])
     );
     // …and composes: Events carried out by a member of some Organisation.
@@ -511,7 +511,7 @@ fn caller_supplied_sub_properties_and_sub_classes_widen_the_match() {
     wide.sub_classes
         .insert(E39.into(), vec![E21.into(), E74.into()]);
 
-    let who = in_model(done_by(&by_property(P14), &by_class(E7)));
+    let who = in_model(done_by(by_property(P14), by_class(E7)));
     assert_eq!(
         run(&duck, G_PERSON, G_PERSON, Some(who.clone()), &exact).unwrap(),
         set(&[P1, P2])
@@ -523,7 +523,7 @@ fn caller_supplied_sub_properties_and_sub_classes_widen_the_match() {
     );
 
     // E39_Actor is not a class any model stores.
-    let by_actor = points_at(&by_property(P14), &by_class(E39));
+    let by_actor = points_at(by_property(P14), by_class(E39));
     let err = run(&duck, G_SURVEY, G_SURVEY, Some(by_actor.clone()), &exact).unwrap_err();
     assert!(
         err.contains(&format!("no supplied model has class '{E39}'")),
@@ -556,7 +556,7 @@ fn a_class_addressed_query_spans_models() {
                 &duck,
                 scope,
                 &activity,
-                Some(points_at(&by_property(P14), &by_class(E21))),
+                Some(points_at(by_property(P14), by_class(E21))),
                 &exact
             )
             .unwrap(),
@@ -565,7 +565,7 @@ fn a_class_addressed_query_spans_models() {
         );
     }
     assert_eq!(
-        run(&duck, G_EVENT, &by_class(E5), None, &exact).unwrap(),
+        run(&duck, G_EVENT, by_class(E5), None, &exact).unwrap(),
         set(&[EV1, EV2])
     );
     // Not is taken within each model, then unioned.
@@ -607,7 +607,7 @@ fn errors_list_what_the_models_carry() {
         )),
         "{e}"
     );
-    let e = err(G_SURVEY, points_at("surveyor", &by_class("ex:Nothing")));
+    let e = err(G_SURVEY, points_at("surveyor", by_class("ex:Nothing")));
     assert!(
         e.contains("no supplied model has class 'ex:Nothing'; the supplied models are: ")
             && e.contains(&format!("'Event' ({G_EVENT}): {E5} | {E7}"))
@@ -641,7 +641,7 @@ fn ontology_addressing_composes_with_an_overlay() {
     let base_only = DuckReader::open_layers(&[head.as_path()]).expect("open base");
     let layered =
         DuckReader::open_layers(&[head.as_path(), overlay.as_path()]).expect("open layered");
-    let who = || in_model(done_by(&by_property(P14), &by_class(E7)));
+    let who = || in_model(done_by(by_property(P14), by_class(E7)));
 
     assert_eq!(ids(&base_only, G_PERSON, who()), set(&[P1, P2]));
     assert_eq!(
@@ -653,7 +653,7 @@ fn ontology_addressing_composes_with_an_overlay() {
         ids(
             &layered,
             G_EVENT,
-            points_at(&by_property(P14), &by_class(E74))
+            points_at(by_property(P14), by_class(E74))
         ),
         set(&[EV1, EV2])
     );
@@ -661,8 +661,8 @@ fn ontology_addressing_composes_with_an_overlay() {
         run(
             &layered,
             G_PERSON,
-            &by_class(E7),
-            Some(points_at(&by_property(P14), &by_class(E21))),
+            by_class(E7),
+            Some(points_at(by_property(P14), by_class(E21))),
             &OntologyExpansion::default()
         )
         .unwrap(),
@@ -694,16 +694,20 @@ fn an_inverse_property_addresses_the_link_from_the_far_side() {
     let exact = OntologyExpansion::default();
     let q = |scope: &str, w: Expr| run(&duck, scope, scope, Some(w), &x).unwrap();
     let hand = |scope: &str, w: Expr| run(&duck, scope, scope, Some(w), &exact).unwrap();
-    let back = |path: &str, model: &str, w: Expr| Expr::OnBacklink {
-        path: path.into(),
-        model: model.into(),
-        r#where: Box::new(w),
-    };
-    let fwd = |path: &str, model: &str, w: Expr| Expr::OnLink {
-        path: path.into(),
-        model: model.into(),
-        r#where: Box::new(w),
-    };
+    fn back(path: impl Into<FieldRef>, model: impl Into<ModelRef>, w: Expr) -> Expr {
+        Expr::OnBacklink {
+            path: path.into(),
+            model: model.into(),
+            r#where: Box::new(w),
+        }
+    }
+    fn fwd(path: impl Into<FieldRef>, model: impl Into<ModelRef>, w: Expr) -> Expr {
+        Expr::OnLink {
+            path: path.into(),
+            model: model.into(),
+            r#where: Box::new(w),
+        }
+    }
     let all = || Expr::All(vec![]);
     let p14i = by_property(P14I);
 
@@ -747,7 +751,7 @@ fn an_inverse_property_addresses_the_link_from_the_far_side() {
     );
     assert_eq!(q(G_PERSON, fwd(&p14i, G_SURVEY, these())), set(&[O1, P2]));
     assert_eq!(
-        q(G_PERSON, fwd(&p14i, &by_class(E7), these())),
+        q(G_PERSON, fwd(&p14i, by_class(E7), these())),
         hand(
             G_PERSON,
             Expr::Any(vec![
@@ -757,7 +761,7 @@ fn an_inverse_property_addresses_the_link_from_the_far_side() {
         )
     );
     assert_eq!(
-        q(G_PERSON, in_model(fwd(&p14i, &by_class(E7), these()))),
+        q(G_PERSON, in_model(fwd(&p14i, by_class(E7), these()))),
         set(&[P1, P2])
     );
 
@@ -772,11 +776,11 @@ fn an_inverse_property_addresses_the_link_from_the_far_side() {
         target: None,
     };
     assert_eq!(
-        q(G_EVENT, back(&p14i, &by_class(E21), members())),
+        q(G_EVENT, back(&p14i, by_class(E21), members())),
         hand(G_EVENT, fwd("carried_out_by", G_PERSON, members()))
     );
     assert_eq!(
-        q(G_EVENT, back(&p14i, &by_class(E21), members())),
+        q(G_EVENT, back(&p14i, by_class(E21), members())),
         set(&[EV1])
     );
 
