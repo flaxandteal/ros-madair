@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use alizarin_core::datatype_index::datatype_index_spec;
 use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
+use ros_madair_handlers::ontology;
 
 /// Default row cap for `select_ids` when the query carries no `limit`
 /// (mirrors the emitted manifest's default `max_result_rows` budget).
@@ -288,6 +289,13 @@ pub struct OntologyExpansion {
     pub sub_properties: HashMap<String, Vec<String>>,
     /// class → the classes that also count as it (its sub-classes).
     pub sub_classes: HashMap<String, Vec<String>>,
+    /// property → its INVERSE property (`P → Q`: "x P y" is "y Q x"). Read in BOTH
+    /// directions — listing `P → Q` also makes P the inverse of Q — so a link
+    /// field carrying P can be addressed from its target's side as Q, and one
+    /// carrying Q as P. This (and a field's own non-empty
+    /// `config.graphs[].inverseOntologyProperty`) is the only source of inverses:
+    /// no built-in ontology knowledge, no guessing from names like `P14i_…`.
+    pub inverse_properties: HashMap<String, String>,
 }
 
 impl OntologyExpansion {
@@ -299,6 +307,21 @@ impl OntologyExpansion {
                 .get(wanted)
                 .is_some_and(|subs| subs.iter().any(|s| s == stored))
     }
+    /// The properties this expansion declares as the inverse of `property`, from
+    /// either side of an `inverse_properties` entry (deduplicated, sorted).
+    pub fn inverses_of(&self, property: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        if let Some(q) = self.inverse_properties.get(property) {
+            out.push(q.as_str());
+        }
+        for (p, q) in &self.inverse_properties {
+            if q == property && !out.contains(&p.as_str()) {
+                out.push(p.as_str());
+            }
+        }
+        out.sort_unstable();
+        out
+    }
     /// Does a model annotated `stored` satisfy a reference to class `wanted`?
     pub fn class_matches(&self, wanted: &str, stored: &str) -> bool {
         wanted == stored
@@ -307,6 +330,42 @@ impl OntologyExpansion {
                 .get(wanted)
                 .is_some_and(|subs| subs.iter().any(|s| s == stored))
     }
+}
+
+// ---- what a graph carries -------------------------------------------------
+//
+// The annotation readers themselves live in `ros_madair_handlers::ontology` — the
+// one home shared with the compiler and the emitter. Only what needs the caller's
+// [`OntologyExpansion`] is defined here.
+
+/// The inverse properties under which a link field can be addressed FROM ITS
+/// TARGET'S SIDE, when the target is model `toward` (`None` = toward any model):
+///
+/// - what the field declares in its own config for `toward`
+///   ([`ontology::link_declared_inverses`]);
+/// - for every forward property of the field ([`ontology::link_properties`]), what
+///   `expansion.inverse_properties` gives as its inverse (either direction) —
+///   provided the field can target `toward` at all
+///   ([`ontology::link_can_target`]).
+///
+/// Deduplicated, in that order. Nothing is inferred beyond these two sources.
+pub fn link_inverse_properties(
+    graph: &StaticGraph,
+    node: &StaticNode,
+    toward: Option<&str>,
+    expansion: &OntologyExpansion,
+) -> Vec<String> {
+    let mut out = ontology::link_declared_inverses(node, toward);
+    if toward.is_none_or(|t| ontology::link_can_target(node, t)) {
+        for forward in ontology::link_properties(graph, node) {
+            for inverse in expansion.inverses_of(&forward) {
+                if !out.iter().any(|x| x == inverse) {
+                    out.push(inverse.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Wire form of a reference that is a plain string or a one-key object
@@ -679,6 +738,29 @@ pub struct PathDescriptor {
     /// edge table). Empty when the model does not declare them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub target_models: Vec<String>,
+    /// The node's own ontology class(es) (`ontologyclass`). For a link field this
+    /// is the class the model gives the thing linked to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// The ontology property on the schema edge into this node (`parentproperty`,
+    /// else the edge's `ontologyproperty`). For a `Link` node this is the property
+    /// a `{"property": …}` path addresses it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub property: Option<String>,
+    /// For a `Link` node: the class(es) of its parent node — the DOMAIN of
+    /// `property` (`ontology::link_domain_classes`, as the relationship summary
+    /// records it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domain_classes: Vec<String>,
+    /// For a `Link` node: any further properties it can be addressed by — the
+    /// non-empty `config.graphs[].ontologyProperty` values other than `property`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relation_properties: Vec<String>,
+    /// For a `Link` node: the inverse properties its own config declares
+    /// (non-empty `config.graphs[].inverseOntologyProperty`) — the names it can be
+    /// addressed by from the TARGET model's side with no caller-supplied map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inverse_properties: Vec<String>,
 }
 
 /// A compact, serializable description of every queryable path in one model — the
@@ -694,6 +776,11 @@ pub struct ModelCatalog {
     pub graph_id: String,
     /// The display name.
     pub name: String,
+    /// The model's ontology class(es) — its root node's `ontologyclass`; what a
+    /// class-addressed `model` (`{"class": …}`) is matched against. Empty (and
+    /// omitted from JSON) when the model is not typed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
     /// Every aliased path, sorted by path for a stable surface.
     pub paths: Vec<PathDescriptor>,
 }
@@ -725,13 +812,39 @@ impl ModelCatalog {
         let mut stack: Vec<(&StaticNode, String)> = vec![(root, String::new())];
         while let Some((node, path)) = stack.pop() {
             if node.alias.is_some() && !path.is_empty() {
+                let predicate = predicate_of(node, registry);
+                let is_link = predicate == NodePredicate::Link;
+                // Read through `handlers::ontology`, as the compiler and the
+                // relationship summary do: `property` + `relation_properties` is
+                // exactly `link_properties`, classes are the same lists.
+                let property = ontology::property_into(graph, node);
                 paths.push(PathDescriptor {
                     path: path.clone(),
                     alias: node.alias.clone().unwrap_or_default(),
                     datatype: node.datatype.clone(),
-                    predicate: predicate_of(node, registry),
+                    predicate,
                     nodegroup: node.nodegroup_id.clone(),
                     target_models: target_models_of(node),
+                    classes: ontology::node_classes(node),
+                    domain_classes: if is_link {
+                        ontology::link_domain_classes(graph, node)
+                    } else {
+                        Vec::new()
+                    },
+                    relation_properties: if is_link {
+                        ontology::link_properties(graph, node)
+                            .into_iter()
+                            .filter(|p| Some(p) != property.as_ref())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    inverse_properties: if is_link {
+                        ontology::link_declared_inverses(node, None)
+                    } else {
+                        Vec::new()
+                    },
+                    property,
                 });
             }
             for cid in children
@@ -757,6 +870,7 @@ impl ModelCatalog {
             model: emit_slug(&name),
             graph_id: graph.graph_id().to_string(),
             name,
+            classes: ontology::model_classes(graph),
             paths,
         }
     }
@@ -810,15 +924,9 @@ fn predicate_of(node: &StaticNode, registry: Option<&ExtensionTypeRegistry>) -> 
 /// `graphs` config (the Arches convention). Empty when absent — the hop's `model`
 /// then has to be supplied explicitly.
 fn target_models_of(node: &StaticNode) -> Vec<String> {
-    let Some(cfg) = node_config_value(node) else {
-        return Vec::new();
-    };
-    let Some(graphs) = cfg.get("graphs").and_then(|v| v.as_array()) else {
-        return Vec::new();
-    };
-    graphs
-        .iter()
-        .filter_map(|g| g.get("graphid").and_then(|v| v.as_str()).map(String::from))
+    ontology::link_declared_targets(node)
+        .into_iter()
+        .map(String::from)
         .collect()
 }
 
@@ -1085,6 +1193,130 @@ mod tests {
         assert!(
             json.contains("\"predicate\":\"link\""),
             "predicate hint present: {json}"
+        );
+    }
+
+    #[test]
+    fn catalog_exposes_ontology_terms() {
+        const E22: &str = "http://www.cidoc-crm.org/cidoc-crm/E22_Human-Made_Object";
+        const E12: &str = "http://www.cidoc-crm.org/cidoc-crm/E12_Production";
+        const E39: &str = "http://www.cidoc-crm.org/cidoc-crm/E39_Actor";
+        const E52: &str = "http://www.cidoc-crm.org/cidoc-crm/E52_Time-Span";
+        const P108I: &str = "http://www.cidoc-crm.org/cidoc-crm/P108i_was_produced_by";
+        const P14: &str = "http://www.cidoc-crm.org/cidoc-crm/P14_carried_out_by";
+        const P14I: &str = "http://www.cidoc-crm.org/cidoc-crm/P14i_performed";
+        const P4: &str = "http://www.cidoc-crm.org/cidoc-crm/P4_has_time-span";
+        const P52: &str = "http://www.cidoc-crm.org/cidoc-crm/P52_has_current_owner";
+        // Thing(E22) ─P108i→ production(E12) ─P14→ maker(E39, link → Person, inverse P14i)
+        //                                    └P4→ made(E52, date)
+        // Thing ─(edge property P52)→ owner(link, no parentproperty, no config)
+        let doc = serde_json::json!({
+            "graphid": "g", "name": "Thing",
+            "root": {"nodeid": "root", "name": "Thing", "alias": "thing", "datatype": "semantic",
+                     "graph_id": "g", "istopnode": true, "ontologyclass": [E22]},
+            "nodes": [
+                {"nodeid": "root", "name": "Thing", "alias": "thing", "datatype": "semantic",
+                 "graph_id": "g", "istopnode": true, "ontologyclass": E22},
+                {"nodeid": "prod", "name": "Production", "alias": "production",
+                 "datatype": "semantic", "nodegroup_id": "prod", "graph_id": "g",
+                 "is_collector": true, "ontologyclass": E12, "parentproperty": P108I},
+                {"nodeid": "maker", "name": "Maker", "alias": "maker",
+                 "datatype": "resource-instance-list", "nodegroup_id": "prod", "graph_id": "g",
+                 "ontologyclass": E39, "parentproperty": P14,
+                 "config": {"graphs": [{"graphid": "person", "ontologyProperty": "",
+                                        "inverseOntologyProperty": P14I}]}},
+                {"nodeid": "made", "name": "Made", "alias": "made", "datatype": "date",
+                 "nodegroup_id": "prod", "graph_id": "g", "ontologyclass": E52,
+                 "parentproperty": P4},
+                {"nodeid": "owner", "name": "Owner", "alias": "owner",
+                 "datatype": "resource-instance", "nodegroup_id": "owner", "graph_id": "g",
+                 "is_collector": true},
+            ],
+            "nodegroups": [
+                {"nodegroupid": "prod", "cardinality": "n", "parentnodegroup_id": null},
+                {"nodegroupid": "owner", "cardinality": "1", "parentnodegroup_id": null},
+            ],
+            "edges": [
+                {"domainnode_id": "root", "rangenode_id": "prod", "graph_id": "g"},
+                {"domainnode_id": "prod", "rangenode_id": "maker", "graph_id": "g"},
+                {"domainnode_id": "prod", "rangenode_id": "made", "graph_id": "g"},
+                {"domainnode_id": "root", "rangenode_id": "owner", "graph_id": "g",
+                 "ontologyproperty": P52},
+            ],
+        });
+        let mut g: StaticGraph = serde_json::from_value(doc).unwrap();
+        g.build_indices();
+        let cat = ModelCatalog::build(&g, None);
+        let s = |x: &str| vec![x.to_string()];
+        assert_eq!(cat.classes, s(E22), "the model's class is its root's");
+        let by_alias = |a: &str| cat.paths.iter().find(|p| p.alias == a).expect("path");
+
+        let maker = by_alias("maker");
+        assert_eq!(maker.property.as_deref(), Some(P14));
+        assert_eq!(maker.classes, s(E39));
+        assert_eq!(
+            maker.domain_classes,
+            s(E12),
+            "domain = the parent node's class"
+        );
+        assert_eq!(maker.target_models, s("person"));
+        assert_eq!(
+            maker.inverse_properties,
+            s(P14I),
+            "declared in config.graphs"
+        );
+        assert!(maker.relation_properties.is_empty());
+
+        // The property may live on the edge only; a field off the root has the
+        // MODEL's classes as its domain.
+        let owner = by_alias("owner");
+        assert_eq!(owner.property.as_deref(), Some(P52));
+        assert_eq!(owner.domain_classes, s(E22));
+        assert!(owner.classes.is_empty() && owner.inverse_properties.is_empty());
+
+        // Every field carries class + property; the link-only terms stay off others.
+        let made = by_alias("made");
+        assert_eq!(
+            (made.property.as_deref(), &made.classes),
+            (Some(P4), &s(E52))
+        );
+        assert!(made.domain_classes.is_empty());
+        assert_eq!(by_alias("production").property.as_deref(), Some(P108I));
+
+        // Additive on the wire: the new keys appear only when populated, and a
+        // catalogue written before they existed still reads.
+        let json = serde_json::to_value(&cat).unwrap();
+        assert_eq!(json["classes"], serde_json::json!([E22]));
+        let untyped = serde_json::to_value(ModelCatalog::build(&catalog_graph(), None)).unwrap();
+        assert!(untyped.get("classes").is_none(), "{untyped}");
+        for path in untyped["paths"].as_array().unwrap() {
+            for key in [
+                "classes",
+                "property",
+                "domain_classes",
+                "relation_properties",
+                "inverse_properties",
+            ] {
+                assert!(path.get(key).is_none(), "{key} omitted when empty: {path}");
+            }
+        }
+        let old: ModelCatalog = serde_json::from_str(
+            r#"{"model":"thing","graph_id":"g","name":"Thing","paths":[
+                {"path":"kind","alias":"kind","datatype":"concept","predicate":"concept"}]}"#,
+        )
+        .unwrap();
+        assert!(old.classes.is_empty() && old.paths[0].property.is_none());
+
+        // The inverse map is read in both directions.
+        let mut x = OntologyExpansion::default();
+        x.inverse_properties.insert(P14.into(), P14I.into());
+        assert_eq!(x.inverses_of(P14), vec![P14I]);
+        assert_eq!(x.inverses_of(P14I), vec![P14]);
+        assert!(x.inverses_of(P4).is_empty());
+        assert_eq!(
+            link_inverse_properties(&g, g.find_node_by_alias("maker").unwrap(), Some("org"), &x),
+            Vec::<String>::new(),
+            "maker declares only `person` as a target"
         );
     }
 

@@ -105,3 +105,88 @@ pub fn link_domain_classes(graph: &StaticGraph, node: &StaticNode) -> Vec<String
     }
     out
 }
+
+/// The ontology property on the schema edge INTO `node` — the first of what
+/// [`link_properties`] reads from the schema itself: `parentproperty`, else the
+/// `ontologyproperty` of an edge whose range is the node. Defined for every node,
+/// not only links (a model catalogue reports it per field).
+pub fn property_into(graph: &StaticGraph, node: &StaticNode) -> Option<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(p) = node.parentproperty.as_deref() {
+        push_unique(&mut out, p);
+    }
+    for edge in graph.edges_slice() {
+        if edge.rangenode_id == node.nodeid {
+            if let Some(p) = edge.ontologyproperty.as_deref() {
+                push_unique(&mut out, p);
+            }
+        }
+    }
+    out.into_iter().next()
+}
+
+/// A link node's `config.graphs` entries as `(target graph id, ontologyProperty,
+/// inverseOntologyProperty)`, trimmed, each `""` when absent.
+pub fn link_target_entries(node: &StaticNode) -> Vec<(String, String, String)> {
+    let text = |entry: &serde_json::Value, key: &str| {
+        entry
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    node.config
+        .get("graphs")
+        .and_then(|g| g.as_array())
+        .map(|graphs| {
+            graphs
+                .iter()
+                .map(|e| {
+                    (
+                        text(e, "graphid"),
+                        text(e, "ontologyProperty"),
+                        text(e, "inverseOntologyProperty"),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The target models a link node declares (`config.graphs[].graphid`, non-empty);
+/// empty if it declares none (then it may point anywhere).
+pub fn link_declared_targets(node: &StaticNode) -> Vec<&str> {
+    node.config
+        .get("graphs")
+        .and_then(|g| g.as_array())
+        .map(|graphs| {
+            graphs
+                .iter()
+                .filter_map(|entry| entry.get("graphid").and_then(|id| id.as_str()))
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Can this link field point at model `toward`? True when it declares no target
+/// models at all, or lists `toward` among them.
+pub fn link_can_target(node: &StaticNode, toward: &str) -> bool {
+    let declared = link_declared_targets(node);
+    declared.is_empty() || declared.contains(&toward)
+}
+
+/// The inverse properties a link field DECLARES in its own config — each
+/// non-empty `config.graphs[].inverseOntologyProperty`, restricted to the entry
+/// for model `toward` when one is given (`None` = toward any model).
+/// Deduplicated, in config order.
+pub fn link_declared_inverses(node: &StaticNode, toward: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (target, _, inverse) in link_target_entries(node) {
+        if toward.is_none_or(|t| t == target) {
+            push_unique(&mut out, &inverse);
+        }
+    }
+    out
+}

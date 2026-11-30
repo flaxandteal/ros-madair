@@ -20,7 +20,9 @@ use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
 // The ONE reading of a model's ontology annotations, shared with the emitter's
 // relationship summary (`summary.parquet`) so the two agree by construction.
-use ros_madair_handlers::ontology::{link_properties, model_classes};
+use ros_madair_handlers::ontology::{
+    link_declared_targets as declared_targets, link_properties, model_classes,
+};
 pub use ros_madair_query::OntologyExpansion;
 use ros_madair_query::{field_ref, model_ref, ConceptOp, Expr, FieldRef, ModelRef, Query};
 
@@ -146,7 +148,21 @@ fn model_resources_sql(graph: &StaticGraph) -> String {
 ///   edge whose range is the node (the same fact, as Arches stores it on the
 ///   edge); and each non-empty `config.graphs[].ontologyProperty` (the property
 ///   Arches records for the resource-to-resource relation itself). See
-///   [`link_properties`]. `inverseOntologyProperty` is NOT matched.
+///   [`link_properties`].
+/// - **Inverse properties.** A property path also matches, from the FAR side, a
+///   link field whose inverse it is. "Q is the inverse of P" comes from exactly
+///   two places — the field's own non-empty
+///   `config.graphs[].inverseOntologyProperty`, and the caller's
+///   [`OntologyExpansion::inverse_properties`] map (read in both directions) —
+///   never from built-in ontology knowledge or name patterns. An inverse match is
+///   the same edge read from its other end, so the hop flips (`HasLink`/`OnLink`
+///   become `OnBacklink`, `OnBacklink` becomes `OnLink`; the table is on
+///   [`Lowering::expand_ontology`]). Forward and inverse matches are unioned.
+///   An inverse-matched `HasLink` / `OnLink` IS a reverse hop, so like any
+///   `OnBacklink` it yields the link's targets as the data has them: over a field
+///   that can also target other models it may return their resources too. Add
+///   `All([])` as a sibling to keep to the model in scope. A field that declares
+///   its targets is only an inverse match toward those models.
 /// - **The class of a model** is its root node's `ontologyclass` — a list, so a
 ///   model typed under several ontologies matches any of them. See
 ///   [`model_classes`].
@@ -163,7 +179,9 @@ fn model_resources_sql(graph: &StaticGraph) -> String {
 ///   form's SQL.
 /// - `Query.model` by class: `where` is lowered once per supplied model of the
 ///   class (`graphs`, in order) and the results unioned, so they span models; the
-///   `graph` argument is then not used. The tier check runs per model.
+///   `graph` argument is then not used. The tier check runs per model, and a
+///   property path is refused if ANY field it stands for — forward or inverse,
+///   in this model or another supplied one — is in an excluded nodegroup.
 /// - Not accepted inside `on_tile` (a tile is one nodegroup; name the field).
 #[allow(clippy::too_many_arguments)]
 pub fn compile_query(
@@ -241,7 +259,7 @@ pub fn compile_query_expanding(
         plans.push(match &query.r#where {
             Some(expr) => {
                 if !excluded_nodegroups.is_empty() {
-                    check_tier(expr, root, excluded_nodegroups, registry, expansion)?;
+                    check_tier(expr, root, excluded_nodegroups, graphs, registry, expansion)?;
                 }
                 lowering.set(expr, root)?
             }
@@ -281,6 +299,9 @@ fn check_tier(
     expr: &Expr,
     graph: &StaticGraph,
     excluded: &HashSet<String>,
+    // Every supplied model: an INVERSE-matched property path stands for fields of
+    // other models, and those must be checked against the cut too.
+    graphs: &[&StaticGraph],
     registry: &ExtensionTypeRegistry,
     expansion: &OntologyExpansion,
 ) -> Result<(), CompileError> {
@@ -295,7 +316,12 @@ fn check_tier(
         // property: refuse if ANY of them is cut (fail closed — the expansion
         // would otherwise quietly read around the excluded field).
         if let FieldRef::Property(property) = field_ref(path) {
-            for node in link_nodes_with_property(graph, property, registry, expansion) {
+            let forward = link_nodes_with_property(graph, property, registry, expansion);
+            let inverse = inverse_fields_toward(graphs, property, graph, registry, expansion);
+            for node in forward
+                .into_iter()
+                .chain(inverse.into_iter().map(|(_, n)| n))
+            {
                 if let Some(ng) = node.nodegroup_id.as_ref() {
                     if excluded.contains(ng) {
                         return Err(refuse(path, ng));
@@ -314,17 +340,33 @@ fn check_tier(
     match expr {
         Expr::All(children) | Expr::Any(children) | Expr::OnTile(children) => {
             for c in children {
-                check_tier(c, graph, excluded, registry, expansion)?;
+                check_tier(c, graph, excluded, graphs, registry, expansion)?;
             }
         }
-        Expr::Not(inner) => check_tier(inner, graph, excluded, registry, expansion)?,
+        Expr::Not(inner) => check_tier(inner, graph, excluded, graphs, registry, expansion)?,
         Expr::Concept { path, .. }
         | Expr::HasLink { path, .. }
         | Expr::Range { path, .. }
         | Expr::Bbox { path, .. }
         | Expr::GridBox { path, .. }
         | Expr::OnLink { path, .. } => check_path(path)?,
-        // Reverse/untyped backlinks name a target resource, not a field path in this
+        // A reverse hop's alias names a field of ANOTHER model (scoped by that
+        // head's tier, not this one) — but addressed by property it may resolve, as
+        // an inverse, to a field of THIS model, which the cut does govern.
+        Expr::OnBacklink { path, .. } => {
+            if let FieldRef::Property(property) = field_ref(path) {
+                for toward in graphs {
+                    for node in inverse_fields_of(graph, property, toward, registry, expansion) {
+                        if let Some(ng) = node.nodegroup_id.as_ref() {
+                            if excluded.contains(ng) {
+                                return Err(refuse(path, ng));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // An untyped backlink names a target resource, not a field path in this
         // model, so there is nothing tier-scoped to refuse.
         _ => {}
     }
@@ -620,9 +662,24 @@ impl<'a> Lowering<'a> {
 
     /// If `expr` is a link predicate that addresses its field by PROPERTY and/or
     /// its far-side model by CLASS, the equivalent alias/graph-id predicates, one
-    /// per matching (field, model) pair; `None` for the plain form (and for every
-    /// other expression). The rules are stated on [`compile_query`]. An expansion
-    /// that matches nothing is an error that names what WOULD match.
+    /// per match; `None` for the plain form (and for every other expression). The
+    /// rules are stated on [`compile_query`]. An expansion that matches nothing is
+    /// an error that names what WOULD match.
+    ///
+    /// A property matches FORWARD (a field of the model that owns the link carries
+    /// it) and as an INVERSE (a field carries a property whose inverse it is — see
+    /// [`inverse_fields_toward`]); the two sets of branches are unioned. An inverse
+    /// match is the same edge read from its other end, so it flips the hop:
+    ///
+    /// | written on model B, property Q          | inverse match                  | lowered as                                          |
+    /// |------------------------------------------|--------------------------------|-----------------------------------------------------|
+    /// | `HasLink { Q, target: None }`            | field `a` of model A, toward B | `OnBacklink { a, A, where: All([]) }`               |
+    /// | `HasLink { Q, target: X }`               | field `a` of model A, toward B | `OnBacklink { a, A, where: Resource { ids: [X] } }` |
+    /// | `OnLink { Q, model: M, where: W }`       | field `a` of A ∈ M, toward B   | `OnBacklink { a, A, where: W }`                     |
+    /// | `OnBacklink { Q, model: M, where: W }`   | field `b` of B, toward A ∈ M   | `OnLink { b, A, where: W }`                         |
+    ///
+    /// ("B has a Q-link to X" is "X has a P-link to B"; "B is the Q-target of an M
+    /// matching W" is "B has a P-link to an M matching W".)
     fn expand_ontology(
         &self,
         expr: &Expr,
@@ -634,19 +691,34 @@ impl<'a> Lowering<'a> {
                 let FieldRef::Property(property) = field_ref(path) else {
                     return Ok(None);
                 };
-                let nodes = link_nodes_with_property(graph, property, registry, expansion);
-                if nodes.is_empty() {
-                    return Err(no_such_property(graph, property, registry));
-                }
-                Ok(Some(
-                    nodes
+                let mut out: Vec<Expr> =
+                    link_nodes_with_property(graph, property, registry, expansion)
                         .into_iter()
                         .map(|n| Expr::HasLink {
                             path: node_path(graph, n),
                             target: target.clone(),
                         })
-                        .collect(),
-                ))
+                        .collect();
+                // Inverse: some source resource links to this one — to `target`
+                // itself when one is named ("this —Q→ X" is "X —P→ this").
+                for (source, node) in
+                    inverse_fields_toward(self.graphs, property, graph, registry, expansion)
+                {
+                    out.push(Expr::OnBacklink {
+                        path: node_path(source, node),
+                        model: source.graphid.clone(),
+                        r#where: Box::new(match target {
+                            Some(t) => Expr::Resource {
+                                ids: vec![t.clone()],
+                            },
+                            None => Expr::All(vec![]),
+                        }),
+                    });
+                }
+                if out.is_empty() {
+                    return Err(self.no_such_property(graph, property));
+                }
+                Ok(Some(out))
             }
             // Forward hop: the field is in the model in scope, the model is the TARGET.
             Expr::OnLink {
@@ -664,11 +736,7 @@ impl<'a> Lowering<'a> {
                         vec![(alias.to_string(), declared_targets(node))]
                     }
                     FieldRef::Property(property) => {
-                        let nodes = link_nodes_with_property(graph, property, registry, expansion);
-                        if nodes.is_empty() {
-                            return Err(no_such_property(graph, property, registry));
-                        }
-                        nodes
+                        link_nodes_with_property(graph, property, registry, expansion)
                             .into_iter()
                             .map(|n| (node_path(graph, n), declared_targets(n)))
                             .collect()
@@ -695,10 +763,33 @@ impl<'a> Lowering<'a> {
                         });
                     }
                 }
+                // Inverse: a field of a TARGET model that points back at this one —
+                // the same hop, read from the far end.
+                let mut inverse_candidates = 0;
+                if let FieldRef::Property(property) = field {
+                    for (source, node) in
+                        inverse_fields_toward(self.graphs, property, graph, registry, expansion)
+                    {
+                        inverse_candidates += 1;
+                        if targets.contains(&source.graphid.as_str()) {
+                            out.push(Expr::OnBacklink {
+                                path: node_path(source, node),
+                                model: source.graphid.clone(),
+                                r#where: r#where.clone(),
+                            });
+                        }
+                    }
+                }
                 if out.is_empty() {
+                    if let (FieldRef::Property(property), true) =
+                        (field, fields.is_empty() && inverse_candidates == 0)
+                    {
+                        return Err(self.no_such_property(graph, property));
+                    }
                     return Err(CompileError(format!(
-                        "on-link {}: no matching link field of model {} declares a target \
-                         among the matching models ({}); the fields declare: {}",
+                        "on-link {}: no matching link field of model {} (forward or inverse) \
+                         declares a target among the matching models ({}); the fields \
+                         declare: {}",
                         describe_hop(path, model),
                         describe_model(graph),
                         targets.join(", "),
@@ -747,16 +838,29 @@ impl<'a> Lowering<'a> {
                             r#where: r#where.clone(),
                         });
                     }
+                    // Inverse: "this is the Q-target of a source matching W" is "this
+                    // has a P-link TO a source matching W" — a field of the model in
+                    // scope, toward that source model.
+                    if let FieldRef::Property(property) = field {
+                        for node in inverse_fields_of(graph, property, source, registry, expansion)
+                        {
+                            out.push(Expr::OnLink {
+                                path: node_path(graph, node),
+                                model: source.graphid.clone(),
+                                r#where: r#where.clone(),
+                            });
+                        }
+                    }
                 }
                 if out.is_empty() {
                     return Err(match (field, sources.as_slice()) {
                         (FieldRef::Property(property), [only]) => {
-                            no_such_property(only, property, registry)
+                            self.no_such_property(only, property)
                         }
                         _ => CompileError(format!(
                             "reverse on-link {}: none of the source models ({}) has a \
-                             matching link field that can target model {}; their link \
-                             fields carry: {}",
+                             matching link field (forward or inverse) that can target \
+                             model {}; their link fields carry: {}",
                             describe_hop(path, model),
                             sources
                                 .iter()
@@ -780,6 +884,19 @@ impl<'a> Lowering<'a> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// "No link field of this model carries that property" — naming the model,
+    /// listing the properties its link fields DO carry and the properties it can be
+    /// reached by as an inverse, so a caller can correct itself.
+    fn no_such_property(&self, graph: &StaticGraph, property: &str) -> CompileError {
+        CompileError(format!(
+            "no link field of model {} carries property '{property}'; its link fields \
+             carry: {}; as an inverse it is reachable by: {}",
+            describe_model(graph),
+            describe_link_properties(graph, self.registry),
+            describe_inverse_properties(self.graphs, graph, self.registry, self.expansion)
+        ))
     }
 
     /// The hop's other-side model, by graph id.
@@ -1488,22 +1605,6 @@ fn tile_nodegroup(
 /// no caller-written alias can be mistaken for it.
 const NODE_ID_PATH: &str = "\u{0}node:";
 
-/// The target models a link node declares (`config.graphs[].graphid`); empty if it
-/// declares none (then it may point anywhere).
-fn declared_targets(node: &StaticNode) -> Vec<&str> {
-    node.config
-        .get("graphs")
-        .and_then(|g| g.as_array())
-        .map(|graphs| {
-            graphs
-                .iter()
-                .filter_map(|entry| entry.get("graphid").and_then(|id| id.as_str()))
-                .filter(|id| !id.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// Is this node indexed as a link (resource-instance / -list, or an extension
 /// datatype of the same class)?
 fn is_link_node(node: &StaticNode, registry: &ExtensionTypeRegistry) -> bool {
@@ -1584,18 +1685,100 @@ fn graphs_of_class<'g>(
     Ok(matched)
 }
 
-/// "No link field of this model carries that property" — naming the model and
-/// listing the properties its link fields DO carry, so a caller can correct itself.
-fn no_such_property(
-    graph: &StaticGraph,
+/// Link fields that can be addressed as `property` from the side of model
+/// `toward` — the INVERSE matches of a property path written on `toward`. A field
+/// (of any supplied model, `toward` itself included: a self-link) qualifies when
+/// `property` is one of its inverse properties toward that model
+/// ([`ros_madair_query::link_inverse_properties`]): declared in its own
+/// `config.graphs[].inverseOntologyProperty` for that target, or given by the
+/// caller's `inverse_properties` map for a forward property it carries, in which
+/// case it must also be able to target `toward` (declare it, or declare nothing).
+/// Sub-property lists apply to the inverse name as to any property. In
+/// supplied-model then graph order.
+fn inverse_fields_toward<'g>(
+    graphs: &[&'g StaticGraph],
     property: &str,
+    toward: &StaticGraph,
     registry: &ExtensionTypeRegistry,
-) -> CompileError {
-    CompileError(format!(
-        "no link field of model {} carries property '{property}'; its link fields carry: {}",
-        describe_model(graph),
-        describe_link_properties(graph, registry)
-    ))
+    expansion: &OntologyExpansion,
+) -> Vec<(&'g StaticGraph, &'g StaticNode)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for graph in graphs.iter().copied() {
+        if !seen.insert(graph.graphid.as_str()) {
+            continue;
+        }
+        for node in inverse_fields_of(graph, property, toward, registry, expansion) {
+            out.push((graph, node));
+        }
+    }
+    out
+}
+
+/// The link fields of ONE model `graph` addressable as `property` from the side of
+/// `toward` (see [`inverse_fields_toward`]).
+fn inverse_fields_of<'g>(
+    graph: &'g StaticGraph,
+    property: &str,
+    toward: &StaticGraph,
+    registry: &ExtensionTypeRegistry,
+    expansion: &OntologyExpansion,
+) -> Vec<&'g StaticNode> {
+    graph
+        .nodes_slice()
+        .iter()
+        .filter(|n| n.nodegroup_id.is_some() && is_link_node(n, registry))
+        .filter(|n| {
+            ros_madair_query::link_inverse_properties(
+                graph,
+                n,
+                Some(toward.graphid.as_str()),
+                expansion,
+            )
+            .iter()
+            .any(|stored| expansion.property_matches(property, stored))
+        })
+        .collect()
+}
+
+/// `Q (via 'Model'.alias), …` — the inverse properties `toward` can be addressed
+/// by, with the field each comes from; for error messages.
+fn describe_inverse_properties(
+    graphs: &[&StaticGraph],
+    toward: &StaticGraph,
+    registry: &ExtensionTypeRegistry,
+    expansion: &OntologyExpansion,
+) -> String {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for graph in graphs.iter().copied() {
+        if !seen.insert(graph.graphid.as_str()) {
+            continue;
+        }
+        for node in graph
+            .nodes_slice()
+            .iter()
+            .filter(|n| n.nodegroup_id.is_some() && is_link_node(n, registry))
+        {
+            for inverse in ros_madair_query::link_inverse_properties(
+                graph,
+                node,
+                Some(toward.graphid.as_str()),
+                expansion,
+            ) {
+                out.push(format!(
+                    "{inverse} (via '{}'.{})",
+                    graph.name,
+                    node.alias.as_deref().unwrap_or(node.nodeid.as_str())
+                ));
+            }
+        }
+    }
+    if out.is_empty() {
+        "(nothing)".to_string()
+    } else {
+        out.join(", ")
+    }
 }
 
 /// `alias: property | property, alias: (no property), …` for a model's link fields.
@@ -2598,14 +2781,15 @@ mod tests {
             err("survey", &has(&by_p(P107I))),
             format!(
                 "no link field of model 'survey' (survey) carries property '{P107I}'; its link \
-                 fields carry: surveyor: {P14}, assistant: {ASSISTED}, lead: {P14}"
+                 fields carry: surveyor: {P14}, assistant: {ASSISTED}, lead: {P14}; as an \
+                 inverse it is reachable by: (nothing)"
             )
         );
         assert_eq!(
             err("org", &has(&by_p(P14))),
             format!(
                 "no link field of model 'org' (org) carries property '{P14}'; its link fields \
-                 carry: (it has no link fields)"
+                 carry: (it has no link fields); as an inverse it is reachable by: (nothing)"
             )
         );
         assert_eq!(
@@ -2787,8 +2971,299 @@ mod tests {
         };
         assert_eq!(lower(by_p(P14)).unwrap(), lower("a".into()).unwrap());
         assert_eq!(lower(by_p(ASSISTED)).unwrap(), lower("b".into()).unwrap());
-        // The INVERSE property is not a match.
-        assert!(lower(by_p(P107I)).is_err());
+        // `b` declares P107I as its INVERSE toward model `m` (a self-link), so on `m`
+        // "has a P107I link" is "is the target of some resource's `b` link".
+        assert_eq!(
+            lower(by_p(P107I)).unwrap(),
+            compile_expr(
+                &Expr::OnBacklink {
+                    path: "b".into(),
+                    model: "m".into(),
+                    r#where: Box::new(Expr::All(vec![])),
+                },
+                &g,
+                &[&g],
+                &registry,
+                false,
+                true,
+                false,
+                false,
+                false,
+                false,
+            )
+            .unwrap()
+        );
+    }
+
+    // ---- inverse properties -------------------------------------------------
+
+    const P14I: &str = "http://www.cidoc-crm.org/cidoc-crm/P14i_performed";
+    const P107: &str = "http://www.cidoc-crm.org/cidoc-crm/P107_has_current_or_former_member";
+
+    /// The caller's inverse map: P14 ↔ P14i, P107i ↔ P107 (each written one way).
+    fn inverses() -> OntologyExpansion {
+        let mut x = OntologyExpansion::default();
+        x.inverse_properties.insert(P14.into(), P14I.into());
+        x.inverse_properties.insert(P107.into(), P107I.into());
+        x
+    }
+    fn back(path: &str, model: &str, w: Expr) -> Expr {
+        Expr::OnBacklink {
+            path: path.into(),
+            model: model.into(),
+            r#where: Box::new(w),
+        }
+    }
+    fn fwd(path: &str, model: &str, w: Expr) -> Expr {
+        Expr::OnLink {
+            path: path.into(),
+            model: model.into(),
+            r#where: Box::new(w),
+        }
+    }
+
+    #[test]
+    fn an_inverse_property_is_the_opposite_direction_hop() {
+        let x = inverses();
+        let low = |scope: &str, e: &Expr| onto_lower_with(scope, e, &x).unwrap();
+        let all = || Expr::All(vec![]);
+        let w = || Expr::HasLink {
+            path: "member_of".into(),
+            target: None,
+        };
+
+        // HasLink, no target: "performed something" = is the P14 target of any
+        // resource, through every field carrying P14 that can reach a Person.
+        assert_eq!(
+            low(
+                "person",
+                &Expr::HasLink {
+                    path: by_p(P14I),
+                    target: None
+                }
+            ),
+            low(
+                "person",
+                &Expr::Any(vec![
+                    back("carried_out_by", "event", all()),
+                    back("surveyor", "survey", all()),
+                    back("lead", "survey", all()),
+                ])
+            )
+        );
+        // HasLink with a target X: "this —P14i→ X" is "X —P14→ this".
+        let x_is = |id: &str| Expr::Resource {
+            ids: vec![id.into()],
+        };
+        assert_eq!(
+            low(
+                "person",
+                &Expr::HasLink {
+                    path: by_p(P14I),
+                    target: Some("s1".into())
+                }
+            ),
+            low(
+                "person",
+                &Expr::Any(vec![
+                    back("carried_out_by", "event", x_is("s1")),
+                    back("surveyor", "survey", x_is("s1")),
+                    back("lead", "survey", x_is("s1")),
+                ])
+            )
+        );
+        // Toward Organisation, `lead` (declares person only) is not an inverse match.
+        assert_eq!(
+            low(
+                "org",
+                &Expr::HasLink {
+                    path: by_p(P14I),
+                    target: None
+                }
+            ),
+            low(
+                "org",
+                &Expr::Any(vec![
+                    back("carried_out_by", "event", all()),
+                    back("surveyor", "survey", all()),
+                ])
+            )
+        );
+        // One match: byte-identical to the hand-written reverse hop. (The map entry
+        // is written P107 → P107i; it is read in both directions.)
+        assert_eq!(
+            low(
+                "org",
+                &Expr::HasLink {
+                    path: by_p(P107),
+                    target: None
+                }
+            ),
+            low("org", &back("member_of", "person", all()))
+        );
+
+        // OnLink: "performed a Survey matching W" — only fields of the named model.
+        // (`where` is about the far-side model either way: a Survey predicate.)
+        let assisted = || Expr::HasLink {
+            path: "assistant".into(),
+            target: None,
+        };
+        assert_eq!(
+            low("person", &fwd(&by_p(P14I), "survey", assisted())),
+            low(
+                "person",
+                &Expr::Any(vec![
+                    back("surveyor", "survey", assisted()),
+                    back("lead", "survey", assisted())
+                ])
+            )
+        );
+        // …or of every model of a class.
+        assert_eq!(
+            low("person", &fwd(&by_p(P14I), &by_c(E7), all())),
+            low(
+                "person",
+                &Expr::Any(vec![
+                    back("carried_out_by", "event", all()),
+                    back("surveyor", "survey", all()),
+                    back("lead", "survey", all()),
+                ])
+            )
+        );
+
+        // OnBacklink: "is what a Person matching W performed" = has a P14 link TO
+        // such a Person — a FORWARD hop over this model's own fields.
+        assert_eq!(
+            low("event", &back(&by_p(P14I), "person", w())),
+            low("event", &fwd("carried_out_by", "person", w()))
+        );
+        assert_eq!(
+            low("survey", &back(&by_p(P14I), &by_c(E21), w())),
+            low(
+                "survey",
+                &Expr::Any(vec![
+                    fwd("surveyor", "person", w()),
+                    fwd("lead", "person", w())
+                ])
+            )
+        );
+        // Without the map none of this resolves — nothing is guessed from the name.
+        let exact = OntologyExpansion::default();
+        let e = onto_lower_with(
+            "person",
+            &Expr::HasLink {
+                path: by_p(P14I),
+                target: None,
+            },
+            &exact,
+        )
+        .unwrap_err()
+        .0;
+        assert!(
+            e.ends_with("as an inverse it is reachable by: (nothing)"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn forward_and_inverse_matches_union_and_errors_list_inverses() {
+        // A contrived map that makes member_of's own property (P107i) ALSO the
+        // inverse of P14: on Person, P107i is then the forward field and every
+        // P14 field pointing at a Person.
+        let mut x = OntologyExpansion::default();
+        x.inverse_properties.insert(P14.into(), P107I.into());
+        let has = |path: &str| Expr::HasLink {
+            path: path.into(),
+            target: None,
+        };
+        let all = || Expr::All(vec![]);
+        assert_eq!(
+            onto_lower_with("person", &has(&by_p(P107I)), &x).unwrap(),
+            onto_lower(
+                "person",
+                &Expr::Any(vec![
+                    has("member_of"),
+                    back("carried_out_by", "event", all()),
+                    back("surveyor", "survey", all()),
+                    back("lead", "survey", all()),
+                ])
+            )
+        );
+        // The error lists the inverse-reachable properties with their source field.
+        let e = onto_lower_with("person", &has(&by_p(ASSISTED)), &inverses())
+            .unwrap_err()
+            .0;
+        assert_eq!(
+            e,
+            format!(
+                "no link field of model 'person' (person) carries property '{ASSISTED}'; its \
+                 link fields carry: member_of: {P107I}; as an inverse it is reachable by: \
+                 {P14I} (via 'event'.carried_out_by), {P14I} (via 'survey'.surveyor), \
+                 {P14I} (via 'survey'.lead)"
+            )
+        );
+        // The inverse-expanded hop is typed and shares like any other.
+        let performed = Expr::HasLink {
+            path: by_p(P14I),
+            target: None,
+        };
+        let sql = onto_lower_with(
+            "person",
+            &Expr::All(vec![
+                performed.clone(),
+                Expr::Not(Box::new(Expr::Resource {
+                    ids: vec!["p1".into()],
+                })),
+            ]),
+            &inverses(),
+        )
+        .unwrap();
+        assert!(sql.contains("\nEXCEPT\n("), "relative complement: {sql}");
+        let twice = onto_lower_with(
+            "person",
+            &Expr::Any(vec![
+                performed.clone(),
+                fwd("member_of", "org", back("member_of", "person", performed)),
+            ]),
+            &inverses(),
+        )
+        .unwrap();
+        assert_eq!(
+            twice.matches("'event-carried_out_by'").count(),
+            1,
+            "{twice}"
+        );
+    }
+
+    #[test]
+    fn a_tier_cut_refuses_a_property_that_reaches_the_cut_field_inversely() {
+        let x = inverses();
+        let cut: HashSet<String> = ["event-carried_out_by-ng".to_string()].into();
+        // On Person, P14i stands (inversely) for Event's `carried_out_by`, which the
+        // tier cut: refused, though the field is another model's.
+        let performed = Expr::HasLink {
+            path: by_p(P14I),
+            target: None,
+        };
+        let e = onto_query("person", "person", Some(performed.clone()), &x, &cut).unwrap_err();
+        assert!(e.0.starts_with("denied: "), "{e}");
+        assert!(e.0.contains("event-carried_out_by-ng"), "{e}");
+        let hop = fwd(&by_p(P14I), "survey", Expr::All(vec![]));
+        assert!(onto_query("person", "person", Some(hop), &x, &cut).is_err());
+        // On Event, the reverse-hop form resolves (inversely) to Event's own cut field.
+        let e = onto_query(
+            "event",
+            "event",
+            Some(back(&by_p(P14I), "person", Expr::All(vec![]))),
+            &x,
+            &cut,
+        )
+        .unwrap_err();
+        assert!(e.0.starts_with("denied: "), "{e}");
+        // A cut elsewhere does not refuse it; no cut compiles.
+        let other: HashSet<String> = ["person-member_of-ng".to_string()].into();
+        assert!(onto_query("person", "person", Some(performed.clone()), &x, &other).is_ok());
+        assert!(onto_query("person", "person", Some(performed), &x, &HashSet::new()).is_ok());
     }
 
     #[test]
