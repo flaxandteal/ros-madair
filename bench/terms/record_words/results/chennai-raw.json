@@ -1,0 +1,688 @@
+[
+ {
+  "head": "building_head",
+  "field": "cluster_type",
+  "records": 267,
+  "concepts": 3,
+  "distinct_texts": 20,
+  "majority": 0.906,
+  "label_only": 0.0,
+  "record_words": 0.996,
+  "record_words_masked": 0.996,
+  "label_only_masked": 0.0,
+  "publish": true,
+  "words": {
+   "Central business district": [
+    "institutional",
+    "commercial"
+   ],
+   "Industrial": [],
+   "Residential": [
+    "chennai",
+    "space",
+    "open",
+    "res",
+    "primary",
+    "building",
+    "water",
+    "tamil"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "heritage_status",
+  "records": 267,
+  "concepts": 3,
+  "distinct_texts": 20,
+  "majority": 0.689,
+  "label_only": 0.0,
+  "record_words": 0.221,
+  "record_words_masked": 0.221,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Candidate": [
+    "space",
+    "open",
+    "commercial"
+   ],
+   "Listed": [
+    "res",
+    "primary",
+    "chennai",
+    "building",
+    "commercial"
+   ],
+   "Non-listed": [
+    "water",
+    "institutional",
+    "tamil",
+    "nadu",
+    "space",
+    "open",
+    "building"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "gem_taxonomy",
+  "records": 267,
+  "concepts": 9,
+  "distinct_texts": 20,
+  "majority": 0.3,
+  "label_only": 0.0,
+  "record_words": 0.093,
+  "record_words_masked": 0.093,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "CR/LFINF — Reinforced concrete, infilled frame": [
+    "res",
+    "primary",
+    "institutional",
+    "commercial"
+   ],
+   "CR/LFM — Reinforced concrete, moment frame": [
+    "space",
+    "open",
+    "building"
+   ],
+   "CR/LWAL — Reinforced concrete, shear wall": [
+    "chennai"
+   ],
+   "MCF+CLBRS — Confined masonry, clay brick": [],
+   "MUR+ADO — Unreinforced masonry, adobe block": [
+    "chennai",
+    "building"
+   ],
+   "MUR+CLBRS — Unreinforced masonry, clay brick": [
+    "institutional",
+    "water",
+    "commercial",
+    "building"
+   ],
+   "MUR+STDRE — Unreinforced masonry, stone dressed": [
+    "commercial",
+    "res",
+    "primary",
+    "space",
+    "open",
+    "building"
+   ],
+   "S/LFM — Steel, moment frame": [
+    "chennai",
+    "building",
+    "space",
+    "open"
+   ],
+   "W/LWAL — Wood, shear wall": [
+    "chennai"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "service_roles",
+  "records": 141,
+  "concepts": 9,
+  "distinct_texts": 18,
+  "majority": 0.426,
+  "label_only": 0.0,
+  "record_words": 0.138,
+  "record_words_masked": 0.138,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Electrical substation": [
+    "space",
+    "open",
+    "building"
+   ],
+   "Emergency operations centre": [
+    "building"
+   ],
+   "Fire station": [
+    "institutional"
+   ],
+   "Hospital": [
+    "chennai"
+   ],
+   "Muster point": [
+    "space",
+    "open",
+    "building"
+   ],
+   "Police station": [
+    "institutional",
+    "chennai"
+   ],
+   "School": [
+    "space",
+    "open",
+    "building",
+    "res",
+    "primary",
+    "commercial"
+   ],
+   "Shelter": [
+    "res",
+    "primary",
+    "building"
+   ],
+   "Water / pumping station": [
+    "chennai"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "zone",
+  "records": 36,
+  "concepts": 4,
+  "distinct_texts": 36,
+  "majority": 0.528,
+  "label_only": 0.0,
+  "record_words": 0.167,
+  "record_words_masked": 0.167,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Central business district": [
+    "droichead",
+    "ard",
+    "tobar",
+    "crua",
+    "sliabh",
+    "min",
+    "gleann",
+    "garbh"
+   ],
+   "Coastal": [],
+   "Peri-urban": [],
+   "Residential": [
+    "baile",
+    "mor",
+    "liath",
+    "iseal",
+    "cuain"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "contact_head",
+  "field": "role_titles",
+  "records": 468,
+  "concepts": 12,
+  "distinct_texts": 468,
+  "majority": 0.224,
+  "label_only": 0.344,
+  "record_words": 0.557,
+  "record_words_masked": 0.522,
+  "label_only_masked": 0.0,
+  "publish": true,
+  "words": {
+   "Doctor": [
+    "triage",
+    "trained",
+    "gp",
+    "covering",
+    "surge",
+    "season",
+    "rota",
+    "registrar"
+   ],
+   "Emergency coordinator": [
+    "multi",
+    "liaison",
+    "cell",
+    "agency",
+    "flood",
+    "eoc",
+    "city",
+    "laoise"
+   ],
+   "Fire officer": [
+    "water",
+    "watch",
+    "rescue",
+    "qualified",
+    "commander",
+    "approaches",
+    "station",
+    "tomas"
+   ],
+   "Harbour master": [
+    "quays",
+    "droichead",
+    "iseal"
+   ],
+   "Nurse": [
+    "theatre",
+    "call",
+    "senior",
+    "list",
+    "inpatient",
+    "evacuation",
+    "assist",
+    "secondary"
+   ],
+   "Paramedic": [
+    "coastal",
+    "ambulance",
+    "advanced",
+    "station",
+    "unit",
+    "crewing",
+    "fintan",
+    "response"
+   ],
+   "Police officer": [
+    "traffic",
+    "events",
+    "duties",
+    "during",
+    "cordon",
+    "sector",
+    "community",
+    "riordan"
+   ],
+   "Port operative": [
+    "yard",
+    "shift",
+    "night",
+    "container",
+    "quay",
+    "crane",
+    "ard",
+    "baile"
+   ],
+   "Shelter warden": [
+    "two",
+    "shelters",
+    "keyholder",
+    "designated",
+    "point",
+    "muster",
+    "flynn",
+    "mhurchu"
+   ],
+   "Structural engineer": [
+    "reviewer",
+    "heritage",
+    "fabric",
+    "post",
+    "event",
+    "building",
+    "assessment",
+    "rapid"
+   ],
+   "Teacher": [
+    "volunteer",
+    "primary",
+    "secondary",
+    "shelter",
+    "ward",
+    "curran",
+    "padraig",
+    "suilleabhain"
+   ],
+   "Utility technician": [
+    "pumping",
+    "duty",
+    "station",
+    "switching",
+    "substation",
+    "standby",
+    "una",
+    "sorcha"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "contact_head",
+  "field": "duty_status",
+  "records": 468,
+  "concepts": 4,
+  "distinct_texts": 468,
+  "majority": 0.359,
+  "label_only": 0.02,
+  "record_words": 0.22,
+  "record_words_masked": 0.22,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Off duty": [
+    "ceallaigh",
+    "cnoc",
+    "iseal",
+    "droichead",
+    "saoirse",
+    "tadhg",
+    "ard",
+    "riain"
+   ],
+   "On call": [
+    "carthaigh",
+    "ahearne",
+    "ruairi",
+    "walsh",
+    "meabh",
+    "madden",
+    "muireann",
+    "deirdre"
+   ],
+   "On duty": [
+    "two",
+    "shelters",
+    "keyholder",
+    "designated",
+    "switching",
+    "substation",
+    "standby",
+    "siobhan"
+   ],
+   "Unavailable": [
+    "treasa",
+    "teacher",
+    "tomas",
+    "volunteer",
+    "lorcan",
+    "breen",
+    "nuala",
+    "floinn"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "hazard_head",
+  "field": "event_type",
+  "records": 15,
+  "concepts": 6,
+  "distinct_texts": 15,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "method",
+  "records": 15,
+  "concepts": 5,
+  "distinct_texts": 15,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "hazard_type",
+  "records": 15,
+  "concepts": 7,
+  "distinct_texts": 15,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "confidence",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "severity_band",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "hazard_type",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "intensity_band",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "insurer_head",
+  "field": "heritage_status",
+  "records": 31,
+  "concepts": 3,
+  "distinct_texts": 31,
+  "majority": 0.677,
+  "label_only": 0.0,
+  "record_words": 0.419,
+  "record_words_masked": 0.419,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Candidate": [
+    "storeys",
+    "ur",
+    "ard",
+    "scoil",
+    "school"
+   ],
+   "Listed": [
+    "siopadoireachta",
+    "shopping",
+    "ionad",
+    "storey",
+    "centre",
+    "ard",
+    "scoil",
+    "school"
+   ],
+   "Non-listed": [
+    "staisiun",
+    "station",
+    "police",
+    "gardai",
+    "na",
+    "ros",
+    "headquarters",
+    "habhann"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "insurer_head",
+  "field": "gem_taxonomy",
+  "records": 31,
+  "concepts": 7,
+  "distinct_texts": 31,
+  "majority": 0.355,
+  "label_only": 0.0,
+  "record_words": 0.161,
+  "record_words_masked": 0.161,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "CR/LFINF — Reinforced concrete, infilled frame": [
+    "baile",
+    "technical",
+    "1950s",
+    "chnoic",
+    "cuain",
+    "sli",
+    "built",
+    "ur"
+   ],
+   "CR/LFM — Reinforced concrete, moment frame": [
+    "police",
+    "gardai",
+    "dun",
+    "siopadoireachta",
+    "shopping",
+    "sector",
+    "ionad",
+    "glas"
+   ],
+   "CR/LWAL — Reinforced concrete, shear wall": [
+    "ri",
+    "min",
+    "ce",
+    "droichead",
+    "scoil",
+    "school"
+   ],
+   "MUR+ADO — Unreinforced masonry, adobe block": [
+    "ros",
+    "fada"
+   ],
+   "MUR+CLBRS — Unreinforced masonry, clay brick": [
+    "tra",
+    "cill",
+    "ur",
+    "na"
+   ],
+   "MUR+STDRE — Unreinforced masonry, stone dressed": [
+    "cill",
+    "ur",
+    "habhann",
+    "storeys",
+    "resource",
+    "library",
+    "droichead",
+    "doubling"
+   ],
+   "W/LWAL — Wood, shear wall": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "insurer_head",
+  "field": "cluster_type",
+  "records": 31,
+  "concepts": 4,
+  "distinct_texts": 31,
+  "majority": 0.387,
+  "label_only": 0.0,
+  "record_words": 0.226,
+  "record_words_masked": 0.226,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Central business district": [
+    "scoil",
+    "school",
+    "chnoic",
+    "ce",
+    "min",
+    "resource",
+    "library",
+    "doubling"
+   ],
+   "Coastal": [
+    "cill",
+    "ur",
+    "ros",
+    "fada",
+    "bothar",
+    "tra",
+    "secondary",
+    "scoil"
+   ],
+   "Industrial": [
+    "uisce",
+    "sewage",
+    "lift",
+    "beside",
+    "station",
+    "cill",
+    "ur",
+    "staisiun"
+   ],
+   "Residential": [
+    "police",
+    "gardai",
+    "storey",
+    "headquarters",
+    "enquiry",
+    "divisional",
+    "desk",
+    "cuain"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "insurer_head",
+  "field": "service_roles",
+  "records": 27,
+  "concepts": 6,
+  "distinct_texts": 27,
+  "majority": 0.556,
+  "label_only": 0.951,
+  "record_words": 0.519,
+  "record_words_masked": 0.481,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Electrical substation": [
+    "switchroom",
+    "leictreach",
+    "kv",
+    "fo",
+    "staisiun"
+   ],
+   "Fire station": [],
+   "Hospital": [
+    "referral",
+    "ospideal",
+    "helipad",
+    "evacuations",
+    "coastal",
+    "beds",
+    "storeys"
+   ],
+   "Police station": [
+    "gardai",
+    "headquarters",
+    "enquiry",
+    "divisional",
+    "desk",
+    "staisiun",
+    "sector",
+    "district"
+   ],
+   "School": [
+    "scoil",
+    "built",
+    "resource",
+    "library",
+    "doubling",
+    "centre",
+    "storeys",
+    "secondary"
+   ],
+   "Water / pumping station": [
+    "uisce",
+    "sewage",
+    "lift",
+    "beside",
+    "cill",
+    "ur",
+    "staisiun",
+    "na"
+   ]
+  },
+  "guesses": {}
+ }
+]

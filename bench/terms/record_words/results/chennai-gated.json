@@ -1,0 +1,475 @@
+[
+ {
+  "head": "building_head",
+  "field": "cluster_type",
+  "records": 267,
+  "concepts": 3,
+  "distinct_texts": 20,
+  "majority": 0.906,
+  "label_only": 0.0,
+  "record_words": 0.869,
+  "record_words_masked": 0.869,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Central business district": [
+    "institutional",
+    "commercial"
+   ],
+   "Industrial": [],
+   "Residential": [
+    "chennai",
+    "space",
+    "open"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "heritage_status",
+  "records": 267,
+  "concepts": 3,
+  "distinct_texts": 20,
+  "majority": 0.689,
+  "label_only": 0.0,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Candidate": [],
+   "Listed": [],
+   "Non-listed": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "gem_taxonomy",
+  "records": 267,
+  "concepts": 9,
+  "distinct_texts": 20,
+  "majority": 0.3,
+  "label_only": 0.0,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "CR/LFINF — Reinforced concrete, infilled frame": [],
+   "CR/LFM — Reinforced concrete, moment frame": [],
+   "CR/LWAL — Reinforced concrete, shear wall": [],
+   "MCF+CLBRS — Confined masonry, clay brick": [],
+   "MUR+ADO — Unreinforced masonry, adobe block": [],
+   "MUR+CLBRS — Unreinforced masonry, clay brick": [],
+   "MUR+STDRE — Unreinforced masonry, stone dressed": [],
+   "S/LFM — Steel, moment frame": [],
+   "W/LWAL — Wood, shear wall": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "building_head",
+  "field": "service_roles",
+  "records": 141,
+  "concepts": 9,
+  "distinct_texts": 18,
+  "majority": 0.426,
+  "label_only": 0.0,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Electrical substation": [],
+   "Emergency operations centre": [],
+   "Fire station": [],
+   "Hospital": [],
+   "Muster point": [],
+   "Police station": [],
+   "School": [],
+   "Shelter": [],
+   "Water / pumping station": []
+  },
+  "guesses": {
+   "ospidéal": {
+    "record_words": [],
+    "label_only": []
+   },
+   "garda headquarters": {
+    "record_words": [],
+    "label_only": []
+   },
+   "scoil": {
+    "record_words": [],
+    "label_only": []
+   },
+   "sewage works": {
+    "record_words": [],
+    "label_only": []
+   },
+   "clinic": {
+    "record_words": [],
+    "label_only": []
+   }
+  }
+ },
+ {
+  "head": "building_head",
+  "field": "zone",
+  "records": 36,
+  "concepts": 4,
+  "distinct_texts": 36,
+  "majority": 0.528,
+  "label_only": 0.0,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Central business district": [],
+   "Coastal": [],
+   "Peri-urban": [],
+   "Residential": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "contact_head",
+  "field": "role_titles",
+  "records": 468,
+  "concepts": 12,
+  "distinct_texts": 468,
+  "majority": 0.224,
+  "label_only": 0.344,
+  "record_words": 0.498,
+  "record_words_masked": 0.483,
+  "label_only_masked": 0.0,
+  "publish": true,
+  "words": {
+   "Doctor": [
+    "triage",
+    "trained",
+    "gp",
+    "covering",
+    "surge",
+    "season",
+    "rota",
+    "registrar"
+   ],
+   "Emergency coordinator": [
+    "multi",
+    "liaison",
+    "cell",
+    "agency",
+    "flood"
+   ],
+   "Fire officer": [
+    "water",
+    "watch",
+    "rescue",
+    "qualified",
+    "commander",
+    "approaches"
+   ],
+   "Harbour master": [
+    "quays"
+   ],
+   "Nurse": [
+    "theatre",
+    "call",
+    "senior",
+    "list",
+    "inpatient",
+    "evacuation",
+    "assist"
+   ],
+   "Paramedic": [
+    "coastal",
+    "ambulance",
+    "advanced",
+    "station",
+    "unit",
+    "crewing"
+   ],
+   "Police officer": [
+    "traffic",
+    "events",
+    "duties",
+    "during",
+    "cordon",
+    "sector",
+    "community"
+   ],
+   "Port operative": [
+    "yard",
+    "shift",
+    "night",
+    "container",
+    "quay",
+    "crane",
+    "ard"
+   ],
+   "Shelter warden": [
+    "two",
+    "shelters",
+    "keyholder",
+    "designated",
+    "point",
+    "muster"
+   ],
+   "Structural engineer": [
+    "reviewer",
+    "heritage",
+    "fabric",
+    "post",
+    "event",
+    "building",
+    "assessment",
+    "rapid"
+   ],
+   "Teacher": [
+    "volunteer",
+    "primary",
+    "secondary",
+    "shelter",
+    "ward"
+   ],
+   "Utility technician": [
+    "pumping",
+    "duty",
+    "station",
+    "switching",
+    "substation",
+    "standby"
+   ]
+  },
+  "guesses": {
+   "medic": {
+    "record_words": [],
+    "label_only": []
+   },
+   "GP on the surge rota": {
+    "record_words": [
+     "Doctor"
+    ],
+    "label_only": []
+   },
+   "crane driver": {
+    "record_words": [
+     "Port operative"
+    ],
+    "label_only": []
+   },
+   "ambulance crew": {
+    "record_words": [
+     "Paramedic"
+    ],
+    "label_only": []
+   },
+   "garda": {
+    "record_words": [],
+    "label_only": []
+   }
+  }
+ },
+ {
+  "head": "contact_head",
+  "field": "duty_status",
+  "records": 468,
+  "concepts": 4,
+  "distinct_texts": 468,
+  "majority": 0.359,
+  "label_only": 0.02,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Off duty": [],
+   "On call": [],
+   "On duty": [],
+   "Unavailable": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "hazard_head",
+  "field": "event_type",
+  "records": 15,
+  "concepts": 6,
+  "distinct_texts": 15,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "method",
+  "records": 15,
+  "concepts": 5,
+  "distinct_texts": 15,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "hazard_type",
+  "records": 15,
+  "concepts": 7,
+  "distinct_texts": 15,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "intensity_band",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "confidence",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "severity_band",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "hazard_head",
+  "field": "hazard_type",
+  "records": 1,
+  "concepts": 1,
+  "distinct_texts": 1,
+  "skipped": "fewer than 2 concepts or 20 records"
+ },
+ {
+  "head": "insurer_head",
+  "field": "cluster_type",
+  "records": 31,
+  "concepts": 4,
+  "distinct_texts": 31,
+  "majority": 0.387,
+  "label_only": 0.0,
+  "record_words": 0.032,
+  "record_words_masked": 0.032,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Central business district": [],
+   "Coastal": [],
+   "Industrial": [],
+   "Residential": [
+    "police",
+    "gardai"
+   ]
+  },
+  "guesses": {}
+ },
+ {
+  "head": "insurer_head",
+  "field": "heritage_status",
+  "records": 31,
+  "concepts": 3,
+  "distinct_texts": 31,
+  "majority": 0.677,
+  "label_only": 0.0,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "Candidate": [],
+   "Listed": [],
+   "Non-listed": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "insurer_head",
+  "field": "gem_taxonomy",
+  "records": 31,
+  "concepts": 7,
+  "distinct_texts": 31,
+  "majority": 0.355,
+  "label_only": 0.0,
+  "record_words": 0.0,
+  "record_words_masked": 0.0,
+  "label_only_masked": 0.0,
+  "publish": false,
+  "words": {
+   "CR/LFINF — Reinforced concrete, infilled frame": [],
+   "CR/LFM — Reinforced concrete, moment frame": [],
+   "CR/LWAL — Reinforced concrete, shear wall": [],
+   "MUR+ADO — Unreinforced masonry, adobe block": [],
+   "MUR+CLBRS — Unreinforced masonry, clay brick": [],
+   "MUR+STDRE — Unreinforced masonry, stone dressed": [],
+   "W/LWAL — Wood, shear wall": []
+  },
+  "guesses": {}
+ },
+ {
+  "head": "insurer_head",
+  "field": "service_roles",
+  "records": 27,
+  "concepts": 6,
+  "distinct_texts": 27,
+  "majority": 0.556,
+  "label_only": 0.951,
+  "record_words": 0.741,
+  "record_words_masked": 0.741,
+  "label_only_masked": 0.0,
+  "publish": true,
+  "words": {
+   "Electrical substation": [],
+   "Fire station": [],
+   "Hospital": [],
+   "Police station": [
+    "gardai",
+    "headquarters",
+    "enquiry",
+    "divisional",
+    "desk",
+    "staisiun"
+   ],
+   "School": [
+    "scoil",
+    "built"
+   ],
+   "Water / pumping station": []
+  },
+  "guesses": {
+   "ospidéal": {
+    "record_words": [],
+    "label_only": []
+   },
+   "garda headquarters": {
+    "record_words": [
+     "Police station"
+    ],
+    "label_only": []
+   },
+   "scoil": {
+    "record_words": [
+     "School"
+    ],
+    "label_only": []
+   },
+   "sewage works": {
+    "record_words": [],
+    "label_only": []
+   },
+   "clinic": {
+    "record_words": [],
+    "label_only": []
+   }
+  }
+ }
+]

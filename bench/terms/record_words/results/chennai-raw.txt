@@ -1,0 +1,115 @@
+
+== building_head / cluster_type: 267 records, 3 concepts, 20 distinct texts
+   held-out top-1: majority 0.91 | label words only 0.00 | record words 1.00
+   with the label's own words removed from the text: label only 0.00 | record words 1.00   -> PUBLISH
+     Central business district    institutional, commercial
+     Industrial                   
+     Residential                  chennai, space, open, res, primary, building, water, tamil
+
+== building_head / heritage_status: 267 records, 3 concepts, 20 distinct texts
+   held-out top-1: majority 0.69 | label words only 0.00 | record words 0.22
+   with the label's own words removed from the text: label only 0.00 | record words 0.22   -> withhold
+     Candidate                    space, open, commercial
+     Listed                       res, primary, chennai, building, commercial
+     Non-listed                   water, institutional, tamil, nadu, space, open, building
+
+== building_head / gem_taxonomy: 267 records, 9 concepts, 20 distinct texts
+   held-out top-1: majority 0.30 | label words only 0.00 | record words 0.09
+   with the label's own words removed from the text: label only 0.00 | record words 0.09   -> withhold
+     CR/LFINF — Reinforced concrete, infilled frame res, primary, institutional, commercial
+     CR/LFM — Reinforced concrete, moment frame space, open, building
+     CR/LWAL — Reinforced concrete, shear wall chennai
+     MCF+CLBRS — Confined masonry, clay brick 
+     MUR+ADO — Unreinforced masonry, adobe block chennai, building
+     MUR+CLBRS — Unreinforced masonry, clay brick institutional, water, commercial, building
+     MUR+STDRE — Unreinforced masonry, stone dressed commercial, res, primary, space, open, building
+     S/LFM — Steel, moment frame  chennai, building, space, open
+     W/LWAL — Wood, shear wall    chennai
+
+== building_head / service_roles: 141 records, 9 concepts, 18 distinct texts
+   held-out top-1: majority 0.43 | label words only 0.00 | record words 0.14
+   with the label's own words removed from the text: label only 0.00 | record words 0.14   -> withhold
+     Electrical substation        space, open, building
+     Emergency operations centre  building
+     Fire station                 institutional
+     Hospital                     chennai
+     Muster point                 space, open, building
+     Police station               institutional, chennai
+     School                       space, open, building, res, primary, commercial
+     Shelter                      res, primary, building
+     Water / pumping station      chennai
+
+== building_head / zone: 36 records, 4 concepts, 36 distinct texts
+   held-out top-1: majority 0.53 | label words only 0.00 | record words 0.17
+   with the label's own words removed from the text: label only 0.00 | record words 0.17   -> withhold
+     Central business district    droichead, ard, tobar, crua, sliabh, min, gleann, garbh
+     Coastal                      
+     Peri-urban                   
+     Residential                  baile, mor, liath, iseal, cuain
+
+== contact_head / role_titles: 468 records, 12 concepts, 468 distinct texts
+   held-out top-1: majority 0.22 | label words only 0.34 | record words 0.56
+   with the label's own words removed from the text: label only 0.00 | record words 0.52   -> PUBLISH
+     Doctor                       triage, trained, gp, covering, surge, season, rota, registrar
+     Emergency coordinator        multi, liaison, cell, agency, flood, eoc, city, laoise
+     Fire officer                 water, watch, rescue, qualified, commander, approaches, station, tomas
+     Harbour master               quays, droichead, iseal
+     Nurse                        theatre, call, senior, list, inpatient, evacuation, assist, secondary
+     Paramedic                    coastal, ambulance, advanced, station, unit, crewing, fintan, response
+     Police officer               traffic, events, duties, during, cordon, sector, community, riordan
+     Port operative               yard, shift, night, container, quay, crane, ard, baile
+     Shelter warden               two, shelters, keyholder, designated, point, muster, flynn, mhurchu
+     Structural engineer          reviewer, heritage, fabric, post, event, building, assessment, rapid
+     Teacher                      volunteer, primary, secondary, shelter, ward, curran, padraig, suilleabhain
+     Utility technician           pumping, duty, station, switching, substation, standby, una, sorcha
+
+== contact_head / duty_status: 468 records, 4 concepts, 468 distinct texts
+   held-out top-1: majority 0.36 | label words only 0.02 | record words 0.22
+   with the label's own words removed from the text: label only 0.00 | record words 0.22   -> withhold
+     Off duty                     ceallaigh, cnoc, iseal, droichead, saoirse, tadhg, ard, riain
+     On call                      carthaigh, ahearne, ruairi, walsh, meabh, madden, muireann, deirdre
+     On duty                      two, shelters, keyholder, designated, switching, substation, standby, siobhan
+     Unavailable                  treasa, teacher, tomas, volunteer, lorcan, breen, nuala, floinn
+-- hazard_head/event_type: 15 records, 6 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/method: 15 records, 5 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/hazard_type: 15 records, 7 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/confidence: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/severity_band: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/hazard_type: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/intensity_band: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+
+== insurer_head / heritage_status: 31 records, 3 concepts, 31 distinct texts
+   held-out top-1: majority 0.68 | label words only 0.00 | record words 0.42
+   with the label's own words removed from the text: label only 0.00 | record words 0.42   -> withhold
+     Candidate                    storeys, ur, ard, scoil, school
+     Listed                       siopadoireachta, shopping, ionad, storey, centre, ard, scoil, school
+     Non-listed                   staisiun, station, police, gardai, na, ros, headquarters, habhann
+
+== insurer_head / gem_taxonomy: 31 records, 7 concepts, 31 distinct texts
+   held-out top-1: majority 0.35 | label words only 0.00 | record words 0.16
+   with the label's own words removed from the text: label only 0.00 | record words 0.16   -> withhold
+     CR/LFINF — Reinforced concrete, infilled frame baile, technical, 1950s, chnoic, cuain, sli, built, ur
+     CR/LFM — Reinforced concrete, moment frame police, gardai, dun, siopadoireachta, shopping, sector, ionad, glas
+     CR/LWAL — Reinforced concrete, shear wall ri, min, ce, droichead, scoil, school
+     MUR+ADO — Unreinforced masonry, adobe block ros, fada
+     MUR+CLBRS — Unreinforced masonry, clay brick tra, cill, ur, na
+     MUR+STDRE — Unreinforced masonry, stone dressed cill, ur, habhann, storeys, resource, library, droichead, doubling
+     W/LWAL — Wood, shear wall    
+
+== insurer_head / cluster_type: 31 records, 4 concepts, 31 distinct texts
+   held-out top-1: majority 0.39 | label words only 0.00 | record words 0.23
+   with the label's own words removed from the text: label only 0.00 | record words 0.23   -> withhold
+     Central business district    scoil, school, chnoic, ce, min, resource, library, doubling
+     Coastal                      cill, ur, ros, fada, bothar, tra, secondary, scoil
+     Industrial                   uisce, sewage, lift, beside, station, cill, ur, staisiun
+     Residential                  police, gardai, storey, headquarters, enquiry, divisional, desk, cuain
+
+== insurer_head / service_roles: 27 records, 6 concepts, 27 distinct texts
+   held-out top-1: majority 0.56 | label words only 0.95 | record words 0.52
+   with the label's own words removed from the text: label only 0.00 | record words 0.48   -> withhold
+     Electrical substation        switchroom, leictreach, kv, fo, staisiun
+     Fire station                 
+     Hospital                     referral, ospideal, helipad, evacuations, coastal, beds, storeys
+     Police station               gardai, headquarters, enquiry, divisional, desk, staisiun, sector, district
+     School                       scoil, built, resource, library, doubling, centre, storeys, secondary
+     Water / pumping station      uisce, sewage, lift, beside, cill, ur, staisiun, na

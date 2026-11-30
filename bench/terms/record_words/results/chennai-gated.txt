@@ -1,0 +1,130 @@
+
+== building_head / cluster_type: 267 records, 3 concepts, 20 distinct texts
+   held-out top-1: majority 0.91 | label words only 0.00 | record words 0.87
+   with the label's own words removed from the text: label only 0.00 | record words 0.87   -> withhold
+     Central business district    institutional, commercial
+     Industrial                   
+     Residential                  chennai, space, open
+
+== building_head / heritage_status: 267 records, 3 concepts, 20 distinct texts
+   held-out top-1: majority 0.69 | label words only 0.00 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     Candidate                    
+     Listed                       
+     Non-listed                   
+
+== building_head / gem_taxonomy: 267 records, 9 concepts, 20 distinct texts
+   held-out top-1: majority 0.30 | label words only 0.00 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     CR/LFINF — Reinforced concrete, infilled frame 
+     CR/LFM — Reinforced concrete, moment frame 
+     CR/LWAL — Reinforced concrete, shear wall 
+     MCF+CLBRS — Confined masonry, clay brick 
+     MUR+ADO — Unreinforced masonry, adobe block 
+     MUR+CLBRS — Unreinforced masonry, clay brick 
+     MUR+STDRE — Unreinforced masonry, stone dressed 
+     S/LFM — Steel, moment frame  
+     W/LWAL — Wood, shear wall    
+
+== building_head / service_roles: 141 records, 9 concepts, 18 distinct texts
+   held-out top-1: majority 0.43 | label words only 0.00 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     Electrical substation        
+     Emergency operations centre  
+     Fire station                 
+     Hospital                     
+     Muster point                 
+     Police station               
+     School                       
+     Shelter                      
+     Water / pumping station      
+   guess 'ospidéal': record words -> []; label only -> []
+   guess 'garda headquarters': record words -> []; label only -> []
+   guess 'scoil': record words -> []; label only -> []
+   guess 'sewage works': record words -> []; label only -> []
+   guess 'clinic': record words -> []; label only -> []
+
+== building_head / zone: 36 records, 4 concepts, 36 distinct texts
+   held-out top-1: majority 0.53 | label words only 0.00 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     Central business district    
+     Coastal                      
+     Peri-urban                   
+     Residential                  
+
+== contact_head / role_titles: 468 records, 12 concepts, 468 distinct texts
+   held-out top-1: majority 0.22 | label words only 0.34 | record words 0.50
+   with the label's own words removed from the text: label only 0.00 | record words 0.48   -> PUBLISH
+     Doctor                       triage, trained, gp, covering, surge, season, rota, registrar
+     Emergency coordinator        multi, liaison, cell, agency, flood
+     Fire officer                 water, watch, rescue, qualified, commander, approaches
+     Harbour master               quays
+     Nurse                        theatre, call, senior, list, inpatient, evacuation, assist
+     Paramedic                    coastal, ambulance, advanced, station, unit, crewing
+     Police officer               traffic, events, duties, during, cordon, sector, community
+     Port operative               yard, shift, night, container, quay, crane, ard
+     Shelter warden               two, shelters, keyholder, designated, point, muster
+     Structural engineer          reviewer, heritage, fabric, post, event, building, assessment, rapid
+     Teacher                      volunteer, primary, secondary, shelter, ward
+     Utility technician           pumping, duty, station, switching, substation, standby
+   guess 'medic': record words -> []; label only -> []
+   guess 'GP on the surge rota': record words -> ['Doctor']; label only -> []
+   guess 'crane driver': record words -> ['Port operative']; label only -> []
+   guess 'ambulance crew': record words -> ['Paramedic']; label only -> []
+   guess 'garda': record words -> []; label only -> []
+
+== contact_head / duty_status: 468 records, 4 concepts, 468 distinct texts
+   held-out top-1: majority 0.36 | label words only 0.02 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     Off duty                     
+     On call                      
+     On duty                      
+     Unavailable                  
+-- hazard_head/event_type: 15 records, 6 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/method: 15 records, 5 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/hazard_type: 15 records, 7 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/intensity_band: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/confidence: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/severity_band: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+-- hazard_head/hazard_type: 1 records, 1 concepts: skipped (fewer than 2 concepts or 20 records)
+
+== insurer_head / cluster_type: 31 records, 4 concepts, 31 distinct texts
+   held-out top-1: majority 0.39 | label words only 0.00 | record words 0.03
+   with the label's own words removed from the text: label only 0.00 | record words 0.03   -> withhold
+     Central business district    
+     Coastal                      
+     Industrial                   
+     Residential                  police, gardai
+
+== insurer_head / heritage_status: 31 records, 3 concepts, 31 distinct texts
+   held-out top-1: majority 0.68 | label words only 0.00 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     Candidate                    
+     Listed                       
+     Non-listed                   
+
+== insurer_head / gem_taxonomy: 31 records, 7 concepts, 31 distinct texts
+   held-out top-1: majority 0.35 | label words only 0.00 | record words 0.00
+   with the label's own words removed from the text: label only 0.00 | record words 0.00   -> withhold
+     CR/LFINF — Reinforced concrete, infilled frame 
+     CR/LFM — Reinforced concrete, moment frame 
+     CR/LWAL — Reinforced concrete, shear wall 
+     MUR+ADO — Unreinforced masonry, adobe block 
+     MUR+CLBRS — Unreinforced masonry, clay brick 
+     MUR+STDRE — Unreinforced masonry, stone dressed 
+     W/LWAL — Wood, shear wall    
+
+== insurer_head / service_roles: 27 records, 6 concepts, 27 distinct texts
+   held-out top-1: majority 0.56 | label words only 0.95 | record words 0.74
+   with the label's own words removed from the text: label only 0.00 | record words 0.74   -> PUBLISH
+     Electrical substation        
+     Fire station                 
+     Hospital                     
+     Police station               gardai, headquarters, enquiry, divisional, desk, staisiun
+     School                       scoil, built
+     Water / pumping station      
+   guess 'ospidéal': record words -> []; label only -> []
+   guess 'garda headquarters': record words -> ['Police station']; label only -> []
+   guess 'scoil': record words -> ['School']; label only -> []
+   guess 'sewage works': record words -> []; label only -> []
+   guess 'clinic': record words -> []; label only -> []
