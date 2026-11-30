@@ -782,12 +782,69 @@ before. `bench/terms/aat_to_rdm_head_input.py` writes it from the AAT extract.
 Collection-level alternative labels and scope notes do arrive and are not
 emitted (no kind for them).
 
-**Tier.** The catalogue of a tiered head is the whole vocabulary: neither a
-field cut nor a model cut removes a concept. The labels file follows the
-catalogue exactly, so a tiered head also carries the labels, synonyms and scope
-notes of a vocabulary only an excluded field uses. That is a leak by the
-project's own rule (excluded data is absent), it predates this file, and this
-file widens what leaks. Not changed here.
+**Tier.** As first built, the catalogue of a tiered head was the whole
+vocabulary — neither a field cut nor a model cut removed a concept — and the
+labels file followed it, so a tiered head carried the labels, synonyms and scope
+notes of a vocabulary only an excluded field used. That broke the project's own
+rule (excluded data is absent). It is now cut at emit
+(`ros-madair-emit/src/tiervocab.rs`); an untiered head is byte-identical to
+before (pinned snapshot id).
+
+A field *remains* in a tier when its model is not in `exclude_models` and its
+nodegroup is not in `exclude_nodegroups`. A tiered head's catalogue keeps a row
+(one concept as reached in one collection) when:
+
+- **(a)** the row's collection is *declared* by a remaining field
+  (`config.rdmCollection` or `config.controlledList`): the whole collection
+  stays, used or not; or
+- **(b)** the row's concept *occurs* in the tier's own concept store (after the
+  row and field cuts), or is an ancestor, in that row's collection, of one that
+  does. This is all an undeclared field keeps. It applies to declared fields
+  too: an observed concept keeps its row and its ancestors' in every collection
+  that holds it.
+
+Everything else is absent from `concept_catalog.parquet` and
+`concept_labels.parquet`: a collection only excluded fields or excluded models
+use, a collection no field uses, and the unobserved part of a collection no
+remaining field declares. A collection's own `kind = 'collection'` row is
+written only when the collection has a kept concept. `value_ids` loses the ids
+that only a dropped row's collection stated (an observed concept keeps all of
+its ids). A tier that keeps no row writes neither file.
+
+The surviving rows are **not renumbered**: they keep the `dfs_enter` /
+`dfs_leave` of the full vocabulary. Containment still holds among them, so
+`descendant_or_self_of` and roll-up facets answer on the tiered head as on an
+untiered head of the same records (tested for every concept of a vocabulary,
+kept or cut), and a tiered head layered with a full head of the same vocabulary
+agrees with it on every interval.
+
+What is still present, by rule (b): when a concept the tier's records use also
+sits in a collection that only an excluded field declares, that concept's rows
+in that collection (its labels there, its ancestors there) and that
+collection's label row are in the tiered head. The rest of that collection is
+not. Tightening (b) to "the declared collection only, when the field declares
+one" would remove this, at the cost of hierarchy filters through ancestors that
+live in another collection.
+
+The reader adds nothing: the `concepts` and `concept_labels` views are the union
+of the layers' files, so a tiered head alone exposes its own cut vocabulary, and
+a stack that also holds a full head (the publisher's choice) exposes the full
+one — the full layer's files carry it. Queries on the excluded field are still
+refused in such a stack (the exclusions are the union over the layers).
+
+The same pass applied the tier to the per-resource columns that are computed
+beside the per-tile stores: `render_fields` no longer reads a node in an
+excluded nodegroup, `render_summary` no longer reads the link cache of a tile in
+one, the representative point / grid cells / cluster key no longer come from a
+geometry in one, and the title of a record the tier's row cut drops is no
+longer written into a kept link's `__cache` or `render_summary` (the link's
+target id is: it is the kept field's value). Not covered, because the emitter
+does not compute them: the `descriptors` in the business data (a name or
+description template may draw on an excluded field), and the `graph.json` a
+publisher copies into a head (it describes every node, excluded ones included,
+with their `config`). A tiered head also states the excluded nodegroup and
+model ids themselves, in `manifest.tier` and (nodegroups) in the
+`nodegroup_intervals` sidecar.
 
 **Slices.** `excise` has never copied the catalogue, so an offline slice carries
 neither file and has no `concepts` or `concept_labels` view.
