@@ -1,0 +1,904 @@
+{
+ "head": "/home/philtweir/C\u00f3d/Oscailte/magic/rm-bench-data/spike-part4/snap/1M/head",
+ "n_files": 50,
+ "total_bytes": 63481451,
+ "layout_s": 0.059,
+ "col": {
+  "segments": 3586,
+  "by_kind": {
+   "magic": 50,
+   "col": 2552,
+   "bloom": 934,
+   "footer": 50
+  },
+  "flat_bytes_off_len_hash": 161012,
+  "flat_bytes_len_hash": 132324,
+  "json_bytes_len_hexhash": 265863,
+  "json_gzip_bytes": 68660,
+  "json_roots_only_bytes": 6029,
+  "hash_s": 0.074,
+  "max_seg_bytes": 501823
+ },
+ "rg": {
+  "segments": 855,
+  "by_kind": {
+   "magic": 50,
+   "rg": 379,
+   "bloom": 376,
+   "footer": 50
+  },
+  "flat_bytes_off_len_hash": 40848,
+  "flat_bytes_len_hash": 34008,
+  "json_bytes_len_hexhash": 67121,
+  "json_gzip_bytes": 19484,
+  "json_roots_only_bytes": 6029,
+  "hash_s": 0.051,
+  "max_seg_bytes": 823834
+ },
+ "colt": {
+  "segments": 3604,
+  "by_kind": {
+   "magic": 50,
+   "col": 2552,
+   "col_tail": 15,
+   "bloom": 934,
+   "footer": 50,
+   "bloom_tail": 3
+  },
+  "flat_bytes_off_len_hash": 161804,
+  "flat_bytes_len_hash": 132972,
+  "json_bytes_len_hexhash": 267189,
+  "json_gzip_bytes": 69534,
+  "json_roots_only_bytes": 6029,
+  "hash_s": 0.052,
+  "max_seg_bytes": 501823
+ },
+ "layout": {
+  "files_zero_row_groups": [
+   "concepts_02a00000-0000-4000-8000-000000000000.parquet",
+   "concepts_03a00000-0000-4000-8000-000000000000.parquet",
+   "concepts_04a00000-0000-4000-8000-000000000000.parquet",
+   "concepts_05a00000-0000-4000-8000-000000000000.parquet",
+   "concepts_06a00000-0000-4000-8000-000000000000.parquet",
+   "concepts_07a00000-0000-4000-8000-000000000000.parquet",
+   "grid_02a00000-0000-4000-8000-000000000000.parquet",
+   "grid_03a00000-0000-4000-8000-000000000000.parquet",
+   "grid_04a00000-0000-4000-8000-000000000000.parquet",
+   "grid_05a00000-0000-4000-8000-000000000000.parquet",
+   "grid_06a00000-0000-4000-8000-000000000000.parquet",
+   "grid_07a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_01a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_02a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_03a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_04a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_05a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_06a00000-0000-4000-8000-000000000000.parquet",
+   "ordered_07a00000-0000-4000-8000-000000000000.parquet"
+  ],
+  "codecs": [
+   "SNAPPY"
+  ],
+  "encodings": [
+   "PLAIN",
+   "PLAIN_DICTIONARY"
+  ],
+  "all_rg_chunks_contiguous": true,
+  "gap_segments": 0,
+  "gap_bytes": 0,
+  "bloom_segments": 934,
+  "bloom_bytes": 113803,
+  "bloom_without_length": 0,
+  "footer_bytes": 458830,
+  "max_footer_bytes": 30541,
+  "row_groups": 379,
+  "column_chunks": 2552,
+  "index_page_offset_present": false,
+  "file_offset_differs": 0
+ },
+ "per_file": {
+  "concepts_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 30,
+   "bloom_bytes": 1410,
+   "footer_bytes": 9414,
+   "n_col": 50,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "concepts_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 188,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "concepts_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 188,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "concepts_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 188,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "concepts_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 188,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "concepts_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 188,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "concepts_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 188,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "edges_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 44,
+   "bloom_bytes": 3542,
+   "footer_bytes": 22203,
+   "n_col": 105,
+   "n_rg": 21,
+   "rg_chunks_contiguous": true
+  },
+  "edges_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 64,
+   "bloom_bytes": 19338,
+   "footer_bytes": 28608,
+   "n_col": 135,
+   "n_rg": 27,
+   "rg_chunks_contiguous": true
+  },
+  "edges_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 12,
+   "bloom_bytes": 564,
+   "footer_bytes": 6429,
+   "n_col": 30,
+   "n_rg": 6,
+   "rg_chunks_contiguous": true
+  },
+  "edges_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 19,
+   "bloom_bytes": 2910,
+   "footer_bytes": 9560,
+   "n_col": 45,
+   "n_rg": 9,
+   "rg_chunks_contiguous": true
+  },
+  "edges_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 50,
+   "bloom_bytes": 5360,
+   "footer_bytes": 25349,
+   "n_col": 120,
+   "n_rg": 24,
+   "rg_chunks_contiguous": true
+  },
+  "edges_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 49,
+   "bloom_bytes": 4320,
+   "footer_bytes": 25339,
+   "n_col": 120,
+   "n_rg": 24,
+   "rg_chunks_contiguous": true
+  },
+  "edges_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 31,
+   "bloom_bytes": 1938,
+   "footer_bytes": 15884,
+   "n_col": 75,
+   "n_rg": 15,
+   "rg_chunks_contiguous": true
+  },
+  "grid_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 8,
+   "bloom_bytes": 10624,
+   "footer_bytes": 8012,
+   "n_col": 60,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "grid_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 219,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "grid_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 219,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "grid_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 219,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "grid_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 219,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "grid_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 219,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "grid_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 219,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "ordered_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [],
+   "encodings": [],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 187,
+   "n_col": 0,
+   "n_rg": 0,
+   "rg_chunks_contiguous": true
+  },
+  "redges_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 44,
+   "bloom_bytes": 3542,
+   "footer_bytes": 22203,
+   "n_col": 105,
+   "n_rg": 21,
+   "rg_chunks_contiguous": true
+  },
+  "redges_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 64,
+   "bloom_bytes": 20106,
+   "footer_bytes": 28630,
+   "n_col": 135,
+   "n_rg": 27,
+   "rg_chunks_contiguous": true
+  },
+  "redges_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 12,
+   "bloom_bytes": 564,
+   "footer_bytes": 6429,
+   "n_col": 30,
+   "n_rg": 6,
+   "rg_chunks_contiguous": true
+  },
+  "redges_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 18,
+   "bloom_bytes": 846,
+   "footer_bytes": 9546,
+   "n_col": 45,
+   "n_rg": 9,
+   "rg_chunks_contiguous": true
+  },
+  "redges_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 50,
+   "bloom_bytes": 5360,
+   "footer_bytes": 25348,
+   "n_col": 120,
+   "n_rg": 24,
+   "rg_chunks_contiguous": true
+  },
+  "redges_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 49,
+   "bloom_bytes": 4320,
+   "footer_bytes": 25339,
+   "n_col": 120,
+   "n_rg": 24,
+   "rg_chunks_contiguous": true
+  },
+  "redges_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 31,
+   "bloom_bytes": 1938,
+   "footer_bytes": 15884,
+   "n_col": 75,
+   "n_rg": 15,
+   "rg_chunks_contiguous": true
+  },
+  "resources_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 20,
+   "bloom_bytes": 940,
+   "footer_bytes": 11118,
+   "n_col": 90,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "resources_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 30,
+   "bloom_bytes": 1410,
+   "footer_bytes": 8840,
+   "n_col": 90,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "resources_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 3,
+   "bloom_bytes": 141,
+   "footer_bytes": 1152,
+   "n_col": 9,
+   "n_rg": 1,
+   "rg_chunks_contiguous": true
+  },
+  "resources_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 6,
+   "bloom_bytes": 282,
+   "footer_bytes": 1984,
+   "n_col": 18,
+   "n_rg": 2,
+   "rg_chunks_contiguous": true
+  },
+  "resources_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 15,
+   "bloom_bytes": 705,
+   "footer_bytes": 4515,
+   "n_col": 45,
+   "n_rg": 5,
+   "rg_chunks_contiguous": true
+  },
+  "resources_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 30,
+   "bloom_bytes": 1410,
+   "footer_bytes": 8760,
+   "n_col": 90,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "resources_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 45,
+   "bloom_bytes": 2115,
+   "footer_bytes": 13210,
+   "n_col": 135,
+   "n_rg": 15,
+   "rg_chunks_contiguous": true
+  },
+  "summary.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 0,
+   "bloom_bytes": 0,
+   "footer_bytes": 2158,
+   "n_col": 16,
+   "n_rg": 1,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_01a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 38,
+   "bloom_bytes": 12034,
+   "footer_bytes": 24941,
+   "n_col": 130,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_02a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 40,
+   "bloom_bytes": 1880,
+   "footer_bytes": 23173,
+   "n_col": 130,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_03a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 4,
+   "bloom_bytes": 188,
+   "footer_bytes": 2495,
+   "n_col": 13,
+   "n_rg": 1,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_04a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 8,
+   "bloom_bytes": 376,
+   "footer_bytes": 4739,
+   "n_col": 26,
+   "n_rg": 2,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_05a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 20,
+   "bloom_bytes": 940,
+   "footer_bytes": 11728,
+   "n_col": 65,
+   "n_rg": 5,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_06a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 40,
+   "bloom_bytes": 1880,
+   "footer_bytes": 21548,
+   "n_col": 130,
+   "n_rg": 10,
+   "rg_chunks_contiguous": true
+  },
+  "tiles_07a00000-0000-4000-8000-000000000000.parquet": {
+   "codecs": [
+    "SNAPPY"
+   ],
+   "encodings": [
+    "PLAIN",
+    "PLAIN_DICTIONARY"
+   ],
+   "bloom_without_length": 0,
+   "n_gap": 0,
+   "gap_bytes": 0,
+   "n_bloom": 60,
+   "bloom_bytes": 2820,
+   "footer_bytes": 30541,
+   "n_col": 195,
+   "n_rg": 15,
+   "rg_chunks_contiguous": true
+  }
+ }
+}

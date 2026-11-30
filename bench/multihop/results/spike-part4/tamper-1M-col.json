@@ -1,0 +1,725 @@
+{
+ "granularity": "col",
+ "cases": {
+  "1_flip_byte_in_column_chunk": {
+   "description": "edges_02 rg 26 col 0 byte 3225897 ^= 1",
+   "changed_segments": 1,
+   "pass": true,
+   "queries": [
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-0000000056bf",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-000000006de2",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000006767",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000011d88",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000d6ba",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:45493/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: Out of buffer",
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000a5a2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:45493/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: Out of buffer",
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b1:03000000-0000-4000-8000-000000000bab",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:45493/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: Out of buffer",
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b10:03000000-0000-4000-8000-0000000000f1",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:45493/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: Out of buffer",
+     "as_expected": true
+    },
+    {
+     "query": "C1",
+     "seed": "bbox",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-00000001216d",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-000000010fbd",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    }
+   ]
+  },
+  "2_flip_byte_in_footer": {
+   "description": "edges_02 footer byte 3333152 ^= 1",
+   "changed_segments": 1,
+   "pass": true,
+   "queries": [
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-0000000056bf",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-000000006de2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000006767",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000011d88",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000d6ba",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000a5a2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b1:03000000-0000-4000-8000-000000000bab",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b10:03000000-0000-4000-8000-0000000000f1",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44233/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C1",
+     "seed": "bbox",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-00000001216d",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-000000010fbd",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    }
+   ]
+  },
+  "3a_truncate_tail_4096": {
+   "description": "edges_02 minus its last 4096 bytes",
+   "changed_segments": 1,
+   "pass": true,
+   "queries": [
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-0000000056bf",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-000000006de2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000006767",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000011d88",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000d6ba",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000a5a2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b1:03000000-0000-4000-8000-000000000bab",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b10:03000000-0000-4000-8000-0000000000f1",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:33881/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "InvalidInputException: Invalid Input Error: No magic bytes found at end of file 'http://127.0.0.1:48887/edges_02a00000-0000-4000-8000-000000000000.parquet'",
+     "as_expected": true
+    },
+    {
+     "query": "C1",
+     "seed": "bbox",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-00000001216d",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-000000010fbd",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    }
+   ]
+  },
+  "3b_cut_one_segment_out": {
+   "description": "edges_02 with segment 100 (28746 bytes) removed, tail shifted down",
+   "changed_segments": 101,
+   "pass": true,
+   "queries": [
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-0000000056bf",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-000000006de2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000006767",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: TProtocolException: Invalid data",
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000011d88",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: TProtocolException: Invalid data",
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000d6ba",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: TProtocolException: Invalid data",
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000a5a2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: TProtocolException: Invalid data",
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b1:03000000-0000-4000-8000-000000000bab",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: TProtocolException: Invalid data",
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b10:03000000-0000-4000-8000-0000000000f1",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:55707/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "ERROR",
+     "baseline_error": "Error: TProtocolException: Invalid data",
+     "as_expected": true
+    },
+    {
+     "query": "C1",
+     "seed": "bbox",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-00000001216d",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-000000010fbd",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    }
+   ]
+  },
+  "4_swap_two_files": {
+   "description": "edges_02 <-> edges_03 (both genuine, signed files)",
+   "changed_segments": 243,
+   "pass": true,
+   "queries": [
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-0000000056bf",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_03a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-000000006de2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_03a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000006767",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000011d88",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000d6ba",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_03a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000a5a2",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_03a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b1:03000000-0000-4000-8000-000000000bab",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b10:03000000-0000-4000-8000-0000000000f1",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:42703/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C1",
+     "seed": "bbox",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-00000001216d",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-000000010fbd",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    }
+   ]
+  },
+  "5_stale_row_group": {
+   "description": "edges_02 genuine except row group 20 is a different valid version (rows [170246, 170247] exchange target_resource)",
+   "changed_segments": 1,
+   "pass": true,
+   "queries": [
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-0000000056bf",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q3",
+     "seed": "05000000-0000-4000-8000-000000006de2",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000006767",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q4",
+     "seed": "01000000-0000-4000-8000-000000011d88",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000d6ba",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44835/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "DIFFERENT ANSWER, no error",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "Q7",
+     "seed": "01000000-0000-4000-8000-00000000a5a2",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b1:03000000-0000-4000-8000-000000000bab",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "F1",
+     "seed": "b10:03000000-0000-4000-8000-0000000000f1",
+     "expected_affected": true,
+     "proxy": "REFUSED",
+     "proxy_error": "HTTPException: HTTP Error: HTTP GET error on 'http://127.0.0.1:44835/edges_02a00000-0000-4000-8000-000000000000.parquet' (HTTP 502 Bad Gateway)",
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C1",
+     "seed": "bbox",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-00000001216d",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    },
+    {
+     "query": "C2",
+     "seed": "01000000-0000-4000-8000-000000010fbd",
+     "expected_affected": false,
+     "proxy": "OK",
+     "proxy_error": null,
+     "baseline_no_proxy": "same answer",
+     "baseline_error": null,
+     "as_expected": true
+    }
+   ]
+  }
+ },
+ "stale_construction": {
+  "plain_rewrite_byte_identical": true,
+  "candidate_rows": 2,
+  "q7_answer_clean": [
+   "01000000-0000-4000-8000-000000004239"
+  ],
+  "q7_answer_with_stale_row_group": [
+   "01000000-0000-4000-8000-00000000423a"
+  ],
+  "row_group": 20,
+  "swapped_rows": [
+   170246,
+   170247
+  ],
+  "chunks_differing": 1,
+  "bytes_differing": 156,
+  "same_length": true
+ }
+}
