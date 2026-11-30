@@ -1,0 +1,35 @@
+{
+  "id": "C1",
+  "shape": "Buildings with role = Shelter in a fixed bbox (one centre)",
+  "seed_model": null,
+  "unrolled": false,
+  "query": {
+    "model": "Building",
+    "where": {
+      "all": [
+        {
+          "concept": {
+            "path": "role",
+            "op": "is",
+            "value": "Shelter"
+          }
+        },
+        {
+          "bbox": {
+            "path": "footprint",
+            "min_lng": "$C1.min_lng",
+            "min_lat": "$C1.min_lat",
+            "max_lng": "$C1.max_lng",
+            "max_lat": "$C1.max_lat"
+          }
+        }
+      ]
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [],
+  "notes": "Bbox corners come from the corpus params.json (C1.bbox). open_layers loads no spatial extension, so Bbox lowers to the coarse geo_* overlap \u2014 exact here because footprints are points."
+}

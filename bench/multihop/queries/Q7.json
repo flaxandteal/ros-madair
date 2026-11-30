@@ -1,0 +1,91 @@
+{
+  "id": "Q7",
+  "shape": "Building seed -> Persons whose lives_at is the seed -> carer -> lives_at",
+  "seed_model": "Building",
+  "unrolled": false,
+  "query": {
+    "model": "Building",
+    "where": {
+      "on_backlink": {
+        "path": "lives_at",
+        "model": "Person",
+        "where": {
+          "on_backlink": {
+            "path": "carer",
+            "model": "Person",
+            "where": {
+              "has_link": {
+                "path": "lives_at",
+                "target": "$SEED"
+              }
+            }
+          }
+        }
+      }
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Person",
+      "where": {
+        "has_link": {
+          "path": "lives_at",
+          "target": "$SEED"
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Person",
+      "where": {
+        "on_backlink": {
+          "path": "carer",
+          "model": "Person",
+          "where": {
+            "has_link": {
+              "path": "lives_at",
+              "target": "$SEED"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Building",
+      "where": {
+        "on_backlink": {
+          "path": "lives_at",
+          "model": "Person",
+          "where": {
+            "on_backlink": {
+              "path": "carer",
+              "model": "Person",
+              "where": {
+                "has_link": {
+                  "path": "lives_at",
+                  "target": "$SEED"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "Fully expressible without the identity placeholder: hop 1 is HasLink(lives_at, target=seed)."
+}

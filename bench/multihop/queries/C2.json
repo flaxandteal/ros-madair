@@ -1,0 +1,20 @@
+{
+  "id": "C2",
+  "shape": "Every resource linking to the seed Building, any predicate",
+  "seed_model": "Building",
+  "unrolled": false,
+  "query": {
+    "model": "Building",
+    "where": {
+      "backlink": {
+        "target": "$SEED"
+      }
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [],
+  "notes": "Untyped Backlink over edges_rev. Query.model is irrelevant to the lowering (edges_rev spans every model)."
+}

@@ -1,0 +1,153 @@
+{
+  "id": "Q3",
+  "shape": "Lemma seed -> sense -> gloss -> example -> contributor",
+  "seed_model": "Lemma",
+  "unrolled": false,
+  "query": {
+    "model": "Person",
+    "where": {
+      "on_backlink": {
+        "path": "contributor",
+        "model": "Example",
+        "where": {
+          "on_backlink": {
+            "path": "example",
+            "model": "Sense",
+            "where": {
+              "on_backlink": {
+                "path": "gloss",
+                "model": "Sense",
+                "where": {
+                  "on_backlink": {
+                    "path": "sense",
+                    "model": "Lemma",
+                    "where": {
+                      "backlink": {
+                        "target": "$SELF"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Sense",
+      "where": {
+        "on_backlink": {
+          "path": "sense",
+          "model": "Lemma",
+          "where": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Sense",
+      "where": {
+        "on_backlink": {
+          "path": "gloss",
+          "model": "Sense",
+          "where": {
+            "on_backlink": {
+              "path": "sense",
+              "model": "Lemma",
+              "where": {
+                "backlink": {
+                  "target": "$SELF"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Example",
+      "where": {
+        "on_backlink": {
+          "path": "example",
+          "model": "Sense",
+          "where": {
+            "on_backlink": {
+              "path": "gloss",
+              "model": "Sense",
+              "where": {
+                "on_backlink": {
+                  "path": "sense",
+                  "model": "Lemma",
+                  "where": {
+                    "backlink": {
+                      "target": "$SELF"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Person",
+      "where": {
+        "on_backlink": {
+          "path": "contributor",
+          "model": "Example",
+          "where": {
+            "on_backlink": {
+              "path": "example",
+              "model": "Sense",
+              "where": {
+                "on_backlink": {
+                  "path": "gloss",
+                  "model": "Sense",
+                  "where": {
+                    "on_backlink": {
+                      "path": "sense",
+                      "model": "Lemma",
+                      "where": {
+                        "backlink": {
+                          "target": "$SELF"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "Fixed 4-hop forward chain; every hop is OnBacklink (forward from a bound source set)."
+}

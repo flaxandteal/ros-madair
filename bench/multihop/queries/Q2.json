@@ -1,0 +1,861 @@
+{
+  "id": "Q2",
+  "shape": "Lemma seed -> derived_from chain to its root (<=10)",
+  "seed_model": "Lemma",
+  "unrolled": true,
+  "query": {
+    "model": "Lemma",
+    "where": {
+      "all": [
+        {
+          "any": [
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "backlink": {
+                    "target": "$SELF"
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "backlink": {
+                        "target": "$SELF"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "backlink": {
+                            "target": "$SELF"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "backlink": {
+                                "target": "$SELF"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "on_backlink": {
+                                "path": "derived_from",
+                                "model": "Lemma",
+                                "where": {
+                                  "backlink": {
+                                    "target": "$SELF"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "on_backlink": {
+                                "path": "derived_from",
+                                "model": "Lemma",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "derived_from",
+                                    "model": "Lemma",
+                                    "where": {
+                                      "backlink": {
+                                        "target": "$SELF"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "on_backlink": {
+                                "path": "derived_from",
+                                "model": "Lemma",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "derived_from",
+                                    "model": "Lemma",
+                                    "where": {
+                                      "on_backlink": {
+                                        "path": "derived_from",
+                                        "model": "Lemma",
+                                        "where": {
+                                          "backlink": {
+                                            "target": "$SELF"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "on_backlink": {
+                                "path": "derived_from",
+                                "model": "Lemma",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "derived_from",
+                                    "model": "Lemma",
+                                    "where": {
+                                      "on_backlink": {
+                                        "path": "derived_from",
+                                        "model": "Lemma",
+                                        "where": {
+                                          "on_backlink": {
+                                            "path": "derived_from",
+                                            "model": "Lemma",
+                                            "where": {
+                                              "backlink": {
+                                                "target": "$SELF"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "on_backlink": {
+                                "path": "derived_from",
+                                "model": "Lemma",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "derived_from",
+                                    "model": "Lemma",
+                                    "where": {
+                                      "on_backlink": {
+                                        "path": "derived_from",
+                                        "model": "Lemma",
+                                        "where": {
+                                          "on_backlink": {
+                                            "path": "derived_from",
+                                            "model": "Lemma",
+                                            "where": {
+                                              "on_backlink": {
+                                                "path": "derived_from",
+                                                "model": "Lemma",
+                                                "where": {
+                                                  "backlink": {
+                                                    "target": "$SELF"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "derived_from",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "derived_from",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "derived_from",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "derived_from",
+                            "model": "Lemma",
+                            "where": {
+                              "on_backlink": {
+                                "path": "derived_from",
+                                "model": "Lemma",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "derived_from",
+                                    "model": "Lemma",
+                                    "where": {
+                                      "on_backlink": {
+                                        "path": "derived_from",
+                                        "model": "Lemma",
+                                        "where": {
+                                          "on_backlink": {
+                                            "path": "derived_from",
+                                            "model": "Lemma",
+                                            "where": {
+                                              "on_backlink": {
+                                                "path": "derived_from",
+                                                "model": "Lemma",
+                                                "where": {
+                                                  "on_backlink": {
+                                                    "path": "derived_from",
+                                                    "model": "Lemma",
+                                                    "where": {
+                                                      "backlink": {
+                                                        "target": "$SELF"
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "not": {
+            "has_link": {
+              "path": "derived_from"
+            }
+          }
+        }
+      ]
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "backlink": {
+                  "target": "$SELF"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "backlink": {
+                      "target": "$SELF"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "backlink": {
+                          "target": "$SELF"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "on_backlink": {
+                          "path": "derived_from",
+                          "model": "Lemma",
+                          "where": {
+                            "backlink": {
+                              "target": "$SELF"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "on_backlink": {
+                          "path": "derived_from",
+                          "model": "Lemma",
+                          "where": {
+                            "on_backlink": {
+                              "path": "derived_from",
+                              "model": "Lemma",
+                              "where": {
+                                "backlink": {
+                                  "target": "$SELF"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "on_backlink": {
+                          "path": "derived_from",
+                          "model": "Lemma",
+                          "where": {
+                            "on_backlink": {
+                              "path": "derived_from",
+                              "model": "Lemma",
+                              "where": {
+                                "on_backlink": {
+                                  "path": "derived_from",
+                                  "model": "Lemma",
+                                  "where": {
+                                    "backlink": {
+                                      "target": "$SELF"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "on_backlink": {
+                          "path": "derived_from",
+                          "model": "Lemma",
+                          "where": {
+                            "on_backlink": {
+                              "path": "derived_from",
+                              "model": "Lemma",
+                              "where": {
+                                "on_backlink": {
+                                  "path": "derived_from",
+                                  "model": "Lemma",
+                                  "where": {
+                                    "on_backlink": {
+                                      "path": "derived_from",
+                                      "model": "Lemma",
+                                      "where": {
+                                        "backlink": {
+                                          "target": "$SELF"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "on_backlink": {
+                          "path": "derived_from",
+                          "model": "Lemma",
+                          "where": {
+                            "on_backlink": {
+                              "path": "derived_from",
+                              "model": "Lemma",
+                              "where": {
+                                "on_backlink": {
+                                  "path": "derived_from",
+                                  "model": "Lemma",
+                                  "where": {
+                                    "on_backlink": {
+                                      "path": "derived_from",
+                                      "model": "Lemma",
+                                      "where": {
+                                        "on_backlink": {
+                                          "path": "derived_from",
+                                          "model": "Lemma",
+                                          "where": {
+                                            "backlink": {
+                                              "target": "$SELF"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "derived_from",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "derived_from",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "derived_from",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "derived_from",
+                      "model": "Lemma",
+                      "where": {
+                        "on_backlink": {
+                          "path": "derived_from",
+                          "model": "Lemma",
+                          "where": {
+                            "on_backlink": {
+                              "path": "derived_from",
+                              "model": "Lemma",
+                              "where": {
+                                "on_backlink": {
+                                  "path": "derived_from",
+                                  "model": "Lemma",
+                                  "where": {
+                                    "on_backlink": {
+                                      "path": "derived_from",
+                                      "model": "Lemma",
+                                      "where": {
+                                        "on_backlink": {
+                                          "path": "derived_from",
+                                          "model": "Lemma",
+                                          "where": {
+                                            "on_backlink": {
+                                              "path": "derived_from",
+                                              "model": "Lemma",
+                                              "where": {
+                                                "backlink": {
+                                                  "target": "$SELF"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "Unrolled to depth 10: ancestors = Any(anc_1..anc_10); root = ancestor with no derived_from link (Not(HasLink), exact so negatable; lowers to `tiles EXCEPT ...`, a scan over every model's tiles)."
+}

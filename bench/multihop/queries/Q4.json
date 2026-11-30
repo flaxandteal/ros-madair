@@ -1,0 +1,133 @@
+{
+  "id": "Q4",
+  "shape": "Building seed -> keyholder -> member_of -> holds_keys_for (other buildings)",
+  "seed_model": "Building",
+  "unrolled": false,
+  "query": {
+    "model": "Building",
+    "where": {
+      "all": [
+        {
+          "on_backlink": {
+            "path": "holds_keys_for",
+            "model": "Organisation",
+            "where": {
+              "on_backlink": {
+                "path": "member_of",
+                "model": "Person",
+                "where": {
+                  "on_backlink": {
+                    "path": "keyholder",
+                    "model": "Building",
+                    "where": {
+                      "backlink": {
+                        "target": "$SELF"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      ]
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Person",
+      "where": {
+        "on_backlink": {
+          "path": "keyholder",
+          "model": "Building",
+          "where": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "member_of",
+          "model": "Person",
+          "where": {
+            "on_backlink": {
+              "path": "keyholder",
+              "model": "Building",
+              "where": {
+                "backlink": {
+                  "target": "$SELF"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Building",
+      "where": {
+        "all": [
+          {
+            "on_backlink": {
+              "path": "holds_keys_for",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "member_of",
+                  "model": "Person",
+                  "where": {
+                    "on_backlink": {
+                      "path": "keyholder",
+                      "model": "Building",
+                      "where": {
+                        "backlink": {
+                          "target": "$SELF"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "backlink": {
+                "target": "$SELF"
+              }
+            }
+          }
+        ]
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "'Other buildings' = All(hop3, Not(seed)); Not lowers to `tiles EXCEPT (seed)`."
+}

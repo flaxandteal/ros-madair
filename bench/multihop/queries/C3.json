@@ -1,0 +1,70 @@
+{
+  "id": "C3",
+  "shape": "Count of distinct keyholders per Organisation across all Buildings (via member_of)",
+  "seed_model": null,
+  "unrolled": false,
+  "query": {
+    "model": "Organisation",
+    "where": {
+      "on_backlink": {
+        "path": "member_of",
+        "model": "Person",
+        "where": {
+          "on_backlink": {
+            "path": "keyholder",
+            "model": "Building",
+            "where": {
+              "all": []
+            }
+          }
+        }
+      }
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Person",
+      "where": {
+        "on_backlink": {
+          "path": "keyholder",
+          "model": "Building",
+          "where": {
+            "all": []
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "member_of",
+          "model": "Person",
+          "where": {
+            "on_backlink": {
+              "path": "keyholder",
+              "model": "Building",
+              "where": {
+                "all": []
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "GAP G3: no GROUP BY / per-group count measure in the IR. This IR selects the organisations (>=1 keyholder member; the 2 dense hops); it is paired with counting SQL (`pair_sql` below, run by the harness over the same views) and the result row C3 is that aggregate. The IR-only selection is reported separately as C3-ir. All([]) lowers to every tile of every model; the keyholder src_node restricts it.",
+  "pair_sql": "SELECT m.target_resource AS org, count(DISTINCT k.target_resource) AS keyholders FROM edges k JOIN edges m ON m.src_resource = k.target_resource WHERE k.src_node = '$NODE.Building.keyholder' AND m.src_node = '$NODE.Person.member_of' AND m.target_resource IN (<compiled C3 IR>) GROUP BY 1"
+}

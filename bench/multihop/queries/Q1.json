@@ -1,0 +1,219 @@
+{
+  "id": "Q1",
+  "shape": "Lemma seed -> see_also transitively, depth 1..4, distinct",
+  "seed_model": "Lemma",
+  "unrolled": true,
+  "query": {
+    "model": "Lemma",
+    "where": {
+      "all": [
+        {
+          "any": [
+            {
+              "on_backlink": {
+                "path": "see_also",
+                "model": "Lemma",
+                "where": {
+                  "backlink": {
+                    "target": "$SELF"
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "see_also",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "see_also",
+                    "model": "Lemma",
+                    "where": {
+                      "backlink": {
+                        "target": "$SELF"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "see_also",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "see_also",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "see_also",
+                        "model": "Lemma",
+                        "where": {
+                          "backlink": {
+                            "target": "$SELF"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "see_also",
+                "model": "Lemma",
+                "where": {
+                  "on_backlink": {
+                    "path": "see_also",
+                    "model": "Lemma",
+                    "where": {
+                      "on_backlink": {
+                        "path": "see_also",
+                        "model": "Lemma",
+                        "where": {
+                          "on_backlink": {
+                            "path": "see_also",
+                            "model": "Lemma",
+                            "where": {
+                              "backlink": {
+                                "target": "$SELF"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "not": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      ]
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "see_also",
+          "model": "Lemma",
+          "where": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "see_also",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "see_also",
+              "model": "Lemma",
+              "where": {
+                "backlink": {
+                  "target": "$SELF"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "see_also",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "see_also",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "see_also",
+                  "model": "Lemma",
+                  "where": {
+                    "backlink": {
+                      "target": "$SELF"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Lemma",
+      "where": {
+        "on_backlink": {
+          "path": "see_also",
+          "model": "Lemma",
+          "where": {
+            "on_backlink": {
+              "path": "see_also",
+              "model": "Lemma",
+              "where": {
+                "on_backlink": {
+                  "path": "see_also",
+                  "model": "Lemma",
+                  "where": {
+                    "on_backlink": {
+                      "path": "see_also",
+                      "model": "Lemma",
+                      "where": {
+                        "backlink": {
+                          "target": "$SELF"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "Variable-length path unrolled to depth 4 as Any(chain_1..chain_4). Each chain_k is compiled independently (no shared sub-plan), so chain_4 re-evaluates chain_1..3. The seed is excluded (SPEC resolved semantics) via All(.., Not(seed)), lowering to `tiles EXCEPT (seed)`. Prefix k is the k-step walk set; the harness BFS-dedupes it against the seed and shallower depths for hop_frontier."
+}

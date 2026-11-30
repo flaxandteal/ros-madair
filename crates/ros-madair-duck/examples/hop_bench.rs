@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! **Multihop timing harness** (Phase 0, WP0.1) — `bench/multihop/SPEC.md`.
+//!
+//! ```text
+//! cargo build --release -j2 -p ros-madair-duck --example hop_bench
+//! target/release/examples/hop_bench <corpus_dir> --scale 1M \
+//!     [--queries bench/multihop/queries] [--out bench/multihop/results/rm-1M.json] \
+//!     [--only Q1,Q4] [--verify-csv]
+//! ```
+//!
+//! `<corpus_dir>` is a `gen_hop_corpus` output (`head/`, `input/graphs/`, `seeds.json`,
+//! `params.json`, `csv/`). For every query file it substitutes the seed, compiles the
+//! Query IR with the ONE compiler (`ros_madair_compile::compile_query`), runs it from
+//! each of the 20 seeds (one unrecorded warm-up run first), and records p50/p95 wall
+//! ms, rows out, and per-hop frontier sizes (each `hop_prefixes` entry evaluated on
+//! its own, untimed).
+//!
+//! **How the head is opened.** `DuckReader::open_layers(&[head])` is called first —
+//! the app's path, including the FORMAT_VERSION and tamper gates — and is used to
+//! cross-check (and separately time) every query the IR can express end to end. The
+//! timed runs go through a second in-memory connection whose views are the exact
+//! single-layer form `open_layers` builds (`SELECT * FROM read_parquet('<glob>') base`),
+//! because `DuckReader` does not expose its connection and the forward-from-seed
+//! queries need one SQL splice the IR cannot express (AUDIT gap G1: no resource-id
+//! leaf). The splice replaces the compiled `$SELF` placeholder backlink with
+//! `SELECT '<seed>' AS resource_id`; nothing else in the compiled SQL is touched.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use alizarin_core::graph::StaticGraph;
+use duckdb::Connection;
+use ros_madair_duck::DuckReader;
+use ros_madair_query::{Expr, Query};
+use serde_json::{json, Value};
+
+const SELF_PLACEHOLDER: &str = "$SELF";
+/// Timed runs per seed (baselines/run.py `--runs` default).
+const RUNS: usize = 5;
+
+fn die(msg: impl std::fmt::Display) -> ! {
+    eprintln!("hop_bench: {msg}");
+    std::process::exit(1)
+}
+
+fn lit(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Load a graph file; returns (display name, graph).
+fn load_graph(p: &Path) -> (String, StaticGraph) {
+    let raw: Value = serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| die(e)))
+        .unwrap_or_else(|e| die(e));
+    let g = raw.get("graph").and_then(|g| g.get(0)).cloned().unwrap_or(raw);
+    let name = g.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
+    let mut g: StaticGraph = serde_json::from_value(g).unwrap_or_else(|e| die(e));
+    g.build_indices();
+    (name, g)
+}
+
+/// Rewrite human model names to graph ids (the compiler matches hops by graph id).
+fn rewrite_models(e: &mut Expr, name2gid: &HashMap<String, String>) {
+    match e {
+        Expr::All(v) | Expr::Any(v) | Expr::OnTile(v) => {
+            v.iter_mut().for_each(|c| rewrite_models(c, name2gid))
+        }
+        Expr::Not(b) => rewrite_models(b, name2gid),
+        Expr::OnLink { model, r#where, .. } | Expr::OnBacklink { model, r#where, .. } => {
+            if let Some(g) = name2gid.get(model.as_str()) {
+                *model = g.clone();
+            }
+            rewrite_models(r#where, name2gid);
+        }
+        _ => {}
+    }
+}
+
+struct Ctx {
+    conn: Connection,
+    reader: DuckReader,
+    graphs: Vec<StaticGraph>,
+    name2gid: HashMap<String, String>,
+    registry: ros_madair_handlers::ExtensionTypeRegistry,
+    has_catalog: bool,
+    has_edges: bool,
+    has_concept_index: bool,
+    has_ordered: bool,
+    has_grid: bool,
+    params: Value,
+}
+
+impl Ctx {
+    /// Seed/param substitution on the raw IR JSON, then parse + model rewrite.
+    fn instantiate(&self, ir: &Value, seed: Option<&str>) -> Query {
+        let mut text = serde_json::to_string(ir).unwrap();
+        if let Some(s) = seed {
+            text = text.replace("\"$SEED\"", &format!("\"{s}\""));
+        }
+        if let Some(b) = self.params.pointer("/C1/bbox") {
+            for k in ["min_lng", "min_lat", "max_lng", "max_lat"] {
+                text = text.replace(&format!("\"$C1.{k}\""), &b[k].to_string());
+            }
+        }
+        let mut q: Query = serde_json::from_str(&text).unwrap_or_else(|e| die(format!("IR: {e}")));
+        if let Some(g) = self.name2gid.get(q.model.as_str()) {
+            q.model = g.clone();
+        }
+        if let Some(w) = q.r#where.as_mut() {
+            rewrite_models(w, &self.name2gid);
+        }
+        q
+    }
+
+    fn root_and_graphs(&self, q: &Query) -> (&StaticGraph, Vec<&StaticGraph>) {
+        let root = self
+            .graphs
+            .iter()
+            .find(|g| g.graphid == q.model)
+            .unwrap_or_else(|| die(format!("no graph for model {}", q.model)));
+        let mut all: Vec<&StaticGraph> = vec![root];
+        all.extend(self.graphs.iter().filter(|g| g.graphid != q.model));
+        (root, all)
+    }
+
+    /// Compile with the one compiler, then splice the seed identity (gap G1).
+    fn compile(&self, q: &Query, seed: Option<&str>) -> Result<String, String> {
+        let (root, all) = self.root_and_graphs(q);
+        let sql = ros_madair_compile::compile_query(
+            q,
+            root,
+            &all,
+            &self.registry,
+            self.has_catalog,
+            self.has_edges,
+            self.has_concept_index,
+            self.has_ordered,
+            self.has_grid,
+            false,
+            &Default::default(),
+        )
+        .map_err(|e| e.0)?;
+        let marker = format!(
+            "SELECT DISTINCT src_resource AS resource_id FROM edges_rev WHERE target_resource = '{}'",
+            SELF_PLACEHOLDER
+        );
+        let ir_uses_self = serde_json::to_string(q).map_err(|e| e.to_string())?.contains(SELF_PLACEHOLDER);
+        let sql = if ir_uses_self {
+            // Fail closed: if the compiler's Backlink lowering ever changes shape, the
+            // splice must not silently leave a literal '$SELF' probe (empty answer).
+            if !sql.contains(&marker) {
+                return Err(format!(
+                    "IR contains {SELF_PLACEHOLDER} but the compiled SQL lacks the splice marker \
+                     `{marker}` — the Backlink lowering changed; refusing to run\n{sql}"
+                ));
+            }
+            let s = seed.ok_or("query uses $SELF but has no seed")?;
+            sql.replace(&marker, &format!("SELECT '{}' AS resource_id", lit(s)))
+        } else {
+            sql
+        };
+        Ok(format!(
+            "SELECT resource_id FROM ({sql}) t ORDER BY resource_id"
+        ))
+    }
+
+    fn run_sql(&self, sql: &str) -> Vec<String> {
+        let mut stmt = self
+            .conn
+            .prepare(sql)
+            .unwrap_or_else(|e| die(format!("prepare: {e}\n{sql}")));
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap_or_else(|e| die(format!("query: {e}")));
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    /// Instantiate + compile (+ splice), OUTSIDE the timed region.
+    fn sql_for(&self, ir: &Value, seed: Option<&str>) -> String {
+        let q = self.instantiate(ir, seed);
+        self.compile(&q, seed).unwrap_or_else(|e| die(e))
+    }
+
+    /// One timed execution of already-compiled SQL: prepare + execute + collect every id.
+    fn exec_timed(&self, sql: &str) -> (f64, Vec<String>) {
+        let t = Instant::now();
+        let ids = self.run_sql(sql);
+        (t.elapsed().as_secs_f64() * 1e3, ids)
+    }
+
+    /// The app path, for IR-native queries (no $SELF): `resolve_ids_linked`.
+    fn via_reader(&self, ir: &Value, seed: Option<&str>) -> (f64, Vec<String>) {
+        let t = Instant::now();
+        let q = self.instantiate(ir, seed);
+        let (root, all) = self.root_and_graphs(&q);
+        let ids = self
+            .reader
+            .resolve_ids_linked(&q, root, &all[1..], &self.registry)
+            .unwrap_or_else(|e| die(format!("reader: {e}")));
+        (t.elapsed().as_secs_f64() * 1e3, ids)
+    }
+}
+
+fn pct(v: &[f64], p: f64) -> f64 {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    if s.is_empty() {
+        return f64::NAN;
+    }
+    // Nearest-rank percentile.
+    let rank = ((p / 100.0) * s.len() as f64).ceil().max(1.0) as usize;
+    s[rank.min(s.len()) - 1]
+}
+fn median_u(v: &[usize]) -> usize {
+    let f: Vec<f64> = v.iter().map(|x| *x as f64).collect();
+    pct(&f, 50.0) as usize
+}
+fn r3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let mut corpus: Option<PathBuf> = None;
+    let mut scale = String::from("?");
+    let mut queries_dir = PathBuf::from("bench/multihop/queries");
+    let mut out: Option<PathBuf> = None;
+    let mut only: Option<Vec<String>> = None;
+    let mut verify_csv = false;
+    let mut dump_sql: Option<PathBuf> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--scale" => {
+                i += 1;
+                scale = args[i].clone();
+            }
+            "--queries" => {
+                i += 1;
+                queries_dir = PathBuf::from(&args[i]);
+            }
+            "--out" => {
+                i += 1;
+                out = Some(PathBuf::from(&args[i]));
+            }
+            "--only" => {
+                i += 1;
+                only = Some(args[i].split(',').map(String::from).collect());
+            }
+            "--verify-csv" => verify_csv = true,
+            "--dump-sql" => {
+                i += 1;
+                dump_sql = Some(PathBuf::from(&args[i]));
+            }
+            a if corpus.is_none() => corpus = Some(PathBuf::from(a)),
+            a => die(format!("unexpected arg {a}")),
+        }
+        i += 1;
+    }
+    let corpus = corpus.unwrap_or_else(|| die("usage: hop_bench <corpus_dir> --scale S ..."));
+    let head = corpus.join("head");
+    let out = out.unwrap_or_else(|| PathBuf::from(format!("bench/multihop/results/rm-{scale}.json")));
+
+    // --- open: the app path first (version + tamper gates) ---
+    let t_open = Instant::now();
+    let reader = DuckReader::open_layers(&[head.as_path()]).unwrap_or_else(|e| die(e));
+    let open_ms = t_open.elapsed().as_secs_f64() * 1e3;
+    let trust = ros_madair_duck::verify_snapshot(&head)
+        .map(|t| format!("{t:?}"))
+        .unwrap_or_else(|e| format!("verify error: {e}"));
+    let trust_short: String = trust.chars().take(60).collect();
+
+    let manifest: ros_madair_format::Manifest =
+        serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap_or_else(|e| die(e)))
+            .unwrap_or_else(|e| die(e));
+    let registry = ros_madair_handlers::registry_from_declarations(&manifest.handlers)
+        .unwrap_or_else(|e| die(e));
+
+    // --- the mirror connection: open_layers' single-layer views, verbatim ---
+    let conn = Connection::open_in_memory().unwrap();
+    let glob_has = |pat: &str| -> Option<String> {
+        let g = format!("{}/{}", head.display(), pat);
+        let n: i64 = conn
+            .query_row(&format!("SELECT count(*) FROM glob('{}')", lit(&g)), [], |r| r.get(0))
+            .unwrap_or(0);
+        (n > 0).then(|| format!("read_parquet('{}')", lit(&g)))
+    };
+    let mut flags = HashMap::new();
+    for (view, pat) in [
+        ("tiles", "tiles_*.parquet"),
+        ("edges", "edges_*.parquet"),
+        ("edges_rev", "redges_*.parquet"),
+        ("concept_index", "concepts_*.parquet"),
+        ("ordered_index", "ordered_*.parquet"),
+        ("grid", "grid_*.parquet"),
+        ("resources", "resources_*.parquet"),
+    ] {
+        let src = glob_has(pat);
+        if let Some(src) = &src {
+            conn.execute_batch(&format!("CREATE VIEW {view} AS SELECT * FROM {src} base;"))
+                .unwrap_or_else(|e| die(e));
+        }
+        flags.insert(view, src.is_some());
+    }
+    let has_catalog = if let Some(src) = glob_has("concept_catalog.parquet") {
+        conn.execute_batch(&format!(
+            "CREATE VIEW concepts AS SELECT concept_id, dfs_enter, dfs_leave, label, value_ids FROM \
+             (SELECT *, 0 AS _layer FROM {src}) \
+             QUALIFY row_number() OVER (PARTITION BY concept_id ORDER BY _layer DESC) = 1;"
+        ))
+        .unwrap_or_else(|e| die(e));
+        true
+    } else {
+        false
+    };
+    let duck_version: String = conn
+        .query_row("SELECT version()", [], |r| r.get(0))
+        .unwrap_or_default();
+
+    // --- graphs, params, seeds ---
+    let mut graphs = Vec::new();
+    let mut name2gid: HashMap<String, String> = HashMap::new();
+    let mut gpaths: Vec<PathBuf> = std::fs::read_dir(corpus.join("input/graphs"))
+        .unwrap_or_else(|e| die(e))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    gpaths.sort();
+    for p in gpaths {
+        let (name, g) = load_graph(&p);
+        name2gid.insert(name, g.graphid.clone());
+        graphs.push(g);
+    }
+    let params: Value =
+        serde_json::from_slice(&std::fs::read(corpus.join("params.json")).unwrap()).unwrap();
+    let seeds: Value =
+        serde_json::from_slice(&std::fs::read(corpus.join("seeds.json")).unwrap()).unwrap();
+    let edges_total = serde_json::from_slice::<Value>(&std::fs::read(corpus.join("stats.json")).unwrap())
+        .unwrap()["edges_total"]
+        .as_u64()
+        .unwrap_or(0);
+
+    // Corpus fingerprint = sha256(stats.json bytes || seeds.json bytes) (what make_corpus.sh
+    // writes into READY); sha1 of the same bytes too, which is what baselines/run.py records.
+    let fp_bytes = [
+        std::fs::read(corpus.join("stats.json")).unwrap(),
+        std::fs::read(corpus.join("seeds.json")).unwrap(),
+    ]
+    .concat();
+    let hexdig = |cmd: &str| -> String {
+        use std::io::Write as _;
+        let mut ch = std::process::Command::new(cmd)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| die(format!("{cmd}: {e}")));
+        ch.stdin.take().unwrap().write_all(&fp_bytes).unwrap();
+        let out = ch.wait_with_output().unwrap();
+        String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_string()
+    };
+    let fingerprint = hexdig("sha256sum");
+    let fingerprint_sha1 = hexdig("sha1sum");
+    if let Ok(ready) = std::fs::read_to_string(corpus.join("READY")) {
+        if ready.trim() != fingerprint {
+            eprintln!("WARNING: READY ({}) does not match the corpus fingerprint {fingerprint}", ready.trim());
+        }
+    } else {
+        eprintln!("WARNING: no READY file in {}", corpus.display());
+    }
+    let ctx = Ctx {
+        conn,
+        reader,
+        graphs,
+        name2gid,
+        registry,
+        has_catalog,
+        has_edges: flags["edges"],
+        has_concept_index: flags["concept_index"],
+        has_ordered: flags["ordered_index"],
+        has_grid: flags["grid"],
+        params,
+    };
+    eprintln!(
+        "opened {} in {open_ms:.1} ms ({trust_short}); duckdb {duck_version}; edges={edges_total}",
+        head.display()
+    );
+
+    // --- queries ---
+    let mut qpaths: Vec<PathBuf> = std::fs::read_dir(&queries_dir)
+        .unwrap_or_else(|e| die(format!("{}: {e}", queries_dir.display())))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    qpaths.sort_by_key(|p| {
+        let s = p.file_stem().unwrap().to_string_lossy().to_string();
+        (if s.starts_with('Q') { 0 } else { 1 }, s)
+    });
+
+    let mut results = Vec::new();
+    let mut answers: HashMap<String, Vec<(String, Vec<String>)>> = HashMap::new();
+    for qp in &qpaths {
+        let qf: Value = serde_json::from_slice(&std::fs::read(qp).unwrap()).unwrap();
+        let id = qf["id"].as_str().unwrap().to_string();
+        if let Some(o) = &only {
+            if !o.contains(&id) {
+                continue;
+            }
+        }
+        let ir = &qf["query"];
+        if let Some(d) = &dump_sql {
+            let seeds_of = seeds.get(&id).and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|v| v.as_str()).map(String::from);
+            let q = ctx.instantiate(ir, seeds_of.as_deref());
+            let raw = {
+                let (root, all) = ctx.root_and_graphs(&q);
+                ros_madair_compile::compile_query(&q, root, &all, &ctx.registry, ctx.has_catalog, ctx.has_edges,
+                    ctx.has_concept_index, ctx.has_ordered, ctx.has_grid, false, &Default::default())
+            };
+            std::fs::create_dir_all(d).ok();
+            let txt = match raw {
+                Ok(sql) => format!("-- {id}: compiled by ros_madair_compile::compile_query (seed {:?})\n-- (harness splices $SELF -> SELECT '<seed>' AS resource_id; see AUDIT G1)\n{sql}\n", seeds_of),
+                Err(e) => format!("-- {id}: COMPILE ERROR: {}\n", e.0),
+            };
+            std::fs::write(d.join(format!("{id}.sql")), txt).unwrap();
+        }
+        let uses_self = serde_json::to_string(ir).unwrap().contains(SELF_PLACEHOLDER);
+        let seed_list: Vec<Option<String>> = match seeds.get(&id).and_then(|v| v.as_array()) {
+            Some(a) if !a.is_empty() => a.iter().map(|s| Some(s.as_str().unwrap().to_string())).collect(),
+            _ => vec![None],
+        };
+        // Timing protocol = baselines/run.py: a global warm-up pass over every seed (seedless:
+        // 3 runs), then per seed 1 warm-up + RUNS timed runs, seed time = median; p50/p95 over
+        // the seed times (seedless: over 20 timed runs). Compile is outside the timed region.
+        let seedless = seeds.get(&id).and_then(|v| v.as_array()).is_none_or(|a| a.is_empty());
+        let compiled: Vec<String> = seed_list.iter().map(|s| ctx.sql_for(ir, s.as_deref())).collect();
+        if seedless {
+            for _ in 0..3 {
+                let _ = ctx.exec_timed(&compiled[0]);
+            }
+        } else {
+            for sql in &compiled {
+                let _ = ctx.exec_timed(sql);
+            }
+        }
+        let mut times = Vec::new();
+        let mut rows = Vec::new();
+        let prefixes = qf["hop_prefixes"].as_array().cloned().unwrap_or_default();
+        let mut frontiers: Vec<Vec<usize>> = vec![Vec::new(); prefixes.len()];
+        let mut ans = Vec::new();
+        for (si, s) in seed_list.iter().enumerate() {
+            let sql = &compiled[si];
+            let (_, ids) = ctx.exec_timed(sql); // per-seed warm-up; also the answer
+            if seedless {
+                if si == 0 {
+                    for _ in 0..20 {
+                        times.push(ctx.exec_timed(sql).0);
+                    }
+                }
+            } else {
+                let per: Vec<f64> = (0..RUNS).map(|_| ctx.exec_timed(sql).0).collect();
+                times.push(pct(&per, 50.0));
+            }
+            rows.push(ids.len());
+            // hop_frontier: nodes FIRST reached at each depth (BFS: deduplicated against the
+            // seed and every shallower depth), per the SPEC's resolved semantics.
+            let mut seen: std::collections::HashSet<String> = s.iter().cloned().collect();
+            for (k, p) in prefixes.iter().enumerate() {
+                let q = ctx.instantiate(p, s.as_deref());
+                let sql = ctx.compile(&q, s.as_deref()).unwrap_or_else(|e| die(e));
+                let level = ctx.run_sql(&sql);
+                let fresh = level.iter().filter(|x| !seen.contains(*x)).count();
+                frontiers[k].push(fresh);
+                seen.extend(level);
+            }
+            ans.push((s.clone().unwrap_or_default(), ids));
+        }
+        let mut notes = qf["notes"].as_str().unwrap_or("").to_string();
+        if uses_self {
+            notes.push_str(" [seed identity spliced into compiled SQL: gap G1]");
+        } else {
+            // IR-native end to end: cross-check against the app's reader + time it there.
+            let _ = ctx.via_reader(ir, seed_list[0].as_deref());
+            let mut rt = Vec::new();
+            for (s, ids) in &ans {
+                let sd = (!s.is_empty()).then_some(s.as_str());
+                let (ms, rids) = ctx.via_reader(ir, sd);
+                if &rids != ids {
+                    die(format!("{id}: open_layers reader disagrees for seed {s:?} ({} vs {})", rids.len(), ids.len()));
+                }
+                rt.push(ms);
+            }
+            notes.push_str(&format!(
+                " [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included: p50={:.2} ms p95={:.2} ms]",
+                pct(&rt, 50.0),
+                pct(&rt, 95.0)
+            ));
+        }
+        // C3's IR only selects the organisations; the C3 row is the paired aggregate below.
+        let row_id = if id == "C3" { "C3-ir".to_string() } else { id.clone() };
+        if id == "C3" {
+            notes.push_str(" [RM measurement for C3: the IR selection alone. The SPEC aggregate row C3 is hand SQL wrapping this IR (G3)]");
+        }
+        let rec = json!({
+            "system": "ros-madair",
+            "version": format!("ros-madair-duck {} / duckdb {}", env!("CARGO_PKG_VERSION"), duck_version),
+            "scale_edges": edges_total,
+            "query": row_id,
+            "seeds": if seedless { 0 } else { seed_list.len() },
+            "timed_runs_per_seed": if seedless { 20 } else { RUNS },
+            "corpus_fingerprint": fingerprint,
+            "corpus_fingerprint_sha1": fingerprint_sha1,
+            "p50_ms": r3(pct(&times, 50.0)),
+            "p95_ms": r3(pct(&times, 95.0)),
+            "rows_out_p50": median_u(&rows),
+            "hop_frontier_p50": frontiers.iter().map(|f| median_u(f)).collect::<Vec<_>>(),
+            "warm": true,
+            "notes": notes,
+        });
+        eprintln!(
+            "{row_id:<6} p50={:>9.2} ms  p95={:>9.2} ms  rows_p50={:<7} frontier_p50={}",
+            pct(&times, 50.0),
+            pct(&times, 95.0),
+            median_u(&rows),
+            rec["hop_frontier_p50"]
+        );
+        results.push(rec);
+        answers.insert(id, ans);
+    }
+
+    // --- C3: the real aggregate = the compiled C3 IR (selects the organisations) paired
+    // with counting SQL over the same views (gap G3: the IR has no per-group count). ---
+    let mut c3_counts: Vec<(String, i64)> = Vec::new();
+    if only.as_ref().is_none_or(|o| o.iter().any(|x| x == "C3")) {
+        let qf: Value = serde_json::from_slice(&std::fs::read(queries_dir.join("C3.json")).unwrap()).unwrap();
+        let ir_sql = ctx.compile(&ctx.instantiate(&qf["query"], None), None).unwrap_or_else(|e| die(e));
+        let kh = ctx.params.pointer("/node_ids/Building/keyholder").and_then(|v| v.as_str()).unwrap();
+        let mo = ctx.params.pointer("/node_ids/Person/member_of").and_then(|v| v.as_str()).unwrap();
+        let sql = format!(
+            "SELECT m.target_resource AS org, count(DISTINCT k.target_resource) AS n \
+             FROM edges k JOIN edges m ON m.src_resource = k.target_resource \
+             WHERE k.src_node = '{kh}' AND m.src_node = '{mo}' \
+               AND m.target_resource IN ({ir_sql}) GROUP BY 1 ORDER BY 1"
+        );
+        {
+            let mut stmt = ctx.conn.prepare(&sql).unwrap();
+            c3_counts = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(|x| x.unwrap())
+                .collect();
+        }
+        let run = || {
+            let t = Instant::now();
+            let mut stmt = ctx.conn.prepare(&sql).unwrap();
+            let n = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .count();
+            (t.elapsed().as_secs_f64() * 1e3, n)
+        };
+        for _ in 0..4 {
+            let _ = run(); // seedless protocol: 3 global warm-ups + 1 warm-up
+        }
+        let mut times = Vec::new();
+        let mut n = 0;
+        for _ in 0..20 {
+            let (ms, k) = run();
+            times.push(ms);
+            n = k;
+        }
+        eprintln!("C3     p50={:>9.2} ms  p95={:>9.2} ms  rows={n}", pct(&times, 50.0), pct(&times, 95.0));
+        results.push(json!({
+            "system": "ros-madair",
+            "version": format!("ros-madair-duck {} / duckdb {}", env!("CARGO_PKG_VERSION"), duck_version),
+            "scale_edges": edges_total,
+            "query": "C3",
+            "seeds": 0,
+            "timed_runs_per_seed": 20,
+            "corpus_fingerprint": fingerprint,
+            "corpus_fingerprint_sha1": fingerprint_sha1,
+            "rm_measurement": "C3-ir",
+            "p50_ms": r3(pct(&times, 50.0)),
+            "p95_ms": r3(pct(&times, 95.0)),
+            "rows_out_p50": n,
+            "hop_frontier_p50": [],
+            "warm": true,
+            "notes": format!("hand SQL (IR not expressive enough, G3). The SPEC C3 aggregate: the compiled C3 IR (organisations with >=1 keyholder member) inside hand-written counting SQL, because the IR has no group-by/count-per-group measure. The RM measurement is row C3-ir (the IR alone). Compile outside the timed region. Rows = organisations. SQL: {sql}"),
+        }));
+    }
+
+    if verify_csv {
+        verify_against_csv(&corpus, &ctx, &answers, &c3_counts);
+    }
+
+    if let Some(p) = out.parent() {
+        std::fs::create_dir_all(p).ok();
+    }
+    std::fs::write(&out, serde_json::to_vec_pretty(&Value::Array(results)).unwrap())
+        .unwrap_or_else(|e| die(e));
+    eprintln!("wrote {}", out.display());
+}
+
+/// Independent answers straight from the baseline CSV export (a fresh in-memory DuckDB,
+/// `read_csv`, no Parquet, no compiler) for Q1–Q7, C1, C2 and the C3 per-organisation counts.
+fn verify_against_csv(
+    corpus: &Path,
+    ctx: &Ctx,
+    answers: &HashMap<String, Vec<(String, Vec<String>)>>,
+    c3_counts: &[(String, i64)],
+) {
+    let c = Connection::open_in_memory().unwrap();
+    let csv = corpus.join("csv");
+    let e = |s: &str, p: &str, t: &str| {
+        format!("read_csv('{}', header=true, all_varchar=true)", csv.join(format!("edges__{s}__{p}__{t}.csv")).display())
+    };
+    let ids = |sql: &str| -> Vec<String> {
+        let mut st = c.prepare(sql).unwrap_or_else(|er| die(format!("{er}\n{sql}")));
+        let mut v: Vec<String> = st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect();
+        v.sort();
+        v
+    };
+    let mut checked = 0;
+    let mut bad = 0;
+    let mut check = |q: &str, f: &dyn Fn(&str) -> String| {
+        let Some(ans) = answers.get(q) else { return };
+        let mut nonempty = 0;
+        for (seed, got) in ans {
+            let want = ids(&f(seed));
+            checked += 1;
+            if !want.is_empty() {
+                nonempty += 1;
+            }
+            if &want != got {
+                bad += 1;
+                eprintln!("VERIFY {q} seed {seed}: harness {} rows vs CSV {} rows", got.len(), want.len());
+            }
+        }
+        eprintln!("VERIFY {q}: {} seeds checked against CSV ({nonempty} non-empty answers)", ans.len());
+    };
+    check("Q1", &|s| format!(
+        "WITH RECURSIVE d AS (SELECT src, tgt FROM {sa}), \
+         w(id, depth) AS (SELECT tgt, 1 FROM d WHERE src = '{s}' \
+           UNION SELECT d.tgt, w.depth + 1 FROM w JOIN d ON d.src = w.id WHERE w.depth < 4) \
+         SELECT DISTINCT id FROM w WHERE id <> '{s}'",
+        sa = e("Lemma", "see_also", "Lemma")));
+    check("Q5", &|s| format!(
+        "WITH RECURSIVE d AS (SELECT src, tgt FROM {pa}), \
+         anc(id, depth) AS (SELECT tgt, 1 FROM d WHERE src = '{s}' \
+           UNION ALL SELECT d.tgt, anc.depth + 1 FROM anc JOIN d ON d.src = anc.id WHERE anc.depth < 8) \
+         SELECT DISTINCT id FROM anc WHERE id NOT IN (SELECT src FROM d)",
+        pa = e("Organisation", "parent", "Organisation")));
+    check("Q2", &|s| format!(
+        "WITH RECURSIVE d AS (SELECT src, tgt FROM {df}), \
+         anc(id, depth) AS (SELECT tgt, 1 FROM d WHERE src = '{s}' \
+           UNION ALL SELECT d.tgt, anc.depth + 1 FROM anc JOIN d ON d.src = anc.id WHERE anc.depth < 10) \
+         SELECT DISTINCT id FROM anc WHERE id NOT IN (SELECT src FROM d)",
+        df = e("Lemma", "derived_from", "Lemma")));
+    check("Q4", &|s| format!(
+        "WITH p AS (SELECT tgt FROM {kh} WHERE src = '{s}'), \
+         o AS (SELECT DISTINCT m.tgt FROM {mo} m JOIN p ON m.src = p.tgt) \
+         SELECT DISTINCT h.tgt FROM {hk} h JOIN o ON h.src = o.tgt WHERE h.tgt <> '{s}'",
+        kh = e("Building", "keyholder", "Person"), mo = e("Person", "member_of", "Organisation"),
+        hk = e("Organisation", "holds_keys_for", "Building")));
+    check("Q6", &|s| format!(
+        "WITH p AS (SELECT tgt FROM {ib} WHERE src = '{s}'), \
+         i AS (SELECT DISTINCT n.tgt FROM {ins} n JOIN p ON n.src = p.tgt), \
+         p2 AS (SELECT DISTINCT n.src FROM {ins} n JOIN i ON n.tgt = i.tgt) \
+         SELECT DISTINCT c.tgt FROM {cov} c JOIN p2 ON c.src = p2.src \
+         JOIN read_csv('{nb}', header=true, all_varchar=true) b ON b.id = c.tgt WHERE b.role = 'Shelter'",
+        ib = e("Building", "insured_by", "Policy"), ins = e("Policy", "insurer", "Organisation"),
+        cov = e("Policy", "covers", "Building"), nb = csv.join("nodes_Building.csv").display()));
+    check("Q7", &|s| format!(
+        "WITH p AS (SELECT src FROM {la} WHERE tgt = '{s}'), \
+         c AS (SELECT DISTINCT r.tgt FROM {ca} r JOIN p ON r.src = p.src) \
+         SELECT DISTINCT l.tgt FROM {la} l JOIN c ON l.src = c.tgt",
+        la = e("Person", "lives_at", "Building"), ca = e("Person", "carer", "Person")));
+    check("Q3", &|s| format!(
+        "SELECT DISTINCT c.tgt FROM {ls} a JOIN {sg} g ON g.src = a.tgt \
+         JOIN {se} x ON x.src = g.tgt JOIN {ec} c ON c.src = x.tgt WHERE a.src = '{s}'",
+        ls = e("Lemma", "sense", "Sense"), sg = e("Sense", "gloss", "Sense"),
+        se = e("Sense", "example", "Example"), ec = e("Example", "contributor", "Person")));
+    check("C2", &|s| format!(
+        "SELECT DISTINCT src FROM read_csv('{}', header=true, all_varchar=true) WHERE tgt = '{s}'",
+        csv.join("edges__*.csv").display()));
+    let b = &ctx.params["C1"]["bbox"];
+    check("C1", &|_| format!(
+        "SELECT id FROM read_csv('{}', header=true) WHERE role = 'Shelter' \
+         AND lng BETWEEN {} AND {} AND lat BETWEEN {} AND {}",
+        csv.join("nodes_Building.csv").display(), b["min_lng"], b["max_lng"], b["min_lat"], b["max_lat"]));
+    if !c3_counts.is_empty() {
+        let sql = format!(
+            "SELECT m.tgt, count(DISTINCT k.tgt) FROM {kh} k JOIN {mo} m ON m.src = k.tgt GROUP BY 1 ORDER BY 1",
+            kh = e("Building", "keyholder", "Person"), mo = e("Person", "member_of", "Organisation"));
+        let mut st = c.prepare(&sql).unwrap();
+        let want: Vec<(String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect();
+        checked += 1;
+        if want.as_slice() != c3_counts {
+            bad += 1;
+            eprintln!("VERIFY C3: harness {} orgs vs CSV {} orgs (or counts differ)", c3_counts.len(), want.len());
+        } else {
+            eprintln!("VERIFY C3: per-organisation keyholder counts identical to CSV ({} orgs)", want.len());
+        }
+    }
+    eprintln!("VERIFY total: {checked} answers checked, {bad} mismatches");
+    if bad > 0 {
+        die("CSV verification failed");
+    }
+}

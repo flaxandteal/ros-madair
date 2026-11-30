@@ -1,0 +1,599 @@
+{
+  "id": "Q5",
+  "shape": "Organisation seed -> parent transitively to the root (<=8)",
+  "seed_model": "Organisation",
+  "unrolled": true,
+  "query": {
+    "model": "Organisation",
+    "where": {
+      "all": [
+        {
+          "any": [
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "backlink": {
+                    "target": "$SELF"
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "backlink": {
+                        "target": "$SELF"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "on_backlink": {
+                        "path": "parent",
+                        "model": "Organisation",
+                        "where": {
+                          "backlink": {
+                            "target": "$SELF"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "on_backlink": {
+                        "path": "parent",
+                        "model": "Organisation",
+                        "where": {
+                          "on_backlink": {
+                            "path": "parent",
+                            "model": "Organisation",
+                            "where": {
+                              "backlink": {
+                                "target": "$SELF"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "on_backlink": {
+                        "path": "parent",
+                        "model": "Organisation",
+                        "where": {
+                          "on_backlink": {
+                            "path": "parent",
+                            "model": "Organisation",
+                            "where": {
+                              "on_backlink": {
+                                "path": "parent",
+                                "model": "Organisation",
+                                "where": {
+                                  "backlink": {
+                                    "target": "$SELF"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "on_backlink": {
+                        "path": "parent",
+                        "model": "Organisation",
+                        "where": {
+                          "on_backlink": {
+                            "path": "parent",
+                            "model": "Organisation",
+                            "where": {
+                              "on_backlink": {
+                                "path": "parent",
+                                "model": "Organisation",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "parent",
+                                    "model": "Organisation",
+                                    "where": {
+                                      "backlink": {
+                                        "target": "$SELF"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "on_backlink": {
+                        "path": "parent",
+                        "model": "Organisation",
+                        "where": {
+                          "on_backlink": {
+                            "path": "parent",
+                            "model": "Organisation",
+                            "where": {
+                              "on_backlink": {
+                                "path": "parent",
+                                "model": "Organisation",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "parent",
+                                    "model": "Organisation",
+                                    "where": {
+                                      "on_backlink": {
+                                        "path": "parent",
+                                        "model": "Organisation",
+                                        "where": {
+                                          "backlink": {
+                                            "target": "$SELF"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "on_backlink": {
+                "path": "parent",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "parent",
+                    "model": "Organisation",
+                    "where": {
+                      "on_backlink": {
+                        "path": "parent",
+                        "model": "Organisation",
+                        "where": {
+                          "on_backlink": {
+                            "path": "parent",
+                            "model": "Organisation",
+                            "where": {
+                              "on_backlink": {
+                                "path": "parent",
+                                "model": "Organisation",
+                                "where": {
+                                  "on_backlink": {
+                                    "path": "parent",
+                                    "model": "Organisation",
+                                    "where": {
+                                      "on_backlink": {
+                                        "path": "parent",
+                                        "model": "Organisation",
+                                        "where": {
+                                          "on_backlink": {
+                                            "path": "parent",
+                                            "model": "Organisation",
+                                            "where": {
+                                              "backlink": {
+                                                "target": "$SELF"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "not": {
+            "has_link": {
+              "path": "parent"
+            }
+          }
+        }
+      ]
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "backlink": {
+                  "target": "$SELF"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "parent",
+                  "model": "Organisation",
+                  "where": {
+                    "backlink": {
+                      "target": "$SELF"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "parent",
+                  "model": "Organisation",
+                  "where": {
+                    "on_backlink": {
+                      "path": "parent",
+                      "model": "Organisation",
+                      "where": {
+                        "backlink": {
+                          "target": "$SELF"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "parent",
+                  "model": "Organisation",
+                  "where": {
+                    "on_backlink": {
+                      "path": "parent",
+                      "model": "Organisation",
+                      "where": {
+                        "on_backlink": {
+                          "path": "parent",
+                          "model": "Organisation",
+                          "where": {
+                            "backlink": {
+                              "target": "$SELF"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "parent",
+                  "model": "Organisation",
+                  "where": {
+                    "on_backlink": {
+                      "path": "parent",
+                      "model": "Organisation",
+                      "where": {
+                        "on_backlink": {
+                          "path": "parent",
+                          "model": "Organisation",
+                          "where": {
+                            "on_backlink": {
+                              "path": "parent",
+                              "model": "Organisation",
+                              "where": {
+                                "backlink": {
+                                  "target": "$SELF"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "parent",
+                  "model": "Organisation",
+                  "where": {
+                    "on_backlink": {
+                      "path": "parent",
+                      "model": "Organisation",
+                      "where": {
+                        "on_backlink": {
+                          "path": "parent",
+                          "model": "Organisation",
+                          "where": {
+                            "on_backlink": {
+                              "path": "parent",
+                              "model": "Organisation",
+                              "where": {
+                                "on_backlink": {
+                                  "path": "parent",
+                                  "model": "Organisation",
+                                  "where": {
+                                    "backlink": {
+                                      "target": "$SELF"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "parent",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "parent",
+              "model": "Organisation",
+              "where": {
+                "on_backlink": {
+                  "path": "parent",
+                  "model": "Organisation",
+                  "where": {
+                    "on_backlink": {
+                      "path": "parent",
+                      "model": "Organisation",
+                      "where": {
+                        "on_backlink": {
+                          "path": "parent",
+                          "model": "Organisation",
+                          "where": {
+                            "on_backlink": {
+                              "path": "parent",
+                              "model": "Organisation",
+                              "where": {
+                                "on_backlink": {
+                                  "path": "parent",
+                                  "model": "Organisation",
+                                  "where": {
+                                    "on_backlink": {
+                                      "path": "parent",
+                                      "model": "Organisation",
+                                      "where": {
+                                        "backlink": {
+                                          "target": "$SELF"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "Unrolled to depth 8 (generator forest depth <= 8 levels, i.e. <= 7 parent hops); root = ancestor with no parent link."
+}

@@ -1,0 +1,175 @@
+{
+  "id": "Q6",
+  "shape": "Building seed -> insured_by -> insurer; Policies with that insurer -> covers, role = Shelter",
+  "seed_model": "Building",
+  "unrolled": false,
+  "query": {
+    "model": "Building",
+    "where": {
+      "all": [
+        {
+          "concept": {
+            "path": "role",
+            "op": "is",
+            "value": "Shelter"
+          }
+        },
+        {
+          "on_backlink": {
+            "path": "covers",
+            "model": "Policy",
+            "where": {
+              "on_link": {
+                "path": "insurer",
+                "model": "Organisation",
+                "where": {
+                  "on_backlink": {
+                    "path": "insurer",
+                    "model": "Policy",
+                    "where": {
+                      "on_backlink": {
+                        "path": "insured_by",
+                        "model": "Building",
+                        "where": {
+                          "backlink": {
+                            "target": "$SELF"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Policy",
+      "where": {
+        "on_backlink": {
+          "path": "insured_by",
+          "model": "Building",
+          "where": {
+            "backlink": {
+              "target": "$SELF"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "insurer",
+          "model": "Policy",
+          "where": {
+            "on_backlink": {
+              "path": "insured_by",
+              "model": "Building",
+              "where": {
+                "backlink": {
+                  "target": "$SELF"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Policy",
+      "where": {
+        "on_link": {
+          "path": "insurer",
+          "model": "Organisation",
+          "where": {
+            "on_backlink": {
+              "path": "insurer",
+              "model": "Policy",
+              "where": {
+                "on_backlink": {
+                  "path": "insured_by",
+                  "model": "Building",
+                  "where": {
+                    "backlink": {
+                      "target": "$SELF"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Building",
+      "where": {
+        "all": [
+          {
+            "concept": {
+              "path": "role",
+              "op": "is",
+              "value": "Shelter"
+            }
+          },
+          {
+            "on_backlink": {
+              "path": "covers",
+              "model": "Policy",
+              "where": {
+                "on_link": {
+                  "path": "insurer",
+                  "model": "Organisation",
+                  "where": {
+                    "on_backlink": {
+                      "path": "insurer",
+                      "model": "Policy",
+                      "where": {
+                        "on_backlink": {
+                          "path": "insured_by",
+                          "model": "Building",
+                          "where": {
+                            "backlink": {
+                              "target": "$SELF"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "notes": "Hop 3 is the only true OnLink (reverse over insurer: target-bound). Shelter filter is a Concept semijoin over the melted concept store, intersected at the last hop."
+}
