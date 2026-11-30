@@ -98,6 +98,11 @@ pub struct ClusterConfig {
     /// `["part_of_speech","dialect"]`. Concept values resolve to their label (carried inline in
     /// the tile value); ordered/text pass through. Empty = no column (back-compat).
     pub render_fields: Vec<String>,
+    /// The optional native full-text index (`text_<graphid>.parquet`): which of this
+    /// model's text is tokenised into the postings store. `None` (the default) = no
+    /// index and no file — the head is then byte-identical to one emitted before the
+    /// index existed. See [`crate::TextIndexConfig`].
+    pub text: Option<crate::TextIndexConfig>,
 }
 
 impl Default for ClusterConfig {
@@ -108,6 +113,7 @@ impl Default for ClusterConfig {
             partition_by_nodegroup: false,
             nodegroup_hierarchical_order: false,
             render_fields: vec![],
+            text: None,
         }
     }
 }
@@ -208,6 +214,9 @@ pub struct ParquetModelSummary {
     pub ordered: usize,
     /// Grid-cell edge rows written to `grid_<slug>.parquet` (one per geo resource).
     pub grid: usize,
+    /// Postings written to `text_<slug>.parquet`; 0 when the text index is off
+    /// (no file) or the model has no indexed text (an empty file).
+    pub text_postings: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +774,19 @@ fn append_resource_rows(
     ng_intervals: &HashMap<String, (i64, i64)>,
     exclude_nodegroups: &std::collections::HashSet<String>,
 ) -> Result<(), EmitError> {
+    // The opt-in text index: its postings are staged here, from the same resource
+    // (already past the tier's row cut) and under the same field cut as the stores
+    // below. A separate pass so that with the index off NOTHING changes.
+    if let Some(text_cfg) = &cfg.text {
+        crate::text::append_resource_postings(
+            stage,
+            model_slug,
+            r,
+            graph,
+            text_cfg,
+            exclude_nodegroups,
+        )?;
+    }
     let name = r.resourceinstance.descriptors.name.clone();
     let geo_bbox = first_geo_bbox(r, graph, registry);
     let centroid = geo_bbox.map(|(mnx, mny, mxx, mxy)| ((mnx + mxx) / 2.0, (mny + mxy) / 2.0));
@@ -1125,6 +1147,10 @@ pub(crate) struct StageAppenders<'a> {
     edges: Appender<'a>,
     concepts: Appender<'a>,
     ordered: Appender<'a>,
+    /// The text index's postings / per-field lengths (see `crate::text`); untouched
+    /// unless a model's `ClusterConfig::text` is on.
+    pub(crate) text: Appender<'a>,
+    pub(crate) text_docs: Appender<'a>,
     appended_resources: usize,
     /// Next `seq` value (stage-wide, strictly increasing across all tables).
     seq: u64,
@@ -1139,13 +1165,15 @@ impl<'a> StageAppenders<'a> {
             edges: stage.conn.appender("edges")?,
             concepts: stage.conn.appender("concepts_stage")?,
             ordered: stage.conn.appender("ordered_stage")?,
+            text: stage.conn.appender("text_stage")?,
+            text_docs: stage.conn.appender("text_docs_stage")?,
             appended_resources: 0,
             seq: 0,
         })
     }
 
     /// The ingest-order sequence number for the next staged row (any table).
-    fn next_seq(&mut self) -> u64 {
+    pub(crate) fn next_seq(&mut self) -> u64 {
         let s = self.seq;
         self.seq += 1;
         s
@@ -1158,6 +1186,8 @@ impl<'a> StageAppenders<'a> {
         self.edges.flush()?;
         self.concepts.flush()?;
         self.ordered.flush()?;
+        self.text.flush()?;
+        self.text_docs.flush()?;
         Ok(())
     }
 
@@ -1230,8 +1260,10 @@ impl TileStage {
              CREATE TABLE grid_stage (
                model_slug VARCHAR, cell BIGINT, resource_id VARCHAR,
                descriptor VARCHAR, geo_descriptor VARCHAR, render_summary VARCHAR,
-               render_fields VARCHAR, seq UBIGINT);",
-            sql_lit(&scratch.display().to_string())
+               render_fields VARCHAR, seq UBIGINT);
+             {}",
+            sql_lit(&scratch.display().to_string()),
+            crate::text::STAGE_DDL
         ))
         .map_err(|e| format!("duckdb stage schema: {e}"))?;
         // Clamp to >= 2 threads (whether 1 came from ROS_MADAIR_EMIT_THREADS or from a
@@ -1452,6 +1484,20 @@ impl TileStage {
             .map_err(|e| format!("duckdb COPY (grid): {e}"))?;
         let grid = count("SELECT count(*) FROM grid_stage WHERE model_slug = ?")? as usize;
 
+        // The opt-in text index: postings sorted by term (see `crate::text`). Written
+        // whenever the model's index is on — even with zero postings — so a reader can
+        // tell "indexed, no text" from "not indexed".
+        let text_postings = match &cfg.text {
+            Some(_) => crate::text::write_text_store(
+                &self.conn,
+                slug,
+                graph_id,
+                &sibling(ros_madair_format::text::TEXT_FILE_PREFIX.trim_end_matches('_')),
+                rgs,
+            )?,
+            None => 0,
+        };
+
         let row_groups: i64 = self
             .conn
             .query_row(
@@ -1476,6 +1522,7 @@ impl TileStage {
             concepts,
             ordered,
             grid,
+            text_postings,
         })
     }
 
@@ -1811,8 +1858,12 @@ pub fn emit_parquet_with_progress(
                     .collect()
             })
             .unwrap_or_default(),
+        // The opt-in text index (CLI `--text-index` / `--text-fields` /
+        // `--text-all-strings`, via env like the levers above). `None` = no index.
+        text: crate::TextIndexConfig::from_env(),
         ..Default::default()
     };
+
     let cfgs: Vec<ClusterConfig> = models
         .iter()
         .map(|m| {
@@ -1822,6 +1873,11 @@ pub fn emit_parquet_with_progress(
                 .unwrap_or_else(|| default_cfg.clone())
         })
         .collect();
+    for (m, cfg) in models.iter().zip(&cfgs) {
+        if let Some(text_cfg) = &cfg.text {
+            text_cfg.validate(&m.graph)?;
+        }
+    }
     let ng_intervals: Vec<HashMap<String, (i64, i64)>> = models
         .iter()
         .map(|m| nodegroup_dfs_intervals(m.graph.nodegroups_slice()))

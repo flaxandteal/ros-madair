@@ -32,6 +32,7 @@ mod geo;
 mod input;
 mod manifest;
 mod parquet;
+mod text;
 
 #[cfg(feature = "attest")]
 pub use attest::{seal_and_sign, sign_head, sign_slice, verify_head, SigningIdentity};
@@ -83,3 +84,4 @@ pub use crate::parquet::{
     emit_parquet, emit_parquet_with_progress, write_model_parquet, ClusterConfig, ClusterDim,
     ParquetModelSummary, TierFilter,
 };
+pub use crate::text::TextIndexConfig;

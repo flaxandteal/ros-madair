@@ -18,6 +18,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI] \
                      [--partition-by-nodegroup] [--no-render-cache] [--memory-limit SIZE] \
+                     [--text-index] [--text-fields ALIAS,ALIAS...] [--text-all-strings] \
                      [--tier NAME [--exclude-nodegroup NG]... [--exclude-model GRAPHID]... \
                      [--include-resources IDS_FILE]] \
                      [--owner-name NAME] [--owner-colour HEX] [--as-of RFC3339] \
@@ -350,6 +351,25 @@ fn main() -> ExitCode {
             "--closed-friction-reason" => closed_friction_reason = true,
             "--closed-friction-hold" => closed_friction_hold = true,
             "--no-render-cache" => std::env::set_var("ROS_MADAIR_EMIT_RENDER_CACHE", "0"),
+            // The opt-in native full-text index (`text_<graphid>.parquet`), via env
+            // like the scale levers above (see `TextIndexConfig::from_env`):
+            //  --text-index        index the resource descriptors (name, description);
+            //  --text-fields a,b   …and these string nodes, by alias (implies the index);
+            //  --text-all-strings  …and every string node (implies the index).
+            "--text-index" => std::env::set_var("ROS_MADAIR_EMIT_TEXT_INDEX", "1"),
+            "--text-fields" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    eprintln!("--text-fields needs a comma-separated list of node aliases");
+                    return ExitCode::FAILURE;
+                };
+                let prior = std::env::var("ROS_MADAIR_EMIT_TEXT_FIELDS").unwrap_or_default();
+                std::env::set_var("ROS_MADAIR_EMIT_TEXT_FIELDS", format!("{prior},{v}"));
+            }
+            "--text-all-strings" => {
+                let prior = std::env::var("ROS_MADAIR_EMIT_TEXT_FIELDS").unwrap_or_default();
+                std::env::set_var("ROS_MADAIR_EMIT_TEXT_FIELDS", format!("{prior},*"));
+            }
             "--memory-limit" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
