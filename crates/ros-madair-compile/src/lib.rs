@@ -24,6 +24,9 @@ use ros_madair_handlers::ontology::{
     link_declared_targets as declared_targets, link_properties, model_classes,
 };
 pub use ros_madair_query::OntologyExpansion;
+
+mod text;
+pub use text::term_cond as text_term_cond;
 use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown
@@ -355,6 +358,7 @@ fn check_tier(
         | Expr::Bbox { path, .. }
         | Expr::GridBox { path, .. } => check_alias(path)?,
         Expr::HasLink { path, .. } | Expr::OnLink { path, .. } => check_path(path)?,
+        Expr::Text { fields, .. } => text::check_tier(graph, fields, excluded)?,
         // A reverse hop's alias names a field of ANOTHER model (scoped by that
         // head's tier, not this one) — but addressed by property it may resolve, as
         // an inverse, to a field of THIS model, which the cut does govern.
@@ -1265,6 +1269,13 @@ impl<'a> Lowering<'a> {
                     id_list_cond(ids)
                 )))
             }
+            // Full-text: one pruned scan of the postings per term, intersected (see
+            // the `text` module). Scoped to the model in scope by `graph_id`.
+            Expr::Text {
+                query,
+                fields,
+                mode,
+            } => Ok(Frag::sql(text::lower(graph, query, fields, *mode)?)),
             // Same-TILE correlation: every child must hold on ONE tile of the resource.
             // A tile is one nodegroup instance, so all children must resolve to a single
             // nodegroup (else unsatisfiable — a typed error). Promoted leaves read that
@@ -1528,6 +1539,12 @@ impl<'a> Lowering<'a> {
                 "grid_box cannot be an on_tile child — it is a resource-level spatial prune"
                     .to_string(),
             )),
+            // Text postings are per (resource, field), summed over a nodegroup's tiles.
+            Expr::Text { .. } => Err(CompileError(
+                "text cannot be an on_tile child — the text index is per resource and \
+                 field, not per tile"
+                    .to_string(),
+            )),
         }
     }
 }
@@ -1608,6 +1625,11 @@ fn tile_nodegroup(
         Expr::GridBox { .. } => Err(CompileError(
             "grid_box cannot be an on_tile child — it is a resource-level spatial \
              prune, not node-scoped to one tile"
+                .into(),
+        )),
+        Expr::Text { .. } => Err(CompileError(
+            "text cannot be an on_tile child — the text index is per resource and \
+             field, not per tile"
                 .into(),
         )),
     }
@@ -1936,6 +1958,7 @@ fn is_typed(expr: &Expr) -> bool {
         | Expr::OnLink { .. }
         | Expr::OnTile(_)
         | Expr::OnBacklink { .. }
+        | Expr::Text { .. }
         | Expr::Resource { .. } => true,
     }
 }
@@ -2016,6 +2039,7 @@ fn first_coarse_path(expr: &Expr, spatial: bool) -> Option<&str> {
         | Expr::Range { .. }
         | Expr::HasLink { .. }
         | Expr::Backlink { .. }
+        | Expr::Text { .. }
         | Expr::Resource { .. } => None,
     }
 }
