@@ -43,8 +43,11 @@ impl std::error::Error for CompileError {}
 /// also returned every Person, Policy, …). Nodegroup ids are globally unique and
 /// each belongs to exactly one graph, so "a tile in one of this graph's
 /// nodegroups" IS model membership — no extra store, capability flag or format
-/// change, and the zone-map on `nodegroup_id` skips the other models' files/row
-/// groups instead of scanning them.
+/// change. The scan is pruned on `nodegroup_id` wherever the row-group statistics
+/// (or a hive `nodegroup_id=` partition) allow: other models' files are skipped
+/// outright when their nodegroup-id range excludes this model's (always so for a
+/// single-nodegroup model; a model with many nodegroups prunes less, and never
+/// reads more than the bare select did).
 ///
 /// Membership is deliberately defined over the composed `tiles` view (a resource
 /// of the model = one with at least one tile there), exactly as the unscoped
