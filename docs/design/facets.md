@@ -70,8 +70,9 @@ tried and was slower: 190 ms against 142 ms for the role facet over all Building
   ancestor), and `under: X` keeps the concepts with an interval inside any interval of X.
   (`under` used to take `min(dfs_enter)`/`max(dfs_leave)` over X's rows, which for a shared X
   spanned everything numbered between its two positions; it now joins X's rows.) In a layered
-  reader the topmost layer that lists a concept supplies all of its rows, and intervals of
-  different layers are never compared: see "A concept in two collections" in
+  reader, layers that share one numbering of intervals (tiered heads of one vocabulary) are
+  unioned; between numberings the topmost layer that lists a concept supplies all of its
+  rows, and intervals of different numberings are never compared: see "A concept in two collections" in
   `llm-query-resolution.md` for the limit that leaves. `tests/shared_concepts.rs`.
 - **Labels.** A concept bucket carries the catalog label when the reader has a catalog (the
   least label over the concept's rows, so it does not depend on row order). Link

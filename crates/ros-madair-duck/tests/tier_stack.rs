@@ -40,6 +40,9 @@ use ros_madair_handlers::default_registry;
 use ros_madair_query::{ConceptOp, Expr, FacetKey, FacetSpec, Measure, Query};
 use serde_json::{json, Value};
 
+#[path = "support/trust_fixture.rs"]
+mod trust_fixture;
+
 const GRAPH: &str = "e1000000-0000-4000-8000-000000000001";
 const ROOT: &str = "e1000000-0000-4000-8000-000000000002";
 const NG_PERIOD: &str = "e1000000-0000-4000-8000-0000000000a1";
@@ -310,24 +313,28 @@ fn rollup(
 
 /// Every check, for a stack whose composed records are `sites`.
 fn check(what: &str, stack: &[&Path], sites: &[usize]) {
-    let duck = DuckReader::open_layers(stack).unwrap();
+    check_reader(&DuckReader::open_layers(stack).unwrap(), what, stack, sites);
+}
+
+/// [`check`] on a reader already open over `stack` (however it was opened).
+fn check_reader(duck: &DuckReader, what: &str, stack: &[&Path], sites: &[usize]) {
     for field in ["period", "tag"] {
         // `is`, and `descendant_or_self_of`, for EVERY concept: roots (medieval,
         // prehist, nature, craft), mids (flora), leaves (oak, fauna, early, late)
         // and the concept two collections share (bronze).
         for c in CONCEPTS {
             assert_eq!(
-                ids(&duck, field, ConceptOp::Is, c),
+                ids(duck, field, ConceptOp::Is, c),
                 expect_ids(field, sites, |v| v == c),
                 "{what}: {field} is {c}"
             );
             assert_eq!(
-                ids(&duck, field, ConceptOp::DescendantOrSelfOf, c),
+                ids(duck, field, ConceptOp::DescendantOrSelfOf, c),
                 expect_ids(field, sites, |v| ancestors_or_self(v).contains(c)),
                 "{what}: {field} descendant_or_self_of {c}"
             );
         }
-        let (counts, labels) = rollup(&duck, field, None);
+        let (counts, labels) = rollup(duck, field, None);
         assert_eq!(counts, expect_rollup(field, sites, None), "{what}: roll-up of {field}");
         for (id, label) in &labels {
             let want = VOCABULARY.iter().find(|v| v.1 == id).map(|v| v.2.to_string());
@@ -335,7 +342,7 @@ fn check(what: &str, stack: &[&Path], sites: &[usize]) {
         }
         for under in [NATURE, FLORA, CRAFT, PREHIST, MED, BRONZE] {
             assert_eq!(
-                rollup(&duck, field, Some(under)).0,
+                rollup(duck, field, Some(under)).0,
                 expect_rollup(field, sites, Some(under)),
                 "{what}: roll-up of {field} under {under}"
             );
@@ -410,4 +417,43 @@ fn each_head_alone() {
     check("A", &[a.as_path()], &IN_A);
     check("B", &[b.as_path()], &IN_B);
     check("full", &[full.as_path()], &ALL);
+}
+
+/// The same stacks read over HTTP (`open_http_layers` composes the `concepts`
+/// view by the same rule). Also prints what deciding the bands costs: the
+/// requests for each layer's catalogue made by the open, for one layer (no
+/// comparison is made) and for two.
+/// Needs `python3` and DuckDB's `httpfs` extension:
+/// `cargo test --release -p ros-madair-duck --test tier_stack -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn http_two_tiered_heads_of_one_vocabulary_compose() {
+    let (a, b) = (emit("http-a", Some(&IN_A)), emit("http-b", Some(&IN_B)));
+    let sites = union(&IN_A, &IN_B);
+    let catalogue_requests = |s: &trust_fixture::Server| {
+        (s.requests("/concept_catalog.parquet"), s.gets("/concept_catalog.parquet"))
+    };
+    {
+        let one = trust_fixture::Server::start(&a);
+        let t = std::time::Instant::now();
+        let duck = DuckReader::open_http_layers(&[one.url.as_str()]).unwrap();
+        eprintln!(
+            "one layer:  open {:?}; catalogue (requests, GETs) at open {:?}",
+            t.elapsed(),
+            catalogue_requests(&one)
+        );
+        check_reader(&duck, "A over HTTP", &[a.as_path()], &IN_A);
+    }
+    for (what, lower, upper) in [("A under B", &a, &b), ("B under A", &b, &a)] {
+        let (sl, su) = (trust_fixture::Server::start(lower), trust_fixture::Server::start(upper));
+        let t = std::time::Instant::now();
+        let duck = DuckReader::open_http_layers(&[sl.url.as_str(), su.url.as_str()]).unwrap();
+        eprintln!(
+            "{what}: open {:?}; catalogue (requests, GETs) at open: lower {:?}, upper {:?}",
+            t.elapsed(),
+            catalogue_requests(&sl),
+            catalogue_requests(&su)
+        );
+        check_reader(&duck, &format!("{what} over HTTP"), &[lower.as_path(), upper.as_path()], &sites);
+    }
 }

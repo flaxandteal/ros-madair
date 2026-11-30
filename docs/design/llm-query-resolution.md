@@ -620,26 +620,64 @@ concept's position is now the SET of its intervals:
   `descendant_or_self_of yellow` on that field returns.
 
 **Layers, and the limit that remains.** Each catalogue numbers its intervals
-from zero, so an interval means something only beside the others of the same
-layer. The view therefore shifts each layer's intervals into a band of its own
-(layer index × 2^40; the base is unshifted): rows of different layers never
-contain one another. Before, they were compared raw, and an overlay catalogue
-that merely ADDED a collection (numbered from zero) made its concepts
-descendants of whatever base concepts carried the same numbers. The rule is
-"the topmost layer that lists a concept supplies its whole row set", and
-hierarchy is not composed across layers:
+from zero, so an interval means something only beside others of the same
+NUMBERING. Compared raw across numberings, an overlay catalogue that merely
+ADDED a collection (numbered from zero) made its concepts descendants of
+whatever base concepts carried the same numbers. But layers cut from one
+vocabulary share a numbering, and must compose as one: a tiered head's
+catalogue is a row-subset of the full vocabulary's with the original intervals
+(see "Tier" below), and a stack of such heads — each keeping a different
+part of a collection — is the normal deployment.
 
-- an overlay catalogue that restates the whole vocabulary, or lists only
-  concepts the base lacks, is right;
-- an overlay catalogue that restates a concept without its ancestors, or
-  restates a shared concept in only ONE of its collections, loses the position
-  only the base stated: the concept's records go missing from the base
-  ancestors' descendants and roll-ups (a miss, never a false match). An
-  overlay catalogue must be self-contained for what it restates — every
-  collection its concepts belong to;
-- an overlay whose catalogue is a row-subset of the base's WITH THE BASE'S
-  NUMBERS (nothing on this branch writes one) would have composed by
-  accident before and no longer does: the same miss.
+The file does not say which numbering it uses, so the reader decides at open,
+by comparing the catalogues (`catalog_bands`): two layers AGREE when they list
+at least one concept in common and, for every concept in common, one layer's
+set of interval rows is a subset of the other's; they CONFLICT when a concept
+in common fails that. Bottom-up, a layer joins the most recent **band** in
+which it agrees with a layer and conflicts with none, else it starts one.
+Then:
+
+- within a band a concept's rows are the UNION of the band's layers' rows
+  (each interval once; a tier may hold fewer of a shared concept's rows than
+  the full head), and its label is the topmost layer's that lists it;
+- between bands the topmost wins per concept, with its whole row set, and each
+  band's intervals are shifted into a range of its own (lowest layer of the
+  band × 2^40; a band holding the base layer is unshifted), so rows of
+  different numberings never contain one another.
+
+So: tiered heads of one vocabulary, in any order and with or without the full
+head, compose exactly (`tests/tier_stack.rs`); an overlay catalogue that
+restates the whole vocabulary under another numbering, or lists only concepts
+the base lacks, is right (`tests/shared_concepts.rs`). What remains:
+
+- hierarchy is not composed ACROSS bands. A renumbering overlay that restates
+  a concept without its ancestors, or a shared concept in only one of its
+  collections, loses the position only the base stated: the concept's records
+  go missing from the base ancestors' descendants and roll-ups (a miss, never
+  a false match; pinned as it behaves). Such a catalogue must be self-contained
+  for what it restates;
+- agreement is observed, not declared. Two unrelated numberings that give
+  every concept they share identical intervals are taken for one. That needs
+  them to share very few concepts (one top-level concept numbered `[0,0]` in
+  both, say); a numbering fingerprint written by the emitter would settle it,
+  at the price of changing every head's catalogue bytes, and was not built;
+- two layers of one vocabulary that share NO concept stay in separate bands.
+  Nothing is lost by that: a catalogue the emitter writes carries every kept
+  concept's ancestors itself.
+
+**What deciding costs.** One catalogue layer (a single head, or a stack where
+one layer carries a catalogue): nothing — `concepts` stays a view of the file
+and nothing is read at open. Two or more: every catalogue is read once, in
+full, at open, compared, and the composed rows kept as a temporary table that
+queries then read instead of the files. On the AAT head stacked on itself
+(5,563 concepts, 511 KB catalogue, twice): `open_layers` 40 → 71 ms locally;
+over HTTP one more GET per distinct catalogue, of the whole file (16 KB footer
+read → that plus 494 KB), ~+25 ms on loopback. After it `descendant_or_self_of`
+is faster than composing per query (8–9 → 4.5–5 ms), a 594-bucket roll-up the
+same (22 → 21 ms), and a 4,015-bucket roll-up slower (69 → 119 ms: the same
+figure the single-layer reader gets — the ancestor range join is planned as a
+piecewise merge join and its speed follows how its input happens to be
+scanned; an open performance item, not specific to layers).
 
 Also not addressed: a concept with two parents inside ONE collection still gets
 one row there (the emitter's `seen` set is per collection), so only its first

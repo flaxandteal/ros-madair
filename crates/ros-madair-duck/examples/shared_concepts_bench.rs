@@ -6,6 +6,8 @@
 //! ```text
 //! cargo build --release -j2 -p ros-madair-duck --example shared_concepts_bench
 //! shared_concepts_bench <head_dir> <graph.json> <field> [<field>…]
+//! RM_STACK=2 shared_concepts_bench …     # the head twice, as a 2-layer stack
+//! RM_HTTP=http://host:port RM_OPEN_ONLY=1 RM_STACK=2 shared_concepts_bench …   # that stack's open, over HTTP
 //! shared_concepts_bench --sql <head_dir> <node_id> <concept_id>   # plan A/B
 //! ```
 //!
@@ -175,8 +177,28 @@ fn main() {
         &format!("{}/concept_catalog.parquet", head.display()),
     )
     .unwrap_or_else(|e| die(e));
-    let layered = DuckReader::open_layers(&[head.as_path()]).unwrap_or_else(|e| die(e));
+    // RM_STACK=n opens the head n times as an n-layer stack: n catalogues of
+    // one numbering, which the layered view must compare at open and union.
+    let depth: usize = std::env::var("RM_STACK").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let stack: Vec<&Path> = vec![head.as_path(); depth];
+    // RM_HTTP=<base url of the same head> reads the layered stack over HTTP
+    // instead (one open, timed once: every open refetches the manifests).
+    let (open50, open95, layered) = match std::env::var("RM_HTTP") {
+        Ok(url) => {
+            let urls = vec![url.as_str(); depth];
+            let t = Instant::now();
+            let r = DuckReader::open_http_layers(&urls).unwrap_or_else(|e| die(e));
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            if std::env::var_os("RM_OPEN_ONLY").is_some() {
+                println!("http open_http_layers x{depth} {ms:.2} ms");
+                return;
+            }
+            (ms, ms, r)
+        }
+        Err(_) => timed(|| DuckReader::open_layers(&stack).unwrap_or_else(|e| die(e))),
+    };
     println!("head {} | {RUNS} warm runs | ms p50 / p95", head.display());
+    println!("layered open_layers x{depth}                          {open50:>8.2} / {open95:>8.2}");
     let query = |w: Option<Expr>| Query {
         model: graph.graphid.as_str().into(),
         r#where: w,

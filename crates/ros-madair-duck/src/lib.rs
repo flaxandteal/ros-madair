@@ -1102,10 +1102,7 @@ impl DuckReader {
         }
         let has_catalog = !catalog.is_empty();
         if has_catalog {
-            conn.execute_batch(&format!(
-                "CREATE VIEW concepts AS {};",
-                layered_concepts_select(&catalog)
-            ))?;
+            register_layered_concepts(&conn, &catalog)?;
         }
         let has_concept_labels = register_concept_labels(&conn, &labels)?;
         let has_concept_index = !concepts.is_empty();
@@ -1864,10 +1861,7 @@ impl DuckReader {
         let cat_layers = layers_with(&conn, dirs, "concept_catalog.parquet");
         let has_catalog = !cat_layers.is_empty();
         if has_catalog {
-            conn.execute_batch(&format!(
-                "CREATE VIEW concepts AS {};",
-                layered_concepts_select(&cat_layers)
-            ))?;
+            register_layered_concepts(&conn, &cat_layers)?;
         }
 
         // The vocabulary detail (optional, per layer): `concept_labels.parquet`,
@@ -2965,56 +2959,226 @@ fn ranked_union(layers: &[(usize, String)]) -> String {
         .join("\nUNION ALL BY NAME\n")
 }
 
-/// The width of one layer's band of DFS numbers in the layered `concepts` view
-/// (see [`layered_concepts_select`]): layer `i`'s intervals are shifted by
-/// `i * CATALOG_LAYER_STRIDE`. Far above any catalogue's row count.
+/// The width of one band of DFS numbers in the layered `concepts` view (see
+/// [`layered_concepts_select`]): a band's intervals are shifted by
+/// `lowest layer index of the band * CATALOG_LAYER_STRIDE`. Far above any
+/// catalogue's row count.
 const CATALOG_LAYER_STRIDE: i64 = 1 << 40;
 
-/// The layered `concepts` view: the concept catalogues of the layers that carry
-/// one, composed.
+/// One layer's place in the composed catalogue: the band it belongs to, named
+/// by the band's lowest and highest layer index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CatalogBand {
+    lo: usize,
+    hi: usize,
+}
+
+/// Group the catalogue layers into **bands**: sets of layers whose catalogues
+/// share ONE numbering of DFS intervals. Returned in the order of `layers`.
 ///
-/// **The rule.** For each `concept_id`, the TOPMOST layer that lists it supplies
-/// its whole row set — every row, not one. A concept that two collections share
-/// has a row (a DFS interval) in each, and its position in the hierarchy is that
-/// set; keeping one row made it a descendant of only one of its parents. A
-/// layer that restates a concept replaces all of its lower-layer rows (and its
-/// label), as before.
+/// A catalogue's intervals mean something only beside others of the same
+/// numbering. Layers cut from one vocabulary share it — a tiered head's
+/// catalogue is a row-subset of the full vocabulary's, intervals untouched
+/// (`ros-madair-emit`'s `tiervocab`), and a stack of such heads is the normal
+/// deployment — and must compose as one: a concept only head A lists is below a
+/// root both heads list, whichever head's copy of the root is on top. Layers
+/// that number differently (an overlay that restates the vocabulary its own
+/// way, or lists only concepts of its own) must NOT be compared, or a concept
+/// is "contained" by coincidence of two counters.
 ///
-/// **Numberings do not mix.** Each catalogue numbers its intervals from zero, so
-/// an interval means something only beside the others of the SAME layer.
-/// Compared raw, a concept taken from an overlay and an ancestor taken from the
-/// base would be "contained" or not by coincidence of two unrelated counters.
-/// So each layer's intervals are shifted into a band of their own
-/// (`+ layer * CATALOG_LAYER_STRIDE`; the base layer, index 0, is unshifted):
-/// containment holds only between rows of one layer, with no change to the SQL
-/// that tests it, and the order within a layer is kept.
+/// The catalogue file does not say which numbering it uses, so it is decided
+/// here, at open, by comparing the files. Two layers **agree** when they list
+/// at least one concept in common and, for EVERY concept in common, one
+/// layer's set of `(dfs_enter, dfs_leave)` rows is a subset of the other's (a
+/// tier may keep fewer of a shared concept's rows than the full head). They
+/// **conflict** when some concept in common fails that. With no concept in
+/// common they are neither. Bottom-up, a layer joins the most recent band in
+/// which it agrees with at least one layer and conflicts with none; otherwise
+/// it starts a band.
 ///
-/// **The limit this leaves.** Hierarchy across layers is not composed. If an
-/// overlay's catalogue restates a concept but not its ancestors, that concept
-/// is no longer below the base's ancestors (a miss, never a false match); if it
-/// restates a shared concept in only one of its collections, the other
-/// collection's interval is gone with the base rows it replaced. An overlay
-/// catalogue is safe when it is self-contained for what it restates — whole
-/// collections, with every collection its concepts belong to — or lists only
-/// concepts the base does not have. A labels-only overlay
-/// (`concept_labels.parquet`, no catalogue) never touches this view.
-/// `tests/shared_concepts.rs` pins each case.
+/// Why "no concept in common" may stay apart: an emitter-written catalogue
+/// carries every kept concept's ancestors itself, so two layers that share no
+/// concept have no containment between them to lose.
 ///
-/// **Why `rank()`.** It keeps every row tied on the top layer, where the
-/// `row_number()` this replaces kept one. The equivalent
-/// `_layer = max(_layer) OVER (PARTITION BY concept_id)` gives the same rows
-/// but a worse plan for whatever joins the view: measured on a 5,563-concept
-/// catalogue, a roll-up facet took ~4x longer with it (the planner no longer
-/// treats the view as filtered), while `rank() … = 1` plans as the
-/// `row_number() … = 1` form did.
-fn layered_concepts_select(layers: &[(usize, String)]) -> String {
-    format!(
-        "SELECT concept_id, \
-                dfs_enter + _layer * {CATALOG_LAYER_STRIDE} AS dfs_enter, \
-                dfs_leave + _layer * {CATALOG_LAYER_STRIDE} AS dfs_leave, \
-                label, value_ids FROM ({}) \
-         QUALIFY rank() OVER (PARTITION BY concept_id ORDER BY _layer DESC) = 1",
+/// The limit: agreement is observed, not declared. Two unrelated numberings
+/// that happen to give every concept they share identical intervals are taken
+/// for one — possible when they share very few concepts (one top-level concept
+/// numbered `[0,0]` in both, say). A fingerprint of the numbering written by
+/// the emitter would decide it outright; it would also change every head's
+/// catalogue bytes.
+///
+/// `staged` is a relation holding every layer's rows with its `_layer` (see
+/// [`register_layered_concepts`], which only calls this for two or more
+/// catalogue layers).
+fn catalog_bands(
+    conn: &Connection,
+    order: &[usize],
+    staged: &str,
+) -> Result<HashMap<usize, CatalogBand>, DuckError> {
+    // Per pair of layers with a concept in common: for how many of the
+    // concepts they share neither row set contains the other.
+    let sql = format!(
+        "WITH r AS (SELECT DISTINCT _layer, concept_id, dfs_enter, dfs_leave FROM {staged}), \
+         n AS (SELECT _layer, concept_id, count(*) AS n FROM r GROUP BY ALL), \
+         pc AS (SELECT a._layer AS i, b._layer AS j, a.concept_id, a.n AS ni, b.n AS nj \
+                FROM n a JOIN n b ON a.concept_id = b.concept_id AND a._layer < b._layer), \
+         m AS (SELECT a._layer AS i, b._layer AS j, a.concept_id, count(*) AS k \
+               FROM r a JOIN r b ON a.concept_id = b.concept_id AND a.dfs_enter = b.dfs_enter \
+                AND a.dfs_leave = b.dfs_leave AND a._layer < b._layer GROUP BY ALL) \
+         SELECT pc.i, pc.j, \
+                count(*) FILTER (WHERE coalesce(m.k, 0) < least(pc.ni, pc.nj)) AS conflicts \
+         FROM pc LEFT JOIN m ON m.i = pc.i AND m.j = pc.j AND m.concept_id = pc.concept_id \
+         GROUP BY pc.i, pc.j"
+    );
+    // (lower, higher) -> whether a pair with a concept in common conflicts.
+    let mut pairs: HashMap<(usize, usize), bool> = HashMap::new();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })?;
+    for row in rows {
+        let (i, j, conflicts) = row?;
+        pairs.insert((i as usize, j as usize), conflicts > 0);
+    }
+    Ok(order.iter().copied().zip(group_catalog_bands(order, &pairs)).collect())
+}
+
+/// The grouping rule of [`catalog_bands`], on its own: `order` is the layer
+/// indices ascending, `pairs` says for each pair with a concept in common
+/// whether it conflicts. Returns each layer's band, in `order`.
+fn group_catalog_bands(order: &[usize], pairs: &HashMap<(usize, usize), bool>) -> Vec<CatalogBand> {
+    let mut bands: Vec<Vec<usize>> = Vec::new();
+    for &layer in order {
+        let joined = bands.iter().rposition(|band| {
+            let rel = |m: &usize| pairs.get(&(*m, layer)).copied();
+            band.iter().any(|m| rel(m) == Some(false)) && !band.iter().any(|m| rel(m) == Some(true))
+        });
+        match joined {
+            Some(b) => bands[b].push(layer),
+            None => bands.push(vec![layer]),
+        }
+    }
+    order
+        .iter()
+        .map(|layer| {
+            let band = bands.iter().find(|b| b.contains(layer)).expect("every layer is in a band");
+            CatalogBand { lo: band[0], hi: *band.last().expect("non-empty") }
+        })
+        .collect()
+}
+
+/// Register the layered `concepts` relation: the concept catalogues of the
+/// layers that carry one, composed. `layers` is `(layer index, source)` for
+/// each such layer.
+///
+/// **Within a band** ([`catalog_bands`]: layers of one numbering) a concept's
+/// rows are the UNION of the band's layers' rows for it, each
+/// `(dfs_enter, dfs_leave)` once — a concept that two collections share has a
+/// row in each, and a tiered head may hold only some of them. The row kept for
+/// an interval (its `value_ids`) is the topmost layer's; the `label` on every
+/// row of the concept is the topmost layer's that lists the concept, so a later
+/// layer correcting a label wins.
+///
+/// **Between bands** the topmost wins per `concept_id`, with its whole row
+/// set: the band whose highest layer is higher supplies ALL of the concept's
+/// rows (and its label), and a lower band's rows for it are dropped.
+///
+/// **Numberings do not mix.** Each band's intervals are shifted into a range
+/// of their own (`+ lowest layer of the band * CATALOG_LAYER_STRIDE`; a band
+/// that includes the base layer is unshifted): containment holds only between
+/// rows of one band, with no change to the SQL that tests it, and the order
+/// within a band is kept.
+///
+/// **The limit this leaves.** Hierarchy across bands is not composed. If an
+/// overlay's catalogue restates a concept under its own numbering but not the
+/// concept's ancestors, that concept is no longer below the base's ancestors
+/// (a miss, never a false match); if it restates a shared concept in only one
+/// of its collections, the other collection's interval is gone with the base
+/// rows it replaced. A renumbering overlay catalogue is safe when it is
+/// self-contained for what it restates — whole collections, with every
+/// collection its concepts belong to — or lists only concepts the base does not
+/// have. A labels-only overlay (`concept_labels.parquet`, no catalogue) never
+/// touches this relation. `tests/shared_concepts.rs` and `tests/tier_stack.rs`
+/// pin each case.
+///
+/// **A view for one catalogue, a table for several.** With ONE catalogue layer
+/// (the common case) nothing is compared and nothing is read at open:
+/// `concepts` is a view of that file, as it always was. With several, the
+/// catalogues have to be read to decide the bands, so they are read once, in
+/// full, and the composed result is kept as a temporary table: a query then
+/// reads the composed rows instead of re-reading and re-composing every layer's
+/// file each time it names `concepts`. The catalogue is small (a row per
+/// concept per collection) and a reader's files do not change under it. Called
+/// after the layers are verified, like every other read of them.
+fn register_layered_concepts(conn: &Connection, layers: &[(usize, String)]) -> Result<(), DuckError> {
+    if let [(layer, src)] = layers {
+        conn.execute_batch(&format!(
+            "CREATE VIEW concepts AS {};",
+            layered_concepts_select(
+                &format!("(SELECT *, {layer} AS _layer, {layer} AS _lo, {layer} AS _hi FROM {src})"),
+                false
+            )
+        ))?;
+        return Ok(());
+    }
+    conn.execute_batch(&format!(
+        "CREATE TEMP TABLE _rm_catalog_layers AS \
+         SELECT concept_id, dfs_enter, dfs_leave, label, value_ids, _layer FROM ({});",
         ranked_union(layers)
+    ))?;
+    let mut order: Vec<usize> = layers.iter().map(|(rank, _)| *rank).collect();
+    order.sort_unstable();
+    let bands = catalog_bands(conn, &order, "_rm_catalog_layers")?;
+    let case = |pick: fn(&CatalogBand) -> usize| {
+        let arms: String =
+            order.iter().map(|l| format!(" WHEN {l} THEN {}", pick(&bands[l]))).collect();
+        format!("CASE _layer{arms} END")
+    };
+    conn.execute_batch(&format!(
+        "CREATE TEMP TABLE concepts AS SELECT * FROM ({}) ORDER BY dfs_enter, concept_id; \
+         DROP TABLE _rm_catalog_layers;",
+        layered_concepts_select(
+            &format!(
+                "(SELECT *, {} AS _lo, {} AS _hi FROM _rm_catalog_layers)",
+                case(|b| b.lo),
+                case(|b| b.hi)
+            ),
+            bands.values().any(|b| b.lo != b.hi)
+        )
+    ))?;
+    Ok(())
+}
+
+/// The composing `SELECT` of [`register_layered_concepts`] over `rows`: every
+/// layer's catalogue rows with `_layer` and its band's `_lo` / `_hi`. `shared`
+/// says some band holds more than one layer.
+///
+/// **Why `rank()`.** It keeps every row tied on the top band, where the
+/// `row_number()` this replaces kept one. The equivalent
+/// `max(…) OVER (PARTITION BY concept_id)` comparison gives the same rows but,
+/// in a VIEW, a worse plan for whatever joins it: measured on a 5,563-concept
+/// catalogue, a roll-up facet took ~4x longer (the planner no longer treats
+/// the view as filtered), while `rank() … = 1` plans as `row_number() … = 1`
+/// did. The union's two further windows are only written when a band needs
+/// them, and then only run once, at open.
+fn layered_concepts_select(rows: &str, shared: bool) -> String {
+    let shifted = format!(
+        "dfs_enter + _lo * {CATALOG_LAYER_STRIDE} AS dfs_enter, \
+         dfs_leave + _lo * {CATALOG_LAYER_STRIDE} AS dfs_leave"
+    );
+    let top_band = "rank() OVER (PARTITION BY concept_id ORDER BY _hi DESC) = 1";
+    if !shared {
+        return format!(
+            "SELECT concept_id, {shifted}, label, value_ids FROM {rows} QUALIFY {top_band}"
+        );
+    }
+    format!(
+        "SELECT concept_id, {shifted}, \
+                first_value(label) OVER (PARTITION BY concept_id, _hi ORDER BY _layer DESC, label) AS label, \
+                value_ids FROM {rows} \
+         QUALIFY {top_band} \
+             AND row_number() OVER (PARTITION BY concept_id, _hi, dfs_enter, dfs_leave \
+                                    ORDER BY _layer DESC) = 1"
     )
 }
 
@@ -3443,6 +3607,38 @@ mod shadow_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The band grouping rule: agreement joins, a conflict keeps apart, and no
+    /// concept in common is neither.
+    #[test]
+    fn catalogue_layers_group_into_bands_by_agreement() {
+        let band = |lo, hi| CatalogBand { lo, hi };
+        let group = |order: &[usize], pairs: &[((usize, usize), bool)]| {
+            group_catalog_bands(order, &pairs.iter().copied().collect())
+        };
+        // Two tiers of one vocabulary: one band.
+        assert_eq!(group(&[0, 1], &[((0, 1), false)]), [band(0, 1), band(0, 1)]);
+        // A renumbering overlay conflicts; an overlay of new concepts shares nothing.
+        assert_eq!(group(&[0, 1], &[((0, 1), true)]), [band(0, 0), band(1, 1)]);
+        assert_eq!(group(&[0, 1], &[]), [band(0, 0), band(1, 1)]);
+        // Sparse layer indices (a layer between has no catalogue) keep their own.
+        assert_eq!(group(&[0, 2], &[((0, 2), false)]), [band(0, 2), band(0, 2)]);
+        // A, a renumbering X, then B of A's vocabulary: B joins A across X.
+        assert_eq!(
+            group(&[0, 1, 2], &[((0, 1), true), ((0, 2), false), ((1, 2), true)]),
+            [band(0, 2), band(1, 1), band(0, 2)]
+        );
+        // Agreeing with one member is not enough if it conflicts with another.
+        assert_eq!(
+            group(&[0, 1, 2], &[((0, 1), false), ((0, 2), false), ((1, 2), true)]),
+            [band(0, 1), band(0, 1), band(2, 2)]
+        );
+        // Chained agreement through a middle layer (0 and 2 share nothing).
+        assert_eq!(
+            group(&[0, 1, 2], &[((0, 1), false), ((1, 2), false)]),
+            [band(0, 2), band(0, 2), band(0, 2)]
+        );
+    }
 
     /// The one FORMAT_VERSION rule every manifest-reading opener applies: exact
     /// match; older, newer, and absent (0) are all refused, naming the layer.

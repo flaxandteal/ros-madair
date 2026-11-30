@@ -160,6 +160,19 @@ fn label(concept: &str) -> String {
 /// Write a layer directory: one tile per record (all its values on it), the
 /// melted concept store, and a catalogue when `catalogue` is given.
 fn write_layer(tag: &str, records: &Records, catalogue: Option<&[(&str, i64, i64)]>) -> PathBuf {
+    write_layer_labelled(tag, records, catalogue, &[])
+}
+
+/// [`write_layer`], with `relabel` overriding the label of some concepts.
+fn write_layer_labelled(
+    tag: &str,
+    records: &Records,
+    catalogue: Option<&[(&str, i64, i64)]>,
+    relabel: &[(&str, &str)],
+) -> PathBuf {
+    let label = |c: &str| -> String {
+        relabel.iter().find(|(id, _)| *id == c).map(|(_, l)| l.to_string()).unwrap_or_else(|| label(c))
+    };
     let dir = scratch(tag);
     let con = duckdb::Connection::open_in_memory().unwrap();
     let tiles: Vec<String> = records.keys().map(|r| format!("('{r}','{NG}','t-{r}')")).collect();
@@ -481,6 +494,100 @@ fn an_overlay_catalogue_that_restates_one_collection_drops_the_other_interval() 
     // The view: gold has the overlay's single row; the base's two are replaced.
     let vocabulary = reader.vocabulary().unwrap();
     assert_eq!(vocabulary.intervals.iter().filter(|i| i.concept_id == "gold").count(), 1);
+}
+
+/// **An overlay catalogue in the base's own numbering** (what a tiered head of
+/// the same vocabulary is: a row-subset, intervals untouched). The two layers
+/// form ONE band: a concept's rows are the union of the layers' rows, so gold
+/// keeps the `[2,2]` position only the base lists, and stays below metals. The
+/// overlay also corrects two labels; the topmost layer's label wins for the
+/// concepts it lists, and the base's stands for the rest. Both orders.
+#[test]
+fn an_overlay_catalogue_in_the_same_numbering_is_unioned_and_its_labels_win() {
+    let records = base_records();
+    let base = write_layer("same-base", &records, Some(&BASE_CATALOGUE));
+    // Collection 2 only, AS NUMBERED IN THE BASE; gold has one of its two rows.
+    let over = write_layer_labelled(
+        "same-over",
+        &Records::new(),
+        Some(&[("colours", 5, 8), ("yellow", 6, 7), ("gold", 7, 7), ("blue", 8, 8)]),
+        &[("gold", "Aurum"), ("blue", "Azure")],
+    );
+    for (what, stack, top_is_overlay) in [
+        ("overlay on top", [base.as_path(), over.as_path()], true),
+        ("base on top", [over.as_path(), base.as_path()], false),
+    ] {
+        let reader = DuckReader::open_layers(&stack).unwrap();
+        // Hierarchy: everything `check` asserts, but for the labels.
+        for x in ["gold", "metals", "yellow", "grand", "colours", "silver", "wood", "blue"] {
+            assert_eq!(descendants(&reader, x), expect_descendants(&records, x), "{what}: {x}");
+        }
+        let (rolled, labels) = facet(&reader, true, None);
+        assert_eq!(rolled, expect_facet(&records, true, None), "{what}: roll-up");
+        for under in ["gold", "metals", "yellow", "grand"] {
+            assert_eq!(
+                facet(&reader, true, Some(under)).0,
+                expect_facet(&records, true, Some(under)),
+                "{what}: under {under}"
+            );
+        }
+        // The view: the base's nine rows, each once, unshifted; gold has both.
+        let vocabulary = reader.vocabulary().unwrap();
+        let mut rows: Vec<(String, i64, i64)> = vocabulary
+            .intervals
+            .iter()
+            .map(|i| (i.concept_id.clone(), i.dfs_enter, i.dfs_leave))
+            .collect();
+        rows.sort_by_key(|r| r.1);
+        let want: Vec<(String, i64, i64)> =
+            BASE_CATALOGUE.iter().map(|(c, e, l)| (c.to_string(), *e, *l)).collect();
+        assert_eq!(rows, want, "{what}");
+        // Labels: the topmost layer that lists the concept decides, for every
+        // row of it — including gold's `[2,2]` row, which only the base wrote.
+        let (gold, blue) = if top_is_overlay { ("Aurum", "Azure") } else { ("Gold", "Blue") };
+        assert_eq!(reader.concept_label("gold").unwrap().as_deref(), Some(gold), "{what}");
+        assert_eq!(reader.concept_label("blue").unwrap().as_deref(), Some(blue), "{what}");
+        assert_eq!(reader.concept_label("silver").unwrap().as_deref(), Some("Silver"), "{what}");
+        assert_eq!(labels["gold"].as_deref(), Some(gold), "{what}: the bucket label");
+        assert_eq!(labels["blue"].as_deref(), Some(blue), "{what}");
+        assert_eq!(labels["metals"].as_deref(), Some("Metals"), "{what}");
+        let map = reader.concept_labels().unwrap();
+        assert_eq!(map.get("gold").map(String::as_str), Some(gold), "{what}");
+        assert_eq!(map.get("wood").map(String::as_str), Some("Wood"), "{what}");
+    }
+}
+
+/// Three layers: the base, a RENUMBERING overlay that restates everything, and
+/// above it a layer in the BASE's numbering. The top layer joins the base's
+/// band, and that band — its highest layer being the topmost — supplies the
+/// concepts both bands list. Nothing is compared across the two numberings.
+#[test]
+fn a_same_numbering_layer_joins_its_band_across_a_renumbering_one() {
+    let records = base_records();
+    let base = write_layer("across-base", &records, Some(&BASE_CATALOGUE));
+    let renumbered = write_layer(
+        "across-renumbered",
+        &Records::new(),
+        Some(&[
+            ("colours", 0, 3),
+            ("yellow", 1, 2),
+            ("gold", 2, 2),
+            ("blue", 3, 3),
+            ("grand", 4, 8),
+            ("metals", 5, 7),
+            ("gold", 6, 6),
+            ("silver", 7, 7),
+            ("wood", 8, 8),
+        ]),
+    );
+    let top = write_layer("across-top", &Records::new(), Some(&[("grand", 0, 4), ("wood", 4, 4)]));
+    let reader =
+        DuckReader::open_layers(&[base.as_path(), renumbered.as_path(), top.as_path()]).unwrap();
+    check(&reader, &records, "base, renumbered, base-numbered");
+    // The reverse nesting: the renumbering layer on top wins outright.
+    let reader =
+        DuckReader::open_layers(&[base.as_path(), top.as_path(), renumbered.as_path()]).unwrap();
+    check(&reader, &records, "base, base-numbered, renumbered");
 }
 
 /// A vocabulary where every concept has one interval behaves as it always did
