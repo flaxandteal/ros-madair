@@ -346,8 +346,8 @@ fn nodegroup_dfs_intervals(ngs: &[StaticNodegroup]) -> HashMap<String, (i64, i64
 /// contiguous `dfs_enter` range → `DescendantOrSelfOf` is one DuckDB range read)
 /// plus its display label. Projected from the canonical `RdmCache`, not
 /// reimplemented — the cache is the source of resolution, hierarchy, and labels.
-struct ConceptCatalogRow {
-    concept_id: String,
+pub(crate) struct ConceptCatalogRow {
+    pub(crate) concept_id: String,
     dfs_enter: i64,
     dfs_leave: i64,
     label: String,
@@ -357,14 +357,27 @@ struct ConceptCatalogRow {
     /// the value-id leaks raw. Projected from the same `value_to_concept` resolution
     /// the melted concept store uses, so both sides agree on identity.
     value_ids: Vec<String>,
+    // The three fields below are NOT written to `concept_catalog.parquet` (its
+    // schema and bytes are unchanged). They record where the DFS found this row,
+    // for `concept_labels.parquet`, which is derived row for row from these.
+    /// The collection whose walk produced this row.
+    pub(crate) collection_id: String,
+    /// The concept the DFS came from (`None` for a top concept): the parent in
+    /// the same tree the interval describes.
+    pub(crate) parent_id: Option<String>,
+    /// 0 for a top concept.
+    pub(crate) depth: i32,
 }
 
 /// DFS-number one concept subtree over `narrower`. First occurrence wins on a
 /// poly-hierarchy (a repeat visit would fracture the interval) — same rule the
 /// head's concept DFS uses.
+#[allow(clippy::too_many_arguments)]
 fn dfs_concept(
     coll: &RdmCollection,
     id: &str,
+    parent: Option<&str>,
+    depth: i32,
     counter: &mut i64,
     seen: &mut std::collections::HashSet<String>,
     rows: &mut Vec<ConceptCatalogRow>,
@@ -381,7 +394,16 @@ fn dfs_concept(
     let mut kids: Vec<&str> = concept.narrower.iter().map(String::as_str).collect();
     kids.sort_unstable();
     for k in kids {
-        dfs_concept(coll, k, counter, seen, rows, concept_to_values);
+        dfs_concept(
+            coll,
+            k,
+            Some(id),
+            depth + 1,
+            counter,
+            seen,
+            rows,
+            concept_to_values,
+        );
     }
     let dfs_leave = *counter - 1; // largest pre assigned within this subtree
     rows.push(ConceptCatalogRow {
@@ -390,13 +412,18 @@ fn dfs_concept(
         dfs_leave,
         label: coll.get_label(id, "en").unwrap_or_default(),
         value_ids: concept_to_values.get(id).cloned().unwrap_or_default(),
+        collection_id: coll.id.clone(),
+        parent_id: parent.map(str::to_string),
+        depth,
     });
 }
 
 /// Project the `RdmCache` into (catalog rows, value-id → concept-id map). The map
 /// is the emit-time resolution so a promoted concept/reference key becomes the
 /// canonical concept id — the same resolution hydration and the head use.
-fn build_concept_catalog(cache: &RdmCache) -> (Vec<ConceptCatalogRow>, HashMap<String, String>) {
+pub(crate) fn build_concept_catalog(
+    cache: &RdmCache,
+) -> (Vec<ConceptCatalogRow>, HashMap<String, String>) {
     let mut rows = Vec::new();
     let mut value_to_concept = HashMap::new();
     let mut coll_ids = cache.get_collection_ids();
@@ -443,6 +470,8 @@ fn build_concept_catalog(cache: &RdmCache) -> (Vec<ConceptCatalogRow>, HashMap<S
             dfs_concept(
                 coll,
                 t,
+                None,
+                0,
                 &mut counter,
                 &mut seen,
                 &mut rows,
@@ -1823,8 +1852,40 @@ pub fn emit_parquet_with_progress(
     let collections = crate::closure::load_collections(data_dir, base_uri)?;
     let mut cache = RdmCache::new();
     cache.add_from_skos_collections(&collections);
+    // Collections in alizarin's `RdmCollection` JSON form, which the SKOS loader
+    // above rejects: the one input form that carries alternative labels and scope
+    // notes. Added after the SKOS ones, and never under an id those already took,
+    // so a data dir without such a file builds exactly the cache it always did.
+    let taken: std::collections::HashSet<String> =
+        collections.iter().map(|c| c.id.clone()).collect();
+    for coll in crate::closure::load_rdm_collections(data_dir, &taken)? {
+        cache.add_collection(coll);
+    }
     let (catalog_rows, value_to_concept) = build_concept_catalog(&cache);
     if !catalog_rows.is_empty() {
+        // The vocabulary detail beside the catalogue (`concept_labels.parquet`):
+        // on by default, derived from the catalogue rows so it names no concept
+        // the catalogue does not carry. A `*.parquet` in `out`, so the manifest
+        // lists it and the snapshot id covers it.
+        if crate::labels::enabled() {
+            let started = std::time::Instant::now();
+            let label_rows = crate::labels::build_concept_labels(
+                &cache,
+                &catalog_rows,
+                &crate::closure::collection_labels(&collections),
+            );
+            let n = crate::labels::write_concept_labels(
+                &label_rows,
+                &out.join(ros_madair_format::CONCEPT_LABELS_FILE),
+            )?;
+            if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
+                eprintln!(
+                    "ros-madair-emit: {}: {n} rows in {:.3}s",
+                    ros_madair_format::CONCEPT_LABELS_FILE,
+                    started.elapsed().as_secs_f64()
+                );
+            }
+        }
         write_concept_catalog(catalog_rows, &out.join("concept_catalog.parquet"))?;
     }
 
