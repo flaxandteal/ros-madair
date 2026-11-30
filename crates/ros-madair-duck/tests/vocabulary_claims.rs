@@ -230,7 +230,19 @@ fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_drop
 
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
     let vocabulary = duck.vocabulary().unwrap();
-    assert_eq!(vocabulary.source, LabelSource::Catalogue);
+    // The labels view (emitted beside the catalogue) is unaffected: it states
+    // Gold's parent in EACH collection, which is how a resolver can still show
+    // both chains.
+    assert_eq!(vocabulary.source, LabelSource::LabelsView);
+    let mut parents: Vec<&str> = vocabulary
+        .labels
+        .iter()
+        .filter(|l| l.concept_id == GOLD)
+        .filter_map(|l| l.parent_id.as_deref())
+        .collect();
+    parents.sort_unstable();
+    parents.dedup();
+    assert_eq!(parents, [METALS, YELLOW]);
     let kept: Vec<_> = vocabulary.intervals.iter().filter(|i| i.concept_id == GOLD).collect();
     assert_eq!(kept.len(), 1, "the layered view keeps ONE row per concept_id");
     assert_eq!(vocabulary.intervals.len(), raw.len() - 1);
