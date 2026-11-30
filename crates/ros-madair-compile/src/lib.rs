@@ -111,10 +111,19 @@ fn model_resources_sql(graph: &StaticGraph) -> String {
 /// result and does NOT by itself re-check model membership. That is the same
 /// answer whenever the positives are within the model, which source-side leaves
 /// (`HasLink`, `Concept`/`Range`/`Bbox`/`GridBox`, `OnTile`, `OnLink`, `Resource`)
-/// are by construction. An `OnBacklink` yields the hop's TARGETS, which are in the
-/// model only if the link data respects its declared target model: where the data
-/// holds a link to a resource of another model, `All([OnBacklink…, Not(N)])` keeps
-/// that resource — exactly as `where: OnBacklink…` alone always has.
+/// are by construction. An `OnBacklink` yields the hop's TARGETS, which need not
+/// be in the model's universe ("has a tile in one of the model's nodegroups", see
+/// [`model_resources_sql`]). `All([OnBacklink…, Not(N)])` therefore differs from
+/// the universe lowering in exactly two cases, and in both it now keeps the target
+/// — as `where: OnBacklink…` alone always has:
+///
+/// 1. the data holds a link to a resource of ANOTHER model than the hop declares;
+/// 2. the target has NO TILES in this head — above all an offline slice's
+///    reference-grade resources, which the slice names and links to but does not
+///    carry tiles for.
+///
+/// To get model-membership filtering back, add `All([])` as a positive sibling:
+/// `All([OnBacklink…, All([]), Not(N)])` intersects with the model's universe.
 ///
 /// "Typed" means anything but a bare untyped `Backlink` (see [`is_typed`]). With
 /// no typed positive sibling — only `Not`s, or only untyped `Backlink` positives —

@@ -639,3 +639,91 @@ fn not_beside_a_typed_positive_does_not_recheck_model_membership() {
         );
     }
 }
+
+/// The other case where the relative complement differs from the old universe
+/// lowering, on a REAL offline slice (`excise`): a hop target that is a
+/// reference-grade resource. The slice names it (`resources` row) and keeps the
+/// edge to it, but carries none of its tiles, so it is outside the model's
+/// universe. `OnBacklink` alone has always returned it; beside a `Not` it now
+/// still does; `All([])` as a positive sibling is how to filter it out again.
+#[test]
+fn not_beside_a_hop_keeps_a_reference_grade_target_in_an_offline_slice() {
+    let head = base();
+    let full = open_glob(&head);
+    // Full grade: B1, B2, P1. Reference grade: P2 — P1's carer target (the 2-hop).
+    let slice = scratch("slice");
+    let own = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    full.excise(&own(&[B1, B2, P1]), &own(&[P2]), None, &slice, "slice")
+        .expect("excise");
+
+    let res = |xs: &[&str]| Expr::Resource {
+        ids: xs.iter().map(|s| s.to_string()).collect(),
+    };
+    let not = |e: Expr| Expr::Not(Box::new(e));
+    let cared_for_by_p1 = || Expr::OnBacklink {
+        path: "carer".into(),
+        model: G_P.into(),
+        r#where: Box::new(res(&[P1])),
+    };
+
+    for duck in [
+        open_glob(&slice),
+        DuckReader::open_layers(&[slice.as_path()]).expect("open_layers slice"),
+    ] {
+        // P2 really is reference grade here: named, but with no tiles.
+        let mut tiled = duck.tile_resource_ids().unwrap();
+        tiled.sort();
+        assert_eq!(tiled, set(&[B1, B2, P1]));
+        assert!(duck.entry_resource_ids().unwrap().contains(&P2.to_string()));
+        assert_eq!(
+            ids(&duck, false, None),
+            set(&[P1]),
+            "the Person universe of the slice is its tiled Persons"
+        );
+
+        // 1. The hop alone returns the reference-grade target.
+        assert_eq!(ids(&duck, false, Some(cared_for_by_p1())), set(&[P2]));
+        // 2. Beside a Not that does not name it, it is still returned (the old
+        //    `INTERSECT (universe EXCEPT N)` dropped it for having no tiles).
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![cared_for_by_p1(), not(res(&[P1]))]))
+            ),
+            set(&[P2]),
+            "relative complement keeps a reference-grade hop target"
+        );
+        //    …and N still removes what it matches: "has no carer link" is true of
+        //    every tiled Person but P1, and says nothing of P2, whose own edges the
+        //    slice does not carry — so subtracting HasLink(carer) leaves P2 too.
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![
+                    cared_for_by_p1(),
+                    not(Expr::HasLink {
+                        path: "carer".into(),
+                        target: None
+                    })
+                ]))
+            ),
+            set(&[P2])
+        );
+        // 3. `All([])` as a positive sibling restores model-membership filtering.
+        assert_eq!(
+            ids(
+                &duck,
+                false,
+                Some(Expr::All(vec![
+                    cared_for_by_p1(),
+                    Expr::All(vec![]),
+                    not(res(&[P1]))
+                ]))
+            ),
+            Vec::<String>::new(),
+            "All([]) restricts to resources the slice carries tiles for"
+        );
+    }
+}
