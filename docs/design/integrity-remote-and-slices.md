@@ -11,7 +11,7 @@ and described here as built; part 4 is a proposal that needs a decision and a sp
 | `open_http`, `open_http_layers` (+ `_with_policy`) | exact match | same policy, over `manifest.json` + `attestations.json` fetched whole, once | **none**: the manifest is checked against itself and its signature, never against the data files |
 | `open`, `open_with`, `open_offline` (file glob) | none | none | none (documented on each) |
 | `export_offline_layers` (+ `_with_policy`, `_signed`) | sources gated as above | refuses a source the policy rejects; optionally signs the slice with the device key | hashes its own output and the carried source evidence |
-| Opening a slice (`open_layers` on the slice root or its `layer-<i>` dirs) | exact match on the slice manifest | `verify_slice`: `Derived` / `Unsigned` / `Failed`, under the same policy | every listed file re-hashed; unlisted `*.parquet` is `Failed`; carried source evidence re-verified |
+| Opening a slice (`open_layers` on the slice root or its `layer-<i>` dirs) | exact match on the slice manifest | `verify_slice`: `Slice` / `Unsigned` / `Failed`, under the same policy | every listed file re-hashed; unlisted `*.parquet` is `Failed`; carried source evidence re-verified |
 
 Not closed, by design of the permissive default: deleting `attestations.json`, or deleting or
 corrupting `manifest.json`, downgrades a signed local head to one that still opens (as
@@ -37,7 +37,7 @@ The `hydrate_layers` / `with_layer` path opens layers through the ungated glob o
   `Failed`, not `Unsigned`.
 - **`TrustPolicy`** (`ros_madair_format::attest`, re-exported by `ros-madair-duck`):
   `allow_unsigned`, `pinned_signers: Option<Vec<SignerKey>>`, `allow_missing_manifest`,
-  `allow_derived`, `pinned_devices: Option<Vec<SignerKey>>`. `Failed` is refused by every
+  `allow_slices`, `pinned_devices: Option<Vec<SignerKey>>`. `Failed` is refused by every
   policy. Constructors: `permissive()` (= `Default`: today's behaviour), `strict(pinned)`,
   `strict_any_signer()`, and `.with_pinned_devices(keys)`.
 - **`DuckReader::open_layers_with_policy(dirs, &policy)`**; `open_layers` calls it with the
@@ -54,8 +54,9 @@ The `hydrate_layers` / `with_layer` path opens layers through the ungated glob o
   attestation_bytes, &policy)` — a pure function, unit-tested without a server. It requires the
   real `Manifest` type, the exact version, `check_head_bytes` (the same judgement the local path
   runs, without the file re-hash), then the policy. `_with_policy` variants; the default equals
-  the local default. A missing `attestations.json` is HTTP 404 only; any other fetch failure is
-  an error, not "unsigned".
+  the local default. A missing `attestations.json` is HTTP 404 only; any other fetch failure (403,
+  5xx, unreachable) is an error, not "unsigned" — a host must not be able to hide a signature
+  by answering 403.
 - **What is recomputed without the file bytes:** the whole `snapshot_id`, from the manifest's
   artifact list as listed (each entry's `sha256` string) plus the digest of the manifest with
   the id removed. So the artifact list, the hashes it claims, `format_version`, the tier
@@ -89,18 +90,18 @@ at cut time the source's manifest was signed by K*.
   and writes `<slice>/attestations.json`; `ros_madair_emit::sign_slice(dir, key_path)` signs an
   existing slice in place. Without a signer the slice is unsigned, as before.
 - **Role.** A new `Role::Slice` / `PREDICATE_SLICE`, bound under its own digest key
-  (`slice_id`, not `snapshot_id`). The existing `Role::Derived` is a PUBLISHER role (a packager
+  (`slice_id`, not `snapshot_id`). The existing `Role::Derived` is a PUBLISHER role (unrelated to the `HeadTrust::Slice` state, which is named after `Role::Slice`; `DerivedManifest` keeps its name and wire format and only means "carved from other snapshots"). It is a publisher role (a packager
   vouching for a head it derived from public records) and is not reused. Head verification
   refuses a slice-role attestation; slice verification accepts only the slice role.
 - **Subject.** `ros_madair_format::attest::slice_id(manifest_json_bytes)`: sha256 over a domain
   tag and the exact bytes of the slice's `manifest.json`, which lists every file's hash.
-- **State.** `HeadTrust::Derived { by: Vec<SignerKey>, from: Vec<DerivedSource> }`, with
-  `DerivedSource { url, snapshot_id, trust: SourceTrust, signers }` and `SourceTrust` one of
+- **State.** `HeadTrust::Slice { by: Vec<SignerKey>, from: Vec<SliceSource> }`, with
+  `SliceSource { url, snapshot_id, trust: SourceTrust, signers }` and `SourceTrust` one of
   `Verified`, `Unsigned`, `NoManifest`, `Slice`, `Unrecorded`. A slice never reports `Verified`.
 - **`verify_slice(root)`** (`check_slice` for the full result): re-hashes every listed file of
   every layer; refuses an unlisted data file (the Part 1 rule, per layer directory); re-judges
   each source's carried evidence and requires it to equal the record (state, snapshot id,
-  signer keys); then checks the device signature. Returns `Derived`, `Unsigned` (no signature,
+  signer keys); then checks the device signature. Returns `Slice`, `Unsigned` (no signature,
   everything else holds) or `Failed`.
 - **Reader.** `open_layers` accepts a slice by its ROOT (expanding to its layer directories)
   or by its `layer-<i>` directories (recognised through the slice manifest in the parent
@@ -108,14 +109,14 @@ at cut time the source's manifest was signed by K*.
   policy. A slice layer inherits the tier exclusions of its carried source manifest. A
   directory inside a slice root that the slice does not list (and with no manifest of its own)
   is refused.
-- **Policy.** Default: refuse `Failed`; accept `Derived` and unsigned slices. `strict(pubs)`
-  accepts no slice until `.with_pinned_devices(devs)`; then a slice must be `Derived` by a
+- **Policy.** Default: refuse `Failed`; accept `Slice` and unsigned slices. `strict(pubs)`
+  accepts no slice until `.with_pinned_devices(devs)`; then a slice must be `Slice` by a
   pinned device key and every source must have been `Verified` by a pinned publisher key.
 - **Format.** `FORMAT_VERSION` is unchanged. The new `SourceSnapshot` fields are additive and
   defaulted; a slice written before them parses and is `Unsigned` at best (signed in place it
-  becomes `Derived` from an `Unrecorded` source). The slice's signature is a separate file.
+  becomes `Slice` from an `Unrecorded` source). The slice's signature is a separate file.
 
-**What `Derived` does not prove.** That the rows are a faithful subset of the publisher's data
+**What `Slice` does not prove.** That the rows are a faithful subset of the publisher's data
 (part 4); and, for a source read over HTTP, that the source's data files matched its manifest.
 A `layer-<i>` directory moved out of its slice root is an ordinary manifest-less directory:
 the default policy opens it ungated, a strict policy refuses it.

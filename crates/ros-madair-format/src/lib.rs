@@ -456,6 +456,11 @@ impl ArtifactEntry {
 /// (the seed region + hop policy), what the cutter VERIFIED about each source at
 /// cut time, and the slice's OWN artifact hashes.
 ///
+/// "Derived" here means only "carved from other snapshots" and names this wire
+/// type; it is NOT the publisher role [`attest::Role::Derived`] (a packager
+/// vouching for a whole head), and a verified slice's trust state is
+/// [`attest::HeadTrust::Slice`], signed in the [`attest::Role::Slice`] role.
+///
 /// # What a slice records, and what that is worth
 ///
 /// For each source ([`SourceSnapshot`]) the cutter records the trust state it
@@ -487,7 +492,7 @@ impl ArtifactEntry {
 ///    signer who never signed such a manifest — and no other. SIGNED by the
 ///    cutting device (a detached `attestations.json` at the slice root over
 ///    [`attest::slice_id`] of this file's bytes, in the slice role), the slice
-///    verifies as [`attest::HeadTrust::Derived`]: the device key vouches that it
+///    verifies as [`attest::HeadTrust::Slice`]: the device key vouches that it
 ///    cut these files and that they are unaltered — which is still the device's
 ///    word, not the publisher's, for the rows themselves.
 ///  * for a source read over HTTP, that the source's DATA FILES matched its

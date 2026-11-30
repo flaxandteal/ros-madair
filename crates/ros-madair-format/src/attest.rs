@@ -73,7 +73,7 @@ pub const PREDICATE_DERIVED: &str = "https://flaxandteal.org/rosmadair/predicate
 /// from one the source publisher vouches for themselves.
 pub const PREDICATE_ENDORSED: &str = "https://flaxandteal.org/rosmadair/predicates/endorsed/v1";
 /// "This device CUT this offline slice" — the role of the key that signs a
-/// derived slice's manifest ([`slice_id`]). Deliberately NOT one of the head
+/// offline slice's manifest ([`slice_id`]). Deliberately NOT one of the head
 /// predicates above, and bound under its own digest key ([`SLICE_DIGEST_KEY`]):
 /// a slice signature can never count as a publisher's vouch for a head, nor a
 /// head signature as a vouch for a slice. (Not to be confused with
@@ -94,7 +94,9 @@ pub const DIGEST_KEY: &str = "snapshot_id";
 pub enum Role {
     /// Anonymous authorship — no named actor (the L0 default).
     Authored,
-    /// Derived/produced from public records by a named actor.
+    /// Derived/produced from public records by a named actor. A PUBLISHER role
+    /// over a whole head — nothing to do with an offline slice, whose device
+    /// signature uses [`Role::Slice`] and whose trust state is [`HeadTrust::Slice`].
     Derived,
     /// Endorsed by a named actor as the authoritative upstream source.
     Endorsed,
@@ -328,7 +330,8 @@ pub enum HeadTrust {
     /// artifact, or an invalid/foreign signature. Red shield; `reason` says which.
     Failed { reason: String },
     /// An OFFLINE SLICE whose manifest is signed by the device that cut it — the
-    /// only "signed" state a slice can have; a slice is never `Verified`.
+    /// only "signed" state a slice can have; a slice is never `Verified`. (Named
+    /// after [`Role::Slice`]; unrelated to the publisher role [`Role::Derived`].)
     ///
     /// What it proves: the holder of the `by` key(s) signed this slice's manifest;
     /// every file the manifest lists is byte-for-byte what was signed and there is
@@ -343,19 +346,19 @@ pub enum HeadTrust {
     /// was read over HTTP range requests, that the source's data files matched its
     /// manifest at cut time. Whether the device key and the source signers are
     /// ones you trust is the [`TrustPolicy`]'s question (pins), not this state's.
-    Derived {
+    Slice {
         /// The device key(s) that validly signed the slice manifest.
         by: Vec<SignerKey>,
         /// One entry per source layer, base first: what the cutter recorded, as
         /// re-checked against the evidence the slice carries.
-        from: Vec<DerivedSource>,
+        from: Vec<SliceSource>,
     },
 }
 
 /// What a slice's cutter established about one source at cut time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceTrust {
-    /// The source manifest was signed (by [`DerivedSource::signers`]) and the
+    /// The source manifest was signed (by [`SliceSource::signers`]) and the
     /// carried evidence re-verifies to the recorded `snapshot_id`.
     Verified,
     /// The source had a manifest but no signature.
@@ -369,9 +372,9 @@ pub enum SourceTrust {
     Unrecorded,
 }
 
-/// One source of a [`HeadTrust::Derived`] slice.
+/// One source of a [`HeadTrust::Slice`] slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DerivedSource {
+pub struct SliceSource {
     /// The source as the cutter named it (a base URL or a local directory).
     pub url: String,
     /// The source's `snapshot_id` (signed, when `trust` is `Verified`; otherwise
@@ -383,7 +386,7 @@ pub struct DerivedSource {
     pub signers: Vec<SignerKey>,
 }
 
-impl DerivedSource {
+impl SliceSource {
     /// The source signers' advisory key ids.
     pub fn signer_key_ids(&self) -> Vec<String> {
         self.signers.iter().map(|k| k.key_id()).collect()
@@ -695,7 +698,7 @@ pub enum ManifestStatus {
 /// a reader needs to act on it without re-reading anything — the parsed
 /// [`Manifest`] that was judged (so the format-version and tier checks run on the
 /// SAME bytes the signature was checked against), the signer keys, and the raw
-/// manifest/attestation bytes (evidence a derived slice carries).
+/// manifest/attestation bytes (evidence an offline slice carries).
 #[derive(Debug, Clone)]
 pub struct HeadCheck {
     /// The manifest that was judged. `None` iff `manifest_status` is not `Present`.
@@ -866,10 +869,10 @@ fn judge(
 /// | [`allow_unsigned`](Self::allow_unsigned) | `true` | `false` |
 /// | [`pinned_signers`](Self::pinned_signers) | `None` (any key: trust on first use) | `Some(keys)` |
 /// | [`allow_missing_manifest`](Self::allow_missing_manifest) | `true` | `false` |
-/// | [`allow_derived`](Self::allow_derived) | `true` | `true` |
+/// | [`allow_slices`](Self::allow_slices) | `true` | `true` |
 /// | [`pinned_devices`](Self::pinned_devices) | `None` (any device key) | `Some([])` — no slice until [`with_pinned_devices`](Self::with_pinned_devices) |
 ///
-/// An offline SLICE ([`HeadTrust::Derived`]) is judged on both halves: the device
+/// An offline SLICE ([`HeadTrust::Slice`]) is judged on both halves: the device
 /// key against `pinned_devices`, and every recorded source as a head would be —
 /// a `Verified` source against `pinned_signers`, an unsigned one against
 /// `allow_unsigned`. An UNSIGNED slice is `Unsigned` and follows `allow_unsigned`.
@@ -891,9 +894,9 @@ pub struct TrustPolicy {
     /// Accept a directory whose `manifest.json` is missing or does not parse.
     /// Such a layer skips BOTH read gates (format version and integrity).
     pub allow_missing_manifest: bool,
-    /// Accept a device-signed offline slice ([`HeadTrust::Derived`]) at all.
-    pub allow_derived: bool,
-    /// When `Some`, a `Derived` slice is accepted only if one of the device keys
+    /// Accept a device-signed offline slice ([`HeadTrust::Slice`]) at all.
+    pub allow_slices: bool,
+    /// When `Some`, a `Slice`-state slice is accepted only if one of the device keys
     /// that signed it is in this set. `None` accepts any device key;
     /// `Some(vec![])` accepts no slice.
     pub pinned_devices: Option<Vec<SignerKey>>,
@@ -914,7 +917,7 @@ impl TrustPolicy {
             allow_unsigned: true,
             pinned_signers: None,
             allow_missing_manifest: true,
-            allow_derived: true,
+            allow_slices: true,
             pinned_devices: None,
         }
     }
@@ -927,14 +930,14 @@ impl TrustPolicy {
     ///
     /// Offline slices: NO device key is pinned yet, so every slice is refused
     /// until [`with_pinned_devices`](Self::with_pinned_devices) names the device
-    /// keys to accept; a slice is then accepted only when it is `Derived` by one
+    /// keys to accept; a slice is then accepted only when it is `Slice` by one
     /// of them AND every one of its sources was `Verified` by a key in `pinned`.
     pub fn strict(pinned: impl IntoIterator<Item = SignerKey>) -> Self {
         TrustPolicy {
             allow_unsigned: false,
             pinned_signers: Some(pinned.into_iter().collect()),
             allow_missing_manifest: false,
-            allow_derived: true,
+            allow_slices: true,
             pinned_devices: Some(Vec::new()),
         }
     }
@@ -948,7 +951,7 @@ impl TrustPolicy {
             allow_unsigned: false,
             pinned_signers: None,
             allow_missing_manifest: false,
-            allow_derived: true,
+            allow_slices: true,
             pinned_devices: None,
         }
     }
@@ -993,8 +996,8 @@ impl TrustPolicy {
                     .to_string(),
             ),
             HeadTrust::Verified { .. } => self.admit_signers(signers, "signed"),
-            HeadTrust::Derived { by, from } => {
-                if !self.allow_derived {
+            HeadTrust::Slice { by, from } => {
+                if !self.allow_slices {
                     return Err("an offline slice — the trust policy does not accept slices".to_string());
                 }
                 if let Some(devices) = &self.pinned_devices {
@@ -1385,9 +1388,9 @@ mod tests {
 
     #[test]
     fn the_policy_judges_a_slice_on_its_device_key_and_its_sources() {
-        let derived = |trust: SourceTrust, signers: Vec<SignerKey>| HeadTrust::Derived {
+        let slice_state = |trust: SourceTrust, signers: Vec<SignerKey>| HeadTrust::Slice {
             by: vec![signer_key(9)],
-            from: vec![DerivedSource {
+            from: vec![SliceSource {
                 url: "https://example.org/head".to_string(),
                 snapshot_id: "abcd".to_string(),
                 trust,
@@ -1395,7 +1398,7 @@ mod tests {
             }],
         };
         let admit = |p: &TrustPolicy, t: &HeadTrust| p.admit(&ManifestStatus::Present, t, &[]);
-        let verified = derived(SourceTrust::Verified, vec![signer_key(1)]);
+        let verified = slice_state(SourceTrust::Verified, vec![signer_key(1)]);
 
         assert!(admit(&TrustPolicy::permissive(), &verified).is_ok());
         assert!(admit(&TrustPolicy::strict_any_signer(), &verified).is_ok());
@@ -1417,14 +1420,14 @@ mod tests {
             SourceTrust::Slice,
             SourceTrust::Unrecorded,
         ] {
-            let t = derived(trust, vec![]);
+            let t = slice_state(trust, vec![]);
             assert!(admit(&TrustPolicy::permissive(), &t).is_ok(), "{trust:?}");
             assert!(admit(&strict, &t).is_err(), "{trust:?}");
             assert!(admit(&TrustPolicy::strict_any_signer(), &t).is_err(), "{trust:?}");
         }
         // The switch.
         let mut no_slices = TrustPolicy::permissive();
-        no_slices.allow_derived = false;
+        no_slices.allow_slices = false;
         assert!(admit(&no_slices, &verified).is_err());
     }
 }

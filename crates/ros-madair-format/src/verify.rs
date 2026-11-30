@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::attest::{
     check_head_bytes, check_head_with, slice_id, verify_slice_bundle, AttestationBundle,
-    DerivedSource, HeadCheck, HeadTrust, ManifestStatus, SignerKey, SourceTrust,
+    SliceSource, HeadCheck, HeadTrust, ManifestStatus, SignerKey, SourceTrust,
 };
 use crate::{hex, ArtifactEntry, DerivedManifest, Manifest};
 
@@ -254,7 +254,7 @@ fn check_with_manifest(dir: &Path, manifest_bytes: &[u8]) -> HeadCheck {
 pub struct SliceCheck {
     /// The slice manifest that was judged.
     pub manifest: DerivedManifest,
-    /// [`HeadTrust::Derived`], [`HeadTrust::Unsigned`] or [`HeadTrust::Failed`] —
+    /// [`HeadTrust::Slice`], [`HeadTrust::Unsigned`] or [`HeadTrust::Failed`] —
     /// never `Verified`.
     pub trust: HeadTrust,
     /// [`slice_id`] of the manifest bytes judged.
@@ -303,12 +303,12 @@ pub fn read_slice_manifest(dir: &Path) -> Result<Option<(DerivedManifest, Vec<u8
 /// Then the signature: no `attestations.json` at the root →
 /// [`HeadTrust::Unsigned`]; otherwise a valid [`crate::attest::Role::Slice`]
 /// attestation must bind the [`slice_id`] of the manifest bytes →
-/// [`HeadTrust::Derived`] (`by` the signing device keys, `from` the sources).
+/// [`HeadTrust::Slice`] (`by` the signing device keys, `from` the sources).
 /// Anything else is [`HeadTrust::Failed`] with the reason. It never returns
 /// `Verified`: a publisher's signature covers a head, not a slice, and a
 /// publisher-role attestation placed on a slice is refused.
 ///
-/// See [`HeadTrust::Derived`] for what the state proves and what it does not. A
+/// See [`HeadTrust::Slice`] for what the state proves and what it does not. A
 /// slice written before the source records and the signature existed has neither,
 /// and is `Unsigned` at best.
 ///
@@ -393,7 +393,7 @@ fn judge_slice(
     let bundle: AttestationBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| format!("slice attestations.json did not parse: {e}"))?;
     let by = verify_slice_bundle(&bundle, id)?;
-    Ok((HeadTrust::Derived { by, from }, source_manifests))
+    Ok((HeadTrust::Slice { by, from }, source_manifests))
 }
 
 /// Re-judge one source's carried evidence against what the slice records.
@@ -401,8 +401,8 @@ fn judge_source(
     dir: &Path,
     src: &crate::SourceSnapshot,
     layer: &crate::SliceLayer,
-) -> Result<(DerivedSource, Option<Manifest>), String> {
-    let source = |trust: SourceTrust, signers: Vec<SignerKey>| DerivedSource {
+) -> Result<(SliceSource, Option<Manifest>), String> {
+    let source = |trust: SourceTrust, signers: Vec<SignerKey>| SliceSource {
         url: src.url.clone(),
         snapshot_id: src.snapshot_id.clone(),
         trust,
