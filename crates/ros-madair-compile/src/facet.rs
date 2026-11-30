@@ -1,0 +1,1123 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! **Faceted counts**: lower a [`Query`] plus a list of [`FacetSpec`]s to ONE SQL
+//! statement that computes the matching set once and groups it per facet.
+//!
+//! Like the rest of this crate it only generates SQL (no libduckdb), so the
+//! native reader and the browser run the same statement and decode it with the
+//! same [`FacetPlan::assemble`].
+//!
+//! # The statement
+//!
+//! ```text
+//! WITH _rm_base AS MATERIALIZED (<the compiled matching-ids SELECT>),
+//!      _rm_f0   AS MATERIALIZED (SELECT DISTINCT resource_id, key …),   -- facet 0's (resource, bucket) pairs
+//!      _rm_f0g  AS MATERIALIZED (SELECT key, count(*) AS n FROM _rm_f0 GROUP BY key),
+//!      …
+//! SELECT facet, row_kind, key, label, n, ord …   -- one UNION ALL branch per row kind
+//! ORDER BY facet, ord
+//! ```
+//!
+//! Every facet kind reduces to the same intermediate: the DISTINCT
+//! `(resource_id, key)` pairs of the matching resources. Grouping that by `key`
+//! gives "distinct resources per bucket"; counting its distinct `resource_id`s
+//! gives "resources with any value", hence `missing`. The base set is a
+//! materialized CTE, so it is evaluated once however many facets read it.
+//!
+//! Result columns: `facet INTEGER` (index into the specs; `-1` for the total),
+//! `row_kind VARCHAR` (`total` | `with_value` | `bucket_count` | `bucket`),
+//! `key VARCHAR`, `label VARCHAR`, `n BIGINT`, `ord BIGINT`.
+//!
+//! # Layers
+//!
+//! Nothing here knows about layers: the statement reads the same composed views
+//! (`concept_index`, `ordered_index`, `edges`, `resources`, `concepts`) the query
+//! lowering reads, so an overlay changes a facet exactly as it changes a filter.
+
+use std::collections::HashSet;
+
+use alizarin_core::datatype_index::datatype_index_spec;
+use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
+use alizarin_core::graph::{StaticGraph, StaticNode};
+use ros_madair_handlers::ontology::link_properties;
+use ros_madair_query::{
+    FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec, FieldRef, ModelRef,
+    OntologyExpansion, Query,
+};
+
+use super::{
+    compile_query_expanding, describe_model, graphs_of_class, inverse_fields_toward,
+    node_config_value, resolve_node, sql_lit, CompileError,
+};
+
+/// Which backend artifacts the caller has registered — the flags
+/// [`compile_query`](super::compile_query) takes one by one, plus `has_resources`
+/// (the per-resource entry table, which only the `Model` facet reads).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub has_catalog: bool,
+    pub has_edges: bool,
+    pub has_concept_index: bool,
+    pub has_ordered: bool,
+    pub has_grid: bool,
+    pub has_resources: bool,
+    pub spatial: bool,
+}
+
+/// One decoded row of a facet statement (see the module docs for the columns).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacetRow {
+    pub facet: i64,
+    pub row_kind: String,
+    pub key: Option<String>,
+    pub label: Option<String>,
+    pub n: i64,
+}
+
+/// What a facet's `key` column holds — how [`FacetPlan::assemble`] types it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Shape {
+    Concept,
+    /// The quantized boundaries; `key` is the bucket index (0..=len).
+    Ordered(Vec<i64>),
+    Resource,
+    Model,
+}
+
+/// A compiled facet request: the statement to run and how to read its rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacetPlan {
+    /// One `SELECT` (it starts with `WITH`); run it as is.
+    pub sql: String,
+    shapes: Vec<Shape>,
+}
+
+impl FacetPlan {
+    /// Turn the statement's rows (any order) into [`FacetResults`].
+    pub fn assemble(
+        &self,
+        rows: impl IntoIterator<Item = FacetRow>,
+    ) -> Result<FacetResults, CompileError> {
+        let mut total: u64 = 0;
+        let mut with_value = vec![0u64; self.shapes.len()];
+        let mut bucket_count = vec![0u64; self.shapes.len()];
+        let mut buckets: Vec<Vec<FacetBucket>> = vec![Vec::new(); self.shapes.len()];
+        // Ordered: the counts per bucket index, filled densely below.
+        let mut dense: Vec<Vec<u64>> = self
+            .shapes
+            .iter()
+            .map(|s| match s {
+                Shape::Ordered(b) => vec![0; b.len() + 1],
+                _ => Vec::new(),
+            })
+            .collect();
+        for row in rows {
+            let n = row.n.max(0) as u64;
+            if row.row_kind == "total" {
+                total = n;
+                continue;
+            }
+            let i = usize::try_from(row.facet)
+                .ok()
+                .filter(|i| *i < self.shapes.len())
+                .ok_or_else(|| {
+                    CompileError(format!(
+                        "facet row names facet {} of {}",
+                        row.facet,
+                        self.shapes.len()
+                    ))
+                })?;
+            match row.row_kind.as_str() {
+                "with_value" => with_value[i] = n,
+                "bucket_count" => bucket_count[i] = n,
+                "bucket" => {
+                    let key = row.key.ok_or_else(|| {
+                        CompileError(format!("facet {i}: a bucket row has no key"))
+                    })?;
+                    let key = match &self.shapes[i] {
+                        Shape::Concept => FacetKey::Concept(key),
+                        Shape::Resource => FacetKey::Resource(key),
+                        Shape::Model => FacetKey::Model(key),
+                        Shape::Ordered(_) => {
+                            let slot = key
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|k| dense[i].get_mut(k))
+                                .ok_or_else(|| {
+                                    CompileError(format!("facet {i}: bad range bucket '{key}'"))
+                                })?;
+                            *slot = n;
+                            continue;
+                        }
+                    };
+                    buckets[i].push(FacetBucket {
+                        key,
+                        label: row.label.filter(|l| !l.is_empty()),
+                        count: n,
+                    });
+                }
+                other => {
+                    return Err(CompileError(format!(
+                        "facet {i}: unknown row kind '{other}'"
+                    )))
+                }
+            }
+        }
+        let facets = self
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, shape)| {
+                let mut out = std::mem::take(&mut buckets[i]);
+                let mut count = bucket_count[i];
+                match shape {
+                    Shape::Ordered(bounds) => {
+                        out = dense[i]
+                            .iter()
+                            .enumerate()
+                            .map(|(k, n)| FacetBucket {
+                                key: FacetKey::Range {
+                                    lo: k.checked_sub(1).map(|k| bounds[k]),
+                                    hi: bounds.get(k).copied(),
+                                },
+                                label: None,
+                                count: *n,
+                            })
+                            .collect();
+                        count = out.len() as u64;
+                    }
+                    // The statement already orders and cuts; re-sorting here makes
+                    // the answer independent of the order the rows were handed in.
+                    _ => out.sort_by(|a, b| {
+                        b.count
+                            .cmp(&a.count)
+                            .then_with(|| a.key_text().cmp(b.key_text()))
+                    }),
+                }
+                FacetResult {
+                    buckets: out,
+                    bucket_count: count,
+                    missing: total.saturating_sub(with_value[i]),
+                }
+            })
+            .collect();
+        Ok(FacetResults { total, facets })
+    }
+}
+
+/// Sort key for the non-range buckets.
+trait KeyText {
+    fn key_text(&self) -> &str;
+}
+impl KeyText for FacetBucket {
+    fn key_text(&self) -> &str {
+        match &self.key {
+            FacetKey::Concept(k) | FacetKey::Resource(k) | FacetKey::Model(k) => k,
+            FacetKey::Range { .. } => "",
+        }
+    }
+}
+
+/// Compile `query` and `specs` to one facet statement.
+///
+/// `graph` / `graphs` / `registry` / `excluded_nodegroups` / `expansion` are
+/// exactly what [`compile_query_expanding`] takes, and the query is lowered by
+/// it, so its refusals (tier, unknown path, missing store) apply unchanged.
+///
+/// A facet is refused, like a filter is, when:
+/// - its field does not resolve, or is not indexed for that kind;
+/// - the store it reads is absent (`concepts_*` / `ordered_*` / `edges_*` /
+///   `resources_*` not registered), or `rollup` / `under` is asked without the
+///   concept catalog — an error, never empty counts;
+/// - ANY field it stands for lies in a tier-excluded nodegroup (`denied: …`).
+#[allow(clippy::too_many_arguments)]
+pub fn compile_facets(
+    query: &Query,
+    graph: &StaticGraph,
+    graphs: &[&StaticGraph],
+    registry: &ExtensionTypeRegistry,
+    caps: &Capabilities,
+    excluded_nodegroups: &HashSet<String>,
+    expansion: &OntologyExpansion,
+    specs: &[FacetSpec],
+) -> Result<FacetPlan, CompileError> {
+    let base = compile_query_expanding(
+        query,
+        graph,
+        graphs,
+        registry,
+        caps.has_catalog,
+        caps.has_edges,
+        caps.has_concept_index,
+        caps.has_ordered,
+        caps.has_grid,
+        caps.spatial,
+        excluded_nodegroups,
+        expansion,
+    )?;
+    compile_facets_over(
+        &base,
+        &query.model,
+        graph,
+        graphs,
+        registry,
+        caps,
+        excluded_nodegroups,
+        expansion,
+        specs,
+    )
+}
+
+/// [`compile_facets`] over an already-compiled matching-ids `SELECT` (`base`, a
+/// query returning a `resource_id` column — what [`compile_query`](super::compile_query)
+/// produces). `model` is the `Query.model` that select was compiled for: it
+/// decides which models' fields a facet's `field` is looked up in.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_facets_over(
+    base: &str,
+    model: &ModelRef,
+    graph: &StaticGraph,
+    graphs: &[&StaticGraph],
+    registry: &ExtensionTypeRegistry,
+    caps: &Capabilities,
+    excluded_nodegroups: &HashSet<String>,
+    expansion: &OntologyExpansion,
+    specs: &[FacetSpec],
+) -> Result<FacetPlan, CompileError> {
+    let roots: Vec<&StaticGraph> = match model {
+        ModelRef::Id(_) => vec![graph],
+        ModelRef::Class(class) => graphs_of_class(graphs, class, expansion)?,
+    };
+    let cx = Cx {
+        roots: &roots,
+        graphs,
+        registry,
+        caps,
+        excluded: excluded_nodegroups,
+        expansion,
+    };
+    let mut ctes = vec![format!(
+        "_rm_base AS MATERIALIZED (SELECT resource_id FROM ({base}) t)"
+    )];
+    let mut branches = vec![
+        "SELECT -1 AS facet, 'total' AS row_kind, CAST(NULL AS VARCHAR) AS key, \
+         CAST(NULL AS VARCHAR) AS label, count(*)::BIGINT AS n, 0::BIGINT AS ord FROM _rm_base"
+            .to_string(),
+    ];
+    let mut shapes = Vec::with_capacity(specs.len());
+    for (i, spec) in specs.iter().enumerate() {
+        let f = format!("_rm_f{i}");
+        let lowered = cx.lower(spec, &f)?;
+        ctes.extend(lowered.ctes);
+        // The grouped counts, optionally restricted to some keys (`under`).
+        ctes.push(format!(
+            "{f}g AS MATERIALIZED (SELECT key, count(*)::BIGINT AS n FROM {f}{} GROUP BY key)",
+            lowered.key_filter
+        ));
+        branches.push(format!(
+            "SELECT {i}, 'with_value', NULL, NULL, count(DISTINCT resource_id)::BIGINT, 0 FROM {f}"
+        ));
+        branches.push(format!(
+            "SELECT {i}, 'bucket_count', NULL, NULL, count(*)::BIGINT, 0 FROM {f}g"
+        ));
+        // Top-N first, labels after: the catalog is joined to at most `limit` keys.
+        let limit = match lowered.limit {
+            Some(n) => format!(" LIMIT {n}"),
+            None => String::new(),
+        };
+        let top = format!(
+            "SELECT key, n, row_number() OVER (ORDER BY n DESC, key ASC) AS ord \
+             FROM {f}g ORDER BY n DESC, key ASC{limit}"
+        );
+        branches.push(if lowered.labels {
+            format!(
+                "SELECT {i}, 'bucket', t.key, c.label, t.n, t.ord FROM ({top}) t \
+                 LEFT JOIN (SELECT concept_id, min(label) AS label FROM concepts \
+                 GROUP BY concept_id) c ON c.concept_id = t.key"
+            )
+        } else {
+            format!("SELECT {i}, 'bucket', t.key, NULL, t.n, t.ord FROM ({top}) t")
+        });
+        shapes.push(lowered.shape);
+    }
+    let sql = format!(
+        "WITH {}\n{}\nORDER BY facet, ord",
+        ctes.join(",\n"),
+        branches.join("\nUNION ALL\n")
+    );
+    Ok(FacetPlan { sql, shapes })
+}
+
+/// Quantize a raw boundary for an `Ordered` facet (or a `Range` filter) on the
+/// field `alias` of `graph`, with the SAME function the emitter used for that
+/// field: a `date` / `edtf` field takes `YYYY[-MM[-DD]]` (days from 1970-01-01,
+/// a bare year or month meaning its FIRST day), a `number` field takes a decimal
+/// (fixed-point at the node's `decimals`, default 6). A boundary is the first
+/// key of the bucket above it, so "the 1800s" is the boundaries `"1800"`,
+/// `"1900"`.
+pub fn quantize_ordered(
+    graph: &StaticGraph,
+    alias: &str,
+    registry: &ExtensionTypeRegistry,
+    raw: &str,
+) -> Result<i64, CompileError> {
+    let node = resolve_node(graph, alias)?;
+    if !matches!(index_class(node, registry), IndexClass::Ordered) {
+        return Err(CompileError(format!(
+            "'{alias}' (datatype '{}') is not an ordered field",
+            node.datatype
+        )));
+    }
+    let key = match key_space(node) {
+        KeySpace::Date => alizarin_core::quantize::quantize_date(raw),
+        KeySpace::Number(scale) => raw
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(|v| ros_madair_handlers::quantize_number(v, scale)),
+        KeySpace::Other(_) => None,
+    };
+    key.ok_or_else(|| {
+        CompileError(format!(
+            "'{raw}' is not a valid value for '{alias}' (datatype '{}')",
+            node.datatype
+        ))
+    })
+}
+
+/// How an ordered node's values were quantized at emit (see `ros-madair-emit`'s
+/// ordered melt): two fields share boundaries only if this is equal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeySpace {
+    Date,
+    Number(u32),
+    Other(String),
+}
+
+fn key_space(node: &StaticNode) -> KeySpace {
+    match node.datatype.as_str() {
+        "date" | "edtf" => KeySpace::Date,
+        "number" => KeySpace::Number(ros_madair_handlers::number_scale(
+            node_config_value(node).as_ref(),
+        )),
+        other => KeySpace::Other(other.to_string()),
+    }
+}
+
+fn index_class(node: &StaticNode, registry: &ExtensionTypeRegistry) -> IndexClass {
+    datatype_index_spec(
+        &node.datatype,
+        &serde_json::Value::Null,
+        node_config_value(node).as_ref(),
+        Some(registry),
+    )
+    .class
+}
+
+/// One facet's contribution to the statement.
+struct Lowered {
+    /// CTEs ending with `<f>`: the distinct `(resource_id, key)` pairs.
+    ctes: Vec<String>,
+    /// `" WHERE key …"` applied when grouping (not to `with_value`), or empty.
+    key_filter: String,
+    limit: Option<u32>,
+    /// Join the concept catalog for labels.
+    labels: bool,
+    shape: Shape,
+}
+
+struct Cx<'a> {
+    /// The models the query ranges over.
+    roots: &'a [&'a StaticGraph],
+    graphs: &'a [&'a StaticGraph],
+    registry: &'a ExtensionTypeRegistry,
+    caps: &'a Capabilities,
+    excluded: &'a HashSet<String>,
+    expansion: &'a OntologyExpansion,
+}
+
+const IN_BASE: &str = "IN (SELECT resource_id FROM _rm_base)";
+
+impl Cx<'_> {
+    fn lower(&self, spec: &FacetSpec, f: &str) -> Result<Lowered, CompileError> {
+        match spec {
+            FacetSpec::Concept {
+                field,
+                limit,
+                rollup,
+                under,
+            } => {
+                if !self.caps.has_concept_index {
+                    return Err(CompileError(format!(
+                        "concept facet on '{field}' needs the melted concept store — this \
+                         reader has no concepts_*.parquet (this head carries no concept fields)"
+                    )));
+                }
+                if (*rollup || under.is_some()) && !self.caps.has_catalog {
+                    return Err(CompileError(format!(
+                        "concept facet on '{field}' with rollup/under needs the concept \
+                         catalog — this reader has no concept_catalog.parquet"
+                    )));
+                }
+                let nodes = self.fields(field, "concept", |c| {
+                    matches!(c, IndexClass::ConceptHierarchical { .. })
+                })?;
+                let values = format!(
+                    "SELECT DISTINCT resource_id, concept_id AS key FROM concept_index \
+                     WHERE {} AND resource_id {IN_BASE}",
+                    id_cond("node_id", &nodes)
+                );
+                let ctes = if *rollup {
+                    // Ancestors are found per DISTINCT VALUE (a handful of rows
+                    // against the catalog), then joined back to the resources. The
+                    // UNION keeps a value the catalog does not list as itself.
+                    vec![
+                        format!("{f}v AS MATERIALIZED ({values})"),
+                        format!(
+                            "{f}a AS MATERIALIZED (\
+                             SELECT d.key AS value, a.concept_id AS key \
+                             FROM (SELECT DISTINCT key FROM {f}v) d \
+                             JOIN concepts c ON c.concept_id = d.key \
+                             JOIN concepts a ON c.dfs_enter BETWEEN a.dfs_enter AND a.dfs_leave \
+                             UNION SELECT DISTINCT key, key FROM {f}v)"
+                        ),
+                        format!(
+                            "{f} AS MATERIALIZED (SELECT DISTINCT v.resource_id, a.key \
+                             FROM {f}v v JOIN {f}a a ON a.value = v.key)"
+                        ),
+                    ]
+                } else {
+                    vec![format!("{f} AS MATERIALIZED ({values})")]
+                };
+                let key_filter = match under {
+                    Some(concept) => format!(
+                        " WHERE key IN (SELECT concept_id FROM concepts WHERE dfs_enter BETWEEN \
+                         (SELECT min(dfs_enter) FROM concepts WHERE concept_id = '{0}') AND \
+                         (SELECT max(dfs_leave) FROM concepts WHERE concept_id = '{0}'))",
+                        sql_lit(concept)
+                    ),
+                    None => String::new(),
+                };
+                Ok(Lowered {
+                    ctes,
+                    key_filter,
+                    limit: *limit,
+                    labels: self.caps.has_catalog,
+                    shape: Shape::Concept,
+                })
+            }
+            FacetSpec::Ordered { field, boundaries } => {
+                if !self.caps.has_ordered {
+                    return Err(CompileError(format!(
+                        "ordered facet on '{field}' needs the melted ordered store — this \
+                         reader has no ordered_*.parquet"
+                    )));
+                }
+                if boundaries.is_empty() {
+                    return Err(CompileError(format!(
+                        "ordered facet on '{field}' needs at least one boundary"
+                    )));
+                }
+                if boundaries.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err(CompileError(format!(
+                        "ordered facet on '{field}': boundaries must be strictly ascending"
+                    )));
+                }
+                let found =
+                    self.field_nodes(field, "ordered", |c| matches!(c, IndexClass::Ordered))?;
+                // One list of boundaries cannot serve fields quantized differently.
+                let spaces: Vec<KeySpace> = found.iter().map(|n| key_space(n)).collect();
+                if spaces.windows(2).any(|w| w[0] != w[1]) {
+                    return Err(CompileError(format!(
+                        "ordered facet on '{field}' stands for fields quantized differently \
+                         ({spaces:?}); facet them separately, each with its own boundaries"
+                    )));
+                }
+                let nodes: Vec<&str> = found.iter().map(|n| n.nodeid.as_str()).collect();
+                // Bucket k = the number of boundaries <= the value.
+                let mut case = String::from("CASE");
+                for (k, b) in boundaries.iter().enumerate() {
+                    case.push_str(&format!(" WHEN q_ordered < {b} THEN {k}"));
+                }
+                case.push_str(&format!(" ELSE {} END", boundaries.len()));
+                Ok(Lowered {
+                    ctes: vec![format!(
+                        "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, \
+                         CAST({case} AS VARCHAR) AS key FROM ordered_index \
+                         WHERE {} AND resource_id {IN_BASE})",
+                        id_cond("node_id", &nodes)
+                    )],
+                    key_filter: String::new(),
+                    limit: None,
+                    labels: false,
+                    shape: Shape::Ordered(boundaries.clone()),
+                })
+            }
+            FacetSpec::Link { field, limit } => {
+                if !self.caps.has_edges {
+                    return Err(CompileError(format!(
+                        "link facet on '{field}' needs the edge table — this reader has no \
+                         edges_*.parquet"
+                    )));
+                }
+                // Forward: fields of the models in scope; the bucket is the target.
+                // Inverse (property addressing only): a field of another model that
+                // points AT the model in scope and can be read from its side as this
+                // property — the same edge from its other end, so the bucket is the
+                // SOURCE. A property with no forward match may still have inverses.
+                let mut inverse: Vec<&str> = Vec::new();
+                if let FieldRef::Property(property) = field {
+                    for root in self.roots {
+                        for (_, node) in inverse_fields_toward(
+                            self.graphs,
+                            property,
+                            root,
+                            self.registry,
+                            self.expansion,
+                        ) {
+                            self.check_tier(field, node)?;
+                            if !inverse.contains(&node.nodeid.as_str()) {
+                                inverse.push(node.nodeid.as_str());
+                            }
+                        }
+                    }
+                }
+                let is_link = |c: &IndexClass| matches!(c, IndexClass::Link);
+                let forward: Vec<&str> = if inverse.is_empty() {
+                    self.fields(field, "link", is_link)?
+                } else {
+                    self.fields(field, "link", is_link).unwrap_or_default()
+                };
+                let mut parts = Vec::new();
+                if !forward.is_empty() {
+                    parts.push(format!(
+                        "SELECT src_resource AS resource_id, target_resource AS key FROM edges \
+                         WHERE {} AND src_resource {IN_BASE}",
+                        id_cond("src_node", &forward)
+                    ));
+                }
+                if !inverse.is_empty() {
+                    parts.push(format!(
+                        "SELECT target_resource AS resource_id, src_resource AS key FROM edges \
+                         WHERE {} AND target_resource {IN_BASE}",
+                        id_cond("src_node", &inverse)
+                    ));
+                }
+                Ok(Lowered {
+                    ctes: vec![format!(
+                        "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, key FROM ({}) e)",
+                        parts.join(" UNION ALL ")
+                    )],
+                    key_filter: String::new(),
+                    limit: *limit,
+                    labels: false,
+                    shape: Shape::Resource,
+                })
+            }
+            FacetSpec::Model => {
+                if !self.caps.has_resources {
+                    return Err(CompileError(
+                        "model facet needs the per-resource entry table — this reader has no \
+                         resources_*.parquet"
+                            .into(),
+                    ));
+                }
+                Ok(Lowered {
+                    ctes: vec![format!(
+                        "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, graph_id AS key \
+                         FROM resources WHERE resource_id {IN_BASE} AND graph_id IS NOT NULL)"
+                    )],
+                    key_filter: String::new(),
+                    limit: None,
+                    labels: false,
+                    shape: Shape::Model,
+                })
+            }
+        }
+    }
+
+    /// The node ids `field` stands for (see [`field_nodes`](Self::field_nodes)).
+    fn fields(
+        &self,
+        field: &FieldRef,
+        kind: &str,
+        ok: impl Fn(&IndexClass) -> bool,
+    ) -> Result<Vec<&str>, CompileError> {
+        Ok(self
+            .field_nodes(field, kind, ok)?
+            .into_iter()
+            .map(|n| n.nodeid.as_str())
+            .collect())
+    }
+
+    /// The nodes `field` stands for across the models in scope, each checked to be
+    /// indexed for this facet kind and to lie outside the tier's field cut.
+    ///
+    /// - alias: that node in each model in scope. With one model the alias must
+    ///   resolve; with several (a class-addressed query) the models lacking it
+    ///   contribute nothing, and none having it is an error.
+    /// - property: every node of the right index class carrying the property
+    ///   (`parentproperty` / the schema edge into it — the same reading a
+    ///   property-addressed link path uses), with the caller's sub-property lists.
+    fn field_nodes(
+        &self,
+        field: &FieldRef,
+        kind: &str,
+        ok: impl Fn(&IndexClass) -> bool,
+    ) -> Result<Vec<&StaticNode>, CompileError> {
+        let mut out: Vec<&StaticNode> = Vec::new();
+        let mut first_err = None;
+        for root in self.roots {
+            match field {
+                FieldRef::Alias(alias) => match resolve_node(root, alias) {
+                    Ok(node) => {
+                        if !ok(&index_class(node, self.registry)) {
+                            return Err(CompileError(format!(
+                                "'{alias}' (datatype '{}') of model {} is not indexed for a \
+                                 {kind} facet",
+                                node.datatype,
+                                describe_model(root)
+                            )));
+                        }
+                        if node.nodegroup_id.is_none() {
+                            return Err(CompileError(format!("node '{alias}' has no nodegroup")));
+                        }
+                        out.push(node);
+                    }
+                    Err(e) => first_err = first_err.or(Some(e)),
+                },
+                FieldRef::Property(property) => out.extend(
+                    root.nodes_slice()
+                        .iter()
+                        .filter(|n| n.nodegroup_id.is_some())
+                        .filter(|n| ok(&index_class(n, self.registry)))
+                        .filter(|n| {
+                            link_properties(root, n)
+                                .iter()
+                                .any(|stored| self.expansion.property_matches(property, stored))
+                        }),
+                ),
+            }
+        }
+        if out.is_empty() {
+            return Err(match (field, first_err) {
+                (FieldRef::Alias(_), Some(e)) => e,
+                _ => CompileError(format!(
+                    "no {kind} field of model(s) {} matches {}",
+                    self.roots
+                        .iter()
+                        .map(|g| describe_model(g))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    match field {
+                        FieldRef::Alias(a) => format!("alias '{a}'"),
+                        FieldRef::Property(p) => format!("property '{p}'"),
+                    }
+                )),
+            });
+        }
+        let mut seen = HashSet::new();
+        out.retain(|n| seen.insert(n.nodeid.as_str()));
+        for node in &out {
+            self.check_tier(field, node)?;
+        }
+        Ok(out)
+    }
+
+    /// L1 tier refusal, in the words the query lowering uses: a facet over a field
+    /// the tier cut is denied, not answered with empty counts. Fail closed — a
+    /// property that stands for several fields is refused if ANY of them is cut.
+    fn check_tier(&self, field: &FieldRef, node: &StaticNode) -> Result<(), CompileError> {
+        match node.nodegroup_id.as_ref() {
+            Some(ng) if self.excluded.contains(ng) => Err(CompileError(format!(
+                "denied: '{field}' is out of scope for this tier \
+                 (nodegroup '{ng}' was excluded at emit)"
+            ))),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `col = 'a'` for one id, `col IN ('a', 'b')` for several. `ids` is non-empty.
+fn id_cond(col: &str, ids: &[&str]) -> String {
+    match ids {
+        [one] => format!("{col} = '{}'", sql_lit(one)),
+        many => format!(
+            "{col} IN ({})",
+            many.iter()
+                .map(|id| format!("'{}'", sql_lit(id)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ros_madair_query::Measure;
+    use serde_json::json;
+
+    const P_TYPE: &str = "http://example.org/onto#has_type";
+    const CLASS: &str = "http://example.org/onto#Site";
+
+    /// Model `g` (class Site): `period` (reference, property P_TYPE), `built`
+    /// (date), `height` (number, 2 decimals), `parish` (link), `label` (string).
+    /// `suffix` makes a second model of the same class with distinct ids.
+    fn model(id: &str, suffix: &str) -> StaticGraph {
+        let n = |alias: &str, dt: &str, extra: serde_json::Value| {
+            let mut v = json!({
+                "nodeid": format!("n-{alias}{suffix}"), "name": alias, "alias": alias,
+                "datatype": dt, "nodegroup_id": format!("ng-{alias}{suffix}"),
+                "graph_id": id, "is_collector": true,
+            });
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let aliases = ["period", "built", "height", "parish", "label"];
+        let mut g: StaticGraph = serde_json::from_value(json!({
+            "graphid": id, "name": id,
+            "root": {"nodeid": format!("root{suffix}"), "name": id, "datatype": "semantic",
+                     "graph_id": id, "ontologyclass": [CLASS]},
+            "nodes": [
+                {"nodeid": format!("root{suffix}"), "name": id, "datatype": "semantic",
+                 "graph_id": id, "ontologyclass": [CLASS]},
+                n("period", "reference", json!({"parentproperty": P_TYPE})),
+                n("built", "date", json!({})),
+                n("height", "number", json!({"config": {"decimals": 2}})),
+                n("parish", "resource-instance-list", json!({})),
+                n("label", "string", json!({})),
+            ],
+            "nodegroups": aliases.iter().map(|a| json!({
+                "nodegroupid": format!("ng-{a}{suffix}"), "cardinality": "n",
+                "parentnodegroup_id": null})).collect::<Vec<_>>(),
+            "edges": aliases.iter().map(|a| json!({
+                "domainnode_id": format!("root{suffix}"), "rangenode_id": format!("n-{a}{suffix}"),
+                "graph_id": id})).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        g.build_indices();
+        g
+    }
+
+    const ALL: Capabilities = Capabilities {
+        has_catalog: true,
+        has_edges: true,
+        has_concept_index: true,
+        has_ordered: true,
+        has_grid: false,
+        has_resources: true,
+        spatial: false,
+    };
+
+    fn query(model: impl Into<ModelRef>) -> Query {
+        Query {
+            model: model.into(),
+            r#where: None,
+            measures: vec![Measure::CountRecords],
+            limit: None,
+        }
+    }
+
+    fn plan_with(
+        caps: &Capabilities,
+        excluded: &[&str],
+        specs: &[FacetSpec],
+    ) -> Result<FacetPlan, CompileError> {
+        let g = model("g", "");
+        let registry = ros_madair_handlers::default_registry();
+        compile_facets(
+            &query("g"),
+            &g,
+            &[&g],
+            &registry,
+            caps,
+            &excluded.iter().map(|s| s.to_string()).collect(),
+            &OntologyExpansion::default(),
+            specs,
+        )
+    }
+    fn plan(specs: &[FacetSpec]) -> FacetPlan {
+        plan_with(&ALL, &[], specs).expect("compiles")
+    }
+    fn concept(field: impl Into<FieldRef>) -> FacetSpec {
+        FacetSpec::Concept {
+            field: field.into(),
+            limit: None,
+            rollup: false,
+            under: None,
+        }
+    }
+
+    #[test]
+    fn the_base_set_is_one_materialized_cte_read_by_every_facet() {
+        let p = plan(&[
+            concept("period"),
+            FacetSpec::Link {
+                field: "parish".into(),
+                limit: Some(10),
+            },
+        ]);
+        assert_eq!(p.sql.matches("_rm_base AS MATERIALIZED").count(), 1);
+        // The model's universe is lowered once, inside that CTE.
+        assert_eq!(p.sql.matches("FROM tiles").count(), 1);
+        assert_eq!(p.sql.matches(IN_BASE).count(), 2, "{}", p.sql);
+        assert!(p
+            .sql
+            .contains("FROM concept_index WHERE node_id = 'n-period'"));
+        assert!(p.sql.contains("FROM edges WHERE src_node = 'n-parish'"));
+        assert!(
+            p.sql.contains("ORDER BY n DESC, key ASC LIMIT 10"),
+            "{}",
+            p.sql
+        );
+        assert!(p.sql.ends_with("ORDER BY facet, ord"));
+    }
+
+    #[test]
+    fn rollup_and_under_read_the_catalog_and_need_it() {
+        let spec = FacetSpec::Concept {
+            field: "period".into(),
+            limit: None,
+            rollup: true,
+            under: Some("it's".into()),
+        };
+        let p = plan(std::slice::from_ref(&spec));
+        assert!(p
+            .sql
+            .contains("c.dfs_enter BETWEEN a.dfs_enter AND a.dfs_leave"));
+        assert!(
+            p.sql.contains("concept_id = 'it''s'"),
+            "the concept id is escaped"
+        );
+        let no_catalog = Capabilities {
+            has_catalog: false,
+            ..ALL
+        };
+        let err = plan_with(&no_catalog, &[], &[spec]).unwrap_err();
+        assert!(err.0.contains("needs the concept catalog"), "{err}");
+        // Without rollup/under the catalog is optional: no labels, no error.
+        let p = plan_with(&no_catalog, &[], &[concept("period")]).unwrap();
+        assert!(!p.sql.contains("FROM concepts"));
+    }
+
+    #[test]
+    fn a_missing_store_is_an_error_not_empty_counts() {
+        let without = |f: fn(&mut Capabilities)| {
+            let mut c = ALL;
+            f(&mut c);
+            c
+        };
+        let cases: Vec<(Capabilities, FacetSpec, &str)> = vec![
+            (
+                without(|c| c.has_concept_index = false),
+                concept("period"),
+                "no concepts_*.parquet",
+            ),
+            (
+                without(|c| c.has_ordered = false),
+                FacetSpec::Ordered {
+                    field: "built".into(),
+                    boundaries: vec![0],
+                },
+                "no ordered_*.parquet",
+            ),
+            (
+                without(|c| c.has_edges = false),
+                FacetSpec::Link {
+                    field: "parish".into(),
+                    limit: None,
+                },
+                "no edges_*.parquet",
+            ),
+            (
+                without(|c| c.has_resources = false),
+                FacetSpec::Model,
+                "no resources_*.parquet",
+            ),
+        ];
+        for (caps, spec, needle) in cases {
+            let err = plan_with(&caps, &[], &[spec]).unwrap_err();
+            assert!(err.0.contains(needle), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_field_of_the_wrong_kind_or_unknown_is_refused() {
+        let err = plan_with(&ALL, &[], &[concept("built")]).unwrap_err();
+        assert!(err.0.contains("not indexed for a concept facet"), "{err}");
+        let err = plan_with(&ALL, &[], &[concept("nope")]).unwrap_err();
+        assert!(err.0.contains("unknown path alias 'nope'"), "{err}");
+        let err = plan_with(&ALL, &[], &[concept(FieldRef::property("x:none"))]).unwrap_err();
+        assert!(err.0.contains("no concept field"), "{err}");
+    }
+
+    #[test]
+    fn a_tier_excluded_field_is_denied() {
+        for spec in [
+            concept("period"),
+            concept(FieldRef::property(P_TYPE)),
+            FacetSpec::Ordered {
+                field: "built".into(),
+                boundaries: vec![0],
+            },
+            FacetSpec::Link {
+                field: "parish".into(),
+                limit: None,
+            },
+        ] {
+            let err =
+                plan_with(&ALL, &["ng-period", "ng-built", "ng-parish"], &[spec]).unwrap_err();
+            assert!(err.0.starts_with("denied: "), "{err}");
+            assert!(err.0.contains("was excluded at emit"), "{err}");
+        }
+        // A cut elsewhere does not touch this facet.
+        plan_with(&ALL, &["ng-built"], &[concept("period")]).expect("period is in scope");
+    }
+
+    #[test]
+    fn ordered_boundaries_are_validated_and_become_a_case() {
+        let p = plan(&[FacetSpec::Ordered {
+            field: "built".into(),
+            boundaries: vec![-5, 10],
+        }]);
+        assert!(
+            p.sql
+                .contains("CASE WHEN q_ordered < -5 THEN 0 WHEN q_ordered < 10 THEN 1 ELSE 2 END"),
+            "{}",
+            p.sql
+        );
+        for bad in [vec![], vec![3, 3], vec![5, 1]] {
+            assert!(plan_with(
+                &ALL,
+                &[],
+                &[FacetSpec::Ordered {
+                    field: "built".into(),
+                    boundaries: bad
+                }]
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn boundaries_quantize_like_the_emitter() {
+        let g = model("g", "");
+        let registry = ros_madair_handlers::default_registry();
+        assert_eq!(
+            quantize_ordered(&g, "built", &registry, "1970-01-02").unwrap(),
+            1
+        );
+        assert_eq!(
+            quantize_ordered(&g, "built", &registry, "1900").unwrap(),
+            alizarin_core::quantize::quantize_date("1900-01-01").unwrap()
+        );
+        // `height` declares 2 decimals.
+        assert_eq!(
+            quantize_ordered(&g, "height", &registry, "12.5").unwrap(),
+            1250
+        );
+        assert!(quantize_ordered(&g, "built", &registry, "soon").is_err());
+        assert!(quantize_ordered(&g, "period", &registry, "1900").is_err());
+    }
+
+    #[test]
+    fn a_class_query_facets_the_field_in_every_model_of_the_class() {
+        let (a, b) = (model("g", ""), model("h", "-h"));
+        let registry = ros_madair_handlers::default_registry();
+        let compile = |spec: FacetSpec| {
+            compile_facets(
+                &query(ModelRef::class(CLASS)),
+                &a,
+                &[&a, &b],
+                &registry,
+                &ALL,
+                &HashSet::new(),
+                &OntologyExpansion::default(),
+                &[spec],
+            )
+            .unwrap()
+            .sql
+        };
+        for spec in [concept("period"), concept(FieldRef::property(P_TYPE))] {
+            let sql = compile(spec);
+            assert!(
+                sql.contains("node_id IN ('n-period', 'n-period-h')"),
+                "{sql}"
+            );
+        }
+        assert!(compile(FacetSpec::Model).contains("graph_id AS key FROM resources"));
+    }
+
+    #[test]
+    fn rows_assemble_into_typed_results() {
+        let p = plan(&[
+            FacetSpec::Concept {
+                field: "period".into(),
+                limit: Some(2),
+                rollup: false,
+                under: None,
+            },
+            FacetSpec::Ordered {
+                field: "built".into(),
+                boundaries: vec![0, 100],
+            },
+        ]);
+        let row =
+            |facet: i64, kind: &str, key: Option<&str>, label: Option<&str>, n: i64| FacetRow {
+                facet,
+                row_kind: kind.into(),
+                key: key.map(String::from),
+                label: label.map(String::from),
+                n,
+            };
+        let got = p
+            .assemble(vec![
+                row(1, "bucket", Some("2"), None, 4),
+                row(0, "bucket", Some("b"), Some(""), 3),
+                row(0, "bucket", Some("a"), Some("A"), 3),
+                row(0, "bucket_count", None, None, 5),
+                row(0, "with_value", None, None, 7),
+                row(-1, "total", None, None, 10),
+                row(1, "with_value", None, None, 4),
+                row(1, "bucket_count", None, None, 1),
+            ])
+            .unwrap();
+        assert_eq!(got.total, 10);
+        let bucket = |key: FacetKey, label: Option<&str>, count: u64| FacetBucket {
+            key,
+            label: label.map(String::from),
+            count,
+        };
+        assert_eq!(
+            got.facets[0],
+            FacetResult {
+                // Equal counts: key ascending. An empty label reads as none.
+                buckets: vec![
+                    bucket(FacetKey::Concept("a".into()), Some("A"), 3),
+                    bucket(FacetKey::Concept("b".into()), None, 3),
+                ],
+                bucket_count: 5,
+                missing: 3,
+            }
+        );
+        let range = |lo, hi| FacetKey::Range { lo, hi };
+        assert_eq!(
+            got.facets[1],
+            FacetResult {
+                // Dense: empty ranges are present, in order.
+                buckets: vec![
+                    bucket(range(None, Some(0)), None, 0),
+                    bucket(range(Some(0), Some(100)), None, 0),
+                    bucket(range(Some(100), None), None, 4),
+                ],
+                bucket_count: 3,
+                missing: 6,
+            }
+        );
+        assert!(p
+            .assemble(vec![row(7, "bucket", Some("x"), None, 1)])
+            .is_err());
+    }
+}

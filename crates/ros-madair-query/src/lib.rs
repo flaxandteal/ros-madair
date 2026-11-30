@@ -31,6 +31,9 @@ use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
 use ros_madair_handlers::ontology;
 
+pub mod facet;
+pub use facet::{FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec};
+
 /// Default row cap for `select_ids` when the query carries no `limit`
 /// (mirrors the emitted manifest's default `max_result_rows` budget).
 pub const DEFAULT_SELECT_LIMIT: u32 = 1000;

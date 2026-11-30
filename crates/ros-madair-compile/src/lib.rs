@@ -26,6 +26,11 @@ use ros_madair_handlers::ontology::{
 pub use ros_madair_query::OntologyExpansion;
 use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
+pub mod facet;
+pub use facet::{
+    compile_facets, compile_facets_over, quantize_ordered, Capabilities, FacetPlan, FacetRow,
+};
+
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown
 /// path alias, a datatype not indexed for the predicate, a coarse predicate under a
 /// negation, a required store/edge table absent, etc. Carries the human-facing
