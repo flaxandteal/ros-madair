@@ -24,6 +24,15 @@
 //! [`FacetPlan`] whose `sql` the page runs in duckdb-wasm, and whose
 //! [`FacetPlan::assemble`] decodes the rows with the same decoder the native
 //! reader uses (`DuckReader::facet_counts`).
+//!
+//! Full-text search (the opt-in `text_<graphid>.parquet` index): build a
+//! [`TextIndex`] from the files the page has, run its `viewSql` and per-layer
+//! `footerSql`, feed the footer rows back (`addFooters`), then
+//! [`Compiler::compile_search`] gives the ranked statement. The view
+//! composition, the tokeniser check and the BM25 statement are the native
+//! reader's (`ros_madair_compile::text_search`). A `Query` with a `text` filter
+//! compiles through [`Compiler::compile`] as before; call `TextIndex.require()`
+//! first, since the compiler does not know whether the view exists.
 
 use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
@@ -125,6 +134,40 @@ impl Compiler {
         .map_err(|e| JsError::new(&e))
     }
 
+    /// The ranked full-text search statement for `text`: the resources in which
+    /// every term occurs, best first, as rows `(resource_id, graph_id, score)`
+    /// (BM25; identical to native `DuckReader::search`). Returns `undefined` when
+    /// `text` holds no term or the limit is 0: no hits, nothing to run.
+    ///
+    /// `options_json`: `{"fields": […], "prefix": false, "limit": 20,
+    /// "model": "<graph id>", "filter": {<Query>}}`, every key optional. `fields`
+    /// uses the `text` filter's wire form (`"alias"` or `{"descriptor": "name"}`);
+    /// an alias needs `model` or `filter`. The capability booleans are for
+    /// compiling `filter` (see the module docs). Throws when `index` cannot be
+    /// searched (`TextIndex.refusal`).
+    #[wasm_bindgen(js_name = compileSearch)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_search(
+        &self,
+        text: &str,
+        options_json: &str,
+        index: &TextIndex,
+        has_catalog: bool,
+        has_edges: bool,
+        has_concept_index: bool,
+        has_ordered: bool,
+        has_grid: bool,
+        spatial: bool,
+    ) -> Result<Option<String>, JsError> {
+        self.lower_search(
+            text,
+            options_json,
+            index,
+            [has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial],
+        )
+        .map_err(|e| JsError::new(&e))
+    }
+
     /// Convert a raw date / number literal to the quantized key an `ordered`
     /// facet's `boundaries` (and `Range` filters) are expressed in, for the field
     /// `alias` of model `model` (a graph id). Returned as a decimal string, since
@@ -132,6 +175,234 @@ impl Compiler {
     #[wasm_bindgen(js_name = quantizeOrdered)]
     pub fn quantize_ordered(&self, model: &str, alias: &str, raw: &str) -> Result<String, JsError> {
         self.quantize(model, alias, raw).map_err(|e| JsError::new(&e))
+    }
+}
+
+/// Split text exactly as the text index does (case and diacritics folded, no
+/// stemming, no stop words): the terms a search for `text` looks up.
+#[wasm_bindgen]
+pub fn tokenize(text: &str) -> Vec<String> {
+    ros_madair_handlers::text::tokenize(text)
+}
+
+/// The id of the tokeniser this build implements; a text store written with
+/// another one is refused ([`TextIndex::add_footers`]).
+#[wasm_bindgen(js_name = textTokenizerId)]
+pub fn text_tokenizer_id() -> String {
+    ros_madair_handlers::text::TOKENIZER_ID.to_string()
+}
+
+/// The page's text index over a stack of layers (base first): how to register
+/// it, whether it can be searched, and its statistics.
+///
+/// `layers_json` is a JSON array, one object per layer:
+/// `{"text": [urls], "tiles": [urls], "resources": [urls], "tilesHive": false}`
+/// (every key optional). `tiles` / `resources` are needed even for a layer with
+/// no text store: they are what hides the text of a record an overlay re-emits,
+/// and what reveals a layer that holds records but no index (`gaps`).
+#[wasm_bindgen]
+pub struct TextIndex {
+    layers: Vec<ros_madair_compile::text_search::TextLayer>,
+    footers_read: Vec<bool>,
+    refusal: Option<String>,
+    stats: ros_madair_handlers::text::TextStats,
+}
+
+#[wasm_bindgen]
+impl TextIndex {
+    #[wasm_bindgen(constructor)]
+    pub fn new(layers_json: &str) -> Result<TextIndex, JsError> {
+        Self::parse(layers_json).map_err(|e| JsError::new(&e))
+    }
+
+    /// `CREATE VIEW text_index AS …` over the layers, or `undefined` when no
+    /// layer has a text store (then there is nothing to search).
+    #[wasm_bindgen(getter, js_name = viewSql)]
+    pub fn view_sql(&self) -> Option<String> {
+        ros_madair_compile::text_search::text_index_select(
+            &self.layers,
+            // No tier enforcement in the browser runtime (see `Compiler::lower`).
+            &std::collections::HashSet::new(),
+        )
+        .map(|select| format!("CREATE VIEW text_index AS {select}"))
+    }
+
+    /// Number of layers.
+    #[wasm_bindgen(getter, js_name = layerCount)]
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// The statement reading layer `layer`'s tokeniser id and statistics from
+    /// its files' footers (columns `file_name`, `key`, `value`), or `undefined`
+    /// for a layer with no text store. Run it and pass the rows to `addFooters`.
+    #[wasm_bindgen(js_name = footerSql)]
+    pub fn footer_sql(&self, layer: usize) -> Option<String> {
+        let files = &self.layers.get(layer)?.text_files;
+        (!files.is_empty()).then(|| ros_madair_compile::text_search::footer_sql(files))
+    }
+
+    /// Record layer `layer`'s footer rows (a JSON array of
+    /// `{file_name, key, value}`). A store from another tokeniser, or without
+    /// readable statistics, makes the index refuse searches (`refusal`); it does
+    /// not throw. Throws only on malformed input.
+    #[wasm_bindgen(js_name = addFooters)]
+    pub fn add_footers(&mut self, layer: usize, rows_json: &str) -> Result<(), JsError> {
+        self.add_footer_rows(layer, rows_json)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// The layers holding records that no text store covers, as a JSON array of
+    /// `{"layer": i, "store": "<graph id>"}`. A search still answers; these
+    /// records are simply not in it, and the page should say so.
+    #[wasm_bindgen(getter)]
+    pub fn gaps(&self) -> String {
+        let gaps: Vec<serde_json::Value> = ros_madair_compile::text_search::text_gaps(&self.layers)
+            .into_iter()
+            .map(|g| serde_json::json!({ "layer": g.layer, "store": g.store }))
+            .collect();
+        serde_json::Value::Array(gaps).to_string()
+    }
+
+    /// Why text queries cannot be answered, or `undefined` when they can: no
+    /// text store, footers not yet supplied, or a refused store.
+    #[wasm_bindgen(getter)]
+    pub fn refusal(&self) -> Option<String> {
+        self.check().err()
+    }
+
+    /// Throw unless text queries can be answered. Call before running a `Query`
+    /// that has a `text` filter.
+    #[wasm_bindgen]
+    pub fn require(&self) -> Result<(), JsError> {
+        self.check().map_err(|e| JsError::new(&e))
+    }
+
+    /// The statistics added up over the layers (`{"docs":…, "fields":{…}}`).
+    #[wasm_bindgen(getter)]
+    pub fn stats(&self) -> String {
+        serde_json::to_string(&self.stats).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+impl TextIndex {
+    fn parse(layers_json: &str) -> Result<TextIndex, String> {
+        use ros_madair_compile::text_search::{file_list, store_stem, TextLayer};
+        let val: serde_json::Value =
+            serde_json::from_str(layers_json).map_err(|e| format!("layers JSON: {e}"))?;
+        let arr = val
+            .as_array()
+            .ok_or("layers JSON: expected an array of layer objects")?;
+        let urls = |layer: &serde_json::Value, key: &str| -> Result<Vec<String>, String> {
+            match layer.get(key) {
+                None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+                Some(serde_json::Value::Array(a)) => a
+                    .iter()
+                    .map(|u| {
+                        u.as_str()
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("layers JSON: `{key}` must hold strings"))
+                    })
+                    .collect(),
+                Some(_) => Err(format!("layers JSON: `{key}` must be an array")),
+            }
+        };
+        // The store of a file: the `<X>` of the first `tiles_<X>` / `resources_<X>`
+        // path segment (a partitioned model is `tiles_<X>/nodegroup_id=…/…`).
+        let stem = |url: &str, prefix: &str| -> Option<String> {
+            url.split(['/', '\\'])
+                .find(|seg| seg.starts_with(prefix))
+                .and_then(|seg| store_stem(seg, prefix))
+        };
+        let mut layers = Vec::with_capacity(arr.len());
+        for layer in arr {
+            let text_files = urls(layer, "text")?;
+            let tiles = urls(layer, "tiles")?;
+            let resources = urls(layer, "resources")?;
+            let hive = layer
+                .get("tilesHive")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let stores = tiles
+                .iter()
+                .filter_map(|u| stem(u, "tiles_"))
+                .chain(resources.iter().filter_map(|u| stem(u, "resources_")))
+                .collect();
+            let src = |files: &[String], hive: bool| {
+                let list = file_list(files);
+                if hive {
+                    format!("read_parquet({list}, hive_partitioning=true, union_by_name=true)")
+                } else {
+                    format!("read_parquet({list}, union_by_name=true)")
+                }
+            };
+            layers.push(TextLayer {
+                tiles_src: (!tiles.is_empty()).then(|| src(&tiles, hive)),
+                resources_src: (!resources.is_empty()).then(|| src(&resources, false)),
+                text_files,
+                stores,
+            });
+        }
+        Ok(TextIndex {
+            footers_read: vec![false; layers.len()],
+            layers,
+            refusal: None,
+            stats: Default::default(),
+        })
+    }
+
+    fn add_footer_rows(&mut self, layer: usize, rows_json: &str) -> Result<(), String> {
+        let files = &self
+            .layers
+            .get(layer)
+            .ok_or_else(|| format!("no layer {layer} (there are {})", self.layers.len()))?
+            .text_files;
+        if self.footers_read[layer] {
+            return Err(format!("layer {layer}: footers were already supplied"));
+        }
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(rows_json).map_err(|e| format!("footer rows JSON: {e}"))?;
+        let mut decoded = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let col = |name: &str| -> Result<String, String> {
+                row.get(name)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("footer row: `{name}` is missing or not a string: {row}"))
+            };
+            decoded.push((col("file_name")?, col("key")?, col("value")?));
+        }
+        let refusal =
+            ros_madair_compile::text_search::read_footers(layer, files, decoded, &mut self.stats);
+        if let Some(why) = refusal {
+            self.refusal.get_or_insert(why);
+        }
+        self.footers_read[layer] = true;
+        Ok(())
+    }
+
+    /// `Ok` when a text query can be answered; the reason otherwise.
+    fn check(&self) -> Result<(), String> {
+        if let Some(why) = &self.refusal {
+            return Err(format!("text search refused: {why}"));
+        }
+        if self.layers.iter().all(|l| l.text_files.is_empty()) {
+            return Err(
+                "text search needs the native text index — none of the registered layers \
+                 has a text_*.parquet (emit with --text-index)"
+                    .to_string(),
+            );
+        }
+        for (i, layer) in self.layers.iter().enumerate() {
+            if !layer.text_files.is_empty() && !self.footers_read[i] {
+                return Err(format!(
+                    "text search refused: layer {i}'s footers have not been supplied \
+                     (run footerSql({i}) and pass the rows to addFooters) — the tokeniser \
+                     is unchecked"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -223,6 +494,101 @@ impl Compiler {
             &specs,
         )
         .map(|inner| FacetPlan { inner })
+        .map_err(|e| e.0)
+    }
+
+    /// The pure core of [`Compiler::compile_search`].
+    fn lower_search(
+        &self,
+        text: &str,
+        options_json: &str,
+        index: &TextIndex,
+        caps: [bool; 6],
+    ) -> Result<Option<String>, String> {
+        index.check()?;
+        let opts: serde_json::Value = if options_json.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(options_json).map_err(|e| format!("options JSON: {e}"))?
+        };
+        if !opts.is_object() {
+            return Err("options JSON: expected an object".to_string());
+        }
+        for key in opts.as_object().into_iter().flat_map(|o| o.keys()) {
+            if !["fields", "prefix", "limit", "model", "filter"].contains(&key.as_str()) {
+                return Err(format!("options JSON: unknown key `{key}`"));
+            }
+        }
+        let fields: Vec<ros_madair_query::TextField> = match opts.get("fields") {
+            None | Some(serde_json::Value::Null) => Vec::new(),
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| format!("options JSON: `fields`: {e}"))?,
+        };
+        let prefix = match opts.get("prefix") {
+            None | Some(serde_json::Value::Null) => false,
+            Some(v) => v.as_bool().ok_or("options JSON: `prefix` must be a boolean")?,
+        };
+        let limit = match opts.get("limit") {
+            None | Some(serde_json::Value::Null) => 20,
+            Some(v) => v
+                .as_u64()
+                .ok_or("options JSON: `limit` must be a non-negative integer")?
+                as usize,
+        };
+        let model = match opts.get("model") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => {
+                let id = v.as_str().ok_or("options JSON: `model` must be a graph id")?;
+                Some(
+                    self.graphs
+                        .iter()
+                        .find(|g| g.graphid == id)
+                        .ok_or_else(|| format!("model '{id}' is not among the supplied graph(s)"))?,
+                )
+            }
+        };
+        let filter: Option<Query> = match opts.get("filter") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => Some(
+                serde_json::from_value(v.clone())
+                    .map_err(|e| format!("options JSON: `filter`: {e}"))?,
+            ),
+        };
+        let (filter_select, filter_graph) = match &filter {
+            Some(query) => {
+                let primary = self.primary(query)?;
+                let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
+                let [has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial] =
+                    caps;
+                let select = ros_madair_compile::compile_query(
+                    query,
+                    primary,
+                    &graph_refs,
+                    &self.registry,
+                    has_catalog,
+                    has_edges,
+                    has_concept_index,
+                    has_ordered,
+                    has_grid,
+                    spatial,
+                    &std::collections::HashSet::new(),
+                )
+                .map_err(|e| e.0)?;
+                (Some(select), Some(primary))
+            }
+            None => (None, None),
+        };
+        ros_madair_compile::text_search::search_sql(&ros_madair_compile::text_search::SearchSpec {
+            text,
+            fields: &fields,
+            prefix,
+            limit,
+            model,
+            path_graph: model.or(filter_graph),
+            filter_select: filter_select.as_deref(),
+            stats: &index.stats,
+            excluded_nodegroups: &std::collections::HashSet::new(),
+        })
         .map_err(|e| e.0)
     }
 
@@ -518,5 +884,106 @@ mod tests {
             .unwrap();
         let rows = json!([{ "facet": 0, "row_kind": "bucket", "key": "c-a", "n": {} }]);
         assert!(plan.assemble_json(&rows.to_string()).is_err());
+    }
+    fn footer_rows(file: &str) -> String {
+        json!([
+            { "file_name": file, "key": "rm.text.tokenizer", "value": text_tokenizer_id() },
+            { "file_name": file, "key": "rm.text.stats",
+              "value": "{\"docs\":4,\"fields\":{\"__name\":{\"docs\":4,\"len\":8}}}" },
+        ])
+        .to_string()
+    }
+
+    fn layered_index() -> TextIndex {
+        TextIndex::parse(
+            &json!([
+                { "text": ["https://h/base/text_test-g.parquet"],
+                  "tiles": ["https://h/base/tiles_test-g.parquet"],
+                  "resources": ["https://h/base/resources_test-g.parquet"] },
+                { "tiles": ["https://h/over/tiles_test-g/nodegroup_id=cat-ng/data_0.parquet"],
+                  "resources": ["https://h/over/resources_test-g.parquet"], "tilesHive": true },
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn tokenize_folds_like_the_index() {
+        assert_eq!(tokenize("Ríomhaire  MÓR"), vec!["riomhaire", "mor"]);
+    }
+
+    #[test]
+    fn a_text_index_composes_layers_and_reports_the_unindexed_one() {
+        let idx = layered_index();
+        let view = idx.view_sql().expect("the base has a text store");
+        assert!(view.starts_with("CREATE VIEW text_index AS SELECT "), "{view}");
+        // The overlay has no text store, yet its tiles and entries hide the base's text.
+        assert!(view.contains("NOT EXISTS"), "{view}");
+        assert!(view.contains("hive_partitioning=true"), "{view}");
+        assert!(view.contains("over/resources_test-g.parquet"), "{view}");
+        assert_eq!(idx.gaps(), r#"[{"layer":1,"store":"test-g"}]"#);
+        assert!(idx.footer_sql(0).unwrap().contains("parquet_kv_metadata"));
+        assert_eq!(idx.footer_sql(1), None);
+    }
+
+    #[test]
+    fn search_is_refused_until_the_tokeniser_is_checked() {
+        let compiler = Compiler::new(&graph_json()).unwrap();
+        let mut idx = layered_index();
+        let err = compiler
+            .lower_search("mor", "", &idx, [false; 6])
+            .unwrap_err();
+        assert!(err.contains("footers have not been supplied"), "{err}");
+
+        idx.add_footer_rows(0, &footer_rows("https://h/base/text_test-g.parquet"))
+            .unwrap();
+        assert_eq!(idx.check(), Ok(()));
+        let sql = compiler
+            .lower_search(
+                "Aonach Mó",
+                &json!({ "prefix": true, "limit": 5, "model": "test-g",
+                         "fields": [{ "descriptor": "name" }],
+                         "filter": { "model": "test-g", "measures": [],
+                                     "where": { "concept": { "path": "category", "op": "is",
+                                                             "value": "c" } } } })
+                .to_string(),
+                &idx,
+                [false, false, true, false, false, false],
+            )
+            .unwrap()
+            .expect("two terms");
+        assert!(sql.contains("term = 'aonach'"), "{sql}");
+        assert!(sql.contains("term >= 'mo' AND term < 'mp'"), "{sql}");
+        assert!(sql.contains("graph_id = 'test-g'"), "{sql}");
+        assert!(sql.contains("FROM concept_index"), "the filter is compiled in: {sql}");
+        assert!(sql.contains("2.0::DOUBLE"), "avgdl from the footers: {sql}");
+        assert!(sql.trim_end().ends_with("LIMIT 5"), "{sql}");
+        // No term: nothing to run.
+        assert_eq!(compiler.lower_search(" ,", "", &idx, [false; 6]).unwrap(), None);
+        // A typo in the options is an error, not a silently ignored key.
+        assert!(compiler
+            .lower_search("x", r#"{"limt": 3}"#, &idx, [false; 6])
+            .is_err());
+    }
+
+    #[test]
+    fn a_foreign_tokeniser_refuses_search_without_throwing_at_load() {
+        let mut idx = layered_index();
+        let rows = json!([
+            { "file_name": "https://h/base/text_test-g.parquet",
+              "key": "rm.text.tokenizer", "value": "someone-elses-1" },
+        ])
+        .to_string();
+        idx.add_footer_rows(0, &rows).expect("recorded, not thrown");
+        let why = idx.check().unwrap_err();
+        assert!(why.contains("someone-elses-1"), "{why}");
+    }
+
+    #[test]
+    fn no_text_store_is_a_clear_refusal() {
+        let idx = TextIndex::parse(r#"[{"tiles":["tiles_g.parquet"]}]"#).unwrap();
+        assert_eq!(idx.view_sql(), None);
+        assert!(idx.check().unwrap_err().contains("none of the registered layers"));
     }
 }

@@ -154,10 +154,20 @@ fn main() {
                         }),
                         ..Default::default()
                     };
-                    duck.search(case["text"].as_str().unwrap_or(""), &opts)
+                    let hits = duck
+                        .search(case["text"].as_str().unwrap_or(""), &opts)
                         .unwrap_or_else(|e| die(e))
-                        .hits
-                        .len()
+                        .hits;
+                    // RM_PRINT_HITS=1: the hits themselves, to compare with another
+                    // consumer of the same statement (the wasm crate under duckdb-wasm).
+                    if std::env::var_os("RM_PRINT_HITS").is_some() {
+                        let line: Vec<String> = hits
+                            .iter()
+                            .map(|h| format!("{}:{}", h.resource_id, h.score))
+                            .collect();
+                        eprintln!("HITS {id} {}", line.join(" "));
+                    }
+                    hits.len()
                 }
                 other => die(format!("case {id}: unknown kind {other:?}")),
             }

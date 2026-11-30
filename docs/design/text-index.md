@@ -196,9 +196,23 @@ Positions could be added later as an optional `positions INTEGER[]` column
 without disturbing readers, which select the seven columns by name. The cost
 would be roughly one integer per token occurrence. It is not built.
 
-The browser reader (`ros-madair-wasm`) compiles `Expr::Text` to the same SQL
-but does not register a `text_index` view or check the tokeniser id; a
-DuckDB-WASM host has to do both.
+The browser reader (`ros-madair-wasm`) exposes the same index. The view
+composition, the footer check and the ranked statement live in
+`ros_madair_compile::text_search` and are what the native reader runs, so the
+two cannot drift:
+
+- `new TextIndex(layersJson)` gives `viewSql` (register `text_index`), `gaps`
+  (layers holding records with no index), `footerSql(layer)` / `addFooters(layer,
+  rowsJson)` (tokeniser id and statistics), `refusal` / `require()`.
+- `Compiler.compileSearch(text, optionsJson, index, …caps)` gives the ranked
+  statement; rows are `(resource_id, graph_id, score)`.
+- `tokenize(text)` and `textTokenizerId()`.
+
+Checked under duckdb-wasm 1.33 (DuckDB 1.5.4) in Node on the Zipf head: term,
+folded term, two-term and prefix searches return the same ids and scores as
+`DuckReader::search`. Not checked: a real browser, HTTP range reads through
+duckdb-wasm, a layered stack (unit-tested for the SQL only). The browser applies
+no tier exclusions, like its query compile.
 
 ## Cost
 

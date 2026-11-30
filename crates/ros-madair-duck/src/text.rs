@@ -40,35 +40,19 @@ use std::path::Path;
 use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
 use duckdb::Connection;
-use ros_madair_compile::{sql_lit, text_term_cond};
-use ros_madair_format::text::{
-    is_text_datatype, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION,
-    DEFAULT_TEXT_ROW_GROUP_SIZE, FIELD_NAME, KV_STATS, KV_TOKENIZER, TEXT_FILE_PREFIX,
-    TOKENIZER_ID,
+use ros_madair_compile::sql_lit;
+use ros_madair_compile::text_search::{
+    footer_sql, read_footers, search_sql, store_stem, text_gaps, text_index_select, SearchSpec,
+    TextLayer, TEXT_COLS as COLS,
 };
-use ros_madair_query::{Descriptor, OntologyExpansion, Query, TextField};
+pub use ros_madair_compile::text_search::{TextGap, BM25_B, BM25_K1};
+use ros_madair_format::text::{
+    FieldStats, TextStats, DESCRIPTOR_NODEGROUP, DEFAULT_TEXT_ROW_GROUP_SIZE, KV_STATS,
+    KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
+};
+use ros_madair_query::{OntologyExpansion, Query, TextField};
 
 use crate::{DuckError, DuckReader};
-
-/// The columns of a postings row, in store order.
-const COLS: &str = "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl";
-/// Per-field average lengths (`node_id`, `avgdl`), summed over the layers at open.
-const FIELDS_TABLE: &str = "_rm_text_fields";
-
-/// BM25 term-frequency saturation.
-pub const BM25_K1: f64 = 1.2;
-/// BM25 length normalisation.
-pub const BM25_B: f64 = 0.75;
-
-/// A layer's resources that no text store covers: layer `layer` (stack index,
-/// base = 0) has `resources_<store>.parquet` / `tiles_<store>.parquet` but no
-/// `text_<store>.parquet`. `store` is the graph id for a head, `slice` for an
-/// offline slice's layer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextGap {
-    pub layer: usize,
-    pub store: String,
-}
 
 /// What ONE layer contributes to the composition.
 pub(crate) struct LayerText {
@@ -95,22 +79,6 @@ pub(crate) struct TextState {
     stats: TextStats,
 }
 
-fn file_list(files: &[String]) -> String {
-    let list = files
-        .iter()
-        .map(|f| format!("'{}'", sql_lit(f)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("[{list}]")
-}
-
-/// `text_<X>.parquet` → `X`, for any of the store prefixes.
-fn store_stem(file: &str, prefix: &str) -> Option<String> {
-    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
-    name.strip_prefix(prefix)
-        .map(|rest| rest.strip_suffix(".parquet").unwrap_or(rest).to_string())
-}
-
 fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(mut stmt) = conn.prepare(&format!(
@@ -125,6 +93,16 @@ fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
 }
 
 impl LayerText {
+    fn as_layer(&self) -> TextLayer {
+        TextLayer {
+            text_files: self.text_files.clone(),
+            stores: self.stores.clone(),
+            tiles_src: self.tiles_src.clone(),
+            resources_src: self.resources_src.clone(),
+        }
+    }
+
+
     /// A local layer directory.
     pub(crate) fn local(conn: &Connection, dir: &Path) -> Self {
         let pattern = |p: &str| format!("{}/{p}*.parquet", dir.display());
@@ -211,93 +189,18 @@ impl TextState {
         excluded: &HashSet<String>,
     ) -> Result<Self, DuckError> {
         let mut state = TextState::default();
+        let layers: Vec<TextLayer> = layers.iter().map(LayerText::as_layer).collect();
         // Which layers hold resources no text store covers.
+        state.gaps = text_gaps(&layers);
         for (i, layer) in layers.iter().enumerate() {
-            let indexed: BTreeSet<String> = layer
-                .text_files
-                .iter()
-                .filter_map(|f| store_stem(f, TEXT_FILE_PREFIX))
-                .collect();
-            for store in layer.stores.difference(&indexed) {
-                state.gaps.push(TextGap {
-                    layer: i,
-                    store: store.clone(),
-                });
+            if !layer.text_files.is_empty() {
+                state.load_footers(conn, i, &layer.text_files);
             }
         }
-        let cut = if excluded.is_empty() {
-            String::new()
-        } else {
-            let mut ngs: Vec<&String> = excluded.iter().collect();
-            ngs.sort();
-            format!(
-                "base.nodegroup_id NOT IN ({})",
-                ngs.iter()
-                    .map(|ng| format!("'{}'", sql_lit(ng)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        let mut parts = Vec::new();
-        for (i, layer) in layers.iter().enumerate() {
-            if layer.text_files.is_empty() {
-                continue;
-            }
-            // The keys every HIGHER layer redefines — whether or not it has a text
-            // store of its own (see the module docs).
-            let mut higher = Vec::new();
-            for above in &layers[i + 1..] {
-                if let Some(tiles) = &above.tiles_src {
-                    higher.push(format!("SELECT resource_id, nodegroup_id FROM {tiles}"));
-                }
-                if let Some(resources) = &above.resources_src {
-                    higher.push(format!(
-                        "SELECT resource_id, '{DESCRIPTOR_NODEGROUP}' AS nodegroup_id \
-                         FROM {resources}"
-                    ));
-                }
-            }
-            let mut conds = Vec::new();
-            if !cut.is_empty() {
-                conds.push(cut.clone());
-            }
-            if !higher.is_empty() {
-                conds.push(format!(
-                    "NOT EXISTS (SELECT 1 FROM ({}) h WHERE h.resource_id = base.resource_id \
-                     AND h.nodegroup_id = base.nodegroup_id)",
-                    higher.join(" UNION ALL ")
-                ));
-            }
-            let filter = if conds.is_empty() {
-                String::new()
-            } else {
-                format!(" WHERE {}", conds.join(" AND "))
-            };
-            parts.push(format!(
-                "SELECT {COLS} FROM read_parquet({}, union_by_name=true) base{filter}",
-                file_list(&layer.text_files)
-            ));
-            state.load_footers(conn, i, &layer.text_files);
-        }
-        conn.execute_batch(&format!(
-            "CREATE OR REPLACE TEMP TABLE {FIELDS_TABLE} (node_id VARCHAR, avgdl DOUBLE);"
-        ))?;
-        if parts.is_empty() {
-            return Ok(state);
-        }
-        conn.execute_batch(&format!(
-            "CREATE VIEW text_index AS {};",
-            parts.join("\nUNION ALL\n")
-        ))?;
-        state.has_index = true;
-        {
-            let mut app = conn.appender(FIELDS_TABLE)?;
-            for (node, f) in &state.stats.fields {
-                if f.docs > 0 {
-                    app.append_row(duckdb::params![node, f.len as f64 / f.docs as f64])?;
-                }
-            }
-            app.flush()?;
+        // The composition (shadowing, tier cut) is the shared one the browser runs.
+        if let Some(select) = text_index_select(&layers, excluded) {
+            conn.execute_batch(&format!("CREATE VIEW text_index AS {select};"))?;
+            state.has_index = true;
         }
         Ok(state)
     }
@@ -305,69 +208,19 @@ impl TextState {
     /// Read the tokeniser id and statistics from the footers of one layer's text
     /// files, adding the statistics up. Anything unexpected becomes the refusal.
     fn load_footers(&mut self, conn: &Connection, layer: usize, files: &[String]) {
-        let mut refuse = |why: String| {
-            self.refusal.get_or_insert(why);
-        };
-        let mut seen: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
         let rows: Result<Vec<(String, String, String)>, duckdb::Error> = (|| {
-            let mut stmt = conn.prepare(&format!(
-                "SELECT file_name, decode(key), decode(value) FROM parquet_kv_metadata({}) \
-                 WHERE decode(key) IN ('{KV_TOKENIZER}', '{KV_STATS}')",
-                file_list(files)
-            ))?;
+            let mut stmt = conn.prepare(&footer_sql(files))?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             rows.collect()
         })();
-        let rows = match rows {
-            Ok(rows) => rows,
-            Err(e) => {
-                refuse(format!(
-                    "layer {layer}: cannot read the text index's footer metadata: {e}"
-                ));
-                return;
-            }
+        let refusal = match rows {
+            Ok(rows) => read_footers(layer, files, rows, &mut self.stats),
+            Err(e) => Some(format!(
+                "layer {layer}: cannot read the text index's footer metadata: {e}"
+            )),
         };
-        for (file, key, value) in rows {
-            let entry = seen.entry(file).or_default();
-            if key == KV_TOKENIZER {
-                entry.0 = Some(value);
-            } else {
-                entry.1 = Some(value);
-            }
-        }
-        if seen.len() != files.len() {
-            refuse(format!(
-                "layer {layer}: a text index file carries no tokeniser id — it was not \
-                 written by a Rós Madair emitter; re-emit the head"
-            ));
-        }
-        for (file, (tokenizer, stats)) in seen {
-            match tokenizer.as_deref() {
-                Some(TOKENIZER_ID) => {}
-                found => {
-                    refuse(format!(
-                        "layer {layer}: text index {file} was built with tokeniser {} but this \
-                         reader implements '{TOKENIZER_ID}' — its terms would not match; re-emit \
-                         the head (or upgrade the reader)",
-                        found.map_or("<none>".to_string(), |t| format!("'{t}'"))
-                    ));
-                    continue;
-                }
-            }
-            match stats.as_deref().map(serde_json::from_str::<TextStats>) {
-                Some(Ok(s)) => {
-                    self.stats.docs += s.docs;
-                    for (node, f) in s.fields {
-                        let sum = self.stats.fields.entry(node).or_default();
-                        sum.docs += f.docs;
-                        sum.len += f.len;
-                    }
-                }
-                _ => refuse(format!(
-                    "layer {layer}: text index {file} has no readable statistics \
-                     ('{KV_STATS}'); re-emit the head"
-                )),
-            }
+        if let Some(why) = refusal {
+            self.refusal.get_or_insert(why);
         }
     }
 
@@ -527,138 +380,40 @@ impl DuckReader {
     pub fn search(&self, text: &str, opts: &SearchOptions<'_>) -> Result<SearchAnswer, DuckError> {
         self.text.require()?;
         let unindexed = self.text.gaps.clone();
-        let terms = tokenize(text);
-        if terms.is_empty() || opts.limit == 0 {
-            return Ok(SearchAnswer {
-                hits: Vec::new(),
-                unindexed,
-            });
-        }
-        // Scope: model + fields.
-        let mut scope: Vec<String> = Vec::new();
-        if let Some(model) = opts.model {
-            scope.push(format!("graph_id = '{}'", sql_lit(&model.graphid)));
-        }
-        let path_graph = opts.model.or(opts.filter.as_ref().map(|f| f.graph));
-        let mut nodes: Vec<String> = Vec::new();
-        for field in &opts.fields {
-            let id = match field {
-                TextField::Descriptor(Descriptor::Name) => FIELD_NAME.to_string(),
-                TextField::Descriptor(Descriptor::Description) => FIELD_DESCRIPTION.to_string(),
-                TextField::Path(path) => {
-                    let graph = path_graph.ok_or_else(|| {
-                        DuckError::Compile(format!(
-                            "search: field '{path}' is a node path — set `model` (or a \
-                             `filter`) so it can be resolved"
-                        ))
-                    })?;
-                    let node = graph.find_node_by_alias(path).ok_or_else(|| {
-                        DuckError::Compile(format!("search: unknown field alias '{path}'"))
-                    })?;
-                    if !is_text_datatype(&node.datatype) {
-                        return Err(DuckError::Compile(format!(
-                            "search: '{path}' is a '{}' node, not a string field",
-                            node.datatype
-                        )));
-                    }
-                    if let Some(ng) = node.nodegroup_id.as_ref() {
-                        if self.excluded_nodegroups.contains(ng) {
-                            return Err(DuckError::Compile(format!(
-                                "denied: '{path}' is out of scope for this tier \
-                                 (nodegroup '{ng}' was excluded at emit)"
-                            )));
-                        }
-                    }
-                    node.nodeid.clone()
-                }
-            };
-            if !nodes.contains(&id) {
-                nodes.push(id);
-            }
-        }
-        if !nodes.is_empty() {
-            scope.push(format!(
-                "node_id IN ({})",
-                nodes
-                    .iter()
-                    .map(|n| format!("'{}'", sql_lit(n)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        let scope = if scope.is_empty() {
-            String::new()
-        } else {
-            format!("{} AND ", scope.join(" AND "))
-        };
-        // One arm per distinct term; the prefix term is the last one typed.
-        let last = terms.len() - 1;
-        let mut seen: HashSet<(&str, bool)> = HashSet::new();
-        let mut arms = Vec::new();
-        for (i, term) in terms.iter().enumerate() {
-            let prefix = opts.prefix && i == last;
-            if !seen.insert((term.as_str(), prefix)) {
-                continue;
-            }
-            let ti = arms.len();
-            let cond = text_term_cond(term, prefix);
-            arms.push(if prefix {
-                format!(
-                    "SELECT {ti} AS ti, resource_id, any_value(graph_id) AS graph_id, node_id, \
-                     sum(tf)::DOUBLE AS tf, any_value(dl)::DOUBLE AS dl \
-                     FROM text_index WHERE {scope}{cond} \
-                     GROUP BY resource_id, nodegroup_id, node_id"
-                )
-            } else {
-                format!(
-                    "SELECT {ti} AS ti, resource_id, graph_id, node_id, \
-                     tf::DOUBLE AS tf, dl::DOUBLE AS dl \
-                     FROM text_index WHERE {scope}{cond}"
-                )
-            });
-        }
-        let filter = match &opts.filter {
+        let filter_select = match &opts.filter {
             Some(f) => {
                 self.require_text_for(f.query)?;
                 let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + f.linked.len());
                 graphs.push(f.graph);
                 graphs.extend_from_slice(f.linked);
-                format!(
-                    " WHERE resource_id IN ({})",
-                    self.matching_ids_select(
-                        f.query,
-                        f.graph,
-                        &graphs,
-                        f.registry,
-                        &OntologyExpansion::default()
-                    )?
-                )
+                Some(self.matching_ids_select(
+                    f.query,
+                    f.graph,
+                    &graphs,
+                    f.registry,
+                    &OntologyExpansion::default(),
+                )?)
             }
-            None => String::new(),
+            None => None,
         };
-        let n = self.text.stats.docs as f64;
-        let sql = format!(
-            "WITH q AS MATERIALIZED ({arms}),
-             df AS (SELECT ti, count(DISTINCT resource_id)::DOUBLE AS df FROM q GROUP BY ti),
-             m AS (SELECT resource_id FROM q{filter} GROUP BY resource_id \
-                   HAVING count(DISTINCT ti) = {n_terms})
-             SELECT q.resource_id, any_value(q.graph_id),
-                    round(sum(ln(1 + (greatest({n}, df.df) - df.df + 0.5) / (df.df + 0.5))
-                              * q.tf * ({k1} + 1)
-                              / (q.tf + {k1} * (1 - {b} + {b} * q.dl / coalesce(f.avgdl, q.dl)))), 6)
-                      AS score
-             FROM q JOIN m ON m.resource_id = q.resource_id
-                    JOIN df ON df.ti = q.ti
-                    LEFT JOIN {FIELDS_TABLE} f ON f.node_id = q.node_id
-             GROUP BY q.resource_id
-             ORDER BY score DESC, q.resource_id
-             LIMIT {limit}",
-            arms = arms.join("\nUNION ALL\n"),
-            n_terms = arms.len(),
-            k1 = BM25_K1,
-            b = BM25_B,
-            limit = opts.limit,
-        );
+        // The statement is the shared one the browser runs (scope, BM25, order).
+        let sql = search_sql(&SearchSpec {
+            text,
+            fields: &opts.fields,
+            prefix: opts.prefix,
+            limit: opts.limit,
+            model: opts.model,
+            path_graph: opts.model.or(opts.filter.as_ref().map(|f| f.graph)),
+            filter_select: filter_select.as_deref(),
+            stats: &self.text.stats,
+            excluded_nodegroups: &self.excluded_nodegroups,
+        })?;
+        let Some(sql) = sql else {
+            return Ok(SearchAnswer {
+                hits: Vec::new(),
+                unindexed,
+            });
+        };
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], |r| {
             Ok(SearchHit {
