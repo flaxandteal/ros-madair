@@ -1,0 +1,380 @@
+# Concept test queries for the term-resolution spike.
+#
+# Format:  class | query | context | target[; target ...]
+#   target = label            (must be unique in the vocabulary)
+#          | label (qualifier) (AAT qualifier picks the homonym)
+#          | label @ word      (word must occur in an ancestor label)
+#          | syn:<id>          (synthetic graft row, see run.py GRAFT)
+#   context is the optional structured hint the querier passes beside the leaf guess.
+#
+# Classes:
+#   exact       the label itself (sanity / false-ambiguity control)
+#   para        blind paraphrase; avoids the tokens of the preferred label
+#   alt         a synonym with no token in common with the preferred label
+#   typo        misspelling of the label
+#   flat        label + a broader hint word in one flat phrase (non-homonym)
+#   struct      leaf guess + separate context, or a guessed path (non-homonym)
+#   homo-flat   homonym, flat phrase implying one branch
+#   homo-struct homonym, bare label + context implying one branch
+#   homo-path   homonym, guessed slash path (intermediate names are guesses)
+#   homo-para   paraphrase whose target is one sense of a homonym
+#   homo-bare   bare homonym label: every sense is a correct answer and the
+#               call should flag the result ambiguous
+#   gold-*      the owner's Gold example: metal (real AAT), colour (real AAT),
+#               and a SYNTHETIC grafted "plastic > by colour > gold"
+#
+# WRITTEN BY THE SPIKE AUTHOR WITH THE LABELS IN VIEW. Paraphrases were written
+# from general knowledge, not from the scope notes, but this leaks: see the
+# design note's limitations.
+
+# ---------------------------------------------------------------- exact
+exact | obsidian || obsidian
+exact | stainless steel || stainless steel
+exact | beeswax || beeswax
+exact | papyrus || papyrus
+exact | linseed oil || linseed oil
+exact | mother of pearl || mother of pearl
+exact | reinforced concrete || reinforced concrete
+exact | mahogany || mahogany
+exact | polystyrene || polystyrene
+exact | sandstone || sandstone
+exact | electrum || electrum
+exact | gum arabic || gum arabic
+
+# ---------------------------------------------------------------- para
+para | black glassy volcanic stone knapped into arrowheads || obsidian
+para | alloy of copper and zinc || brass
+para | naturally occurring alloy of gold and silver used for early coins || electrum
+para | iron with a little carbon, rolled into girders and forged into tools || steel
+para | corrosion resistant chromium iron alloy used for cutlery || stainless steel
+para | writing sheets made from Nile reeds || papyrus
+para | flexible plates from a whale's mouth used in corsets || baleen
+para | iridescent lining of mollusc shells || mother of pearl
+para | substance honey bees build their combs from || beeswax
+para | binder pressed from flax seed used by painters || linseed oil
+para | egg based paint used on panels before oils took over || tempera
+para | opaque water based paint || gouache
+para | white ground of chalk and glue applied to a panel before painting || gesso
+para | secretion of the lac insect dissolved in alcohol as a furniture finish || shellac
+para | soot collected from burning oil, used as a black pigment || lampblack
+para | sun dried mud blocks for building || adobe
+para | cement mix strengthened with embedded steel bars || reinforced concrete
+para | thin decorative sheet of fine timber glued over a cheaper core || veneer
+para | sheet built from thin glued layers of timber with crossed grain || plywood
+para | extremely light tropical timber used for model aircraft || balsa
+para | reddish brown tropical timber for fine furniture || mahogany
+para | climbing palm stems woven into wicker furniture || rattan
+para | fine white translucent ceramic, china || porcelain
+para | coloured window panes held in lead in churches || stained glass
+para | fibrous silicate once used for fireproofing, now a health hazard || asbestos
+para | elastic substance from the sap of the Hevea tree || rubber
+para | synthetic polyamide used for stockings and rope || nylon
+para | expanded foam plastic used for packaging and disposable cups || polystyrene
+para | early plastic made from cellulose nitrate, used for film stock || celluloid
+para | tin and lead mixture melted to join metal parts || solder
+para | metal that is liquid at room temperature, used in thermometers || mercury
+para | lightweight silvery metal refined from bauxite || aluminum
+para | tanned animal hide || leather
+para | hide with a soft napped finish || suede
+para | untanned animal skin || rawhide
+para | coarse sacking cloth woven from jute || burlap
+para | sturdy cotton twill used for jeans || denim
+para | cloth of matted, pressed fibres that is not woven || felt
+para | fuel cut from partly decayed bog vegetation || peat
+para | motor fuel refined from crude oil || gasoline
+para | sour liquid of dilute acetic acid || vinegar
+para | branched bony growth shed each year by deer || antler
+para | hardest gem, pure carbon || diamond
+para | hard nodules found in chalk that spark against steel || flint
+para | sedimentary stone of cemented grains of quartz || sandstone
+para | dark fine grained volcanic stone that forms hexagonal columns || basalt
+para | metamorphosed limestone prized by sculptors || marble
+para | mix of lime, sand and water laid between bricks || mortar
+para | transparent wrapping film of regenerated cellulose || cellophane
+para | glassy coating fused onto metal by firing || enamel
+para | sweet sticky food made by bees || honey
+para | iron sulphide mineral mistaken for a precious metal || pyrite
+para | fine white clay used to make china || kaolin
+para | glue made from the swim bladders of fish || isinglass
+para | milk protein used as a paint binder || casein
+para | gilded bronze used for furniture mounts and clocks || ormolu
+para | soft goat hair fibre from Kashmir || cashmere (wool)
+para | paper pulp board for boxes || cardboard
+para | fabric made by beating the inner bark of trees || bark cloth
+para | waterproofed fabric treated with oil || oilcloth
+
+# ---------------------------------------------------------------- alt
+alt | quicksilver || mercury
+alt | whalebone || baleen
+alt | hessian || burlap
+alt | PVC || polyvinyl chloride
+alt | lycra || spandex
+alt | petrol || gasoline
+alt | catgut || gut
+alt | nacre || mother of pearl
+alt | fool's gold || pyrite
+alt | china clay || kaolin
+alt | brimstone || sulfur
+alt | plumbago || graphite (mineral)
+alt | perspex || polymethyl methacrylate
+alt | limewood || linden
+alt | gilt bronze || ormolu
+alt | German silver || nickel silver
+alt | elastane || spandex
+alt | saltpetre || potassium nitrate
+
+# ---------------------------------------------------------------- typo
+typo | obsidain || obsidian
+typo | porcelin || porcelain
+typo | mahogony || mahogany
+typo | polystyrine || polystyrene
+typo | limstone || limestone
+typo | papyrous || papyrus
+typo | stainles steal || stainless steel
+typo | shelac || shellac
+typo | tortise shell || tortoise shell
+typo | gouash || gouache
+typo | basallt || basalt
+typo | asbestoes || asbestos
+typo | celophane || cellophane
+typo | sandston || sandstone
+typo | alluminium || aluminum
+typo | plywod || plywood
+typo | lether || leather
+typo | travertin || travertine
+typo | fibreglas || fiberglass
+typo | lindseed oil || linseed oil
+typo | electrim || electrum
+typo | porfiry || porphyry
+
+# ---------------------------------------------------------------- flat (non-homonym)
+flat | oak wood || oak
+flat | teak timber || teak
+flat | limestone rock || limestone
+flat | brass alloy || brass
+flat | zinc metal || zinc
+flat | nylon plastic || nylon
+flat | jute fibre || jute
+flat | denim cloth || denim
+flat | kaolin clay || kaolin
+flat | diamond gemstone || diamond
+flat | tempera paint || tempera
+flat | shellac varnish || shellac
+flat | peat fuel || peat
+flat | the mineral gypsum || gypsum
+flat | henna dye || henna
+flat | navy blue colour || navy blue
+
+# ---------------------------------------------------------------- struct (non-homonym)
+struct | oak | wood | oak
+struct | brass | metal alloy | brass
+struct | nylon | plastic | nylon
+struct | jute | plant fibre | jute
+struct | gypsum | mineral | gypsum
+struct | crimson | colour | crimson
+struct | henna | dye | henna
+struct | basalt | volcanic rock | basalt
+struct | Materials/Metals/Zinc || zinc
+struct | Materials/Wood/Hardwood/Teak || teak
+struct | Materials/Stone/Limestone || limestone
+struct | Colours/Blue/Navy blue || navy blue
+struct | Materials/Plastics/Polystyrene || polystyrene
+struct | Materials/Textiles/Denim || denim
+struct | Materials/Paints/Tempera || tempera
+struct | Materials/Animal/Leather || leather
+
+# ---------------------------------------------------------------- homonyms: flat
+homo-flat | copper metal || copper (metal)
+homo-flat | copper colour || copper (color)
+homo-flat | bronze alloy || bronze (metal)
+homo-flat | bronze brown shade || bronze (color)
+homo-flat | emerald gemstone || emerald (mineral)
+homo-flat | emerald green colour || emerald (color)
+homo-flat | ruby the mineral || ruby (mineral)
+homo-flat | ruby red colour || ruby (color)
+homo-flat | turquoise stone || turquoise (mineral)
+homo-flat | turquoise colour || turquoise (color)
+homo-flat | slate rock || slate (rock)
+homo-flat | slate grey colour || slate (color)
+homo-flat | slate roof covering || slate (roofing)
+homo-flat | ash wood || ash (wood)
+homo-flat | ash left after burning || ash (residue)
+homo-flat | ash colour || ash (color)
+homo-flat | amber fossil resin || amber (fossil resin)
+homo-flat | amber colour || amber (color)
+homo-flat | terracotta fired clay || terracotta (clay material)
+homo-flat | terracotta colour || terracotta (color)
+homo-flat | tabby concrete of oyster shells || tabby (cement)
+homo-flat | tabby weave cloth || tabby (textile)
+homo-flat | vellum calfskin || vellum (parchment)
+homo-flat | vellum paper || vellum (paper)
+homo-flat | shell of a sea animal || shell (animal material)
+homo-flat | nut shell from a plant || shell (plant material)
+homo-flat | metal leaf || leaf (metal)
+homo-flat | plant leaf || leaf (plant material)
+homo-flat | cane plant stem || cane (plant material)
+homo-flat | glass cane || cane (glass)
+homo-flat | paste imitation gem glass || paste (glass)
+homo-flat | paste adhesive || paste (adhesive)
+homo-flat | indigo dye || indigo (colorant)
+homo-flat | indigo colour || indigo (color)
+homo-flat | charcoal burnt wood || charcoal (material)
+homo-flat | charcoal grey colour || charcoal (color)
+homo-flat | acrylic resin || acrylic (resin)
+homo-flat | acrylic fibre || acrylic (fiber)
+homo-flat | polyester fibre || polyester (fiber)
+homo-flat | polyester plastic resin || polyester (resin)
+homo-flat | sepia ink || sepia (ink)
+homo-flat | sepia colour || sepia (color)
+homo-flat | khaki cloth || khaki (cloth)
+homo-flat | khaki colour || khaki (color)
+homo-flat | olive wood || olive (wood)
+homo-flat | olive colour || olive (color)
+homo-flat | graphite mineral || graphite (mineral)
+homo-flat | graphite colour || graphite (color)
+homo-flat | malachite pigment || malachite (pigment)
+homo-flat | malachite mineral || malachite (mineral)
+homo-flat | malachite colour || malachite (color)
+homo-flat | cork bark || cork (bark)
+
+# ---------------------------------------------------------------- homonyms: structured (leaf + context)
+homo-struct | copper | metal | copper (metal)
+homo-struct | copper | colour | copper (color)
+homo-struct | bronze | alloy | bronze (metal)
+homo-struct | bronze | colour | bronze (color)
+homo-struct | emerald | gemstone | emerald (mineral)
+homo-struct | emerald | shade of green | emerald (color)
+homo-struct | ruby | mineral | ruby (mineral)
+homo-struct | ruby | colour | ruby (color)
+homo-struct | turquoise | mineral | turquoise (mineral)
+homo-struct | turquoise | hue | turquoise (color)
+homo-struct | slate | rock | slate (rock)
+homo-struct | slate | colour | slate (color)
+homo-struct | slate | roofing material | slate (roofing)
+homo-struct | ash | timber | ash (wood)
+homo-struct | ash | combustion residue | ash (residue)
+homo-struct | ash | colour | ash (color)
+homo-struct | amber | resin | amber (fossil resin)
+homo-struct | amber | colour | amber (color)
+homo-struct | terracotta | ceramic | terracotta (clay material)
+homo-struct | terracotta | colour | terracotta (color)
+homo-struct | tabby | building material | tabby (cement)
+homo-struct | tabby | weave | tabby (textile)
+homo-struct | vellum | animal skin | vellum (parchment)
+homo-struct | vellum | paper | vellum (paper)
+homo-struct | shell | animal | shell (animal material)
+homo-struct | shell | plant | shell (plant material)
+homo-struct | leaf | metal | leaf (metal)
+homo-struct | leaf | plant | leaf (plant material)
+homo-struct | cane | plant | cane (plant material)
+homo-struct | cane | glass | cane (glass)
+homo-struct | paste | glass | paste (glass)
+homo-struct | paste | glue | paste (adhesive)
+homo-struct | indigo | dye | indigo (colorant)
+homo-struct | indigo | colour | indigo (color)
+homo-struct | charcoal | drawing material | charcoal (material)
+homo-struct | charcoal | colour | charcoal (color)
+homo-struct | acrylic | plastic | acrylic (resin)
+homo-struct | acrylic | textile fibre | acrylic (fiber)
+homo-struct | polyester | fibre | polyester (fiber)
+homo-struct | polyester | plastic | polyester (resin)
+homo-struct | sepia | ink | sepia (ink)
+homo-struct | sepia | colour | sepia (color)
+homo-struct | khaki | fabric | khaki (cloth)
+homo-struct | khaki | colour | khaki (color)
+homo-struct | olive | wood | olive (wood)
+homo-struct | olive | colour | olive (color)
+homo-struct | graphite | mineral | graphite (mineral)
+homo-struct | graphite | colour | graphite (color)
+homo-struct | malachite | pigment | malachite (pigment)
+homo-struct | malachite | mineral | malachite (mineral)
+homo-struct | malachite | colour | malachite (color)
+homo-struct | cork | tree bark | cork (bark)
+
+# ---------------------------------------------------------------- homonyms: guessed path
+homo-path | Materials/Metals/Copper || copper (metal)
+homo-path | Colours/Copper || copper (color)
+homo-path | Materials/Metals/Alloys/Bronze || bronze (metal)
+homo-path | Colours/Brown/Bronze || bronze (color)
+homo-path | Materials/Minerals/Emerald || emerald (mineral)
+homo-path | Colours/Green/Emerald || emerald (color)
+homo-path | Materials/Stone/Slate || slate (rock)
+homo-path | Colours/Grey/Slate || slate (color)
+homo-path | Materials/Building materials/Roofing/Slate || slate (roofing)
+homo-path | Materials/Wood/Ash || ash (wood)
+homo-path | Colours/Ash || ash (color)
+homo-path | Materials/Resins/Amber || amber (fossil resin)
+homo-path | Colours/Yellow/Amber || amber (color)
+homo-path | Materials/Textiles/Weaves/Tabby || tabby (textile)
+homo-path | Materials/Cement/Tabby || tabby (cement)
+homo-path | Materials/Paper/Vellum || vellum (paper)
+homo-path | Materials/Animal materials/Parchment/Vellum || vellum (parchment)
+homo-path | Materials/Plant materials/Leaf || leaf (plant material)
+homo-path | Materials/Metals/Leaf || leaf (metal)
+homo-path | Materials/Dyes/Indigo || indigo (colorant)
+homo-path | Colours/Blue/Indigo || indigo (color)
+homo-path | Materials/Plastics/Acrylic || acrylic (resin)
+homo-path | Materials/Fibres/Synthetic/Acrylic || acrylic (fiber)
+homo-path | Materials/Glass/Paste || paste (glass)
+homo-path | Materials/Adhesives/Paste || paste (adhesive)
+
+# ---------------------------------------------------------------- homonyms: paraphrase to one sense
+homo-para | alloy of copper and tin || bronze (metal)
+homo-para | calfskin prepared as a fine writing surface || vellum (parchment)
+homo-para | fossilised tree sap set in jewellery || amber (fossil resin)
+homo-para | yellow brown earth pigment of iron oxide || ocher (pigment)
+homo-para | deep blue plant dye used for jeans || indigo (colorant)
+homo-para | dark brown ink from cuttlefish || sepia (ink)
+homo-para | greenish blue hue named after a gemstone || turquoise (color)
+homo-para | dull yellowish brown colour of military uniforms || khaki (color)
+homo-para | burnt wood sticks for sketching || charcoal (material)
+homo-para | powder left behind by a fire || ash (residue)
+homo-para | green copper carbonate ore, banded, polished for ornaments || malachite (mineral)
+homo-para | red gem variety of corundum || ruby (mineral)
+
+# ---------------------------------------------------------------- homonyms: bare label (expect all senses + ambiguous flag)
+homo-bare | copper || copper (metal); copper (color)
+homo-bare | bronze || bronze (metal); bronze (color)
+homo-bare | emerald || emerald (mineral); emerald (color)
+homo-bare | ruby || ruby (mineral); ruby (color)
+homo-bare | turquoise || turquoise (mineral); turquoise (color)
+homo-bare | slate || slate (rock); slate (color); slate (roofing)
+homo-bare | ash || ash (wood); ash (residue); ash (color)
+homo-bare | amber || amber (fossil resin); amber (color)
+homo-bare | terracotta || terracotta (clay material); terracotta (color)
+homo-bare | tabby || tabby (cement); tabby (textile)
+homo-bare | vellum || vellum (parchment); vellum (paper)
+homo-bare | shell || shell (animal material); shell (plant material)
+homo-bare | leaf || leaf (metal); leaf (plant material)
+homo-bare | cane || cane (plant material); cane (glass)
+homo-bare | paste || paste (glass); paste (adhesive)
+homo-bare | indigo || indigo (colorant); indigo (color)
+homo-bare | charcoal || charcoal (material); charcoal (color)
+homo-bare | acrylic || acrylic (resin); acrylic (fiber)
+homo-bare | polyester || polyester (resin); polyester (fiber)
+homo-bare | sepia || sepia (ink); sepia (color)
+homo-bare | khaki || khaki (color); khaki (cloth)
+homo-bare | olive || olive (wood); olive (color)
+homo-bare | graphite || graphite (mineral); graphite (color)
+homo-bare | malachite || malachite (mineral); malachite (pigment); malachite (color)
+homo-bare | cork || cork (bark); cork (pigment)
+
+# ---------------------------------------------------------------- the owner's Gold example (third sense is SYNTHETIC)
+gold-flat | gold metal || gold (metal)
+gold-flat | gold the precious metal || gold (metal)
+gold-flat | gold colour || gold (color)
+gold-flat | gold coloured plastic || syn:plastic-gold
+gold-flat | gold plastic || syn:plastic-gold
+gold-struct | gold | metal | gold (metal)
+gold-struct | gold | precious metal | gold (metal)
+gold-struct | gold | colour | gold (color)
+gold-struct | gold | plastic | syn:plastic-gold
+gold-struct | gold | colour of plastic | syn:plastic-gold
+gold-path | Materials/Metals/Gold || gold (metal)
+gold-path | Materials/Plastic/By Colour/Gold || syn:plastic-gold
+gold-path | Materials/Plastics/Colours/Gold || syn:plastic-gold
+gold-path | Colours/Yellow/Gold || gold (color)
+gold-path | Colours/Gold || gold (color)
+gold-para | the precious yellow metal || gold (metal)
+gold-para | soft yellow noble metal used for coins and jewellery || gold (metal)
+gold-bare | gold || gold (metal); gold (color); syn:plastic-gold

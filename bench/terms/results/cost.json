@@ -1,0 +1,368 @@
+{
+ "counts": {
+  "concepts": 5567,
+  "distinct_labels": 5393,
+  "distinct_alt_labels": 10758,
+  "notes": 5326
+ },
+ "storage": {
+  "static/labels": {
+   "vectors": 5393,
+   "dim": 300,
+   "f32_parquet_bytes": 6221560,
+   "i8_parquet_bytes": 1181680,
+   "f32_raw_bytes": 6471600,
+   "i8_raw_bytes": 1617900,
+   "f32_per_1000_concepts": 1117579,
+   "i8_per_1000_concepts": 212265
+  },
+  "static/alts": {
+   "vectors": 10758,
+   "dim": 300,
+   "f32_parquet_bytes": 11577678,
+   "i8_parquet_bytes": 2312545,
+   "f32_raw_bytes": 12909600,
+   "i8_raw_bytes": 3227400,
+   "f32_per_1000_concepts": 2079698,
+   "i8_per_1000_concepts": 415402
+  },
+  "static/notes": {
+   "vectors": 5326,
+   "dim": 300,
+   "f32_parquet_bytes": 6331457,
+   "i8_parquet_bytes": 1172910,
+   "f32_raw_bytes": 6391200,
+   "i8_raw_bytes": 1597800,
+   "f32_per_1000_concepts": 1137319,
+   "i8_per_1000_concepts": 210690
+  },
+  "bge/labels": {
+   "vectors": 5393,
+   "dim": 384,
+   "f32_parquet_bytes": 8317531,
+   "i8_parquet_bytes": 1517051,
+   "f32_raw_bytes": 8283648,
+   "i8_raw_bytes": 2070912,
+   "f32_per_1000_concepts": 1494078,
+   "i8_per_1000_concepts": 272508
+  },
+  "bge/alts": {
+   "vectors": 10758,
+   "dim": 384,
+   "f32_parquet_bytes": 15985888,
+   "i8_parquet_bytes": 3138487,
+   "f32_raw_bytes": 16524288,
+   "i8_raw_bytes": 4131072,
+   "f32_per_1000_concepts": 2871544,
+   "i8_per_1000_concepts": 563766
+  },
+  "bge/notes": {
+   "vectors": 5326,
+   "dim": 384,
+   "f32_parquet_bytes": 7893636,
+   "i8_parquet_bytes": 1428222,
+   "f32_raw_bytes": 8180736,
+   "i8_raw_bytes": 2045184,
+   "f32_per_1000_concepts": 1417934,
+   "i8_per_1000_concepts": 256551
+  }
+ },
+ "int8": {
+  "static": {
+   "top1_agree": 0.9566666666666667,
+   "top5_overlap": 0.9173333333333331,
+   "max_abs_cos_err": 0.016080021858215332
+  },
+  "bge": {
+   "top1_agree": 0.96,
+   "top5_overlap": 0.97,
+   "max_abs_cos_err": 0.014623641967773438
+  }
+ },
+ "latency": {
+  "static": {
+   "strings": 16151,
+   "dim": 300,
+   "scan_ms": 0.13326999032869935,
+   "scan_100k_ms": 2.7774960035458207,
+   "hybrid_full_query_ms_median": 8.168443047907203,
+   "hybrid_full_query_ms_p95": 41.200372646562734,
+   "embed_one_query_ms": 0.03807141911238432
+  },
+  "bge": {
+   "strings": 16151,
+   "dim": 384,
+   "scan_ms": 0.16766705084592104,
+   "scan_100k_ms": 6.012621510308236,
+   "hybrid_full_query_ms_median": 9.824555541854352,
+   "hybrid_full_query_ms_p95": 42.647654964821406,
+   "embed_one_query_ms": 11.811420961748809
+  }
+ },
+ "bge_model_bytes_fp32": 133508397,
+ "duckdb": {
+  "f32": {
+   "ms": 43.300513993017375,
+   "top": [
+    [
+     "Materials > materials > materials by composition > inorganic material > metal > metal by composition or origin > nonferrous metal > gold and gold alloy > gold",
+     1.0,
+     0.6974,
+     1.2092
+    ],
+    [
+     "Materials > materials > materials by composition > organic material > plastic > by colour > gold",
+     1.0,
+     0.6326,
+     1.1898
+    ],
+    [
+     "Color > colors > chromatic colors > yellow colors > variable yellow colors > gold",
+     1.0,
+     0.5445,
+     1.1633
+    ],
+    [
+     "Materials > materials > materials by composition > inorganic material > metal > metal by composition or origin > nonferrous metal > gold and gold alloy",
+     0.8205,
+     0.8219,
+     1.067
+    ],
+    [
+     "Materials > materials > materials by composition > inorganic material > metal > metal by quality > precious metal",
+     0.7952,
+     0.846,
+     1.049
+    ]
+   ]
+  },
+  "i8": {
+   "ms": 39.18145690113306,
+   "top": [
+    [
+     "Materials > materials > materials by composition > inorganic material > metal > metal by composition or origin > nonferrous metal > gold and gold alloy > gold",
+     0.999,
+     0.6957,
+     1.2077
+    ],
+    [
+     "Materials > materials > materials by composition > organic material > plastic > by colour > gold",
+     0.999,
+     0.6338,
+     1.1892
+    ],
+    [
+     "Color > colors > chromatic colors > yellow colors > variable yellow colors > gold",
+     0.999,
+     0.5429,
+     1.1619
+    ],
+    [
+     "Materials > materials > materials by composition > inorganic material > metal > metal by composition or origin > nonferrous metal > gold and gold alloy",
+     0.8188,
+     0.8235,
+     1.0658
+    ],
+    [
+     "Materials > materials > materials by composition > inorganic material > metal > metal by quality > precious metal",
+     0.7967,
+     0.847,
+     1.0508
+    ]
+   ]
+  },
+  "numpy_top": [
+   [
+    "Materials > materials > materials by composition > inorganic material > metal > metal by composition or origin > nonferrous metal > gold and gold alloy > gold",
+    1.0,
+    0.6974,
+    1.2092
+   ],
+   [
+    "Materials > materials > materials by composition > organic material > plastic > by colour > gold",
+    1.0,
+    0.6326,
+    1.1898
+   ],
+   [
+    "Color > colors > chromatic colors > yellow colors > variable yellow colors > gold",
+    1.0,
+    0.5445,
+    1.1633
+   ],
+   [
+    "Materials > materials > materials by composition > inorganic material > metal > metal by composition or origin > nonferrous metal > gold and gold alloy",
+    0.8205,
+    0.8219,
+    1.067
+   ],
+   [
+    "Materials > materials > materials by composition > inorganic material > metal > metal by quality > precious metal",
+    0.7952,
+    0.846,
+    1.049
+   ]
+  ],
+  "f32_matches_numpy": true,
+  "anc_rows": 38013,
+  "files_bytes": {
+   "duck-anc.parquet": 95657,
+   "duck-vecs-f32.parquet": 23687655,
+   "duck-items.parquet": 257508,
+   "duck-vecs-i8.parquet": 4666734
+  },
+  "duckdb_version": "2.0.1"
+ },
+ "static_oov": {
+  "50000": {
+   "pref_labels": {
+    "tokens": 3693,
+    "oov": 2043,
+    "rate": 0.5532
+   },
+   "alt_labels": {
+    "tokens": 5784,
+    "oov": 3186,
+    "rate": 0.5508
+   },
+   "queries": {
+    "tokens": 469,
+    "oov": 86,
+    "rate": 0.1834
+   },
+   "labels_all_oov": 1382
+  },
+  "100000": {
+   "pref_labels": {
+    "tokens": 3693,
+    "oov": 1600,
+    "rate": 0.4333
+   },
+   "alt_labels": {
+    "tokens": 5784,
+    "oov": 2572,
+    "rate": 0.4447
+   },
+   "queries": {
+    "tokens": 469,
+    "oov": 50,
+    "rate": 0.1066
+   },
+   "labels_all_oov": 1059
+  },
+  "200000": {
+   "pref_labels": {
+    "tokens": 3693,
+    "oov": 1174,
+    "rate": 0.3179
+   },
+   "alt_labels": {
+    "tokens": 5784,
+    "oov": 2041,
+    "rate": 0.3529
+   },
+   "queries": {
+    "tokens": 469,
+    "oov": 33,
+    "rate": 0.0704
+   },
+   "labels_all_oov": 769
+  },
+  "400000": {
+   "pref_labels": {
+    "tokens": 3693,
+    "oov": 835,
+    "rate": 0.2261
+   },
+   "alt_labels": {
+    "tokens": 5784,
+    "oov": 1616,
+    "rate": 0.2794
+   },
+   "queries": {
+    "tokens": 469,
+    "oov": 28,
+    "rate": 0.0597
+   },
+   "labels_all_oov": 549
+  },
+  "999994": {
+   "pref_labels": {
+    "tokens": 3693,
+    "oov": 504,
+    "rate": 0.1365
+   },
+   "alt_labels": {
+    "tokens": 5784,
+    "oov": 1156,
+    "rate": 0.1999
+   },
+   "queries": {
+    "tokens": 469,
+    "oov": 21,
+    "rate": 0.0448
+   },
+   "labels_all_oov": 336
+  }
+ },
+ "static_oov_examples": [
+  "Affricano",
+  "Akwete",
+  "Alberene",
+  "Amberina",
+  "Aresta",
+  "Arnaudon's",
+  "Aurene",
+  "Candoglia",
+  "Cluthra",
+  "Coralene",
+  "Dingler's",
+  "Docimium",
+  "Duratrans",
+  "Glyptal",
+  "Griotte",
+  "Haslebury",
+  "Hooker's",
+  "Hydrocal",
+  "Hymettian",
+  "Ikora",
+  "Job's",
+  "Keene's",
+  "Koeller's",
+  "Leithner's",
+  "Lyonaise",
+  "Mack's",
+  "Martin's",
+  "Micarta",
+  "Michallet",
+  "Milori",
+  "Opalon",
+  "Payne's",
+  "Ponsevera",
+  "Porrii",
+  "Prince's",
+  "Proconnesian",
+  "Prun",
+  "Sanchipat",
+  "Sarrancolin",
+  "Scheele's"
+ ],
+ "static_word_table_bytes": {
+  "100000/i8": 19294051,
+  "100000/f32": 112295961,
+  "200000/i8": 38029320,
+  "200000/f32": 223809424,
+  "1M/f32_npy": 1199992928,
+  "1M/vec_zip_download": 681808098
+ },
+ "suppliers": {
+  "static": {
+   "model": "fasttext-wiki-news-300d-1M",
+   "dim": 300
+  },
+  "bge": {
+   "model": "BAAI/bge-small-en-v1.5",
+   "dim": 384
+  }
+ }
+}
