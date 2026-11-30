@@ -168,24 +168,72 @@ struct LayerStores {
     catalog: Vec<String>,
     /// The relationship summary (`summary.parquet`), if the manifest lists one.
     summary: Option<String>,
+    /// The manifest exactly as fetched (once) — held for a later verify step.
+    #[allow(dead_code)]
+    manifest_json: String,
 }
 
-/// Read a remote snapshot's `manifest.json` THROUGH duckdb (httpfs json reader — no
-/// extra HTTP client) and group its artifact paths into per-store URL lists. Shared by
-/// [`DuckReader::open_http`] (one snapshot) and [`DuckReader::open_http_layers`]
-/// (compose several). `artifacts` is a list of `{path, bytes, sha256}` structs.
+/// The FORMAT_VERSION gate, shared by every opener that reads a manifest
+/// ([`DuckReader::open_layers`], [`DuckReader::open_http`],
+/// [`DuckReader::open_http_layers`]): a layer is read only if its manifest's
+/// `format_version` is EXACTLY the one this reader implements. `layer` names it in
+/// the error (a directory or a base URL). A manifest with no `format_version`
+/// parses as `0`, which no reader implements, so it is refused like any other
+/// mismatch — a loud, actionable error (re-emit) instead of a silently wrong or
+/// empty answer from a since-changed layout.
+fn check_format_version(layer: &str, found: u32) -> Result<(), DuckError> {
+    if found != ros_madair_format::FORMAT_VERSION {
+        return Err(DuckError::Compile(format!(
+            "layer {layer}: snapshot FORMAT_VERSION {found} is not supported by this \
+             reader (expected {}); re-emit the snapshot",
+            ros_madair_format::FORMAT_VERSION
+        )));
+    }
+    Ok(())
+}
+
+/// Fetch a remote snapshot's `manifest.json` THROUGH duckdb (httpfs — no extra HTTP
+/// client), ONCE, apply the FORMAT_VERSION gate, and group its artifact paths into
+/// per-store URL lists. Shared by [`DuckReader::open_http`] (one snapshot) and
+/// [`DuckReader::open_http_layers`] (compose several).
+///
+/// The manifest is read as text and parsed here (not `read_json_auto`, which
+/// fetched it several times and discarded it): the raw bytes are kept on
+/// [`LayerStores::manifest_json`] so a later integrity/signature step can check
+/// exactly what was fetched. NO such check is made here — over HTTP only the
+/// version is gated; nothing verifies the files against the manifest's hashes.
 fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, DuckError> {
     let base = base_url.trim_end_matches('/').to_string();
     let manifest_url = format!("{base}/manifest.json");
-    let mut stmt = conn.prepare(&format!(
-        "SELECT a.path AS f FROM (SELECT UNNEST(artifacts) AS a \
-         FROM read_json_auto('{}')) t",
-        sql_lit(&manifest_url)
-    ))?;
-    let files: Vec<String> = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<_, _>>()?;
-    drop(stmt);
+    let manifest_json: String = conn.query_row(
+        &format!(
+            "SELECT content FROM read_text('{}')",
+            sql_lit(&manifest_url)
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_json).map_err(|e| {
+        DuckError::Compile(format!("layer {base}: manifest.json did not parse: {e}"))
+    })?;
+    // Gate BEFORE any artifact is named or read. Missing / non-numeric = 0 = refused.
+    let found = manifest
+        .get("format_version")
+        .and_then(|v| v.as_u64())
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(0);
+    check_format_version(&base, found)?;
+    let files: Vec<String> = manifest
+        .get("artifacts")
+        .and_then(|a| a.as_array())
+        .map(|artifacts| {
+            artifacts
+                .iter()
+                .filter_map(|a| a.get("path").and_then(|p| p.as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut s = LayerStores {
         tiles: vec![],
         edges: vec![],
@@ -196,6 +244,7 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
         resources: vec![],
         catalog: vec![],
         summary: None,
+        manifest_json,
     };
     // Order matters: `redges_`/`concept_catalog` before the `edges_`/`concepts_`
     // prefixes they could be confused with.
@@ -332,18 +381,28 @@ impl DuckReader {
     /// Open a reader over a Parquet path/glob (a single `tiles_<slug>.parquet`,
     /// or a Hive-partitioned glob), installing spatial over the network if
     /// needed. For offline/on-device use [`open_offline`](Self::open_offline).
+    ///
+    /// **No gate.** This takes a bare file glob and reads no manifest, so it
+    /// applies NEITHER the FORMAT_VERSION check NOR any integrity/signature check
+    /// (the same holds for [`open_with`](Self::open_with) and
+    /// [`open_offline`](Self::open_offline)). It is for fixtures and single-file
+    /// use; open a real head with [`open_layers`](Self::open_layers), which gates
+    /// both.
     pub fn open(parquet_glob: &str) -> Result<Self, DuckError> {
         Self::open_with(parquet_glob, SpatialSource::Auto)
     }
 
     /// Open for **offline** use: json is bundled (compiled in), and spatial loads
     /// from `extension_dir` with no network. Parquet reading is core. This is the
-    /// deployment path for a bundled app.
+    /// deployment path for a bundled app. Like [`open`](Self::open), it reads no
+    /// manifest: no FORMAT_VERSION gate, no integrity check.
     pub fn open_offline(parquet_glob: &str, extension_dir: &Path) -> Result<Self, DuckError> {
         Self::open_with(parquet_glob, SpatialSource::OfflineDir(extension_dir))
     }
 
-    /// Open with an explicit spatial source.
+    /// Open with an explicit spatial source. Like [`open`](Self::open), it reads
+    /// no manifest: no FORMAT_VERSION gate, no integrity check — fixtures and
+    /// single-file use.
     pub fn open_with(parquet_glob: &str, spatial: SpatialSource) -> Result<Self, DuckError> {
         let conn = Connection::open_in_memory()?;
         // json_extract* are available with NO INSTALL — the `json` cargo feature
@@ -467,8 +526,14 @@ impl DuckReader {
     /// `tiles_<g>/…/data_0.parquet` partitions are named explicitly
     /// (`hive_partitioning=true` recovers the `nodegroup_id` column). Every model in
     /// the snapshot unions into one set of views (resource/node ids are globally
-    /// unique), so a cross-model hop resolves. The manifest is read THROUGH duckdb's
-    /// json reader over httpfs — no extra HTTP client dependency.
+    /// unique), so a cross-model hop resolves. The manifest is read THROUGH duckdb
+    /// over httpfs — no extra HTTP client dependency.
+    ///
+    /// **Gate:** the manifest's `format_version` must equal this reader's
+    /// `FORMAT_VERSION` exactly (missing or 0 is refused), as in
+    /// [`open_layers`](Self::open_layers); a remote head emitted at another version
+    /// is an error naming the URL and both versions. There is NO signature or
+    /// tamper check over HTTP.
     pub fn open_http(base_url: &str) -> Result<Self, DuckError> {
         let conn = Connection::open_in_memory()?;
         configure_httpfs(&conn, &SpatialSource::Auto)?;
@@ -519,6 +584,10 @@ impl DuckReader {
     /// keyholder in an overlay. Each layer's RAW rows are excised separately (re-open
     /// with [`open_http`](Self::open_http)), so the exported slice re-composes
     /// dynamically offline rather than being flattened.
+    ///
+    /// **Gate:** EVERY layer's manifest must carry exactly this reader's
+    /// `FORMAT_VERSION` (as [`open_http`](Self::open_http)); one mismatched layer,
+    /// base or overlay, refuses the whole stack. No signature check over HTTP.
     pub fn open_http_layers(base_urls: &[&str]) -> Result<Self, DuckError> {
         if base_urls.is_empty() {
             return Err(DuckError::Compile("open_http_layers: no layers".into()));
@@ -1125,15 +1194,7 @@ impl DuckReader {
         for dir in dirs {
             if let Ok(bytes) = std::fs::read(dir.join("manifest.json")) {
                 if let Ok(m) = serde_json::from_slice::<ros_madair_format::Manifest>(&bytes) {
-                    if m.format_version != ros_madair_format::FORMAT_VERSION {
-                        return Err(DuckError::Compile(format!(
-                            "layer {}: snapshot FORMAT_VERSION {} is not supported by this \
-                             reader (expected {}); re-emit the snapshot",
-                            dir.display(),
-                            m.format_version,
-                            ros_madair_format::FORMAT_VERSION
-                        )));
-                    }
+                    check_format_version(&dir.display().to_string(), m.format_version)?;
                     if let Some(t) = &m.tier {
                         excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                     }
@@ -2331,6 +2392,22 @@ pub fn resolve_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one FORMAT_VERSION rule every manifest-reading opener applies: exact
+    /// match; older, newer, and absent (0) are all refused, naming the layer.
+    #[test]
+    fn format_version_gate_is_exact_match() {
+        let current = ros_madair_format::FORMAT_VERSION;
+        assert!(check_format_version("somewhere", current).is_ok());
+        for other in [0, current - 1, current + 1] {
+            let err = check_format_version("https://example.org/head", other)
+                .expect_err("a different version is refused")
+                .to_string();
+            assert!(err.contains("layer https://example.org/head"), "{err}");
+            assert!(err.contains(&format!("FORMAT_VERSION {other} is not supported")), "{err}");
+            assert!(err.contains(&format!("(expected {current})")), "{err}");
+        }
+    }
 
     #[test]
     fn duckdb_links_and_runs() {

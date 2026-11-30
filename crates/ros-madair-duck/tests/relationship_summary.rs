@@ -1487,25 +1487,11 @@ fn a_tampered_summary_refuses_the_head() {
 #[test]
 #[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
 fn the_summary_loads_over_http_at_open() {
-    use std::process::{Command, Stdio};
     let head = base();
-    let log = scratch("http-log").join("requests.jsonl");
-    let port = 20000 + (std::process::id() % 20000) as u16;
-    let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/multihop/range_log_server.py");
-    let mut child = Command::new("python3")
-        .arg(&server)
-        .arg(port.to_string())
-        .arg(&head)
-        .arg(&log)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn the range server");
-    let url = format!("http://127.0.0.1:{port}");
-    let result = std::panic::catch_unwind(|| {
+    with_range_server(&head, |url, log| {
         let mut opened = None;
         for _ in 0..50 {
-            match DuckReader::open_http(&url) {
+            match DuckReader::open_http(url) {
                 Ok(duck) => {
                     opened = Some(duck);
                     break;
@@ -1522,12 +1508,12 @@ fn the_summary_loads_over_http_at_open() {
                 .filter(|r| r["path"].as_str() == Some("/summary.parquet"))
                 .collect()
         };
-        let at_open = requests(&log);
+        let at_open = requests(log);
         assert!(!at_open.is_empty(), "the summary is fetched at open");
         let total_requests = |log: &Path| -> usize {
             std::fs::read_to_string(log).unwrap_or_default().lines().count()
         };
-        let total_at_open = total_requests(&log);
+        let total_at_open = total_requests(log);
 
         assert!(duck.summary_unknown_layers().is_empty());
         let rows = known(duck.relationships(None, None, None));
@@ -1539,7 +1525,7 @@ fn the_summary_loads_over_http_at_open() {
         assert!(known(duck.fan_out(&nid(G_SURVEY, 1))).is_some());
 
         assert_eq!(
-            total_requests(&log),
+            total_requests(log),
             total_at_open,
             "the summary calls made no request at all (no edge file, nothing)"
         );
@@ -1551,11 +1537,99 @@ fn the_summary_loads_over_http_at_open() {
         );
 
         // The layered HTTP reader loads one per layer.
-        let layered = DuckReader::open_http_layers(&[url.as_str(), url.as_str()]).expect("layers");
+        let layered = DuckReader::open_http_layers(&[url, url]).expect("layers");
         let rows = known(layered.relationships(None, None, None));
         assert_eq!(rows.iter().filter(|r| r.layer == 1).count(), 6);
         assert_eq!(rows.len(), 12);
     });
+}
+
+/// The HTTP openers apply the same exact-match FORMAT_VERSION gate as
+/// `open_layers`: a remote head whose manifest says another version is refused —
+/// alone, as the base of a stack, and as an overlay — naming the URL and both
+/// versions; a current head opens.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn the_http_openers_refuse_another_format_version() {
+    let head = base();
+    let root = scratch("http-versions");
+    for (name, version) in [("v6", 6), ("v7", 7), ("v0", 0)] {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for entry in std::fs::read_dir(&head).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+            }
+        }
+        let manifest = dir.join("manifest.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        if version == 0 {
+            m.as_object_mut().unwrap().remove("format_version");
+        } else {
+            m["format_version"] = json!(version);
+        }
+        std::fs::write(&manifest, serde_json::to_vec(&m).unwrap()).unwrap();
+    }
+    assert_eq!(ros_madair_format::FORMAT_VERSION, 7);
+    with_range_server(&root, |url, _log| {
+        let (v6, v7, v0) = (format!("{url}/v6"), format!("{url}/v7"), format!("{url}/v0"));
+        let refused = |r: Result<DuckReader, ros_madair_duck::DuckError>, layer: &str, found: u32| {
+            let err = r.err().expect("another format version is refused").to_string();
+            assert!(err.contains(&format!("layer {layer}")), "{err}");
+            assert!(
+                err.contains(&format!("FORMAT_VERSION {found} is not supported")),
+                "{err}"
+            );
+            assert!(err.contains("(expected 7)"), "{err}");
+        };
+        // The current version opens (retry while the server comes up).
+        let mut opened = None;
+        for _ in 0..50 {
+            match DuckReader::open_http(&v7) {
+                Ok(duck) => {
+                    opened = Some(duck);
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            }
+        }
+        let duck = opened.expect("a version 7 head opens over http");
+        assert_eq!(known(duck.relationships(None, None, None)).len(), 6);
+        DuckReader::open_http_layers(&[v7.as_str(), v7.as_str()]).expect("a v7 stack opens");
+
+        refused(DuckReader::open_http(&v6), &v6, 6);
+        refused(DuckReader::open_http(&v0), &v0, 0);
+        refused(DuckReader::open_http_layers(&[v6.as_str(), v7.as_str()]), &v6, 6);
+        refused(DuckReader::open_http_layers(&[v7.as_str(), v6.as_str()]), &v6, 6);
+        // ...and so is an export that would pull a slice from it.
+        let out = scratch("http-versions-export");
+        let export = ros_madair_duck::export_offline(&[v6.as_str()], [-1.0, -1.0, 1.0, 1.0], 10, 0, &out);
+        assert!(export.is_err(), "export_offline over an old remote head is refused");
+    });
+}
+
+/// Serve `dir` with the repo's Range-capable logging server for the duration of
+/// `f(base url, request log)`.
+fn with_range_server(dir: &Path, f: impl FnOnce(&str, &Path) + std::panic::UnwindSafe) {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let log = scratch("http-log").join("requests.jsonl");
+    let port = 20000 + (std::process::id() % 20000) as u16 + NEXT.fetch_add(1, Ordering::Relaxed);
+    let server =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/multihop/range_log_server.py");
+    let mut child = Command::new("python3")
+        .arg(&server)
+        .arg(port.to_string())
+        .arg(dir)
+        .arg(&log)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the range server");
+    let url = format!("http://127.0.0.1:{port}");
+    let result = std::panic::catch_unwind(|| f(&url, &log));
     let _ = child.kill();
     let _ = child.wait();
     if let Err(e) = result {
