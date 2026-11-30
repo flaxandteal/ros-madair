@@ -28,3 +28,12 @@ a whole bucket of seeds and land on different queries each run (e.g. `10M-cache-
 and F1@1000 at about 300 ms; `10M-src-cache-t20` Q5 at 238 ms; `../rm-10M.json` F1@1000 and
 F1@10000 at about 470-535 ms). They do not reproduce on a re-run of the same query and never
 appear at 4 threads. Read 4-thread files as the stable reference.
+
+## Final passes (reader defaults: 8 threads, metadata cache on)
+
+`*-final-src-t8.json` and `*-final-native-t4.json` were taken on the final format-7 corpora
+with the harness mirroring the reader's open-time defaults. The stalls described above also
+occur at 8 threads: in these passes `../rm-10M.json` Q7 first recorded 170 ms (re-run alone
+three times: 23-25 ms; the row was replaced and annotated) and `10M-final-src-t8.json`
+F2@100000 recorded 793 ms against about 100 ms in every other variant. No stall has been
+seen at 4 threads or 1 thread.
