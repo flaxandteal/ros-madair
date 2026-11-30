@@ -12,18 +12,24 @@
 //!   summary.parquet        — the ontology-keyed relationship summary: one row
 //!                            per (link field, observed target model) with
 //!                            counts, read at open (FORMAT_VERSION 7)
+//!   text_<slug>.parquet    — OPTIONAL (off unless asked for): the native
+//!                            full-text index, one posting per term × resource
+//!                            × field, sorted by term (see the `text` module)
 //!   manifest.json          — the layout / FORMAT_VERSION contract; its
 //!                            `snapshot_id` is the digest signing attests over
 //!
 //! Deterministic: no timestamps; the snapshot id is a hash of the artifact
-//! hashes plus the (id-excluded) manifest. Full-text search is the Pagefind
-//! sidecar — the substrate indexes concepts, ordered scalars, geometry, and
-//! links, not text.
+//! hashes plus the (id-excluded) manifest. By default the substrate indexes
+//! concepts, ordered scalars, geometry and links, not text — full-text search
+//! is then a sidecar (Pagefind, an app's FTS5). The native text index is the
+//! opt-in alternative ([`TextIndexConfig`]): a sidecar is not signed with the
+//! head, not layered, and cannot be combined with a structured filter.
 //!
 //! Module layout: `input` (data-layout detection and loading), `closure`
 //! (SKOS loading/normalization and the concept closure), `geo` (bbox
-//! extraction), `parquet` (the tile-row + edge writer), `manifest` (artifact
-//! hashing + snapshot id), and `attest` (build-time signing over the manifest).
+//! extraction), `parquet` (the tile-row + edge writer), `text` (the optional
+//! text index), `manifest` (artifact hashing + snapshot id), and `attest`
+//! (build-time signing over the manifest).
 
 #[cfg(feature = "attest")]
 mod attest;
