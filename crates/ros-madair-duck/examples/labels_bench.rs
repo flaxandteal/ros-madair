@@ -15,6 +15,8 @@
 //! synonym overlay to measure that with: a directory holding only a
 //! `concept_labels.parquet` with one `hidden` row (the preferred label
 //! reversed) for every tenth concept of the head, and one corrected `pref` row.
+//! `labels_bench --explain <head_dir> [overlay_dir…]` prints the plan of a
+//! one-collection read over the composed view.
 
 use std::path::Path;
 use std::time::Instant;
@@ -60,6 +62,27 @@ fn main() {
     if args.is_empty() {
         eprintln!("usage: labels_bench <head_dir> [overlay_dir…]");
         std::process::exit(2);
+    }
+    if args.first().map(String::as_str) == Some("--explain") {
+        // The plan of a one-collection read over the composed view: shows whether
+        // the collection filter reaches each layer's Parquet scan.
+        let files: Vec<Vec<String>> = args[1..]
+            .iter()
+            .map(|d| vec![format!("{d}/concept_labels.parquet")])
+            .collect();
+        let select = ros_madair_compile::concept_labels::concept_labels_select(&files).unwrap();
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!("CREATE VIEW concept_labels AS {select};"))
+            .unwrap();
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN SELECT * FROM concept_labels WHERE collection_id = 'x'",
+                [],
+                |r| r.get(1),
+            )
+            .unwrap();
+        println!("{plan}");
+        return;
     }
     let dirs: Vec<&Path> = args.iter().map(Path::new).collect();
     let file = dirs[0].join("concept_labels.parquet");

@@ -263,7 +263,7 @@ catalogue rows, so no concept appears that the head's catalogue does not carry.
 
 `parent_id` is single-valued: the parent in the catalogue's own tree, the one
 its DFS interval nests in. A concept with several parents is reached under the
-first (in id order) and its other parents are not recorded, here or in the
+first parent the walk comes to and its other parents are not recorded, here or in the
 catalogue. DFS intervals are not repeated in this file: they are per-layer
 numbering, and labels compose across layers.
 
