@@ -27,9 +27,19 @@
 //! key distribution: it proves the payload was signed by the holder of that key
 //! AND that the statement's subject still matches the snapshot in hand. Tamper a
 //! chunk and the reader-computed `snapshot_id` moves off the signed subject →
-//! [`verify_bundle`] returns [`Verdict::Untrusted`]. Pinning a specific key,
-//! counter-signatures, and revocation are the Phase-1 policy layer; the *set*
-//! structure and [`verify_bundle`]'s policy shape already accommodate them.
+//! [`verify_bundle`] returns [`Verdict::Untrusted`]. Counter-signatures and
+//! revocation are the Phase-1 policy layer; the *set* structure and
+//! [`verify_bundle`]'s policy shape already accommodate them.
+//!
+//! # Policy — what a reader ACCEPTS ([`TrustPolicy`])
+//!
+//! `verify_bundle` answers "did the holder of SOME key sign this id". Whether
+//! that is good enough is the reader's decision, expressed as a [`TrustPolicy`]:
+//! may an unsigned head open, must the signer be one of a pinned set of keys,
+//! may a directory with no (readable) manifest open at all. [`check_head_bytes`]
+//! is the pure judgement over (manifest bytes, attestation bytes) that both the
+//! local file path ([`crate::verify`]) and a remote reader share; its
+//! [`HeadCheck`] carries the signer keys ([`SignerKey`]) the policy pins against.
 //!
 //! # WASM
 //!
@@ -42,6 +52,9 @@ use std::collections::BTreeMap;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{Signature as DalekSig, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{manifest_digest_bytes, snapshot_id as derive_snapshot_id, ArtifactEntry, Manifest};
 
 /// The DSSE `payloadType` for an in-toto Statement payload.
 pub const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
@@ -159,6 +172,41 @@ pub fn multibase_to_ed25519(s: &str) -> Result<[u8; 32], String> {
     let mut out = [0u8; 32];
     out.copy_from_slice(&bytes[2..]);
     Ok(out)
+}
+
+/// The Ed25519 public key that produced a VALID signature over a head — what a
+/// [`TrustPolicy`] pins against. The key bytes are the identity; [`key_id`](Self::key_id)
+/// is a short label for display and logs only (64 bits — never compare ids to
+/// decide trust, compare keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SignerKey(pub [u8; 32]);
+
+impl SignerKey {
+    /// The advisory key id: first 16 hex of sha256(public key bytes) — the same
+    /// derivation the signer writes into [`Signature::keyid`].
+    pub fn key_id(&self) -> String {
+        crate::hex(&Sha256::digest(self.0))[..16].to_string()
+    }
+    /// The key in `sec:publicKeyMultibase` form (`z6Mk…`).
+    pub fn multibase(&self) -> String {
+        ed25519_to_multibase(&self.0)
+    }
+    /// Parse a `sec:publicKeyMultibase` string (`z6Mk…`) — the form a signer
+    /// prints and an application pins.
+    pub fn from_multibase(s: &str) -> Result<Self, String> {
+        multibase_to_ed25519(s).map(SignerKey)
+    }
+    /// Parse the standard-base64 form carried in [`Signature::public_key`].
+    pub fn from_base64(s: &str) -> Result<Self, String> {
+        let pk = STANDARD
+            .decode(s.trim())
+            .map_err(|e| format!("public key not base64: {e}"))?;
+        let pk: [u8; 32] = pk
+            .as_slice()
+            .try_into()
+            .map_err(|_| "public key is not 32 bytes".to_string())?;
+        Ok(SignerKey(pk))
+    }
 }
 
 /// A set of [`Attestation`]s over one head. The wire artifact (`attestations.json`
@@ -304,11 +352,20 @@ fn verify_sig(signed: &[u8], s: &Signature) -> Result<[u8; 32], String> {
     Ok(pk)
 }
 
-/// Is this attestation a VALID vouch over `snapshot_id`? Ok(Some) = valid AND
-/// names an actor (attribution); Ok(None) = valid but anonymous; Err carries why
-/// it did not count. A named attestation must be signed by the SAME key the actor
-/// claims (`publicKeyMultibase`), else it is a forged claim of identity.
-fn check_attestation(att: &Attestation, snapshot_id: &str) -> Result<Option<Attribution>, String> {
+/// A VALID attestation: who it names (if anyone) and every key whose signature
+/// over it verified.
+struct Checked {
+    attribution: Option<Attribution>,
+    signers: Vec<SignerKey>,
+}
+
+/// Is this attestation a VALID vouch over `snapshot_id`? `attribution` is Some
+/// when it names an actor, None when anonymous; Err carries why it did not
+/// count. A named attestation must be signed by the SAME key the actor claims
+/// (`publicKeyMultibase`), else it is a forged claim of identity. `signers` is
+/// every key in the envelope whose signature verifies (an envelope may carry
+/// several) — the set a [`TrustPolicy`] pin is matched against.
+fn check_attestation(att: &Attestation, snapshot_id: &str) -> Result<Checked, String> {
     if att.payload_type != PAYLOAD_TYPE {
         return Err(format!("unexpected payloadType {:?}", att.payload_type));
     }
@@ -330,17 +387,23 @@ fn check_attestation(att: &Attestation, snapshot_id: &str) -> Result<Option<Attr
     // Sign/verify over the PAE of the EXACT payload bytes we decoded; keep the key.
     let signed = pae(&att.payload_type, &payload);
     let mut last = "attestation carries no signatures".to_string();
-    let mut signer: Option<[u8; 32]> = None;
+    let mut valid: Vec<SignerKey> = Vec::new();
     for s in &att.signatures {
         match verify_sig(&signed, s) {
             Ok(k) => {
-                signer = Some(k);
-                break;
+                if !valid.contains(&SignerKey(k)) {
+                    valid.push(SignerKey(k));
+                }
             }
             Err(e) => last = e,
         }
     }
-    let signer = signer.ok_or_else(|| format!("no valid signature: {last}"))?;
+    // The FIRST valid signature is the one a named actor is bound to (unchanged
+    // rule); the rest are additional vouchers over the same statement.
+    let signer = valid
+        .first()
+        .map(|k| k.0)
+        .ok_or_else(|| format!("no valid signature: {last}"))?;
 
     // A named actor must have signed with the key it claims.
     let predicate: Predicate = serde_json::from_value(stmt.predicate).unwrap_or_default();
@@ -353,14 +416,20 @@ fn check_attestation(att: &Attestation, snapshot_id: &str) -> Result<Option<Attr
                     actor.id
                 ));
             }
-            Ok(Some(Attribution {
-                actor_id: actor.id,
-                actor_name: actor.name,
-                role,
-                public_key_multibase: actor.public_key_multibase,
-            }))
+            Ok(Checked {
+                attribution: Some(Attribution {
+                    actor_id: actor.id,
+                    actor_name: actor.name,
+                    role,
+                    public_key_multibase: actor.public_key_multibase,
+                }),
+                signers: valid,
+            })
         }
-        None => Ok(None),
+        None => Ok(Checked {
+            attribution: None,
+            signers: valid,
+        }),
     }
 }
 
@@ -371,8 +440,30 @@ pub fn attributions(bundle: &AttestationBundle, snapshot_id: &str) -> Vec<Attrib
     bundle
         .attestations
         .iter()
-        .filter_map(|att| check_attestation(att, snapshot_id).ok().flatten())
+        .filter_map(|att| {
+            check_attestation(att, snapshot_id)
+                .ok()
+                .and_then(|c| c.attribution)
+        })
         .collect()
+}
+
+/// Every key that validly signed an attestation over `snapshot_id` in this
+/// bundle (deduped, in bundle order) — the keys behind a
+/// [`HeadTrust::Verified`], and what [`TrustPolicy::pinned_signers`] is matched
+/// against. Empty exactly when [`verify_bundle`] is `Untrusted`.
+pub fn signers(bundle: &AttestationBundle, snapshot_id: &str) -> Vec<SignerKey> {
+    let mut out: Vec<SignerKey> = Vec::new();
+    for att in &bundle.attestations {
+        if let Ok(c) = check_attestation(att, snapshot_id) {
+            for k in c.signers {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The L0 verification policy: **≥1 valid `authored` attestation** over exactly
@@ -399,6 +490,313 @@ pub fn verify_bundle(bundle: &AttestationBundle, snapshot_id: &str) -> Verdict {
         Verdict::Trusted { authored }
     } else {
         Verdict::Untrusted { reason }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Head judgement over bytes + the reader's acceptance policy
+// ---------------------------------------------------------------------------
+
+/// Whether a head's `manifest.json` could be read as a [`Manifest`] at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestStatus {
+    /// Read and parsed.
+    Present,
+    /// No `manifest.json` (a raw local build / hand-made fixture).
+    Missing,
+    /// There is one, but it could not be read or did not parse as a [`Manifest`]
+    /// (the reason is carried). NOT the same as unsigned: nothing in such a
+    /// directory was checked against anything.
+    Unreadable(String),
+}
+
+/// The full result of judging one head: the three-state [`HeadTrust`], plus what
+/// a reader needs to act on it without re-reading anything — the parsed
+/// [`Manifest`] that was judged (so the format-version and tier checks run on the
+/// SAME bytes the signature was checked against), the signer keys, and the raw
+/// manifest/attestation bytes (evidence a derived slice carries).
+#[derive(Debug, Clone)]
+pub struct HeadCheck {
+    /// The manifest that was judged. `None` iff `manifest_status` is not `Present`.
+    pub manifest: Option<Manifest>,
+    pub manifest_status: ManifestStatus,
+    pub trust: HeadTrust,
+    /// The keys behind a `Verified` (see [`signers`]); empty otherwise.
+    pub signers: Vec<SignerKey>,
+    /// `manifest.snapshot_id`. For `Verified` this is the id the signature binds
+    /// AND the manifest recomputes to; for `Unsigned` it is only what the manifest
+    /// claims. Empty when there is no readable manifest.
+    pub snapshot_id: String,
+    /// The exact `manifest.json` bytes judged (`None` when missing/unreadable).
+    pub manifest_bytes: Option<Vec<u8>>,
+    /// The exact `attestations.json` bytes judged (`None` when there is none).
+    pub attestations_bytes: Option<Vec<u8>>,
+}
+
+impl HeadCheck {
+    /// A head with no readable manifest: nothing was (or could be) checked.
+    pub fn without_manifest(status: ManifestStatus) -> Self {
+        HeadCheck {
+            manifest: None,
+            manifest_status: status,
+            trust: HeadTrust::Unsigned,
+            signers: Vec::new(),
+            snapshot_id: String::new(),
+            manifest_bytes: None,
+            attestations_bytes: None,
+        }
+    }
+
+    /// Does `policy` accept this head? `Err` carries the refusal, worded for a user.
+    pub fn admit(&self, policy: &TrustPolicy) -> Result<(), String> {
+        policy.admit(&self.manifest_status, &self.trust, &self.signers)
+    }
+}
+
+/// Judge a head from its `manifest.json` and `attestations.json` BYTES ALONE —
+/// no data file is read. This is the check a REMOTE reader can make before it
+/// range-reads anything, and the pure function behind it (no I/O, wasm-clean).
+///
+/// What it establishes, when it returns [`HeadTrust::Verified`]:
+///  * the manifest is **self-consistent**: its `snapshot_id` equals the id
+///    re-derived by [`crate::snapshot_id`] from (a) the artifact list AS LISTED —
+///    each entry's `sha256` string — and (b) the digest of the manifest itself
+///    with the id removed ([`manifest_digest_bytes`]). So every field a reader
+///    acts on — the artifact list and its hashes, `format_version`, the `tier`
+///    exclusions, handlers, models, budgets, provenance — is covered: change any
+///    of them and the id moves off the signed one;
+///  * a valid attestation binds exactly that id ([`verify_bundle`]), signed by
+///    the keys in [`HeadCheck::signers`].
+///
+/// What it does NOT establish: that any data file's BYTES hash to the `sha256`
+/// the manifest lists for it. That half of the id needs the files, and is done
+/// only by the local path ([`crate::verify::verify_snapshot`], which re-hashes
+/// every listed file). A manifest key this crate's [`Manifest`] type does not
+/// know is not covered either (it is dropped on parse, and equally ignored by
+/// every reader).
+///
+/// `attestations = None` → [`HeadTrust::Unsigned`], BEFORE any consistency check
+/// (same order as the local path: a head packaged before signing may carry a stub
+/// manifest). Attestation bytes that do not parse are `Failed`, not `Unsigned`:
+/// a signature that is present but unreadable is not "nobody signed this".
+pub fn check_head_bytes(manifest_bytes: &[u8], attestations: Option<&[u8]>) -> HeadCheck {
+    check_head_with(
+        manifest_bytes,
+        attestations,
+        "the manifest does not match its own snapshot_id — it has been altered since it was signed",
+        |m| Ok(m.artifacts.clone()),
+    )
+}
+
+/// The ONE judgement both paths run. `artifacts_for_id` supplies the artifact
+/// entries the id is re-derived over: the local path re-hashes the files on disk
+/// (and may refuse with a reason — a missing or unlisted file); the bytes-only
+/// path hands back the manifest's own list. It is called only for a SIGNED head.
+pub(crate) fn check_head_with(
+    manifest_bytes: &[u8],
+    attestations: Option<&[u8]>,
+    mismatch_reason: &str,
+    artifacts_for_id: impl FnOnce(&Manifest) -> Result<Vec<ArtifactEntry>, String>,
+) -> HeadCheck {
+    let manifest: Manifest = match serde_json::from_slice(manifest_bytes) {
+        Ok(m) => m,
+        Err(e) => {
+            return HeadCheck::without_manifest(ManifestStatus::Unreadable(format!(
+                "manifest.json did not parse: {e}"
+            )))
+        }
+    };
+    let mut out = HeadCheck {
+        snapshot_id: manifest.snapshot_id.clone(),
+        manifest: None,
+        manifest_status: ManifestStatus::Present,
+        trust: HeadTrust::Unsigned,
+        signers: Vec::new(),
+        manifest_bytes: Some(manifest_bytes.to_vec()),
+        attestations_bytes: attestations.map(|b| b.to_vec()),
+    };
+    out.trust = judge(&manifest, attestations, mismatch_reason, artifacts_for_id, &mut out.signers);
+    out.manifest = Some(manifest);
+    out
+}
+
+fn judge(
+    manifest: &Manifest,
+    attestations: Option<&[u8]>,
+    mismatch_reason: &str,
+    artifacts_for_id: impl FnOnce(&Manifest) -> Result<Vec<ArtifactEntry>, String>,
+    signers_out: &mut Vec<SignerKey>,
+) -> HeadTrust {
+    let failed = |reason: String| HeadTrust::Failed { reason };
+    // 1. UNSIGNED comes FIRST. No attestations.json means nobody vouched for this
+    //    snapshot, so there is nothing to check against — Unsigned (yellow), FULL
+    //    STOP. This must precede the recompute: a layer packaged before signing
+    //    carries a stub/empty-artifacts manifest, and recomputing its id would
+    //    spuriously "not match" and cry tamper.
+    let Some(att_bytes) = attestations else {
+        return HeadTrust::Unsigned;
+    };
+    let bundle: AttestationBundle = match serde_json::from_slice(att_bytes) {
+        Ok(b) => b,
+        Err(e) => return failed(format!("attestations.json did not parse: {e}")),
+    };
+    // 2. Signed. From here a mismatch is a real alarm. A signed snapshot must
+    //    carry a snapshot_id (sign refuses to sign an empty one).
+    if manifest.snapshot_id.is_empty() {
+        return failed("signed snapshot carries no snapshot_id".to_string());
+    }
+    let artifacts = match artifacts_for_id(manifest) {
+        Ok(a) => a,
+        Err(reason) => return failed(reason),
+    };
+    // Re-derive the id: hash the id-less manifest carrying those artifacts,
+    // exactly as emit did.
+    let mut idless = manifest.clone();
+    idless.snapshot_id = String::new();
+    idless.artifacts = artifacts.clone();
+    let digest = match manifest_digest_bytes(&idless) {
+        Ok(d) => d,
+        Err(e) => return failed(format!("manifest could not be re-serialized: {e}")),
+    };
+    if derive_snapshot_id(&artifacts, &digest) != manifest.snapshot_id {
+        return failed(mismatch_reason.to_string());
+    }
+    // 3. Content matches the manifest; check who vouches for it.
+    match verify_bundle(&bundle, &manifest.snapshot_id) {
+        Verdict::Trusted { authored } => {
+            *signers_out = signers(&bundle, &manifest.snapshot_id);
+            HeadTrust::Verified {
+                authored,
+                attributions: attributions(&bundle, &manifest.snapshot_id),
+            }
+        }
+        Verdict::Untrusted { reason } => failed(reason),
+    }
+}
+
+/// What a reader ACCEPTS, applied at open to every layer's [`HeadCheck`].
+///
+/// [`HeadTrust::Failed`] is refused by EVERY policy — there is no switch for it.
+/// The switches cover the three states that are not a proven tamper but are not
+/// a pinned signature either:
+///
+/// | field | `permissive()` (the default) | `strict(keys)` |
+/// |---|---|---|
+/// | [`allow_unsigned`](Self::allow_unsigned) | `true` | `false` |
+/// | [`pinned_signers`](Self::pinned_signers) | `None` (any key: trust on first use) | `Some(keys)` |
+/// | [`allow_missing_manifest`](Self::allow_missing_manifest) | `true` | `false` |
+///
+/// The permissive default is what readers did before the policy existed (only a
+/// proven tamper is fatal), so fixtures and unsigned local builds still open. It
+/// is NOT a security posture: under it, deleting `attestations.json` (or the
+/// manifest) downgrades a signed head to one that opens. An application that
+/// ships signed heads should open with [`strict`](Self::strict).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustPolicy {
+    /// Accept a head with a manifest but no `attestations.json` ([`HeadTrust::Unsigned`]).
+    pub allow_unsigned: bool,
+    /// When `Some`, a [`HeadTrust::Verified`] head is accepted only if at least
+    /// one of its valid signers ([`HeadCheck::signers`]) is in this set. `None`
+    /// accepts any valid signature (the key travels in the envelope, so that is
+    /// trust-on-first-use). `Some(vec![])` therefore accepts no signed head.
+    pub pinned_signers: Option<Vec<SignerKey>>,
+    /// Accept a directory whose `manifest.json` is missing or does not parse.
+    /// Such a layer skips BOTH read gates (format version and integrity).
+    pub allow_missing_manifest: bool,
+}
+
+impl Default for TrustPolicy {
+    /// [`permissive`](Self::permissive).
+    fn default() -> Self {
+        Self::permissive()
+    }
+}
+
+impl TrustPolicy {
+    /// Refuse only a proven tamper (`Failed`); open unsigned and manifest-less
+    /// layers; accept any valid signer. The historical reader behaviour.
+    pub fn permissive() -> Self {
+        TrustPolicy {
+            allow_unsigned: true,
+            pinned_signers: None,
+            allow_missing_manifest: true,
+        }
+    }
+
+    /// Require every layer to be signed by one of `pinned` keys: refuses
+    /// `Unsigned`, a missing or unparseable manifest, and a `Verified` head none
+    /// of whose signers is pinned. An empty `pinned` refuses everything (fail
+    /// closed); to require a signature without pinning, see
+    /// [`strict_any_signer`](Self::strict_any_signer).
+    pub fn strict(pinned: impl IntoIterator<Item = SignerKey>) -> Self {
+        TrustPolicy {
+            allow_unsigned: false,
+            pinned_signers: Some(pinned.into_iter().collect()),
+            allow_missing_manifest: false,
+        }
+    }
+
+    /// Require every layer to carry a valid signature, by ANY key (trust on first
+    /// use). Stops the strip-the-signature downgrade, not a re-sign by an
+    /// attacker's own key — pin for that.
+    pub fn strict_any_signer() -> Self {
+        TrustPolicy {
+            allow_unsigned: false,
+            pinned_signers: None,
+            allow_missing_manifest: false,
+        }
+    }
+
+    /// Does this policy accept a head in this state? `Err` carries the refusal.
+    pub fn admit(
+        &self,
+        manifest: &ManifestStatus,
+        trust: &HeadTrust,
+        signers: &[SignerKey],
+    ) -> Result<(), String> {
+        if let HeadTrust::Failed { reason } = trust {
+            return Err(format!("snapshot verification failed — {reason}"));
+        }
+        match manifest {
+            ManifestStatus::Present => {}
+            ManifestStatus::Missing if self.allow_missing_manifest => return Ok(()),
+            ManifestStatus::Unreadable(_) if self.allow_missing_manifest => return Ok(()),
+            ManifestStatus::Missing => {
+                return Err(
+                    "no manifest.json — the trust policy requires a manifest (nothing in this                      directory can be checked)"
+                        .to_string(),
+                )
+            }
+            ManifestStatus::Unreadable(why) => {
+                return Err(format!(
+                    "manifest.json is unreadable ({why}) — the trust policy requires a manifest"
+                ))
+            }
+        }
+        match trust {
+            HeadTrust::Failed { .. } => unreachable!("handled above"),
+            HeadTrust::Unsigned if self.allow_unsigned => Ok(()),
+            HeadTrust::Unsigned => Err(
+                "unsigned (no attestations.json) — the trust policy requires a signed snapshot"
+                    .to_string(),
+            ),
+            HeadTrust::Verified { .. } => self.admit_signers(signers, "signed"),
+        }
+    }
+
+    /// The pin rule: with a pinned set, at least one valid signer must be in it.
+    fn admit_signers(&self, signers: &[SignerKey], what: &str) -> Result<(), String> {
+        let Some(pinned) = &self.pinned_signers else {
+            return Ok(());
+        };
+        if signers.iter().any(|k| pinned.contains(k)) {
+            return Ok(());
+        }
+        let ids: Vec<String> = signers.iter().map(|k| k.key_id()).collect();
+        Err(format!(
+            "{what} by key(s) [{}], none of which is a pinned signer",
+            ids.join(", ")
+        ))
     }
 }
 
