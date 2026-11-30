@@ -17,6 +17,13 @@
 //! - `has_ordered` — an `ordered_*.parquet` melt is registered (enables `Range`)
 //! - `spatial` — the DuckDB spatial extension is loaded (exact `ST_Intersects`); in the
 //!   browser this is normally `false` → coarse bbox-overlap.
+//! - `has_resources` (facets only) — a `resources_*.parquet` entry table is registered
+//!   (needed by a `model` facet).
+//!
+//! Faceted counts follow the same split: [`Compiler::compile_facets`] returns a
+//! [`FacetPlan`] whose `sql` the page runs in duckdb-wasm, and whose
+//! [`FacetPlan::assemble`] decodes the rows with the same decoder the native
+//! reader uses (`DuckReader::facet_counts`).
 
 use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
@@ -82,9 +89,170 @@ impl Compiler {
         )
         .map_err(|e| JsError::new(&e))
     }
+
+    /// Lower one `Query` IR plus a JSON array of facet specs (`FacetSpec` wire
+    /// form, e.g. `[{"concept":{"field":"period","rollup":true}}, "model"]`) to ONE
+    /// grouped-count statement. Run `plan.sql` in duckdb-wasm and hand the rows to
+    /// [`FacetPlan::assemble`]. Same refusals as the native reader: an unknown or
+    /// unindexed field, a missing store, rollup without the catalog.
+    #[wasm_bindgen(js_name = compileFacets)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_facets(
+        &self,
+        query_json: &str,
+        facets_json: &str,
+        has_catalog: bool,
+        has_edges: bool,
+        has_concept_index: bool,
+        has_ordered: bool,
+        has_grid: bool,
+        has_resources: bool,
+        spatial: bool,
+    ) -> Result<FacetPlan, JsError> {
+        self.lower_facets(
+            query_json,
+            facets_json,
+            ros_madair_compile::facet::Capabilities {
+                has_catalog,
+                has_edges,
+                has_concept_index,
+                has_ordered,
+                has_grid,
+                has_resources,
+                spatial,
+            },
+        )
+        .map_err(|e| JsError::new(&e))
+    }
+
+    /// Convert a raw date / number literal to the quantized key an `ordered`
+    /// facet's `boundaries` (and `Range` filters) are expressed in, for the field
+    /// `alias` of model `model` (a graph id). Returned as a decimal string, since
+    /// the key is an i64.
+    #[wasm_bindgen(js_name = quantizeOrdered)]
+    pub fn quantize_ordered(&self, model: &str, alias: &str, raw: &str) -> Result<String, JsError> {
+        self.quantize(model, alias, raw).map_err(|e| JsError::new(&e))
+    }
+}
+
+/// A compiled facet request: the statement to run, and the decoder for its rows.
+#[wasm_bindgen]
+pub struct FacetPlan {
+    inner: ros_madair_compile::facet::FacetPlan,
+}
+
+#[wasm_bindgen]
+impl FacetPlan {
+    /// The one `SELECT` to run in duckdb-wasm, as is. Columns:
+    /// `facet, row_kind, key, label, n`.
+    #[wasm_bindgen(getter)]
+    pub fn sql(&self) -> String {
+        self.inner.sql.clone()
+    }
+
+    /// Decode the statement's rows into the `FacetResults` JSON
+    /// (`{"total":…, "facets":[{"buckets":[…], "bucket_count":…, "missing":…}]}`).
+    /// `rows_json` is a JSON array of row objects with the statement's column
+    /// names, in any order. `facet` and `n` may be numbers or decimal strings
+    /// (duckdb-wasm yields BigInt, which `JSON.stringify` cannot write: map them
+    /// with `Number(…)` or `String(…)` first).
+    #[wasm_bindgen]
+    pub fn assemble(&self, rows_json: &str) -> Result<String, JsError> {
+        self.assemble_json(rows_json).map_err(|e| JsError::new(&e))
+    }
+}
+
+impl FacetPlan {
+    fn assemble_json(&self, rows_json: &str) -> Result<String, String> {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(rows_json).map_err(|e| format!("rows JSON: {e}"))?;
+        let int = |row: &serde_json::Value, col: &str| -> Result<i64, String> {
+            match row.get(col) {
+                Some(serde_json::Value::Number(n)) => n.as_i64(),
+                Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+                _ => None,
+            }
+            .ok_or_else(|| format!("facet row: `{col}` is missing or not an integer: {row}"))
+        };
+        let text = |row: &serde_json::Value, col: &str| -> Result<Option<String>, String> {
+            match row.get(col) {
+                None | Some(serde_json::Value::Null) => Ok(None),
+                Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+                Some(other) => Err(format!("facet row: `{col}` is not a string: {other}")),
+            }
+        };
+        let mut decoded = Vec::with_capacity(rows.len());
+        for row in &rows {
+            decoded.push(ros_madair_compile::facet::FacetRow {
+                facet: int(row, "facet")?,
+                row_kind: text(row, "row_kind")?
+                    .ok_or_else(|| format!("facet row: `row_kind` is missing: {row}"))?,
+                key: text(row, "key")?,
+                label: text(row, "label")?,
+                n: int(row, "n")?,
+            });
+        }
+        let results = self.inner.assemble(decoded).map_err(|e| e.0)?;
+        serde_json::to_string(&results).map_err(|e| format!("results JSON: {e}"))
+    }
 }
 
 impl Compiler {
+    /// The pure core of [`Compiler::compile_facets`] (see `lower`).
+    fn lower_facets(
+        &self,
+        query_json: &str,
+        facets_json: &str,
+        caps: ros_madair_compile::facet::Capabilities,
+    ) -> Result<FacetPlan, String> {
+        let query: Query =
+            serde_json::from_str(query_json).map_err(|e| format!("query JSON: {e}"))?;
+        let specs: Vec<ros_madair_query::FacetSpec> =
+            serde_json::from_str(facets_json).map_err(|e| format!("facets JSON: {e}"))?;
+        let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
+        let primary = self.primary(&query)?;
+        ros_madair_compile::facet::compile_facets(
+            &query,
+            primary,
+            &graph_refs,
+            &self.registry,
+            &caps,
+            // No tier enforcement in the browser runtime (see `lower`).
+            &std::collections::HashSet::new(),
+            &ros_madair_query::OntologyExpansion::default(),
+            &specs,
+        )
+        .map(|inner| FacetPlan { inner })
+        .map_err(|e| e.0)
+    }
+
+    fn quantize(&self, model: &str, alias: &str, raw: &str) -> Result<String, String> {
+        let graph = self
+            .graphs
+            .iter()
+            .find(|g| g.graphid == model)
+            .ok_or_else(|| format!("model '{model}' is not among the supplied graph(s)"))?;
+        ros_madair_compile::facet::quantize_ordered(graph, alias, &self.registry, raw)
+            .map(|k| k.to_string())
+            .map_err(|e| e.0)
+    }
+
+    /// The nominal primary graph of a query: the named model, or (class-addressed)
+    /// any supplied graph, since the compiler picks the models of the class.
+    fn primary(&self, query: &Query) -> Result<&StaticGraph, String> {
+        match query.model.as_id() {
+            Some(id) => self.graphs.iter().find(|g| g.graphid == id),
+            None => self.graphs.first(),
+        }
+        .ok_or_else(|| {
+            format!(
+                "query model '{}' is not among the {} supplied graph(s)",
+                query.model,
+                self.graphs.len()
+            )
+        })
+    }
+
     /// The pure core — no wasm-bindgen types, so it runs on native (the round-trip
     /// tests exercise it). Errors are plain messages.
     #[allow(clippy::too_many_arguments)]
@@ -103,17 +271,7 @@ impl Compiler {
         let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
         // A class-addressed query ranges over every supplied model of the class;
         // the compiler picks them, so any graph serves as the nominal primary.
-        let primary = match query.model.as_id() {
-            Some(id) => self.graphs.iter().find(|g| g.graphid == id),
-            None => self.graphs.first(),
-        }
-        .ok_or_else(|| {
-            format!(
-                "query model '{}' is not among the {} supplied graph(s)",
-                query.model,
-                self.graphs.len()
-            )
-        })?;
+        let primary = self.primary(&query)?;
         ros_madair_compile::compile_query(
             &query,
             primary,
@@ -300,5 +458,65 @@ mod tests {
             err.is_err(),
             "a Concept filter without the melt must be a typed error"
         );
+    }
+
+    const CAPS: ros_madair_compile::facet::Capabilities = ros_madair_compile::facet::Capabilities {
+        has_catalog: false,
+        has_edges: false,
+        has_concept_index: true,
+        has_ordered: false,
+        has_grid: false,
+        has_resources: false,
+        spatial: false,
+    };
+
+    #[test]
+    fn a_concept_facet_compiles_and_its_rows_decode() {
+        let query = json!({ "model": "test-g", "measures": [] }).to_string();
+        let facets = json!([{ "concept": { "field": "category" } }]).to_string();
+        let plan = Compiler::new(&graph_json())
+            .unwrap()
+            .lower_facets(&query, &facets, CAPS)
+            .expect("facet compile should succeed");
+        assert!(plan.sql().starts_with("WITH "), "{}", plan.sql());
+        assert!(plan.sql().contains("concept_index"), "{}", plan.sql());
+        // `facet` / `n` as a number and as a string (BigInt mapped either way).
+        let rows = json!([
+            { "facet": -1, "row_kind": "total", "key": null, "label": null, "n": 5 },
+            { "facet": 0, "row_kind": "bucket", "key": "c-a", "label": null, "n": "3" },
+            { "facet": "0", "row_kind": "bucket", "key": "c-b", "label": null, "n": 1 },
+        ]);
+        // Ask the decoder which auxiliary rows it wants by trying the bare set first;
+        // whatever it reports, the totals and buckets it was given must come back.
+        let out = plan.assemble_json(&rows.to_string()).expect("rows decode");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["total"], 5, "{out}");
+        let buckets = v["facets"][0]["buckets"].as_array().unwrap();
+        assert_eq!(buckets.len(), 2, "{out}");
+        assert_eq!(buckets[0]["count"], 3, "{out}");
+    }
+
+    #[test]
+    fn a_facet_without_its_store_is_refused() {
+        let query = json!({ "model": "test-g", "measures": [] }).to_string();
+        let facets = json!([{ "concept": { "field": "category" } }]).to_string();
+        let mut caps = CAPS;
+        caps.has_concept_index = false;
+        let err = Compiler::new(&graph_json())
+            .unwrap()
+            .lower_facets(&query, &facets, caps);
+        assert!(err.is_err(), "a concept facet without the melt must be an error");
+    }
+
+    #[test]
+    fn a_malformed_facet_row_is_an_error() {
+        let query = json!({ "model": "test-g", "measures": [] }).to_string();
+        let facets = json!([{ "concept": { "field": "category" } }]).to_string();
+        let plan = Compiler::new(&graph_json())
+            .unwrap()
+            .lower_facets(&query, &facets, CAPS)
+            .unwrap();
+        let rows = json!([{ "facet": 0, "row_kind": "bucket", "key": "c-a", "n": {} }]);
+        assert!(plan.assemble_json(&rows.to_string()).is_err());
     }
 }

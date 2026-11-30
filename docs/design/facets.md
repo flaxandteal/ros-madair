@@ -200,6 +200,9 @@ in one request cost about the sum of the two minus one base.
 - **No facet on a string, boolean or geometry field**, and no numeric statistics (min, max,
   histogram with automatic bounds). Ranges need caller-given boundaries.
 - **No link labels, no paging through buckets** beyond `limit` and `bucket_count`.
-- **No wasm binding yet.** `compile_facets` and `FacetPlan::assemble` build for wasm32
-  (checked with `cargo check --target wasm32-unknown-unknown`), but `ros-madair-wasm` does
-  not export them.
+- **Browser.** `ros-madair-wasm` exports `Compiler.compileFacets(query, facets, …caps)`,
+  returning a plan with `sql` (run it in duckdb-wasm) and `assemble(rowsJson)` (the same
+  decoder as the native reader), and `Compiler.quantizeOrdered(model, alias, raw)` for
+  `ordered` boundaries. Checked from Node against a `wasm-pack --no-opt` build; not yet run
+  against duckdb-wasm on real Parquet. It applies no tier exclusions and no ontology
+  expansion, like the browser's query compile.
