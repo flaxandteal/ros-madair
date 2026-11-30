@@ -17,7 +17,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI] \
-                     [--partition-by-nodegroup] [--no-render-cache] [--memory-limit SIZE] \
+                     [--partition-by-nodegroup] [--no-render-cache] [--no-concept-labels] \
+                     [--memory-limit SIZE] \
                      [--text-index] [--text-fields ALIAS,ALIAS...] [--text-all-strings] \
                      [--tier NAME [--exclude-nodegroup NG]... [--exclude-model GRAPHID]... \
                      [--include-resources IDS_FILE]] \
@@ -351,6 +352,11 @@ fn main() -> ExitCode {
             "--closed-friction-reason" => closed_friction_reason = true,
             "--closed-friction-hold" => closed_friction_hold = true,
             "--no-render-cache" => std::env::set_var("ROS_MADAIR_EMIT_RENDER_CACHE", "0"),
+            // `concept_labels.parquet` (collection membership, every label in every
+            // language, scope notes) is written beside the concept catalogue by
+            // default; this omits it, giving the head an emitter without the file
+            // would have written.
+            "--no-concept-labels" => std::env::set_var("ROS_MADAIR_EMIT_CONCEPT_LABELS", "0"),
             // The opt-in native full-text index (`text_<graphid>.parquet`), via env
             // like the scale levers above (see `TextIndexConfig::from_env`):
             //  --text-index        index the resource descriptors (name, description);

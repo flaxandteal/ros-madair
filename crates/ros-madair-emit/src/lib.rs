@@ -9,6 +9,16 @@
 //!   edges_<slug>.parquet   — one row per link target (the columnar edge table
 //!                            the path/`OnLink` compiler semijoins)
 //!   concept_catalog.parquet — concept DFS intervals (hierarchy = a range join)
+//!   concept_labels.parquet — the vocabulary detail the catalogue drops, written
+//!                            beside it (on by default; `--no-concept-labels` /
+//!                            `ROS_MADAIR_EMIT_CONCEPT_LABELS=0` omits it): one
+//!                            row per (collection, concept, language, kind,
+//!                            text) — collection membership, preferred /
+//!                            alternative labels in every language, scope
+//!                            notes, the parent and depth in that collection —
+//!                            sorted by collection then concept. Additive: no
+//!                            FORMAT_VERSION bump, and the catalogue's bytes do
+//!                            not change (see the `labels` module)
 //!   summary.parquet        — the ontology-keyed relationship summary: one row
 //!                            per (link field, observed target model) with
 //!                            counts, read at open (FORMAT_VERSION 7)
@@ -26,16 +36,26 @@
 //! head, not layered, and cannot be combined with a structured filter.
 //!
 //! Module layout: `input` (data-layout detection and loading), `closure`
-//! (SKOS loading/normalization and the concept closure), `geo` (bbox
-//! extraction), `parquet` (the tile-row + edge writer), `text` (the optional
-//! text index), `manifest` (artifact hashing + snapshot id), and `attest`
-//! (build-time signing over the manifest).
+//! (SKOS loading/normalization, the `RdmCollection`-JSON loader and the concept
+//! closure), `geo` (bbox extraction), `parquet` (the tile-row + edge writer and
+//! the concept catalogue), `labels` (`concept_labels.parquet`), `text` (the
+//! optional text index), `manifest` (artifact hashing + snapshot id), and
+//! `attest` (build-time signing over the manifest).
+//!
+//! Vocabulary input forms, and what each delivers: SKOS XML and `SkosCollection`
+//! JSON (under `reference_data/{concepts,collections,controlled_lists,staging}`
+//! or `vocabularies/`) deliver preferred labels only — alizarin's `SkosConcept`
+//! has no field for anything else. A JSON file in alizarin's `RdmCollection`
+//! form (`{id, name, concepts: [{id, prefLabel, altLabels, scopeNote, broader,
+//! narrower}]}`) in the same directories also delivers alternative labels and
+//! scope notes. No form delivers hidden labels.
 
 #[cfg(feature = "attest")]
 mod attest;
 mod closure;
 mod geo;
 mod input;
+mod labels;
 mod manifest;
 mod parquet;
 mod text;

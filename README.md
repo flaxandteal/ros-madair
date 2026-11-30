@@ -34,6 +34,7 @@ alizarin graphs + resources + vocabularies (a data_dir)
   ordered_<graphid>.parquet   melted ordered-scalar store (dates/numbers), node-keyed
   edges_<graphid>.parquet  one row per link target — HasLink / OnLink / cited_by semijoin this
   concept_catalog.parquet  concept DFS intervals (hierarchy = a range join)
+  concept_labels.parquet   collection membership, every label per language, scope notes
   manifest.json          layout + FORMAT_VERSION contract; signed snapshot_id
         │  ros-madair-duck (native) / DuckDB-WASM (browser)
         ▼
@@ -82,7 +83,7 @@ The `data_dir` follows the alizarin/Clódóir convention:
 Output (`<out_dir>`, per-model files named by graph id):
 `tiles_<graphid>.parquet`, `concepts_<graphid>.parquet`,
 `ordered_<graphid>.parquet`, `edges_<graphid>.parquet`,
-`concept_catalog.parquet`, `manifest.json`. Sign it with
+`concept_catalog.parquet`, `concept_labels.parquet`, `manifest.json`. Sign it with
 `ros-madair-emit sign <out_dir> <key>` (attests the manifest `snapshot_id`);
 `verify` / `pubkey` round out the attestation CLI.
 

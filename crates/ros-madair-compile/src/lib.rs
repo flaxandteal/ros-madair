@@ -28,6 +28,7 @@ pub use ros_madair_query::OntologyExpansion;
 mod text;
 pub use text::term_cond as text_term_cond;
 pub mod text_search;
+pub mod concept_labels;
 use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 pub mod facet;

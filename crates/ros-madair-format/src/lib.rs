@@ -114,6 +114,41 @@ pub const FORMAT_VERSION: u32 = 7;
 /// | `resource_count` | BIGINT | model rows only: distinct resources of the model in this head (0 allowed); NULL on a relationship row |
 pub const SUMMARY_FILE: &str = "summary.parquet";
 
+/// The vocabulary detail beside the concept catalogue (`concept_labels.parquet`):
+/// which collection each concept belongs to, every label in every language, and
+/// scope notes. ADDITIVE and optional: written beside `concept_catalog.parquet`
+/// (on by default, `ROS_MADAIR_EMIT_CONCEPT_LABELS=0` omits it), listed in the
+/// manifest and covered by the `snapshot_id` like any other artifact, and NOT a
+/// FORMAT_VERSION bump — a reader that does not know the file never opens it
+/// (no store glob matches the name) and answers exactly as before.
+///
+/// One row per (collection, concept, language, kind, text), sorted by
+/// `collection_id`, then that collection's own label rows, then `concept_id`,
+/// kind (in the order below), `lang`, `text`:
+///
+/// | column | type | meaning |
+/// |---|---|---|
+/// | `concept_id` | VARCHAR | the concept; on a `collection` row, the collection id |
+/// | `collection_id` | VARCHAR | the collection this row belongs to |
+/// | `lang` | VARCHAR | language tag as the source gave it; `''` = none stated |
+/// | `kind` | VARCHAR | one of [`CONCEPT_LABEL_KINDS`] |
+/// | `text` | VARCHAR | the label / note; `''` only on the placeholder row of a concept with no label at all |
+/// | `value_id` | VARCHAR | the label's value id where the source has one (what a tile stores for a `pref` label); else NULL |
+/// | `parent_id` | VARCHAR | the concept's parent IN THIS COLLECTION, in the catalogue's tree (first visit wins on a poly-hierarchy, as for the DFS intervals); NULL for a top concept and on `collection` rows |
+/// | `depth` | INTEGER | 0 for a top concept; NULL on `collection` rows |
+///
+/// A concept in two collections has rows under each, so membership is
+/// `SELECT DISTINCT collection_id, concept_id … WHERE kind <> 'collection'`.
+/// Every concept of the head's catalogue has at least one row (a concept with no
+/// label gets one `pref` row with empty `lang` and `text`), and no concept
+/// appears that the catalogue does not carry.
+pub const CONCEPT_LABELS_FILE: &str = "concept_labels.parquet";
+
+/// The `kind` values of [`CONCEPT_LABELS_FILE`], in sort order: the collection's
+/// own label (one row per language), then a concept's preferred, alternative and
+/// hidden labels and its scope note.
+pub const CONCEPT_LABEL_KINDS: [&str; 5] = ["collection", "pref", "alt", "hidden", "note"];
+
 /// The optional native full-text store (`text_<graphid>.parquet`): its schema,
 /// its footer metadata keys and the ONE tokeniser the emitter and every reader
 /// share. Defined in `ros-madair-handlers` (the crate the query compiler also
