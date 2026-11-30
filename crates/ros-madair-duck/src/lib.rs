@@ -165,6 +165,31 @@ fn view_exists(conn: &Connection, name: &str) -> Result<bool, DuckError> {
     Ok(n > 0)
 }
 
+/// Register the `concept_labels` view over the layers' `concept_labels.parquet`
+/// files (`layers[i]` = layer `i`'s file(s), base first; empty = that layer has
+/// none), composed by the rule in [`ros_madair_compile::concept_labels`].
+/// Returns `false` (no view) when no layer has one.
+fn register_concept_labels(conn: &Connection, layers: &[Vec<String>]) -> Result<bool, DuckError> {
+    match ros_madair_compile::concept_labels::concept_labels_select(layers) {
+        Some(select) => {
+            conn.execute_batch(&format!("CREATE VIEW concept_labels AS {select};"))?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// A layer directory's `concept_labels.parquet`, as the one-element (or empty)
+/// file list [`register_concept_labels`] takes.
+fn labels_in_dir(dir: &Path) -> Vec<String> {
+    let path = dir.join(ros_madair_format::CONCEPT_LABELS_FILE);
+    if path.is_file() {
+        vec![path.display().to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Whether the spatial extension loaded (ST_Intersects available) — the switch
 /// between the exact and coarse-only `Bbox` paths. Shared by the http openers.
 fn probe_spatial(conn: &Connection) -> bool {
@@ -186,6 +211,8 @@ struct LayerStores {
     grid: Vec<String>,
     resources: Vec<String>,
     catalog: Vec<String>,
+    /// The vocabulary detail (`concept_labels.parquet`), if the manifest lists it.
+    labels: Vec<String>,
     /// The relationship summary (`summary.parquet`), if the manifest lists one.
     summary: Option<String>,
 }
@@ -225,6 +252,7 @@ fn layer_stores(base_url: &str, manifest: &ros_madair_format::Manifest) -> Layer
         grid: vec![],
         resources: vec![],
         catalog: vec![],
+        labels: vec![],
         summary: None,
     };
     // Order matters: `redges_`/`concept_catalog` before the `edges_`/`concepts_`
@@ -237,6 +265,8 @@ fn layer_stores(base_url: &str, manifest: &ros_madair_format::Manifest) -> Layer
             s.redges.push(url);
         } else if f.starts_with("edges_") {
             s.edges.push(url);
+        } else if f == ros_madair_format::CONCEPT_LABELS_FILE {
+            s.labels.push(url);
         } else if f.starts_with("concept_catalog") {
             s.catalog.push(url);
         } else if f.starts_with("concepts_") {
@@ -644,6 +674,10 @@ fn gate_head(
 pub struct DuckReader {
     conn: Connection,
     has_catalog: bool,
+    /// Whether a `concept_labels` view is registered (a layer's
+    /// `concept_labels.parquet`): collection membership, every label in every
+    /// language, scope notes. See [`has_concept_labels`](Self::has_concept_labels).
+    has_concept_labels: bool,
     /// Whether an `edges` view is registered (sibling `edges_*.parquet` next to
     /// the tiles glob) — drives `Expr::OnLink` path predicates. Absent for a head
     /// with no links; an OnLink then errors rather than mis-compiling.
@@ -843,6 +877,8 @@ impl DuckReader {
         Ok(Self {
             conn,
             has_catalog: false,
+            // Registered with the catalogue it sits beside (`with_catalog`).
+            has_concept_labels: false,
             has_edges,
             has_concept_index,
             has_ordered,
@@ -924,6 +960,8 @@ impl DuckReader {
         let has_grid = create_url_view(&conn, "grid", &s.grid, false)?;
         let has_resources = create_url_view(&conn, "resources", &s.resources, false)?;
         let has_catalog = create_url_view(&conn, "concepts", &s.catalog, false)?;
+        // The vocabulary detail, only if the judged manifest lists it.
+        let has_concept_labels = register_concept_labels(&conn, &[s.labels.clone()])?;
         // Relationship summary: ONE small file, fetched here at open (httpfs reads
         // its footer and its single row group), so existence / count / planning
         // questions cost no further requests. Only if the manifest lists it.
@@ -938,6 +976,7 @@ impl DuckReader {
         Ok(Self {
             conn,
             has_catalog,
+            has_concept_labels,
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1000,9 +1039,12 @@ impl DuckReader {
         let (mut resources, mut catalog) = (Vec::new(), Vec::new());
         // Per layer (ALL of them, in order), its summary file — `None` = unknown.
         let mut summaries: Vec<Option<String>> = Vec::new();
+        // Per layer (ALL of them, in order), its labels file(s) — empty = none.
+        let mut labels: Vec<Vec<String>> = Vec::new();
         for (i, head) in heads.iter().enumerate() {
             let s = layer_stores(&head.base, &head.manifest);
             summaries.push(s.summary.clone());
+            labels.push(s.labels.clone());
             if !s.tiles.is_empty() {
                 tiles.push((i, url_src(&s.tiles, true)));
             }
@@ -1064,6 +1106,7 @@ impl DuckReader {
                 ranked_union(&catalog)
             ))?;
         }
+        let has_concept_labels = register_concept_labels(&conn, &labels)?;
         let has_concept_index = !concepts.is_empty();
         if has_concept_index {
             conn.execute_batch(&format!(
@@ -1106,6 +1149,7 @@ impl DuckReader {
         Ok(Self {
             conn,
             has_catalog,
+            has_concept_labels,
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1579,12 +1623,26 @@ impl DuckReader {
     /// Attach a concept catalog (the `concept_catalog.parquet` projected from
     /// `RdmCache`), enabling `DescendantOrSelfOf` — a subtree range read
     /// (`dfs_enter BETWEEN pre_X AND submax_X`), zone-map-pruned to the subtree.
+    /// A `concept_labels.parquet` beside a catalogue file is registered with it
+    /// (the `concept_labels` view).
     pub fn with_catalog(mut self, catalog_glob: &str) -> Result<Self, DuckError> {
         self.conn.execute_batch(&format!(
             "CREATE VIEW concepts AS SELECT * FROM read_parquet('{}');",
             sql_lit(catalog_glob)
         ))?;
         self.has_catalog = true;
+        // The vocabulary detail beside it: `concept_labels.parquet` in the same
+        // directory as a catalogue FILE (not a glob or a URL — those cannot be
+        // probed for a sibling here). Like every glob opener, unchecked.
+        if !self.has_concept_labels {
+            if let Some(dir) = Path::new(catalog_glob)
+                .parent()
+                .filter(|_| Path::new(catalog_glob).is_file())
+            {
+                self.has_concept_labels =
+                    register_concept_labels(&self.conn, &[labels_in_dir(dir)])?;
+            }
+        }
         Ok(self)
     }
 
@@ -1810,6 +1868,16 @@ impl DuckReader {
             ))?;
         }
 
+        // The vocabulary detail (optional, per layer): `concept_labels.parquet`,
+        // composed by its own rule — replace per (collection, concept, language,
+        // kind) for the single-valued kinds, union for alternative and hidden
+        // labels (`ros_madair_compile::concept_labels`). Read after the verify gate
+        // above, like every other store.
+        let has_concept_labels = register_concept_labels(
+            &conn,
+            &dirs.iter().map(|d| labels_in_dir(d)).collect::<Vec<_>>(),
+        )?;
+
         // Melted concept / ordered stores (optional): same winning-layer rule as edges —
         // the topmost layer that carries a (resource, nodegroup) replaces its whole melt
         // set, so a re-emitted tile in an overlay supersedes the base's node rows.
@@ -1884,6 +1952,7 @@ impl DuckReader {
         Ok(Self {
             conn,
             has_catalog,
+            has_concept_labels,
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1907,6 +1976,78 @@ impl DuckReader {
     /// nothing to report — an empty slice means "unchecked", never "trusted".
     pub fn layer_trust(&self) -> &[LayerTrust] {
         &self.layer_trust
+    }
+
+    /// Whether the `concept_labels` view is registered — some layer carries a
+    /// `concept_labels.parquet`. The view is
+    /// `concept_labels(concept_id, collection_id, lang, kind, text, value_id,
+    /// parent_id, depth)`: one row per (collection, concept, language, kind,
+    /// text), `kind` one of `pref` / `alt` / `hidden` / `note`, or `collection`
+    /// for a collection's own label (then `concept_id` is the collection id). See
+    /// [`ros_madair_format::CONCEPT_LABELS_FILE`] for the columns and
+    /// [`ros_madair_compile::concept_labels`] for how layers compose. `false` for
+    /// a head emitted without the file (an older emitter, or the switch off):
+    /// then there is no view, and [`collections`](Self::collections) /
+    /// [`collection_labels`](Self::collection_labels) return nothing.
+    ///
+    /// Not to be confused with [`concept_labels`](Self::concept_labels), the
+    /// older id → display-label map read from the catalogue.
+    pub fn has_concept_labels(&self) -> bool {
+        self.has_concept_labels
+    }
+
+    /// The collections the labels view knows: id, a display label (English if
+    /// there is one, else the lowest language tag) and the number of concepts.
+    /// Sorted by id. Empty without the view.
+    pub fn collections(&self) -> Result<Vec<CollectionInfo>, DuckError> {
+        if !self.has_concept_labels {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT collection_id, \
+                    arg_min(text, (lang <> 'en', lang)) FILTER (WHERE kind = 'collection'), \
+                    count(DISTINCT concept_id) FILTER (WHERE kind <> 'collection') \
+             FROM concept_labels GROUP BY collection_id ORDER BY collection_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(CollectionInfo {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                concepts: r.get::<_, i64>(2)? as usize,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Every row of one collection — its own label rows first, then its concepts
+    /// in id order, each concept's rows by kind (`pref`, `alt`, `hidden`, `note`),
+    /// language and text. This is the read the file is sorted for: one
+    /// collection's rows are contiguous. Empty without the view, or for an
+    /// unknown collection.
+    pub fn collection_labels(&self, collection_id: &str) -> Result<Vec<ConceptLabel>, DuckError> {
+        if !self.has_concept_labels {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT concept_id, collection_id, lang, kind, text, value_id, parent_id, depth \
+             FROM concept_labels WHERE collection_id = ?1 \
+             ORDER BY kind <> 'collection', concept_id, \
+                      list_position(['collection', 'pref', 'alt', 'hidden', 'note'], kind), \
+                      lang, text",
+        )?;
+        let rows = stmt.query_map([collection_id], |r| {
+            Ok(ConceptLabel {
+                concept_id: r.get(0)?,
+                collection_id: r.get(1)?,
+                lang: r.get(2)?,
+                kind: r.get(3)?,
+                text: r.get(4)?,
+                value_id: r.get(5)?,
+                parent_id: r.get(6)?,
+                depth: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// The label for a concept id, from the catalog (unblocks `v2_closure`-style
@@ -2341,6 +2482,34 @@ impl DuckReader {
             expansion,
         )?)
     }
+}
+
+/// One collection, as [`DuckReader::collections`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionInfo {
+    pub id: String,
+    /// English if the collection has an English label, else the label under the
+    /// lowest language tag; `None` if no layer states one.
+    pub label: Option<String>,
+    /// Distinct concepts with a row under this collection.
+    pub concepts: usize,
+}
+
+/// One row of the `concept_labels` view
+/// ([`ros_madair_format::CONCEPT_LABELS_FILE`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConceptLabel {
+    pub concept_id: String,
+    pub collection_id: String,
+    pub lang: String,
+    /// `pref`, `alt`, `hidden`, `note`, or `collection`.
+    pub kind: String,
+    pub text: String,
+    pub value_id: Option<String>,
+    /// The parent in this collection; `None` for a top concept, a `collection`
+    /// row, or where no layer states the tree.
+    pub parent_id: Option<String>,
+    pub depth: Option<i32>,
 }
 
 /// The outcome of an [`export_offline`]: where the per-layer slice landed and how big
