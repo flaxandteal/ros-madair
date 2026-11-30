@@ -93,6 +93,10 @@ fn build_metadata(
         graph_publication_id: None,
         createdtime: None,
         lastmodified: None,
+        // alizarin 2.0 lifecycle fields: synthesized metadata carries no stored
+        // state and no composed-layer conflict → initial state.
+        resource_instance_lifecycle_state_id: None,
+        lifecycle_state_conflict: Vec::new(),
     }
 }
 

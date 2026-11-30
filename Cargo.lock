@@ -33,9 +33,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-clm-core"
-version = "2.0.0-alpha.146"
+version = "2.0.0-alpha.152"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6f2000a441e3e3fdf715d9f9ae931c9855fadd902d0a63e165dbd4647c2a23e"
+checksum = "cfdf47750ce518ee2d07abbd6e93bf6665175a2d37bdebe5430e1a02c5f3deb0"
 dependencies = [
  "alizarin-core",
  "alizarin-extension-api",
@@ -48,9 +48,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-core"
-version = "2.0.0-alpha.146"
+version = "2.0.0-alpha.152"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c8ff1fd32c7722ab8863ca9817933038a96c0c6f498d721bc9c7de8ca1afe56"
+checksum = "77cd026733eb0e67e15e46c53715551bd8071c850fb148f4ca730c8a95e07cc8"
 dependencies = [
  "alizarin-extension-api",
  "chrono",
@@ -63,6 +63,7 @@ dependencies = [
  "rio_api",
  "rio_xml",
  "rmp-serde",
+ "ryu-js",
  "serde",
  "serde_json",
  "uuid",
@@ -70,9 +71,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-extension-api"
-version = "2.0.0-alpha.146"
+version = "2.0.0-alpha.152"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a90fcfde2d5fe6989943da2e4ebdc0a3c12a86029e395b5e3ad0b690ff85ecd1"
+checksum = "8e4513309f3eb57e1bd232f41d92d4ba6340fce1984c9feffc37204b96fdac69"
 dependencies = [
  "serde",
  "serde_json",
@@ -1877,6 +1878,12 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "scopeguard"

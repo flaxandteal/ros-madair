@@ -54,8 +54,9 @@ debug = true
 # keeps RM's own crates crates.io-publishable (all deps are registry versions). Bump the
 # version to move alizarin. alizarin-clm-core (handlers) is the same version from crates.io.
 # (No [patch] blocks: one registry source already unifies every alizarin-core in the graph.)
-# EXACT pin: alpha.146 is the newest line; a caret would resolve back to the semver-HIGHER
-# 2.0.0-beta.9, so `=` forces the alpha. PUBLISHED on crates.io (a144's publish failed, fixed in
-# a145/146), so there is NO [patch] block — one registry source unifies every alizarin-core in the
-# graph, and CI / a clean clone build without the sibling checkout.
-alizarin-core = "=2.0.0-alpha.146"
+# EXACT pin: a caret would resolve back to the semver-HIGHER 2.0.0-beta.9, so `=` forces the
+# alpha. alpha.152 is the newest line, PUBLISHED on crates.io (150 was skipped). a144's publish
+# failed, fixed in a145/146; a149 was briefly built from a local release/2.0 [patch] while
+# unpublished — now removed. No [patch] block — one registry source unifies every alizarin-core
+# in the graph, and CI / a clean clone builds without the sibling checkout.
+alizarin-core = "=2.0.0-alpha.152"

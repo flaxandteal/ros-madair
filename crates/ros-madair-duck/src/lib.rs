@@ -2056,6 +2056,9 @@ fn as_resource(
             graph_publication_id: None,
             createdtime: None,
             lastmodified: None,
+            // alizarin 2.0 lifecycle fields: no stored state, no conflict → initial.
+            resource_instance_lifecycle_state_id: None,
+            lifecycle_state_conflict: Vec::new(),
         },
         tiles: Some(tiles),
         metadata: Default::default(),
