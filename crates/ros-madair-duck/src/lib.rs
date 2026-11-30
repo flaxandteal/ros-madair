@@ -58,7 +58,9 @@ pub use summary::{
 fn new_connection() -> Result<Connection, DuckError> {
     let conn = Connection::open_in_memory()?;
     conn.execute_batch(&format!(
-        "SET parquet_metadata_cache = {DEFAULT_PARQUET_METADATA_CACHE};"
+        "SET parquet_metadata_cache = {DEFAULT_PARQUET_METADATA_CACHE}; \
+         SET threads = {};",
+        default_threads()
     ))?;
     Ok(conn)
 }
@@ -320,6 +322,27 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
 /// re-emits a head can enable this safely, and re-opening is the only
 /// invalidation there is (DuckDB exposes none per file).
 pub const DEFAULT_PARQUET_METADATA_CACHE: bool = false;
+
+/// The most worker threads a new [`DuckReader`] uses by default: every opener sets
+/// DuckDB to `min(available cores, DEFAULT_MAX_THREADS)` (see [`default_threads`]).
+///
+/// DuckDB's own default is one thread per core. On a 20-thread laptop CPU the
+/// multi-hop benchmarks show intermittent stalls of about 400 ms at 20 threads
+/// that never occur at 4, and medians about 25% better with the count capped; the
+/// reader's queries are selective and gain little from more. Results never depend
+/// on the thread count. [`DuckReader::set_threads`] overrides it in either
+/// direction (including above this cap).
+pub const DEFAULT_MAX_THREADS: usize = 8;
+
+/// The thread count a new [`DuckReader`] starts with:
+/// `min(available cores, DEFAULT_MAX_THREADS)`, at least 1.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(DEFAULT_MAX_THREADS)
+        .max(1)
+}
 
 /// Why a DuckDB read failed.
 #[derive(Debug)]
@@ -1074,17 +1097,20 @@ impl DuckReader {
 
     /// Limit this reader's DuckDB instance to `n` worker threads (`SET threads`).
     ///
-    /// Every `open*` leaves DuckDB at its default (one thread per core). Small, selective
-    /// queries are often no faster — and over `open_http*` fetch more bytes — at a high
-    /// thread count, so a caller on a constrained device, or one that wants reproducible
-    /// range-read counts, can lower it. A tuning knob only: results never depend on it.
-    /// `n == 0` is rejected by DuckDB. Applies to subsequent queries on this reader.
+    /// Every `open*` starts at [`default_threads`] — `min(available cores,`
+    /// [`DEFAULT_MAX_THREADS`]`)`, not DuckDB's one-per-core. This overrides it in
+    /// either direction: lower on a constrained device or for reproducible range-read
+    /// counts (small, selective queries are often no faster — and over `open_http*`
+    /// fetch more bytes — at a high count), or higher than the cap for a scan-heavy
+    /// workload. A tuning knob only: results never depend on it. `n == 0` is rejected
+    /// by DuckDB. Applies to subsequent queries on this reader.
     pub fn set_threads(&self, n: usize) -> Result<(), DuckError> {
         self.conn.execute_batch(&format!("SET threads = {n};"))?;
         Ok(())
     }
 
-    /// The worker-thread count this reader's DuckDB instance is currently using.
+    /// The worker-thread count this reader's DuckDB instance is currently using:
+    /// [`default_threads`] until [`set_threads`](Self::set_threads) changes it.
     pub fn threads(&self) -> Result<usize, DuckError> {
         let n: i64 = self.conn.query_row(
             "SELECT current_setting('threads')::BIGINT",

@@ -199,6 +199,16 @@ fn set_threads_takes_effect_and_leaves_answers_unchanged() {
     let before = ids();
     assert!(!before.is_empty());
 
+    // A fresh reader starts at min(cores, DEFAULT_MAX_THREADS), not one per core.
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    assert_eq!(ros_madair_duck::DEFAULT_MAX_THREADS, 8);
+    assert_eq!(ros_madair_duck::default_threads(), cores.min(8));
+    assert_eq!(duck.threads().unwrap(), cores.min(8), "the default at open");
+    // ...and set_threads overrides it in either direction, above the cap too.
+    duck.set_threads(12).expect("set_threads above the cap");
+    assert_eq!(duck.threads().unwrap(), 12);
+    assert_eq!(ids(), before, "answer is independent of thread count (12)");
+
     for n in [1usize, 2] {
         duck.set_threads(n).expect("set_threads");
         assert_eq!(duck.threads().unwrap(), n, "threads() reads the setting back");
