@@ -464,7 +464,18 @@ pub fn verify_snapshot(dir: &Path) -> Result<ros_madair_format::attest::HeadTrus
     ros_madair_format::verify::verify_snapshot(dir).map_err(|e| DuckError::Compile(e.to_string()))
 }
 
-pub use ros_madair_format::attest::{HeadTrust, ManifestStatus, SignerKey, TrustPolicy};
+pub use ros_madair_format::attest::{
+    DerivedSource, HeadTrust, ManifestStatus, SignerKey, SliceSigner, SourceTrust, TrustPolicy,
+};
+
+/// Verify an offline slice at its ROOT directory (the one holding the slice's
+/// `manifest.json` and its `layer-<i>/` sub-directories): `Derived` (signed by
+/// the device that cut it), `Unsigned`, or `Failed` — never `Verified`. See
+/// [`ros_madair_format::verify::verify_slice`]. [`DuckReader::open_layers`] runs
+/// the same judgement when handed a slice.
+pub fn verify_slice(dir: &Path) -> Result<HeadTrust, DuckError> {
+    ros_madair_format::verify::verify_slice(dir).map_err(|e| DuckError::Compile(e.to_string()))
+}
 
 /// What the reader established about ONE layer when it opened it — the record
 /// behind [`DuckReader::layer_trust`], so an application shows the trust of what
@@ -472,11 +483,17 @@ pub use ros_madair_format::attest::{HeadTrust, ManifestStatus, SignerKey, TrustP
 /// different set of bytes).
 #[derive(Debug, Clone)]
 pub struct LayerTrust {
-    /// The layer as the caller named it: a directory path or a base URL.
+    /// The layer as the caller named it: a directory path or a base URL. (A slice
+    /// opened by its root is reported as one entry per `layer-<i>` directory.)
     pub source: String,
-    /// Verified / Unsigned / Failed. (A `Failed` layer never opens, so a reader
+    /// `Some(slice root)` when this layer is a layer of an OFFLINE SLICE; `trust`
+    /// is then the whole slice's state (`Derived` or `Unsigned`), `snapshot_id` its
+    /// slice id and `signers` the device keys — never a publisher's.
+    pub slice_root: Option<String>,
+    /// Verified / Unsigned / Derived. (A `Failed` layer never opens, so a reader
     /// never reports one.) A layer with no readable manifest reports `Unsigned`
     /// with [`manifest`](Self::manifest) saying why nothing was checked.
+    /// `Derived` is reported for slice layers only, and `Verified` never is.
     pub trust: HeadTrust,
     /// Whether the layer had a readable `manifest.json`. When it did not, NEITHER
     /// read gate (format version, integrity) was applied to it.
@@ -510,6 +527,7 @@ impl LayerTrust {
     fn of(source: String, check: &ros_madair_format::attest::HeadCheck) -> Self {
         LayerTrust {
             source,
+            slice_root: None,
             trust: check.trust.clone(),
             manifest: check.manifest_status.clone(),
             snapshot_id: check.snapshot_id.clone(),
@@ -518,6 +536,70 @@ impl LayerTrust {
             attestations_bytes: check.attestations_bytes.clone(),
         }
     }
+}
+
+/// How a directory handed to [`DuckReader::open_layers`] relates to an offline slice.
+enum SliceRef {
+    /// It IS a slice root (its `manifest.json` is a slice manifest).
+    Root,
+    /// It is the layer directory `name` of the slice rooted at `root`.
+    Layer { root: std::path::PathBuf, name: String },
+    NotASlice,
+}
+
+fn slice_ref(dir: &Path) -> Result<SliceRef, DuckError> {
+    use ros_madair_format::verify::read_slice_manifest;
+    let damaged = |root: &Path, e: ros_madair_format::verify::VerifyError| {
+        DuckError::Compile(format!(
+            "layer {}: the offline-slice manifest in {} is damaged — {e}",
+            dir.display(),
+            root.display()
+        ))
+    };
+    if read_slice_manifest(dir).map_err(|e| damaged(dir, e))?.is_some() {
+        return Ok(SliceRef::Root);
+    }
+    // A slice's `layer-<i>` directory has no manifest of its own: the slice
+    // manifest that covers it is its parent's.
+    let full = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let (Some(parent), Some(name)) = (full.parent(), full.file_name().and_then(|n| n.to_str()))
+    else {
+        return Ok(SliceRef::NotASlice);
+    };
+    let own_manifest = dir.join("manifest.json").exists();
+    match read_slice_manifest(parent) {
+        Ok(Some((m, _))) if m.layers.iter().any(|l| l.dir == name) => Ok(SliceRef::Layer {
+            root: parent.to_path_buf(),
+            name: name.to_string(),
+        }),
+        // Inside a slice root, but not one of its layers. With a manifest of its
+        // own it is judged as a head on its own merits; without one it would open
+        // ungated from inside a slice that says nothing about it — refuse.
+        Ok(Some(_)) if !own_manifest => Err(DuckError::Compile(format!(
+            "layer {}: this directory is inside the offline slice at {} but that slice's \
+             manifest does not list it",
+            dir.display(),
+            parent.display()
+        ))),
+        Err(e) if !own_manifest => Err(damaged(parent, e)),
+        _ => Ok(SliceRef::NotASlice),
+    }
+}
+
+/// Both read gates for an offline slice, judged as a whole at its root: the exact
+/// FORMAT_VERSION rule on the slice manifest, then `verify_slice` under the policy.
+fn gate_slice(
+    root: &Path,
+    policy: &TrustPolicy,
+) -> Result<ros_madair_format::verify::SliceCheck, DuckError> {
+    let label = root.display().to_string();
+    let check = ros_madair_format::verify::check_slice(root)
+        .map_err(|e| DuckError::Compile(format!("slice {label}: {e}")))?;
+    check_format_version(&label, check.manifest.format_version)?;
+    policy
+        .admit(&ManifestStatus::Present, &check.trust, &[])
+        .map_err(|why| DuckError::Compile(format!("slice {label}: {why}")))?;
+    Ok(check)
 }
 
 /// Both read gates for one judged head, in order: the format version (when there
@@ -1480,6 +1562,27 @@ impl DuckReader {
     /// opens with neither gate applied. Use
     /// [`open_layers_with_policy`](Self::open_layers_with_policy) with
     /// [`TrustPolicy::strict`] to require pinned signatures.
+    ///
+    /// # Offline slices
+    ///
+    /// An entry of `dirs` may be an OFFLINE SLICE, named either way:
+    ///  * its ROOT (the directory holding the slice's `manifest.json`) — it takes
+    ///    the place of its `layer-<i>` directories, in order. This is the way to
+    ///    open a slice;
+    ///  * one of its `layer-<i>` directories (what
+    ///    [`ExportSummary::layer_dirs`] holds) — recognised by the slice manifest
+    ///    in its PARENT directory.
+    /// Either way the WHOLE slice is judged once
+    /// ([`ros_madair_format::verify::verify_slice`]: every listed file re-hashed,
+    /// no unlisted data file, the carried source evidence, the device signature)
+    /// and passes the same two gates: the exact FORMAT_VERSION rule on the slice
+    /// manifest, and the policy — by default `Failed` is refused and a `Derived`
+    /// or unsigned slice opens. Its layers inherit the tier exclusions of the
+    /// source manifests the slice carries. A directory inside a slice root that
+    /// the slice manifest does not list (and that has no manifest of its own) is
+    /// refused. A `layer-<i>` directory MOVED out of its slice root is no longer
+    /// recognisable as part of a slice: it is then a directory with no manifest,
+    /// which the default policy opens ungated and a strict policy refuses.
     pub fn open_layers(dirs: &[&Path]) -> Result<Self, DuckError> {
         Self::open_layers_with_policy(dirs, &TrustPolicy::default())
     }
@@ -1509,15 +1612,69 @@ impl DuckReader {
         let mut excluded_nodegroups: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let mut layer_trust: Vec<LayerTrust> = Vec::with_capacity(dirs.len());
+        // The directories actually read, in stack order: a head is itself; a slice
+        // ROOT expands to its `layer-<i>` directories.
+        let mut stack: Vec<std::path::PathBuf> = Vec::with_capacity(dirs.len());
+        // Each slice is judged ONCE, as a whole, however many of its layers are named.
+        let mut slices: HashMap<std::path::PathBuf, ros_madair_format::verify::SliceCheck> =
+            HashMap::new();
         for dir in dirs {
-            let label = dir.display().to_string();
-            let check = ros_madair_format::verify::check_snapshot(dir);
-            gate_head(&label, &check, policy)?;
-            if let Some(t) = check.manifest.as_ref().and_then(|m| m.tier.as_ref()) {
-                excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
+            // (slice root, [(layer name, directory to read)]) when `dir` is a slice.
+            let (root, wanted): (std::path::PathBuf, Option<String>) = match slice_ref(dir)? {
+                SliceRef::Root => (dir.to_path_buf(), None),
+                SliceRef::Layer { root, name } => (root, Some(name)),
+                SliceRef::NotASlice => {
+                    let label = dir.display().to_string();
+                    let check = ros_madair_format::verify::check_snapshot(dir);
+                    gate_head(&label, &check, policy)?;
+                    if let Some(t) = check.manifest.as_ref().and_then(|m| m.tier.as_ref()) {
+                        excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
+                    }
+                    layer_trust.push(LayerTrust::of(label, &check));
+                    stack.push(dir.to_path_buf());
+                    continue;
+                }
+            };
+            if !slices.contains_key(&root) {
+                slices.insert(root.clone(), gate_slice(&root, policy)?);
             }
-            layer_trust.push(LayerTrust::of(label, &check));
+            let check = &slices[&root];
+            let by = match &check.trust {
+                HeadTrust::Derived { by, .. } => by.clone(),
+                _ => Vec::new(),
+            };
+            for (i, layer) in check.manifest.layers.iter().enumerate() {
+                let path = match &wanted {
+                    Some(name) if *name != layer.dir => continue,
+                    Some(_) => dir.to_path_buf(),
+                    None => root.join(&layer.dir),
+                };
+                // The tier cut of the source this layer was carved from, taken from
+                // the carried (and just re-verified) source manifest: a slice of a
+                // tiered head refuses the excluded fields exactly as the head does.
+                if let Some(t) = check
+                    .source_manifests
+                    .get(i)
+                    .and_then(|m| m.as_ref())
+                    .and_then(|m| m.tier.as_ref())
+                {
+                    excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
+                }
+                layer_trust.push(LayerTrust {
+                    source: path.display().to_string(),
+                    slice_root: Some(root.display().to_string()),
+                    trust: check.trust.clone(),
+                    manifest: ManifestStatus::Present,
+                    snapshot_id: check.slice_id.clone(),
+                    signers: by.clone(),
+                    manifest_bytes: None,
+                    attestations_bytes: None,
+                });
+                stack.push(path);
+            }
         }
+        let stack: Vec<&Path> = stack.iter().map(|p| p.as_path()).collect();
+        let dirs: &[&Path] = &stack;
         let conn = new_connection()?;
         // Match the hydration layer path: no network. A Bbox then compiles coarse.
         configure_spatial(&conn, &SpatialSource::None);
@@ -2106,7 +2263,9 @@ impl DuckReader {
 /// each membership grade turned out — so the caller can report (and notice a capped
 /// 2-hop) rather than guess.
 pub struct ExportSummary {
-    /// Per-layer slice dirs (base-first), ready to pass to [`DuckReader::open_layers`].
+    /// Per-layer slice dirs (base-first). [`DuckReader::open_layers`] accepts these,
+    /// or — simpler — the slice ROOT (the export's `out_dir`) in their place; either
+    /// way the whole slice is verified at open.
     pub layer_dirs: Vec<std::path::PathBuf>,
     /// The derived-provenance manifest written at the slice root (`<out>/manifest.json`):
     /// which snapshots it was carved from + the slice's own artifact hashes.
@@ -2120,6 +2279,10 @@ pub struct ExportSummary {
     /// Whether the 2-hop was CAPPED (the raw reference set was larger than `hop2_ref_cap`).
     /// A `true` here is the hub-fan-out signal — the 2-hop reached a high-degree entity.
     pub refs_capped: bool,
+    /// The slice's identity ([`ros_madair_format::attest::slice_id`] of its manifest).
+    pub slice_id: String,
+    /// Whether the slice manifest was signed (`<out>/attestations.json` written).
+    pub signed: bool,
 }
 
 /// A chosen layer for an offline export: a REMOTE snapshot base URL (R2/S3, read via
@@ -2187,7 +2350,24 @@ fn source_record<'a>(
     layer_dir: &str,
 ) -> Result<(ros_madair_format::SourceSnapshot, Vec<(&'static str, &'a [u8])>), DuckError> {
     use ros_madair_format as fmt;
+    if trust.slice_root.is_some() {
+        // A slice cut from a slice: record that and nothing more — the source
+        // slice's own provenance (its sources, its device key) is not carried.
+        return Ok((
+            fmt::SourceSnapshot {
+                url: trust.source.clone(),
+                snapshot_id: trust.snapshot_id.clone(),
+                trust: fmt::SOURCE_TRUST_SLICE.to_string(),
+                signer_key_ids: Vec::new(),
+                signers: Vec::new(),
+                manifest_file: None,
+                attestations_file: None,
+            },
+            Vec::new(),
+        ));
+    }
     let state = match (&trust.manifest, &trust.trust) {
+        (_, HeadTrust::Derived { .. }) => fmt::SOURCE_TRUST_SLICE, // (slice_root is set; unreachable)
         (_, HeadTrust::Failed { reason }) => {
             // Unreachable through the openers (every policy refuses `Failed`), but a
             // slice must never be cut from one whatever happens upstream.
@@ -2295,8 +2475,10 @@ pub fn export_offline_layers(
 /// are excised from is built from that same judged copy. Files a previous export
 /// left in a `layer-<i>/` dir (`*.parquet`, the evidence files) are removed first.
 ///
-/// The slice manifest itself is NOT signed; see [`ros_madair_format::DerivedManifest`]
-/// for exactly what a slice does and does not prove.
+/// The slice manifest is NOT signed by this function (the slice then verifies as
+/// `Unsigned` at best); use [`export_offline_layers_signed`] to sign it with the
+/// device key. See [`ros_madair_format::DerivedManifest`] for exactly what a slice
+/// does and does not prove.
 pub fn export_offline_layers_with_policy(
     layers: &[LayerSpec],
     bbox: [f64; 4],
@@ -2304,6 +2486,38 @@ pub fn export_offline_layers_with_policy(
     hop2_ref_cap: usize,
     out_dir: &Path,
     policy: &TrustPolicy,
+) -> Result<ExportSummary, DuckError> {
+    export_impl(layers, bbox, seed_limit, hop2_ref_cap, out_dir, policy, None)
+}
+
+/// [`export_offline_layers_with_policy`], then SIGN the slice: `signer` (the
+/// device identity — `ros_madair_emit::SigningIdentity` implements
+/// [`SliceSigner`]) signs the slice manifest's
+/// [`slice_id`](ros_madair_format::attest::slice_id) in the distinct slice role
+/// and the bundle is written to `<out_dir>/attestations.json`. The slice then
+/// verifies as [`HeadTrust::Derived`] by that key — never as `Verified`; see that
+/// state for what it proves. (An already-written unsigned slice can equally be
+/// signed in place with `ros_madair_emit::sign_slice`.)
+pub fn export_offline_layers_signed(
+    layers: &[LayerSpec],
+    bbox: [f64; 4],
+    seed_limit: usize,
+    hop2_ref_cap: usize,
+    out_dir: &Path,
+    policy: &TrustPolicy,
+    signer: &dyn SliceSigner,
+) -> Result<ExportSummary, DuckError> {
+    export_impl(layers, bbox, seed_limit, hop2_ref_cap, out_dir, policy, Some(signer))
+}
+
+fn export_impl(
+    layers: &[LayerSpec],
+    bbox: [f64; 4],
+    seed_limit: usize,
+    hop2_ref_cap: usize,
+    out_dir: &Path,
+    policy: &TrustPolicy,
+    signer: Option<&dyn SliceSigner>,
 ) -> Result<ExportSummary, DuckError> {
     if layers.is_empty() {
         return Err(DuckError::Compile("export_offline: no layers".into()));
@@ -2367,7 +2581,7 @@ pub fn export_offline_layers_with_policy(
         derived_from.push(source);
         layer_dirs.push(dir);
     }
-    // 3. the derived-provenance manifest at the slice root (unsigned).
+    // 3. the derived-provenance manifest at the slice root, signed if a signer was given.
     let manifest = ros_madair_format::DerivedManifest {
         format_version: ros_madair_format::FORMAT_VERSION,
         kind: ros_madair_format::SLICE_KIND.to_string(),
@@ -2380,8 +2594,31 @@ pub fn export_offline_layers_with_policy(
     let manifest_path = out_dir.join("manifest.json");
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| DuckError::Compile(format!("serialize slice manifest: {e}")))?;
-    std::fs::write(&manifest_path, json)
+    std::fs::write(&manifest_path, &json)
         .map_err(|e| DuckError::Compile(format!("write slice manifest: {e}")))?;
+    // The signature binds the EXACT bytes just written. Without a signer, a
+    // signature left by a previous export into this directory is removed — it is
+    // for a different manifest and would make this slice fail verification.
+    let slice_id = ros_madair_format::attest::slice_id(json.as_bytes());
+    let attestations_path = out_dir.join("attestations.json");
+    match signer {
+        Some(signer) => {
+            let bundle = signer
+                .sign_slice(&slice_id, "offline-slice")
+                .map_err(|e| DuckError::Compile(format!("sign slice: {e}")))?;
+            let bytes = serde_json::to_vec_pretty(&bundle)
+                .map_err(|e| DuckError::Compile(format!("serialize slice attestations: {e}")))?;
+            std::fs::write(&attestations_path, bytes)
+                .map_err(|e| DuckError::Compile(format!("write slice attestations: {e}")))?;
+        }
+        None => {
+            if attestations_path.exists() {
+                std::fs::remove_file(&attestations_path).map_err(|e| {
+                    DuckError::Compile(format!("remove stale slice attestations: {e}"))
+                })?;
+            }
+        }
+    }
     Ok(ExportSummary {
         layer_dirs,
         manifest: manifest_path,
@@ -2389,6 +2626,8 @@ pub fn export_offline_layers_with_policy(
         hop1: hop1.len(),
         refs: refs.len(),
         refs_capped,
+        slice_id,
+        signed: signer.is_some(),
     })
 }
 
