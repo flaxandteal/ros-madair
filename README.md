@@ -241,6 +241,30 @@ guarantee holds only if restricted content lives *solely* in its partition
 leaks); pair with an audience-scoped manifest; and the belt-and-braces option is
 the emit-time **tier** (`exclude_nodegroups`) that never ships the bytes at all.
 
+**What a tiered head contains.** A tier (`--tier NAME` with `--exclude-nodegroup`,
+`--exclude-model`, `--include-resources`) is absence, not filtering: an excluded
+nodegroup's tiles are in no store (tiles, concepts, ordered, edges, text), and an
+excluded record or model is not emitted. The cut also reaches
+
+- the **vocabulary** — `concept_catalog.parquet` and `concept_labels.parquet`
+  keep (a) every collection a remaining field declares (`rdmCollection` /
+  `controlledList`), whole, and (b) every concept the tier's own records hold,
+  with its ancestors, in each collection it sits in. A collection only excluded
+  fields or models use, or that no field uses, is otherwise absent — labels,
+  alternative labels, scope notes and its own name included. DFS intervals are
+  not renumbered, so hierarchy filters and roll-ups answer as on the full
+  vocabulary. By (b), a concept the tier's records use keeps its rows in every
+  collection that holds it, including one only an excluded field declares;
+- the **per-resource columns** — `render_fields`, `render_summary`, the
+  representative point and grid cells take nothing from an excluded nodegroup,
+  and a kept link to a dropped record carries its id but not its title.
+
+Not cut: the `descriptors` supplied with the business data (a name template may
+draw on an excluded field), and any `graph.json` copied into a head, which
+describes every node of the model. `manifest.tier` names the excluded nodegroup
+and model ids. Layering a tiered head with a full one exposes the full head's
+vocabulary. See `docs/design/llm-query-resolution.md` (the labels section).
+
 ### Roadmap
 
 - **Done — prune.** v1 island removed (~11.5k LOC: `quantize`/`summary_quads`/

@@ -8,7 +8,10 @@
 //!                            column carries the hydration payload
 //!   edges_<slug>.parquet   — one row per link target (the columnar edge table
 //!                            the path/`OnLink` compiler semijoins)
-//!   concept_catalog.parquet — concept DFS intervals (hierarchy = a range join)
+//!   concept_catalog.parquet — concept DFS intervals (hierarchy = a range join).
+//!                            The whole vocabulary in an untiered head; in a
+//!                            TIERED head only what the tier's remaining fields
+//!                            use, with the same interval numbers (see below)
 //!   concept_labels.parquet — the vocabulary detail the catalogue drops, written
 //!                            beside it (on by default; `--no-concept-labels` /
 //!                            `ROS_MADAIR_EMIT_CONCEPT_LABELS=0` omits it): one
@@ -38,9 +41,38 @@
 //! Module layout: `input` (data-layout detection and loading), `closure`
 //! (SKOS loading/normalization, the `RdmCollection`-JSON loader and the concept
 //! closure), `geo` (bbox extraction), `parquet` (the tile-row + edge writer and
-//! the concept catalogue), `labels` (`concept_labels.parquet`), `text` (the
-//! optional text index), `manifest` (artifact hashing + snapshot id), and
-//! `attest` (build-time signing over the manifest).
+//! the concept catalogue), `labels` (`concept_labels.parquet`), `tiervocab` (the
+//! tier cut of the vocabulary), `text` (the optional text index), `manifest`
+//! (artifact hashing + snapshot id), and `attest` (build-time signing over the
+//! manifest).
+//!
+//! # What a tiered head contains
+//!
+//! A tier ([`TierFilter`]) is absence: what it excludes is not written. The row
+//! cut (`include_resources`, `exclude_models`) drops whole records; the field
+//! cut (`exclude_nodegroups`) drops a nodegroup's tiles from every per-tile
+//! store, and from the text index. The same cuts apply to:
+//!
+//! - **the vocabulary** (`concept_catalog.parquet`, `concept_labels.parquet`):
+//!   kept are (a) every collection a remaining field declares
+//!   (`config.rdmCollection` / `config.controlledList`), whole, and (b) every
+//!   concept the tier's own concept store holds, with its ancestors, in each
+//!   collection it sits in. A collection only excluded fields or models use, or
+//!   that no field uses, is absent unless (b) reaches a concept in it. Surviving
+//!   rows keep the DFS numbers of the full vocabulary. See the `tiervocab`
+//!   module for the rule and for what (b) still carries;
+//! - **the per-resource columns**: `render_fields`, `render_summary`, the
+//!   representative point, the grid cells and the cluster key read no tile of an
+//!   excluded nodegroup; a linked record the row cut drops contributes no title
+//!   to `__cache` or `render_summary`.
+//!
+//! Not cut, because the emitter is handed them ready-made: a record's
+//! `descriptors` (a name or description template may draw on an excluded
+//! field), and the id of a dropped record that a KEPT link field points at. The
+//! excluded nodegroup and model ids are stated in `manifest.tier`, and every
+//! nodegroup id of a model is in its `nodegroup_intervals` sidecar when that is
+//! written. The emitter writes no graph file; one copied into a head afterwards
+//! describes every node of the model.
 //!
 //! Vocabulary input forms, and what each delivers: SKOS XML and `SkosCollection`
 //! JSON (under `reference_data/{concepts,collections,controlled_lists,staging}`
