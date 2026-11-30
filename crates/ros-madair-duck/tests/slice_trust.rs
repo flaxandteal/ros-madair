@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Offline slices are verifiable: a slice signed by the device that cut it comes
-//! back `Derived` (never `Verified`), any change to it is `Failed`, and
+//! back `Slice` (never `Verified`), any change to it is `Failed`, and
 //! `open_layers` gates a slice however it is named.
 //!
 //! Local sources throughout; one `#[ignore]`d HTTP-sourced variant at the end
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use ros_madair_duck::{
     export_offline_layers, export_offline_layers_signed, verify_slice, verify_snapshot,
-    DerivedSource, DuckReader, ExportSummary, HeadTrust, LayerSpec, SignerKey, SourceTrust,
+    SliceSource, DuckReader, ExportSummary, HeadTrust, LayerSpec, SignerKey, SourceTrust,
     TrustPolicy,
 };
 use ros_madair_emit::SigningIdentity;
@@ -95,15 +95,15 @@ fn assert_refused(cut: &Cut, needle: &str) {
 }
 
 #[test]
-fn a_signed_slice_of_a_signed_head_is_derived_with_the_right_keys_and_opens() {
+fn a_signed_slice_of_a_signed_head_reports_slice_with_the_right_keys_and_opens() {
     let cut = signed_cut("ok", false);
     assert!(cut.summary.signed);
     assert_ne!(cut.device, cut.publisher);
 
     let trust = verify_slice(&cut.out).unwrap();
-    let expected = HeadTrust::Derived {
+    let expected = HeadTrust::Slice {
         by: vec![cut.device],
-        from: vec![DerivedSource {
+        from: vec![SliceSource {
             url: cut.head.to_string_lossy().into_owned(),
             snapshot_id: manifest_of(&cut.head).snapshot_id,
             trust: SourceTrust::Verified,
@@ -272,7 +272,7 @@ fn strict_requires_a_pinned_device_key_and_pinned_source_signers() {
     // Both right.
     open(&TrustPolicy::strict([cut.publisher]).with_pinned_devices([cut.device])).expect("accepted");
 
-    // A signed slice of an UNSIGNED source: Derived, but strict wants signed sources.
+    // A signed slice of an UNSIGNED source: `Slice`, but strict wants signed sources.
     let unsigned_head = emit("pins-unsigned-src", false);
     let (dev_id, dev, _) = device("pins-dev2");
     let out = scratch("pins-unsigned-src-slice");
@@ -287,7 +287,7 @@ fn strict_requires_a_pinned_device_key_and_pinned_source_signers() {
     )
     .unwrap();
     match verify_slice(&out).unwrap() {
-        HeadTrust::Derived { by, from } => {
+        HeadTrust::Slice { by, from } => {
             assert_eq!(by, vec![dev]);
             assert_eq!(from[0].trust, SourceTrust::Unsigned);
             assert!(from[0].signers.is_empty());
@@ -342,13 +342,13 @@ fn a_slice_can_never_report_verified() {
     assert!(matches!(verify_snapshot(&head).unwrap(), HeadTrust::Failed { .. }));
     assert!(DuckReader::open_layers(&[head.as_path()]).is_err());
 
-    // And every layer a reader reports for a slice is Derived or Unsigned.
+    // And every layer a reader reports for a slice is Slice or Unsigned.
     let cut = signed_cut("never-report", false);
     let duck = DuckReader::open_layers(&[cut.out.as_path()]).unwrap();
     assert!(duck
         .layer_trust()
         .iter()
-        .all(|l| matches!(l.trust, HeadTrust::Derived { .. })));
+        .all(|l| matches!(l.trust, HeadTrust::Slice { .. })));
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn layer_trust_reports_a_stack_mixing_a_head_and_a_slice() {
     assert_eq!(lt[0].signers, vec![head_signer]);
     assert_eq!(lt[0].snapshot_id, manifest_of(&head).snapshot_id);
     match &lt[1].trust {
-        HeadTrust::Derived { by, from } => {
+        HeadTrust::Slice { by, from } => {
             assert_eq!(by, &vec![cut.device]);
             assert_eq!(from[0].signers, vec![cut.publisher]);
             assert_eq!(from[0].signer_key_ids(), vec![cut.publisher.key_id()]);
@@ -392,7 +392,7 @@ fn an_unsigned_slice_can_be_signed_in_place() {
     let (_, dev, key_path) = device("in-place-dev");
     let id = ros_madair_emit::sign_slice(&out, &key_path).expect("sign_slice");
     match verify_slice(&out).unwrap() {
-        HeadTrust::Derived { by, from } => {
+        HeadTrust::Slice { by, from } => {
             assert_eq!(by, vec![dev]);
             assert_eq!(from[0].signers, vec![publisher]);
         }
@@ -454,12 +454,12 @@ fn a_slice_from_before_these_fields_is_unsigned_at_best() {
         DuckReader::open_layers_with_policy(&[cut.out.as_path()], &TrustPolicy::strict_any_signer())
             .is_err()
     );
-    // Signing such a slice makes it Derived from an UNRECORDED source — which a
+    // Signing such a slice makes it `Slice` from an UNRECORDED source — which a
     // strict policy still refuses.
     let (_, dev, key_path) = device("old-dev");
     ros_madair_emit::sign_slice(&cut.out, &key_path).unwrap();
     match verify_slice(&cut.out).unwrap() {
-        HeadTrust::Derived { by, from } => {
+        HeadTrust::Slice { by, from } => {
             assert_eq!(by, vec![dev]);
             assert_eq!(from[0].trust, SourceTrust::Unrecorded);
         }
@@ -494,7 +494,7 @@ fn a_directory_inside_a_slice_that_the_slice_does_not_list_is_refused() {
     let msg = err_of(DuckReader::open_layers(&[stray.as_path()]));
     assert!(msg.contains("does not list it"), "{msg}");
     // The slice itself is untouched by it (the stray dir is not one of its layers).
-    assert!(matches!(verify_slice(&cut.out).unwrap(), HeadTrust::Derived { .. }));
+    assert!(matches!(verify_slice(&cut.out).unwrap(), HeadTrust::Slice { .. }));
 }
 
 /// A slice cut from a slice records exactly that; a strict policy refuses it.
@@ -514,7 +514,7 @@ fn a_slice_cut_from_a_slice_records_that_its_source_was_a_slice() {
     )
     .expect("export from a slice");
     match verify_slice(&out).unwrap() {
-        HeadTrust::Derived { from, .. } => {
+        HeadTrust::Slice { from, .. } => {
             assert_eq!(from[0].trust, SourceTrust::Slice);
             assert_eq!(from[0].snapshot_id, cut.summary.slice_id);
         }
@@ -531,7 +531,7 @@ fn a_slice_cut_from_a_slice_records_that_its_source_was_a_slice() {
 
 #[test]
 #[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
-fn http_a_signed_slice_of_a_signed_remote_head_is_derived_and_opens() {
+fn http_a_signed_slice_of_a_signed_remote_head_reports_slice_and_opens() {
     let (head, publisher) = signed_head("http", true);
     let server = Server::start(&head);
     let (device_id, dev, _) = device("http-dev");
@@ -551,9 +551,9 @@ fn http_a_signed_slice_of_a_signed_remote_head_is_derived_and_opens() {
 
     assert_eq!(
         verify_slice(&out).unwrap(),
-        HeadTrust::Derived {
+        HeadTrust::Slice {
             by: vec![dev],
-            from: vec![DerivedSource {
+            from: vec![SliceSource {
                 url,
                 snapshot_id: manifest_of(&head).snapshot_id,
                 trust: SourceTrust::Verified,

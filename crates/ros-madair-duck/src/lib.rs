@@ -291,6 +291,14 @@ fn is_http_not_found(message: &str, url: &str) -> bool {
 ///     id-less digest), and a valid signature must bind that id;
 ///  4. `policy` over the result (`Failed` is always refused).
 ///
+/// `attestations = None` must mean the host answered **HTTP 404** for
+/// `attestations.json`, and nothing else: the HTTP openers treat every other
+/// failure to fetch it — a 403, a 5xx, an unreachable host — as an ERROR, never
+/// as "unsigned". Deliberately strict: a host must not be able to hide a
+/// signature (and so downgrade a signed head to one the default policy opens) by
+/// answering 403. The cost is that an unsigned head on a store that answers 403
+/// for a missing object (S3 without list permission) does not open.
+///
 /// See [`DuckReader::open_http`] for what this does and does not defend against.
 pub fn judge_remote_head(
     label: &str,
@@ -474,11 +482,11 @@ pub fn verify_snapshot(dir: &Path) -> Result<ros_madair_format::attest::HeadTrus
 }
 
 pub use ros_madair_format::attest::{
-    DerivedSource, HeadTrust, ManifestStatus, SignerKey, SliceSigner, SourceTrust, TrustPolicy,
+    SliceSource, HeadTrust, ManifestStatus, SignerKey, SliceSigner, SourceTrust, TrustPolicy,
 };
 
 /// Verify an offline slice at its ROOT directory (the one holding the slice's
-/// `manifest.json` and its `layer-<i>/` sub-directories): `Derived` (signed by
+/// `manifest.json` and its `layer-<i>/` sub-directories): `Slice` (signed by
 /// the device that cut it), `Unsigned`, or `Failed` — never `Verified`. See
 /// [`ros_madair_format::verify::verify_slice`]. [`DuckReader::open_layers`] runs
 /// the same judgement when handed a slice.
@@ -496,13 +504,13 @@ pub struct LayerTrust {
     /// opened by its root is reported as one entry per `layer-<i>` directory.)
     pub source: String,
     /// `Some(slice root)` when this layer is a layer of an OFFLINE SLICE; `trust`
-    /// is then the whole slice's state (`Derived` or `Unsigned`), `snapshot_id` its
+    /// is then the whole slice's state (`Slice` or `Unsigned`), `snapshot_id` its
     /// slice id and `signers` the device keys — never a publisher's.
     pub slice_root: Option<String>,
-    /// Verified / Unsigned / Derived. (A `Failed` layer never opens, so a reader
+    /// Verified / Unsigned / Slice. (A `Failed` layer never opens, so a reader
     /// never reports one.) A layer with no readable manifest reports `Unsigned`
     /// with [`manifest`](Self::manifest) saying why nothing was checked.
-    /// `Derived` is reported for slice layers only, and `Verified` never is.
+    /// `Slice` is reported for slice layers only, and `Verified` never is.
     pub trust: HeadTrust,
     /// Whether the layer had a readable `manifest.json`. When it did not, NEITHER
     /// read gate (format version, integrity) was applied to it.
@@ -518,7 +526,7 @@ pub struct LayerTrust {
 
 impl LayerTrust {
     /// The exact `manifest.json` bytes that were judged (`None` without a
-    /// readable manifest) — what a derived slice carries as evidence.
+    /// readable manifest) — what an offline slice carries as evidence.
     pub fn manifest_bytes(&self) -> Option<&[u8]> {
         self.manifest_bytes.as_deref()
     }
@@ -871,8 +879,9 @@ impl DuckReader {
     /// re-signed head and against dropped tier exclusions; it does NOT defend
     /// against a host serving altered data files beside a valid manifest. What is
     /// verified here is a signed MANIFEST, not the data — word any UI accordingly.
-    /// (A failure to fetch `attestations.json` other than a 404 is an error, not
-    /// "unsigned".)
+    /// Only an HTTP 404 for `attestations.json` reads as "unsigned". Any other
+    /// failure to fetch it (403, 5xx, unreachable) is an error: a host must not be
+    /// able to hide a signature by answering 403.
     pub fn open_http(base_url: &str) -> Result<Self, DuckError> {
         Self::open_http_with_policy(base_url, &TrustPolicy::default())
     }
@@ -1585,7 +1594,7 @@ impl DuckReader {
     /// ([`ros_madair_format::verify::verify_slice`]: every listed file re-hashed,
     /// no unlisted data file, the carried source evidence, the device signature)
     /// and passes the same two gates: the exact FORMAT_VERSION rule on the slice
-    /// manifest, and the policy — by default `Failed` is refused and a `Derived`
+    /// manifest, and the policy — by default `Failed` is refused and a `Slice`
     /// or unsigned slice opens. Its layers inherit the tier exclusions of the
     /// source manifests the slice carries. A directory inside a slice root that
     /// the slice manifest does not list (and that has no manifest of its own) is
@@ -1649,7 +1658,7 @@ impl DuckReader {
             }
             let check = &slices[&root];
             let by = match &check.trust {
-                HeadTrust::Derived { by, .. } => by.clone(),
+                HeadTrust::Slice { by, .. } => by.clone(),
                 _ => Vec::new(),
             };
             for (i, layer) in check.manifest.layers.iter().enumerate() {
@@ -2376,7 +2385,7 @@ fn source_record<'a>(
         ));
     }
     let state = match (&trust.manifest, &trust.trust) {
-        (_, HeadTrust::Derived { .. }) => fmt::SOURCE_TRUST_SLICE, // (slice_root is set; unreachable)
+        (_, HeadTrust::Slice { .. }) => fmt::SOURCE_TRUST_SLICE, // (slice_root is set; unreachable)
         (_, HeadTrust::Failed { reason }) => {
             // Unreachable through the openers (every policy refuses `Failed`), but a
             // slice must never be cut from one whatever happens upstream.
@@ -2504,7 +2513,7 @@ pub fn export_offline_layers_with_policy(
 /// [`SliceSigner`]) signs the slice manifest's
 /// [`slice_id`](ros_madair_format::attest::slice_id) in the distinct slice role
 /// and the bundle is written to `<out_dir>/attestations.json`. The slice then
-/// verifies as [`HeadTrust::Derived`] by that key — never as `Verified`; see that
+/// verifies as [`HeadTrust::Slice`] by that key — never as `Verified`; see that
 /// state for what it proves. (An already-written unsigned slice can equally be
 /// signed in place with `ros_madair_emit::sign_slice`.)
 pub fn export_offline_layers_signed(
