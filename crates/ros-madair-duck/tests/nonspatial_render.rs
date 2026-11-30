@@ -83,6 +83,7 @@ fn render_fields_resolve_for_a_non_geo_resource() {
             partition_by_nodegroup: false,
             nodegroup_hierarchical_order: false,
             render_fields: vec!["part_of_speech".into(), "dialect".into()],
+            text: None,
         },
     );
 

@@ -48,6 +48,9 @@ mod facet;
 mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
+mod text;
+pub use text::{SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextGap, BM25_B, BM25_K1};
+
 mod summary;
 pub use summary::{
     FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
@@ -679,6 +682,9 @@ pub struct DuckReader {
     /// [`fields_for`](Self::fields_for) answer from, with no edge reads. A layer
     /// without the file makes those answers "unknown", never "none".
     summary: summary::LayerSummaries,
+    /// The native text index across the layers (the `text_index` view, which
+    /// layers lack one, the BM25 statistics) — see the `text` module.
+    text: text::TextState,
     /// One entry per layer, in stack order, for the GATED openers
     /// ([`open_layers`](Self::open_layers) and the HTTP openers); empty for the
     /// glob openers, which check nothing. See [`layer_trust`](Self::layer_trust).
@@ -829,6 +835,11 @@ impl DuckReader {
         // one model's tiles. Absent (a pre-v7 head, a hand-built fixture) = unknown.
         let summary =
             summary::LayerSummaries::load(&conn, &[summary::beside_tiles_glob(parquet_glob)])?;
+        let text = text::TextState::register(
+            &conn,
+            &[text::LayerText::beside_glob(&conn, parquet_glob)],
+            &std::collections::HashSet::new(),
+        )?;
         Ok(Self {
             conn,
             has_catalog: false,
@@ -842,6 +853,7 @@ impl DuckReader {
             // feature). An untiered reader never refuses on scope.
             excluded_nodegroups: std::collections::HashSet::new(),
             summary,
+            text,
             layer_trust: Vec::new(),
         })
     }
@@ -916,6 +928,12 @@ impl DuckReader {
         // its footer and its single row group), so existence / count / planning
         // questions cost no further requests. Only if the manifest lists it.
         let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
+        let excluded_nodegroups = tier_exclusions([&head.manifest]);
+        let text = text::TextState::register(
+            &conn,
+            &[text::LayerText::remote(&head.base, &head.manifest)],
+            &excluded_nodegroups,
+        )?;
 
         Ok(Self {
             conn,
@@ -927,8 +945,9 @@ impl DuckReader {
             has_resources,
             spatial,
             // The remote tier's field cut, from the judged manifest (L1).
-            excluded_nodegroups: tier_exclusions([&head.manifest]),
+            excluded_nodegroups,
             summary,
+            text,
             layer_trust: vec![head.trust.clone()],
         })
     }
@@ -1075,6 +1094,15 @@ impl DuckReader {
         }
 
         let summary = summary::LayerSummaries::load(&conn, &summaries)?;
+        let excluded_nodegroups = tier_exclusions(heads.iter().map(|h| &h.manifest));
+        let text = text::TextState::register(
+            &conn,
+            &heads
+                .iter()
+                .map(|h| text::LayerText::remote(&h.base, &h.manifest))
+                .collect::<Vec<_>>(),
+            &excluded_nodegroups,
+        )?;
         Ok(Self {
             conn,
             has_catalog,
@@ -1085,8 +1113,9 @@ impl DuckReader {
             has_resources,
             spatial,
             // The union of the remote tiers' field cuts, from the judged manifests.
-            excluded_nodegroups: tier_exclusions(heads.iter().map(|h| &h.manifest)),
+            excluded_nodegroups,
             summary,
+            text,
             layer_trust: heads.iter().map(|h| h.trust.clone()).collect(),
         })
     }
@@ -1178,6 +1207,9 @@ impl DuckReader {
             ))?;
             written.push(path);
         }
+        // The text index for the slice's resources (if this reader has one), so the
+        // slice stays searchable offline — its statistics recomputed for the slice.
+        written.extend(self.excise_text(out_dir, stem)?);
         // The slice's OWN relationship summary, recomputed from the edge and resource
         // files just written (it must describe the slice, not the head it was carved
         // from: a slice keeps a fraction of the edges, and a target outside it is no
@@ -1839,6 +1871,16 @@ impl DuckReader {
             &conn,
             &dirs.iter().map(|d| summary::in_dir(d)).collect::<Vec<_>>(),
         )?;
+        // The native text index (optional, per layer), composed with the same
+        // precedence — shadowed against the higher layers' tiles/resources keys.
+        let text = text::TextState::register(
+            &conn,
+            &dirs
+                .iter()
+                .map(|d| text::LayerText::local(&conn, d))
+                .collect::<Vec<_>>(),
+            &excluded_nodegroups,
+        )?;
         Ok(Self {
             conn,
             has_catalog,
@@ -1850,6 +1892,7 @@ impl DuckReader {
             spatial,
             excluded_nodegroups,
             summary,
+            text,
             layer_trust,
         })
     }
@@ -2281,6 +2324,8 @@ impl DuckReader {
         registry: &ExtensionTypeRegistry,
         expansion: &OntologyExpansion,
     ) -> Result<String, DuckError> {
+        // An `Expr::Text` needs the text index (and one built with this tokeniser).
+        self.require_text_for(query)?;
         Ok(compile_query_expanding(
             query,
             graph,

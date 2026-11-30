@@ -168,8 +168,15 @@ spatial a less complete one (the exact-intersection fine step is unimplemented;
   allow-list); hierarchical nodegroups get **DFS-interval** ordering so a subtree
   is one range read.
 - **Keep** what Parquet does not give: layered **base+overlay**, reverse
-  traversal (`cited_by`), Arches **tile-graph hydration**. **Pagefind stays
-  separate** for full-text (zone-maps have no order to prune text on).
+  traversal (`cited_by`), Arches **tile-graph hydration**. **Full text** is
+  either a sidecar (Pagefind / an app's FTS5 — still valid) or the **opt-in
+  native text index** (`text_<graphid>.parquet`, `--text-index`): zone-maps have
+  no order to prune RAW text on, but a postings table sorted by term does. The
+  native index is signed with the head, layered with the same shadowing, built
+  after the tier cut (L0: no token of an excluded field), and composes with
+  structured filters (`Expr::Text`, `DuckReader::search`). The tokeniser is ONE
+  function shared by emit and query (`ros_madair_handlers::text`); changing what
+  it returns means bumping `TOKENIZER_ID`. See `docs/design/text-index.md`.
 - **Status:**
   - **Slice 1 — done.** Additive tile-row Parquet emit in `ros-madair-emit`'s
     `parquet` module (+ tests).

@@ -27,6 +27,11 @@ serde = { version = "1", features = ["derive"] }
 # The extension-handler trait speaks `serde_json::Value`; the `number` handler
 # reads/keys it. serde_json is wasm32-clean, so the browser constraint holds.
 serde_json = "1"
+# The full-text tokeniser (`text` module) NFKD-normalises before folding, so the
+# emitter and the query compiler agree on a token. Pure Rust, no_std-capable,
+# builds for wasm32 (checked). Its Unicode tables are part of the tokeniser's
+# identity: see `text::TOKENIZER_ID` before bumping.
+unicode-normalization = "0.1"
 
 # WASM: alizarin-core pulls uuid v4 → getrandom 0.2, which refuses to build for
 # wasm32-unknown-unknown unless told where randomness comes from. Enabling the

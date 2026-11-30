@@ -38,6 +38,9 @@ pub use facet::{FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec};
 /// (mirrors the emitted manifest's default `max_result_rows` budget).
 pub const DEFAULT_SELECT_LIMIT: u32 = 1000;
 
+mod text;
+pub use text::{uses_text, Descriptor, TextField, TextMode};
+
 // ---------------------------------------------------------------------------
 // IR types
 // ---------------------------------------------------------------------------
@@ -205,6 +208,28 @@ pub enum Expr {
     /// (negatable). Substrate-only (`ros-madair-duck`/`-compile`). JSON:
     /// `{"resource": {"ids": ["…"]}}`.
     Resource { ids: Vec<String> },
+    /// Full-text match over the head's native text index (the optional
+    /// `text_<graphid>.parquet` store): resources of the model in scope in which
+    /// EVERY term of `query` occurs. `query` is split with the same tokeniser the
+    /// index was built with (diacritics and case folded; no stemming, no stop
+    /// words), so `"Aonach Mór"` is the two terms `aonach`, `mor`. The terms may
+    /// occur in different fields of the resource.
+    ///
+    /// `fields` restricts the match to those fields (empty = every indexed field:
+    /// the resource descriptors `name`/`description` and whichever string nodes
+    /// the head was emitted with). `mode: prefix` lets the LAST term match any
+    /// token starting with it (as-you-type). A set-valued leaf like any other: it
+    /// composes under `All`/`Any`/`Not` and inside a hop's `where`. No ranking
+    /// here — a ranked search is the reader's `search` call. Not supported:
+    /// phrases/proximity, stemming, fuzzy matching; not accepted inside `on_tile`.
+    /// A reader with no text index refuses the query. See [`TextField`].
+    Text {
+        query: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<TextField>,
+        #[serde(default, skip_serializing_if = "TextMode::is_default")]
+        mode: TextMode,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -1125,6 +1150,21 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
             [id] => format!("is the resource {id}"),
             many => format!("is one of the resources {}", many.join(", ")),
         },
+        Expr::Text {
+            query,
+            fields,
+            mode,
+        } => format!(
+            "{} contains {} '{query}'",
+            match fields.as_slice() {
+                [] => "its text".to_string(),
+                fs => fs.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" or "),
+            },
+            match mode {
+                TextMode::Terms => "every word of",
+                TextMode::Prefix => "every word (the last as a prefix) of",
+            }
+        ),
     }
 }
 
@@ -1199,6 +1239,8 @@ fn explain_leaf_ng(expr: &Expr, resolver: &PathResolver) -> Option<String> {
         Expr::Backlink { .. } | Expr::OnBacklink { .. } => None,
         // A resource-identity leaf names resources, not a node: no nodegroup either.
         Expr::Resource { .. } => None,
+        // Text matches across a resource's fields; it is not a tile-level leaf.
+        Expr::Text { .. } => None,
     }
 }
 

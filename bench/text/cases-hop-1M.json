@@ -1,0 +1,23 @@
+[
+ {"id": "rare term (1 doc): lemma20000", "kind": "ids",
+  "query": {"model": "05a00000-0000-4000-8000-000000000000", "where": {"text": {"query": "lemma20000"}}, "measures": ["select_ids"]}},
+ {"id": "common term (every Person): person", "kind": "ids",
+  "query": {"model": "02a00000-0000-4000-8000-000000000000", "where": {"text": {"query": "person"}}, "measures": ["select_ids"]}},
+ {"id": "two-term AND: person 1234", "kind": "ids",
+  "query": {"model": "02a00000-0000-4000-8000-000000000000", "where": {"text": {"query": "person 1234"}}, "measures": ["select_ids"]}},
+ {"id": "prefix: lemma2000*", "kind": "ids",
+  "query": {"model": "05a00000-0000-4000-8000-000000000000", "where": {"text": {"query": "lemma2000", "mode": "prefix"}}, "measures": ["select_ids"]}},
+ {"id": "prefix (wide): lemma2*", "kind": "ids",
+  "query": {"model": "05a00000-0000-4000-8000-000000000000", "where": {"text": {"query": "lemma2", "mode": "prefix"}}, "measures": ["select_ids"]}},
+ {"id": "ranked top-20, rare: lemma20000", "kind": "search", "text": "lemma20000", "limit": 20},
+ {"id": "ranked top-20, common: building", "kind": "search", "text": "building", "limit": 20},
+ {"id": "ranked top-20, AND + prefix: building 12*", "kind": "search", "text": "building 12", "prefix": true, "limit": 20},
+ {"id": "Text AND concept (ids): building 12* AND role=Shelter", "kind": "ids",
+  "query": {"model": "01a00000-0000-4000-8000-000000000000", "where": {"all": [
+     {"text": {"query": "building 12", "mode": "prefix"}},
+     {"concept": {"path": "role", "op": "is", "value": "Shelter"}}]}, "measures": ["select_ids"]}},
+ {"id": "ranked top-20 with filter: building, role=Shelter", "kind": "search", "text": "building", "limit": 20,
+  "filter": {"model": "01a00000-0000-4000-8000-000000000000", "where": {"concept": {"path": "role", "op": "is", "value": "Shelter"}}, "measures": ["select_ids"]}},
+ {"id": "structured only (baseline): role=Shelter", "kind": "ids",
+  "query": {"model": "01a00000-0000-4000-8000-000000000000", "where": {"concept": {"path": "role", "op": "is", "value": "Shelter"}}, "measures": ["select_ids"]}}
+]

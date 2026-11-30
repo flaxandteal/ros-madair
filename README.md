@@ -171,10 +171,24 @@ exercise the substrate directly. The investigation established:
 > the DuckDB extension. See `ros-madair-duck` `compile_expr`'s `Expr::Bbox` arm.
 
 Zone-map pruning needs an *order* to prune on, so it applies to structured
-fields (dates, coordinates, ids) and **not** to full text. That asymmetry is
-why **Pagefind stays separate** — full-text wants an inverted index sharded for
-HTTP, which Parquet is not. Use the structure whose layout matches the access
-pattern.
+fields (dates, coordinates, ids) and **not** to raw text. An *inverted index*
+does have an order, though: a postings table sorted by term is a range read
+per term, and Parquet row groups are the range-readable shards. So text has two
+homes, and a head picks:
+
+- **A sidecar** (Pagefind for a static site, an SQLite FTS5 file in an app) —
+  still valid, nothing here depends on the native index. Right when search is a
+  page of its own and the corpus is published as one open layer.
+- **The native text index** — opt-in at emit (`--text-index`, `--text-fields
+  a,b`, `--text-all-strings`): `text_<graphid>.parquet`, postings sorted by
+  term. It gives what a sidecar cannot: it is **listed in the manifest and
+  covered by the head's signature**; **overlays are searched with the base under
+  the same shadowing rules** (an edited or cleared field stops matching its old
+  words, and a layer with no index is reported, not silently skipped); and text
+  **composes with structured filters in one query** (`Expr::Text` under
+  `All`/`Any`/`Not`/`OnLink`, or a ranked `DuckReader::search` with a filter).
+  A tiered head's index holds no token of an excluded field. No stemming,
+  phrases, fuzzy matching or snippets. See `docs/design/text-index.md`.
 
 ### What is kept (Parquet does not hand you these)
 

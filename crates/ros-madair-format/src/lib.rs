@@ -114,6 +114,13 @@ pub const FORMAT_VERSION: u32 = 7;
 /// | `resource_count` | BIGINT | model rows only: distinct resources of the model in this head (0 allowed); NULL on a relationship row |
 pub const SUMMARY_FILE: &str = "summary.parquet";
 
+/// The optional native full-text store (`text_<graphid>.parquet`): its schema,
+/// its footer metadata keys and the ONE tokeniser the emitter and every reader
+/// share. Defined in `ros-madair-handlers` (the crate the query compiler also
+/// depends on) and re-exported here as part of the format. Additive and opt-in:
+/// a head without it is unchanged, so it needs no `FORMAT_VERSION` bump.
+pub use ros_madair_handlers::text;
+
 // ---------------------------------------------------------------------------
 // Snapshot id derivation (the ONE copy — writer and reader both call it)
 // ---------------------------------------------------------------------------
