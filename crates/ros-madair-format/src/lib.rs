@@ -524,6 +524,8 @@ pub const SOURCE_TRUST_VERIFIED: &str = "verified";
 pub const SOURCE_TRUST_UNSIGNED: &str = "unsigned";
 /// [`SourceSnapshot::trust`]: the (local) source had no readable manifest; nothing was checked.
 pub const SOURCE_TRUST_NO_MANIFEST: &str = "no-manifest";
+/// [`SourceSnapshot::trust`]: the (local) source was itself an offline slice.
+pub const SOURCE_TRUST_SLICE: &str = "slice";
 
 /// One source snapshot a slice descends from, with what the cutter verified about
 /// it AT CUT TIME (see [`DerivedManifest`] for what that does and does not prove).

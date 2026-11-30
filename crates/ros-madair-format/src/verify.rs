@@ -17,8 +17,11 @@ use std::path::{Component, Path};
 
 use sha2::{Digest, Sha256};
 
-use crate::attest::{check_head_with, HeadCheck, HeadTrust, ManifestStatus};
-use crate::{hex, ArtifactEntry, Manifest};
+use crate::attest::{
+    check_head_bytes, check_head_with, slice_id, verify_slice_bundle, AttestationBundle,
+    DerivedSource, HeadCheck, HeadTrust, ManifestStatus, SignerKey, SourceTrust,
+};
+use crate::{hex, ArtifactEntry, DerivedManifest, Manifest};
 
 /// Verification could not even read the snapshot's manifest — a malformed
 /// snapshot, distinct from an *untrusted* one (which is a [`HeadTrust`] verdict).
@@ -240,4 +243,258 @@ fn check_with_manifest(dir: &Path, manifest_bytes: &[u8]) -> HeadCheck {
         "content does not match the manifest — this snapshot has been altered since it was signed",
         |m| rehash_listed(dir, &m.artifacts),
     )
+}
+
+// ---------------------------------------------------------------------------
+// Offline slices
+// ---------------------------------------------------------------------------
+
+/// The result of judging an offline slice ([`check_slice`]).
+#[derive(Debug, Clone)]
+pub struct SliceCheck {
+    /// The slice manifest that was judged.
+    pub manifest: DerivedManifest,
+    /// [`HeadTrust::Derived`], [`HeadTrust::Unsigned`] or [`HeadTrust::Failed`] —
+    /// never `Verified`.
+    pub trust: HeadTrust,
+    /// [`slice_id`] of the manifest bytes judged.
+    pub slice_id: String,
+    /// Per layer (same order as `manifest.layers`): the source manifest carried
+    /// as evidence, parsed — `None` if that source carried none. A reader takes
+    /// the source's tier exclusions from here. Empty when `trust` is `Failed`.
+    pub source_manifests: Vec<Option<Manifest>>,
+}
+
+/// Read `dir/manifest.json` as an offline-slice manifest. `Ok(None)` when there is
+/// no such file or it is not a slice manifest (not JSON, or its `kind` is not
+/// [`crate::SLICE_KIND`]) — i.e. `dir` is not a slice root. `Err` when it SAYS it
+/// is a slice (`kind`) but does not parse as a [`DerivedManifest`]: a damaged
+/// slice, which must not be mistaken for "not a slice".
+pub fn read_slice_manifest(dir: &Path) -> Result<Option<(DerivedManifest, Vec<u8>)>, VerifyError> {
+    let bytes = match fs::read(dir.join("manifest.json")) {
+        Ok(b) => b,
+        Err(_) => return Ok(None),
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(None);
+    };
+    if value.get("kind").and_then(|k| k.as_str()) != Some(crate::SLICE_KIND) {
+        return Ok(None);
+    }
+    let manifest: DerivedManifest = serde_json::from_value(value)?;
+    Ok(Some((manifest, bytes)))
+}
+
+/// Verify an offline slice at `dir` (the slice ROOT: the directory holding the
+/// [`DerivedManifest`] `manifest.json` and the `layer-<i>/` sub-directories).
+///
+/// Checks, all of which must hold whether or not the slice is signed:
+///  1. **Every listed file.** Each file each layer lists is re-hashed and must
+///     match its recorded `sha256` and length (a missing file fails too).
+///  2. **Nothing unlisted.** No layer directory may hold a data file the manifest
+///     does not list — the same rule as a head ([`unlisted_data_files`]: any
+///     `*.parquet`, recursively, dot-directories skipped).
+///  3. **The carried source evidence.** For each source the manifest records as
+///     verified or unsigned, the copied `source-manifest.json` (+
+///     `source-attestations.json`) must be among the layer's listed files and
+///     must re-judge ([`check_head_bytes`]) to exactly what is recorded: the same
+///     trust state, the same `snapshot_id`, the same signer keys.
+///
+/// Then the signature: no `attestations.json` at the root →
+/// [`HeadTrust::Unsigned`]; otherwise a valid [`crate::attest::Role::Slice`]
+/// attestation must bind the [`slice_id`] of the manifest bytes →
+/// [`HeadTrust::Derived`] (`by` the signing device keys, `from` the sources).
+/// Anything else is [`HeadTrust::Failed`] with the reason. It never returns
+/// `Verified`: a publisher's signature covers a head, not a slice, and a
+/// publisher-role attestation placed on a slice is refused.
+///
+/// See [`HeadTrust::Derived`] for what the state proves and what it does not. A
+/// slice written before the source records and the signature existed has neither,
+/// and is `Unsigned` at best.
+///
+/// `Err` only when `dir` holds no readable slice manifest at all.
+pub fn verify_slice(dir: &Path) -> Result<HeadTrust, VerifyError> {
+    Ok(check_slice(dir)?.trust)
+}
+
+/// [`verify_slice`], returning the full [`SliceCheck`].
+pub fn check_slice(dir: &Path) -> Result<SliceCheck, VerifyError> {
+    let Some((manifest, bytes)) = read_slice_manifest(dir)? else {
+        return Err(VerifyError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("{} holds no offline-slice manifest", dir.display()),
+        )));
+    };
+    let id = slice_id(&bytes);
+    let (trust, source_manifests) = match judge_slice(dir, &manifest, &id) {
+        Ok(ok) => ok,
+        Err(reason) => (HeadTrust::Failed { reason }, Vec::new()),
+    };
+    Ok(SliceCheck {
+        manifest,
+        trust,
+        slice_id: id,
+        source_manifests,
+    })
+}
+
+fn judge_slice(
+    dir: &Path,
+    manifest: &DerivedManifest,
+    id: &str,
+) -> Result<(HeadTrust, Vec<Option<Manifest>>), String> {
+    if manifest.derived_from.len() != manifest.layers.len() {
+        return Err(format!(
+            "slice manifest names {} source(s) for {} layer(s)",
+            manifest.derived_from.len(),
+            manifest.layers.len()
+        ));
+    }
+    // 1 + 2: every listed file hashes; no unlisted data file in a layer dir.
+    let mut seen_dirs: HashSet<&str> = HashSet::new();
+    for layer in &manifest.layers {
+        let one_component = Path::new(&layer.dir).components().count() == 1;
+        if !path_stays_inside(&layer.dir) || !one_component {
+            return Err(format!("slice layer directory {:?} is not a plain sub-directory", layer.dir));
+        }
+        if !seen_dirs.insert(layer.dir.as_str()) {
+            return Err(format!("slice layer directory {:?} is listed twice", layer.dir));
+        }
+        let layer_dir = dir.join(&layer.dir);
+        let rehashed = rehash_listed(&layer_dir, &layer.artifacts)
+            .map_err(|why| format!("slice {}: {why}", layer.dir))?;
+        for (listed, got) in layer.artifacts.iter().zip(&rehashed) {
+            if listed.sha256 != got.sha256 || listed.bytes != got.bytes {
+                return Err(format!(
+                    "slice file {}/{} does not match the slice manifest — it has been altered \
+                     since the slice was cut",
+                    layer.dir, listed.path
+                ));
+            }
+        }
+    }
+    // 3: the carried source evidence says what the manifest says it says.
+    let mut from = Vec::with_capacity(manifest.derived_from.len());
+    let mut source_manifests = Vec::with_capacity(manifest.derived_from.len());
+    for (src, layer) in manifest.derived_from.iter().zip(&manifest.layers) {
+        let (source, source_manifest) = judge_source(dir, src, layer)
+            .map_err(|why| format!("slice source {} ({}): {why}", src.url, layer.dir))?;
+        from.push(source);
+        source_manifests.push(source_manifest);
+    }
+    // The device signature over the slice manifest.
+    let bundle_bytes = match fs::read(dir.join("attestations.json")) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((HeadTrust::Unsigned, source_manifests))
+        }
+        Err(e) => return Err(format!("slice attestations.json could not be read: {e}")),
+    };
+    let bundle: AttestationBundle = serde_json::from_slice(&bundle_bytes)
+        .map_err(|e| format!("slice attestations.json did not parse: {e}"))?;
+    let by = verify_slice_bundle(&bundle, id)?;
+    Ok((HeadTrust::Derived { by, from }, source_manifests))
+}
+
+/// Re-judge one source's carried evidence against what the slice records.
+fn judge_source(
+    dir: &Path,
+    src: &crate::SourceSnapshot,
+    layer: &crate::SliceLayer,
+) -> Result<(DerivedSource, Option<Manifest>), String> {
+    let source = |trust: SourceTrust, signers: Vec<SignerKey>| DerivedSource {
+        url: src.url.clone(),
+        snapshot_id: src.snapshot_id.clone(),
+        trust,
+        signers,
+    };
+    // An evidence file must be THIS layer's listed (so: hashed) file of that name.
+    let evidence = |recorded: &Option<String>, name: &str| -> Result<Option<Vec<u8>>, String> {
+        let Some(path) = recorded else {
+            return Ok(None);
+        };
+        if *path != format!("{}/{name}", layer.dir) {
+            return Err(format!("evidence path {path:?} is not {}/{name}", layer.dir));
+        }
+        if !layer.artifacts.iter().any(|a| a.path == name) {
+            return Err(format!("evidence file {path} is not among the layer's listed files"));
+        }
+        fs::read(dir.join(&layer.dir).join(name))
+            .map(Some)
+            .map_err(|e| format!("evidence file {path} could not be read: {e}"))
+    };
+    let recorded = match src.trust.as_str() {
+        crate::SOURCE_TRUST_VERIFIED => SourceTrust::Verified,
+        crate::SOURCE_TRUST_UNSIGNED => SourceTrust::Unsigned,
+        crate::SOURCE_TRUST_NO_MANIFEST => SourceTrust::NoManifest,
+        crate::SOURCE_TRUST_SLICE => SourceTrust::Slice,
+        "" => SourceTrust::Unrecorded,
+        other => return Err(format!("unknown recorded trust state {other:?}")),
+    };
+    let manifest_bytes = evidence(&src.manifest_file, crate::SOURCE_MANIFEST_FILE)?;
+    let attestation_bytes = evidence(&src.attestations_file, crate::SOURCE_ATTESTATIONS_FILE)?;
+    match recorded {
+        SourceTrust::NoManifest | SourceTrust::Slice | SourceTrust::Unrecorded => {
+            if manifest_bytes.is_some() || attestation_bytes.is_some() || !src.signers.is_empty() {
+                return Err(
+                    "evidence or signers are recorded for a source that is not recorded as signed \
+                     or unsigned"
+                        .to_string(),
+                );
+            }
+            Ok((source(recorded, Vec::new()), None))
+        }
+        SourceTrust::Verified | SourceTrust::Unsigned => {
+            let Some(manifest_bytes) = manifest_bytes else {
+                return Err("the source's manifest is not carried".to_string());
+            };
+            if recorded == SourceTrust::Verified && attestation_bytes.is_none() {
+                return Err("recorded as verified but the source's attestations are not carried".to_string());
+            }
+            if recorded == SourceTrust::Unsigned && attestation_bytes.is_some() {
+                return Err("recorded as unsigned but source attestations are carried".to_string());
+            }
+            let check = check_head_bytes(&manifest_bytes, attestation_bytes.as_deref());
+            let Some(source_manifest) = check.manifest.clone() else {
+                return Err("the carried source manifest does not parse".to_string());
+            };
+            match (&check.trust, recorded) {
+                (HeadTrust::Verified { .. }, SourceTrust::Verified) => {}
+                (HeadTrust::Unsigned, SourceTrust::Unsigned) => {}
+                (HeadTrust::Failed { reason }, _) => {
+                    return Err(format!("the carried source evidence does not verify — {reason}"))
+                }
+                (got, _) => {
+                    return Err(format!(
+                        "recorded as {:?} but the carried evidence is {got:?}",
+                        src.trust
+                    ))
+                }
+            }
+            if check.snapshot_id != src.snapshot_id {
+                return Err(format!(
+                    "recorded snapshot id {} is not the carried source manifest's ({})",
+                    src.snapshot_id, check.snapshot_id
+                ));
+            }
+            let mut recorded_keys: Vec<SignerKey> = src
+                .signers
+                .iter()
+                .map(|s| SignerKey::from_multibase(s))
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("a recorded signer key does not parse: {e}"))?;
+            let mut actual = check.signers.clone();
+            recorded_keys.sort();
+            recorded_keys.dedup();
+            actual.sort();
+            if recorded_keys != actual {
+                return Err(
+                    "the recorded signer keys are not the keys that signed the carried source \
+                     evidence"
+                        .to_string(),
+                );
+            }
+            Ok((source(recorded, check.signers), Some(source_manifest)))
+        }
+    }
 }
