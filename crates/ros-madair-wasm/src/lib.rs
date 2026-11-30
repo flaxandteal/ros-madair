@@ -256,13 +256,18 @@ mod tests {
     }
 
     #[test]
-    fn empty_where_is_all_resources() {
+    fn empty_where_is_all_resources_of_the_model() {
         let query = json!({ "model": "test-g", "measures": [] }).to_string();
         let sql = Compiler::new(&graph_json())
             .unwrap()
             .lower(&query, false, false, false, false, false, false)
             .unwrap();
-        assert_eq!(sql, "SELECT DISTINCT resource_id FROM tiles");
+        // Scoped to the query's model via its nodegroups (the `tiles` view spans
+        // every model in the head) — not the bare all-tiles select.
+        assert_eq!(
+            sql,
+            "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = 'cat-ng'"
+        );
     }
 
     #[test]

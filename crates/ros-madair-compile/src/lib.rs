@@ -47,11 +47,71 @@ fn set_join(parts: Vec<String>, op: &str) -> String {
         .join(&format!("\n{op}\n"))
 }
 
+/// Every resource of the model in scope — the universe that `where: None`,
+/// `All([])` and the minuend of `Not(x)` range over.
+///
+/// The composed `tiles` view spans EVERY model in the head and carries no
+/// `graph_id` column, so a bare `SELECT DISTINCT resource_id FROM tiles` is every
+/// resource of every model (the G4 defect: `Not(HasLink(keyholder))` on Building
+/// also returned every Person, Policy, …). Nodegroup ids are globally unique and
+/// each belongs to exactly one graph, so "a tile in one of this graph's
+/// nodegroups" IS model membership — no extra store, capability flag or format
+/// change, and the zone-map on `nodegroup_id` skips the other models' files/row
+/// groups instead of scanning them.
+///
+/// Membership is deliberately defined over the composed `tiles` view (a resource
+/// of the model = one with at least one tile there), exactly as the unscoped
+/// lowering defined "every resource". That keeps layering correct by
+/// construction: whatever `open_layers` does to a tile (overlay precedence per
+/// `(resource_id, nodegroup_id)`, a tiered head's absent nodegroups, an offline
+/// slice's reference-grade resources carrying no tiles) applies here unchanged.
+/// The per-resource `resources` entry table also carries `graph_id`, but it is a
+/// best-effort view the compiler has no capability flag for, and an offline slice
+/// keeps reference-grade rows in it for resources whose tiles and outgoing edges
+/// are absent — as a universe it would make `Not(..)` assert facts about
+/// resources the slice cannot answer for.
+///
+/// The model in scope is `graph`: `Query.model` at the top, the `model` of the
+/// enclosing `OnLink`/`OnBacklink` inside a hop's `where`.
+fn model_resources_sql(graph: &StaticGraph) -> String {
+    let mut ngs: std::collections::BTreeSet<&str> = graph
+        .nodegroups_slice()
+        .iter()
+        .map(|ng| ng.nodegroupid.as_str())
+        .collect();
+    ngs.extend(
+        graph
+            .nodes_slice()
+            .iter()
+            .filter_map(|n| n.nodegroup_id.as_deref())
+            .filter(|ng| !ng.is_empty()),
+    );
+    let ngs: Vec<String> = ngs.iter().map(|ng| format!("'{}'", sql_lit(ng))).collect();
+    match ngs.as_slice() {
+        // A model with no nodegroups can have no tiles, hence no resources.
+        [] => "SELECT DISTINCT resource_id FROM tiles WHERE false".to_string(),
+        [one] => format!("SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = {one}"),
+        many => format!(
+            "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id IN ({})",
+            many.join(", ")
+        ),
+    }
+}
+
 /// Compile a whole [`Query`] to a `SELECT DISTINCT resource_id`. This is the
 /// top-level entry both consumers call: `ros-madair-duck` natively and the
-/// browser wasm wrapper. An absent `where` means "every resource" (the bare
-/// all-tiles select); otherwise lower the predicate via [`compile_expr`]. The
-/// capability flags say which backend artifacts are present (see [`compile_expr`]).
+/// browser wasm wrapper. An absent `where` means "every resource OF THE QUERY'S
+/// MODEL" (see [`model_resources_sql`]); otherwise lower the predicate via
+/// [`compile_expr`]. The capability flags say which backend artifacts are present
+/// (see [`compile_expr`]).
+///
+/// **Model scoping.** `graph` is the model in scope. `where: None`, `All([])` and
+/// `Not(x)` range over that model's resources only; inside an `OnLink` /
+/// `OnBacklink` `where` the scope is the hop's `model`. Positive leaves are scoped
+/// by construction (their node/nodegroup ids belong to one graph). The one
+/// exception is the untyped [`Expr::Backlink`], which is deliberately NOT scoped:
+/// it answers "what references this resource, of ANY model, through ANY
+/// predicate". To restrict it, intersect it: `All([Backlink{..}, All([])])`.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_query(
     query: &Query,
@@ -88,7 +148,7 @@ pub fn compile_query(
                 spatial,
             )
         }
-        None => Ok("SELECT DISTINCT resource_id FROM tiles".to_string()),
+        None => Ok(model_resources_sql(graph)),
     }
 }
 
@@ -160,7 +220,7 @@ pub fn compile_expr(
     match expr {
         Expr::All(children) => {
             if children.is_empty() {
-                return Ok("SELECT DISTINCT resource_id FROM tiles".to_string());
+                return Ok(model_resources_sql(graph));
             }
             let parts: Result<Vec<_>, _> = children
                 .iter()
@@ -237,8 +297,12 @@ pub fn compile_expr(
             // than EXCEPT, so a bare `… EXCEPT a INTERSECT b` would regroup as
             // `(…) EXCEPT (a INTERSECT b)` and silently swallow a sibling term. The
             // whole Not is itself wrapped by the enclosing All/Any (see `set_join`).
+            // The minuend is the MODEL IN SCOPE (see `model_resources_sql`), never
+            // the whole head: `Not(x)` on Building is "the Buildings that do not
+            // match x", not "every resource of every model that does not".
             Ok(format!(
-                "SELECT DISTINCT resource_id FROM tiles EXCEPT ({inner_sql})"
+                "{} EXCEPT ({inner_sql})",
+                model_resources_sql(graph)
             ))
         }
         Expr::Concept { path, op, value } => {
@@ -419,6 +483,11 @@ pub fn compile_expr(
         // zone-map prunes — the src-first forward `edges` could not. EXACT, so it
         // negates soundly (unlike Bbox). `redges_` co-emits with `edges_`, so the
         // edge-table availability flag gates it.
+        //
+        // NOT model-scoped, on purpose (G5): the referrers come back whatever
+        // their model, and `graph` plays no part. `Not(Backlink)` IS scoped (the
+        // minuend is the model in scope), and `All([Backlink{..}, All([])])` is
+        // the way to say "only referrers of this model".
         Expr::Backlink { target } => {
             if !has_edges {
                 return Err(CompileError(format!(
@@ -1102,6 +1171,97 @@ pub fn sql_lit(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    const NG_LINK: &str = "ng-link";
+    const NG_NAME: &str = "ng-name";
+
+    /// A one-model graph: a self-link `related` (its own nodegroup) and a `label`
+    /// string in a second nodegroup.
+    fn graph() -> StaticGraph {
+        let mut g: StaticGraph = serde_json::from_value(json!({
+            "graphid": "g", "name": "G",
+            "root": {"nodeid": "root", "name": "G", "datatype": "semantic", "graph_id": "g"},
+            "nodes": [
+                {"nodeid": "root", "name": "G", "datatype": "semantic", "graph_id": "g"},
+                {"nodeid": "n-link", "name": "Related", "alias": "related",
+                 "datatype": "resource-instance-list", "nodegroup_id": NG_LINK,
+                 "graph_id": "g", "is_collector": true},
+                {"nodeid": "n-name", "name": "Label", "alias": "label",
+                 "datatype": "string", "nodegroup_id": NG_NAME,
+                 "graph_id": "g", "is_collector": true},
+            ],
+            "nodegroups": [
+                {"nodegroupid": NG_LINK, "cardinality": "n", "parentnodegroup_id": null},
+                {"nodegroupid": NG_NAME, "cardinality": "1", "parentnodegroup_id": null},
+            ],
+            "edges": [
+                {"domainnode_id": "root", "rangenode_id": "n-link", "graph_id": "g"},
+                {"domainnode_id": "root", "rangenode_id": "n-name", "graph_id": "g"},
+            ],
+        }))
+        .unwrap();
+        g.build_indices();
+        g
+    }
+
+    fn lower(expr: &Expr) -> String {
+        let g = graph();
+        let registry = ros_madair_handlers::default_registry();
+        compile_expr(
+            expr,
+            &g,
+            &[&g],
+            &registry,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+        )
+        .expect("compiles")
+    }
+
+    fn links_to(target: &str) -> Expr {
+        Expr::HasLink {
+            path: "related".into(),
+            target: Some(target.into()),
+        }
+    }
+    const UNIVERSE: &str = "SELECT DISTINCT resource_id FROM tiles \
+                            WHERE nodegroup_id IN ('ng-link', 'ng-name')";
+
+    #[test]
+    fn vacuous_and_negated_lowerings_are_model_scoped() {
+        // G4: the universe is the model's own nodegroups, never the bare `tiles`.
+        assert_eq!(lower(&Expr::All(vec![])), UNIVERSE);
+        assert!(
+            lower(&Expr::Not(Box::new(links_to("x")))).starts_with(&format!("{UNIVERSE} EXCEPT ("))
+        );
+        let g = graph();
+        let q = Query {
+            model: "g".into(),
+            r#where: None,
+            measures: vec![],
+            limit: None,
+        };
+        let sql = compile_query(
+            &q,
+            &g,
+            &[&g],
+            &ros_madair_handlers::default_registry(),
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(sql, UNIVERSE);
+    }
 
     #[test]
     fn set_join_parenthesizes_every_operand() {
