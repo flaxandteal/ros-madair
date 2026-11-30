@@ -1,0 +1,32 @@
+{
+ "A static routed hybrid+alt \u2192 def": {
+  "float32": {
+   "name": 0.917,
+   "describe": 0.338,
+   "context": 0.875,
+   "bare": 1.0
+  },
+  "int8": {
+   "name": 0.917,
+   "describe": 0.351,
+   "context": 0.875,
+   "bare": 1.0
+  },
+  "queries_whose_rank_changed": 38
+ },
+ "B bge routed hybrid+alt \u2192 def": {
+  "float32": {
+   "name": 0.929,
+   "describe": 0.405,
+   "context": 0.924,
+   "bare": 1.0
+  },
+  "int8": {
+   "name": 0.929,
+   "describe": 0.405,
+   "context": 0.924,
+   "bare": 1.0
+  },
+  "queries_whose_rank_changed": 22
+ }
+}

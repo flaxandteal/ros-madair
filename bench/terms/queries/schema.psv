@@ -1,0 +1,161 @@
+# Schema test queries (graphs and nodes) for the term-resolution spike.
+#
+# Format:  class | query | context | target[; target ...]
+#   target = source:Graph > Ancestor > Node   (full path, case/space-insensitive)
+#          | name=<node name>                 (every node with that name)
+#   sources: arches-her (Heritage Item, Person), aonach, greasan.
+#   Several targets = any of them is correct, EXCEPT class s-bare where all are
+#   correct and the call should flag the result ambiguous.
+#
+# Classes:
+#   s-graph   which model (graph)? blind paraphrase
+#   s-para    which field? blind paraphrase avoiding the node name's words
+#   s-flat    node name + model/branch hint in one flat phrase
+#   s-struct  node name + separate context, or a guessed slash path
+#   s-onto    anchored on a CIDOC-CRM / SOSA class or property label
+#   s-typo    misspelt node name
+#   s-bare    bare node name that exists in several models/branches
+#
+# WRITTEN BY THE SPIKE AUTHOR WITH THE NAMES IN VIEW (leaks; see the design note).
+
+# ---------------------------------------------------------------- s-graph
+s-graph | insurance contract || aonach:InsurancePolicy
+s-graph | monument or archaeological site record || arches-her:Heritage Item
+s-graph | flood extent polygon || aonach:HazardFootprint
+s-graph | measurement reading from a device || aonach:Observation
+s-graph | monitoring device || aonach:Sensor
+s-graph | company or agency || aonach:Organisation; greasan:Organization
+s-graph | dictionary headword record || greasan:Lexical Entry
+s-graph | townland or geographic feature || greasan:Place
+s-graph | simulated disaster || aonach:ScenarioEvent
+s-graph | example sentence quoted from a corpus || greasan:External Example
+s-graph | structure such as a house or hospital || aonach:Building
+s-graph | what a policy covers || aonach:InsuranceCoverage
+s-graph | annotation || greasan:Note
+s-graph | individual human being || arches-her:Person; aonach:Person; greasan:Person
+
+# ---------------------------------------------------------------- s-para
+s-para | when the individual died || arches-her:Person > Death > Death Time Span; arches-her:Person > Death
+s-para | where someone was born || arches-her:Person > Birth > Place of Birth; arches-her:Person > Birth > Place of Birth > Birthplace; arches-her:Person > Birth > Place of Birth > Birthplace > Birth Place
+s-para | family name || arches-her:Person > Name > Surnames > Surname; arches-her:Person > Name > Surnames
+s-para | given name || arches-her:Person > Name > Forenames > Forename; arches-her:Person > Name > Forenames
+s-para | how tall the structure is || aonach:Building > Height dimension > Height (m); aonach:Building > Height dimension
+s-para | how many people it can hold || aonach:Building > Capacity dimension > Occupant capacity; aonach:Building > Capacity dimension
+s-para | outline polygon of the structure || aonach:Building > Location > Footprint
+s-para | whether the structure is listed or protected || aonach:Building > Heritage status
+s-para | what the monument is made of || arches-her:Heritage Item > Construction Phases > Main Construction Material; arches-her:Heritage Item > Components > Component > Component Material; arches-her:Heritage Item > Construction Phases > Covering Material
+s-para | legal protection category of a monument || arches-her:Heritage Item > Designation and Protection Assignment > Designation or Protection Type
+s-para | listing level such as I or II* || arches-her:Heritage Item > Designation and Protection Assignment > Grade
+s-para | radiocarbon lab code || arches-her:Heritage Item > Scientific Date Assignment > Laboratory References > Laboratory Reference; arches-her:Heritage Item > Scientific Date Assignment > Laboratory References
+s-para | zip code of the monument || arches-her:Heritage Item > Location Data > Addresses > Postcode > Postcode Value; arches-her:Heritage Item > Location Data > Addresses > Postcode
+s-para | who owns the rights to the photograph || name=copyright holder
+s-para | amount of money covered || aonach:InsurancePolicy > Sum insured dimension > Total sum insured; aonach:Building > Value dimension > Insured value; aonach:InsurancePolicy > Sum insured dimension
+s-para | company underwriting the risk || aonach:InsurancePolicy > Insurer
+s-para | measured number || aonach:Observation > Result value
+s-para | which device took the reading || aonach:Observation > Made by sensor
+s-para | when the cover begins || aonach:InsurancePolicy > Effective time-span > Effective from; aonach:InsurancePolicy > Effective time-span
+s-para | how bad the damage is || name=severity band
+s-para | number of people hit || aonach:Exposure > Affected count dimension > Affected count; aonach:Exposure > Affected count dimension
+s-para | word class such as noun or verb || greasan:Lexical Entry > Part of Speech
+s-para | phonetic transcription of how the word is said || greasan:Lexical Entry > Pronunciation > IPA Value; greasan:Lexical Entry > Pronunciation
+s-para | meaning of the word || greasan:Lexical Entry > Senses > Gloss; greasan:Lexical Entry > Senses
+s-para | origin and history of the word || name=etymology; name=etymology text
+s-para | masculine or feminine || greasan:Lexical Entry > Gender
+s-para | regional variety of the language || name=dialect
+s-para | north south coordinate || greasan:Place > Latitude
+s-para | public signing key || greasan:Organization > Verification Key
+s-para | website of the body || greasan:Organization > Homepage
+s-para | who the individual works for || aonach:Person > Employer
+s-para | on or off shift || aonach:Person > Duty status
+s-para | who made the device || aonach:Sensor > Manufacturer note
+s-para | kind of disaster || name=hazard type; aonach:ScenarioEvent > Event type
+s-para | branch of industry || aonach:Organisation > Sector
+s-para | reuse terms of the dataset || greasan:Layer > Licensing > Licence; greasan:Layer > Licensing
+s-para | underlying rock at the site || arches-her:Heritage Item > Location Data > Land Use Classification Assignment > Geology
+s-para | ordnance survey map coordinates || arches-her:Heritage Item > Location Data > National Grid References > National Grid Reference; arches-her:Heritage Item > Location Data > National Grid References
+s-para | era of history it was built in || arches-her:Heritage Item > Construction Phases > Cultural Period
+s-para | what the monument was used as || arches-her:Heritage Item > Use Phase > Use Phase Classification > Functional Type
+
+# ---------------------------------------------------------------- s-flat
+s-flat | sensor name || aonach:Sensor > Name
+s-flat | building name || aonach:Building > Name
+s-flat | organisation name || aonach:Organisation > Name; greasan:Organization > Name
+s-flat | place name || greasan:Place > Name
+s-flat | notes on the insurance policy || aonach:InsurancePolicy > Notes
+s-flat | observation notes || aonach:Observation > Notes
+s-flat | hazard model name || aonach:HazardModel > Name
+s-flat | confidence of the exposure estimate || aonach:Exposure > Confidence
+s-flat | dialect of the pronunciation || greasan:Lexical Entry > Pronunciation > Dialect
+s-flat | association type for archives || arches-her:Heritage Item > Associated Archives > Association Type
+s-flat | association type for actors || arches-her:Heritage Item > Associated Actors > Association Type; arches-her:Person > Associated Actors > Association Type
+s-flat | monument description || arches-her:Heritage Item > Descriptions > Description
+s-flat | layer description || greasan:Layer > Description; greasan:Layer > Description > Description Text
+s-flat | construction technique of a component || arches-her:Heritage Item > Components > Construction Technique
+s-flat | start date of the scenario || aonach:ScenarioEvent > Event time-span > Start date
+s-flat | severity band of the hazard footprint || aonach:HazardFootprint > Severity band
+s-flat | method used by the hazard model || aonach:HazardModel > Method
+
+# ---------------------------------------------------------------- s-struct
+s-struct | name | sensor | aonach:Sensor > Name
+s-struct | name | organisation | aonach:Organisation > Name; greasan:Organization > Name
+s-struct | notes | building | aonach:Building > Notes
+s-struct | notes | sensor | aonach:Sensor > Notes
+s-struct | confidence | hazard footprint | aonach:HazardFootprint > Confidence
+s-struct | confidence | grammatical class | greasan:Lexical Entry > Grammatical Class > Confidence
+s-struct | dialect | senses | greasan:Lexical Entry > Senses > Dialect
+s-struct | dialect | forms | greasan:Lexical Entry > Forms > Dialect
+s-struct | description | note | greasan:Note > Description
+s-struct | severity band | exposure | aonach:Exposure > Severity band
+s-struct | hazard type | hazard model | aonach:HazardModel > Hazard type
+s-struct | method | observation | aonach:Observation > Method
+s-struct | association type | monuments | arches-her:Heritage Item > Associated Monuments, Areas and Artefacts > Association Type; arches-her:Person > Associated Monuments, Areas and Artefacts > Association Type
+s-struct | updater name | spatial record | arches-her:Heritage Item > Location Data > Geometry > Spatial Record Update > Spatial Record Updater > Updater Names > Updater Name
+s-struct | updater name | audit | arches-her:Heritage Item > Audit Metadata > Audit Update > Updater > Updater Names > Updater Name; arches-her:Person > Audit Metadata > Audit Update > Updater > Updater Names > Updater Name
+s-struct | Building/Height || aonach:Building > Height dimension > Height (m); aonach:Building > Height dimension
+s-struct | Person/Death/Place || arches-her:Person > Death > Place of Death; arches-her:Person > Death > Place of Death > Deathplace > Death Place; arches-her:Person > Death > Place of Death > Deathplace
+s-struct | Heritage Item/Address/Postcode || arches-her:Heritage Item > Location Data > Addresses > Postcode; arches-her:Heritage Item > Location Data > Addresses > Postcode > Postcode Value
+s-struct | Sensor/Deployment/Start || aonach:Sensor > Deployment time-span > Deployment start
+s-struct | Lexical Entry/Pronunciation/IPA || greasan:Lexical Entry > Pronunciation > IPA Value
+
+# ---------------------------------------------------------------- s-onto
+s-onto | E53 Place of the building || aonach:Building > Location; aonach:Building > Site
+s-onto | P108i was produced by | building | aonach:Building > Production event
+s-onto | E57 Material | heritage item construction phase | arches-her:Heritage Item > Construction Phases > Main Construction Material; arches-her:Heritage Item > Construction Phases > Covering Material
+s-onto | P82a begin of the begin | sensor deployment | aonach:Sensor > Deployment time-span > Deployment start
+s-onto | P82b end of the end | insurance policy | aonach:InsurancePolicy > Effective time-span > Effective to
+s-onto | E41 Appellation | scenario event | aonach:ScenarioEvent > Name
+s-onto | E42 Identifier | observation | aonach:Observation > Observation ID
+s-onto | E54 Dimension | hazard footprint | aonach:HazardFootprint > Area dimension; aonach:HazardFootprint > Area dimension > Area (sq km)
+s-onto | E21 Person || aonach:Person
+s-onto | E74 Group || aonach:Organisation
+s-onto | P4 has time-span | use phase | arches-her:Heritage Item > Use Phase > Use Phase Timespan
+s-onto | E56 Language | heritage item description | arches-her:Heritage Item > Descriptions > Description Language
+s-onto | P100i died in || arches-her:Person > Death
+s-onto | P98i was born || arches-her:Person > Birth
+s-onto | E52 Time-Span of the production of the building || aonach:Building > Production event > Production time-span
+s-onto | E39 Actor who keeps the archive || arches-her:Heritage Item > Associated Archives > Associated Archive Objects > Archive Holder
+s-onto | sosa madeBySensor || aonach:Observation > Made by sensor
+s-onto | E22 Human-Made Object || aonach:Building
+s-onto | E30 Right over images | heritage item | arches-her:Heritage Item > Images > Copyright
+s-onto | E4 Period | construction phase | arches-her:Heritage Item > Construction Phases > Cultural Period
+
+# ---------------------------------------------------------------- s-typo
+s-typo | heigth dimension || aonach:Building > Height dimension
+s-typo | pronounciation || greasan:Lexical Entry > Pronunciation
+s-typo | etymolgy text || name=etymology text
+s-typo | insurred value || aonach:Building > Value dimension > Insured value
+s-typo | obervation id || aonach:Observation > Observation ID
+s-typo | manufacurer note || aonach:Sensor > Manufacturer note
+s-typo | lattitude || greasan:Place > Latitude
+
+# ---------------------------------------------------------------- s-bare (expect all + ambiguous flag)
+s-bare | name || name=name
+s-bare | notes || name=notes
+s-bare | confidence || name=confidence
+s-bare | dialect || name=dialect
+s-bare | association type || name=association type
+s-bare | description || name=description
+s-bare | updater name || name=updater name
+s-bare | severity band || name=severity band
+s-bare | hazard type || name=hazard type
+s-bare | method || name=method
