@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `ros-madair-mcp`: serve one stack of layers over MCP on stdio.
+
+use ros_madair_mcp::{config, protocol, session::Session};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let config = match config::parse(&args, &|k| std::env::var(k).ok()) {
+        Ok(c) => c,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let session = match Session::open(&config) {
+        Ok(s) => s,
+        Err(message) => {
+            // A layer the trust policy refuses, a missing directory, no graphs.
+            eprintln!("ros-madair-mcp: cannot open: {message}");
+            std::process::exit(1);
+        }
+    };
+    eprintln!(
+        "ros-madair-mcp: {} layer(s), {} model(s); serving on stdio",
+        config.layers.len(),
+        session.models.len()
+    );
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    if let Err(e) = protocol::serve(&session, stdin.lock(), stdout.lock()) {
+        eprintln!("ros-madair-mcp: {e}");
+        std::process::exit(1);
+    }
+}

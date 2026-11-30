@@ -1,0 +1,808 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Resolving **model** and **field** slots against the model graphs. Needs no
+//! head: everything here is read from the graphs the server was given.
+//!
+//! - An exact reference resolves to itself, by the IR's own rules, with no
+//!   fuzzy matching. A plain string that names nothing is then read as a guess
+//!   (and the answer says so).
+//! - A guessed model matches on name, slug and the labels of its classes; a
+//!   `class` beside the guess is a hard constraint.
+//! - A guessed field matches on name, alias, its class and property labels and
+//!   the node path above it. `class` (the field's own node) and `domain_class`
+//!   (its parent node) are hard constraints. `property` is evidence: a field
+//!   that carries it gains [`PROPERTY_EVIDENCE`], one that carries a DIFFERENT
+//!   property loses as much, and one with no property recorded is untouched.
+
+use std::collections::HashSet;
+
+use ros_madair_duck::OntologyExpansion;
+use ros_madair_query::{FieldRef, ModelRef, NodePredicate};
+use ros_madair_resolve::onto::{distinct_matches, label_forms, readable};
+use ros_madair_resolve::text::norm;
+use ros_madair_resolve::{
+    decide_ranked, ranked, score, Candidate, Guess, Index, IndexOptions, Item, LabelKind, Params,
+    Status,
+};
+use serde_json::json;
+
+use crate::request::{FieldSlot, GuessKind, GuessSpec, ModelSlot, Slot};
+use crate::session::{Field, Model};
+use crate::slots::{CandidateOut, Log, Pick, ResolvedSlot, SlotReport, SlotStatus, CANDIDATE_CAP};
+
+/// What a property given beside a field guess is worth when the candidate
+/// carries it (and costs when the candidate carries a different one). Larger
+/// than the gap between an exact name and a poor one plus full hierarchy
+/// context, so the property decides between two annotated fields; a field with
+/// no property recorded keeps its name score and can still win on it.
+pub const PROPERTY_EVIDENCE: f32 = 0.6;
+
+/// What kind of field a slot needs (the structure check: the operator must fit
+/// the field's type).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    Concept,
+    Link,
+    Range,
+    Bbox,
+    Any,
+}
+
+impl Want {
+    pub fn fits(&self, field: &Field) -> bool {
+        match self {
+            Want::Concept => field.predicate == NodePredicate::Concept,
+            Want::Link => field.predicate == NodePredicate::Link,
+            Want::Range => field.predicate == NodePredicate::Range,
+            Want::Bbox => field.predicate == NodePredicate::Bbox,
+            Want::Any => true,
+        }
+    }
+    pub fn describe(&self) -> &'static str {
+        match self {
+            Want::Concept => "a concept or reference field",
+            Want::Link => "a link (resource-instance) field",
+            Want::Range => "a date or number field",
+            Want::Bbox => "a geometry field",
+            Want::Any => "a field",
+        }
+    }
+}
+
+/// What a filter kind is called, for a field of each type.
+pub fn filter_of(field: &Field) -> &'static str {
+    match field.predicate {
+        NodePredicate::Concept => "concept",
+        NodePredicate::Range => "range",
+        NodePredicate::Bbox => "bbox",
+        NodePredicate::Link => "link",
+        NodePredicate::Detail if field.text => "text",
+        NodePredicate::Detail => "none",
+    }
+}
+
+/// A resolved model slot.
+pub struct ModelPick {
+    /// Indices into the session's models: one, or every model of a class.
+    pub models: Vec<usize>,
+    /// What the typed query carries: the graph id, or the class as given.
+    pub reference: ModelRef,
+}
+
+/// A resolved field slot.
+pub struct FieldPick {
+    /// `(model, field)` for every scope model that has the field.
+    pub fields: Vec<(usize, usize)>,
+    /// What the typed query carries.
+    pub reference: FieldRef,
+}
+
+fn looks_like_id(s: &str) -> bool {
+    let hex = s.chars().filter(|c| c.is_ascii_hexdigit()).count();
+    s.contains("://") || (s.len() == 36 && s.matches('-').count() == 4 && hex == 32)
+}
+
+fn names_of(models: &[Model], which: &[usize]) -> String {
+    which
+        .iter()
+        .map(|m| models[*m].name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn model_candidate(m: &Model, matched: &str) -> CandidateOut {
+    let mut c = CandidateOut {
+        id: m.graph_id.clone(),
+        label: m.name.clone(),
+        matched: matched.to_string(),
+        records: m.records,
+        ..Default::default()
+    };
+    if !m.classes.is_empty() {
+        c.extra.insert("classes".into(), json!(m.classes));
+    }
+    c
+}
+
+fn matched_text(index: &Index, c: &Candidate, names: &[String]) -> String {
+    let mut out = match c.via {
+        Some(l) => {
+            let label = &index.item(c.item).labels[l];
+            if label.kind == LabelKind::Preferred {
+                label.kind.as_str().to_string()
+            } else {
+                format!("{} \"{}\"", label.kind.as_str(), label.text)
+            }
+        }
+        None => String::new(),
+    };
+    if names.len() > 1 {
+        if let Some(n) = names.get(c.alternative) {
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(&format!("via \"{n}\""));
+        }
+    }
+    out
+}
+
+/// The distinct IRIs a short ontology term names among `stored`; `Err` with a
+/// pending slot when it names two different ones, `Ok(empty)` when none.
+fn settle_term(
+    given: &str,
+    stored: &[&str],
+    slot: &str,
+    what: &str,
+    log: &mut Log,
+) -> Option<Vec<String>> {
+    let found = distinct_matches(given, stored.iter().copied());
+    if found.len() > 1 {
+        log.pending.push(
+            SlotReport::new(slot, SlotStatus::Ambiguous)
+                .guess(&[given.to_string()], &[])
+                .note(format!(
+                    "'{given}' names {} different {what} among the candidates; give the full IRI or a prefixed name.",
+                    found.len()
+                ))
+                .candidates(
+                    found
+                        .iter()
+                        .map(|iri| CandidateOut {
+                            id: iri.to_string(),
+                            label: readable(iri),
+                            ..Default::default()
+                        })
+                        .collect(),
+                ),
+        );
+        return None;
+    }
+    Some(found.into_iter().map(String::from).collect())
+}
+
+pub fn resolve_model(
+    models: &[Model],
+    slot: &ModelSlot,
+    slot_path: &str,
+    params: &Params,
+    expansion: &OntologyExpansion,
+    log: &mut Log,
+) -> Result<Pick<ModelPick>, String> {
+    let spec = match slot {
+        Slot::Exact(ModelRef::Class(class)) => {
+            let which: Vec<usize> = (0..models.len())
+                .filter(|&m| models[m].classes.iter().any(|s| expansion.class_matches(class, s)))
+                .collect();
+            if which.is_empty() {
+                let mut have: Vec<&str> = models.iter().flat_map(|m| m.classes.iter().map(String::as_str)).collect();
+                have.sort_unstable();
+                have.dedup();
+                return Err(format!(
+                    "{slot_path}: no model declares class '{class}' (an exact class reference is matched as written). Classes declared: {}",
+                    if have.is_empty() { "none".to_string() } else { have.join(", ") }
+                ));
+            }
+            for m in &which {
+                log.names.insert(models[*m].graph_id.clone(), json!(models[*m].name));
+            }
+            return Ok(Pick::Done(ModelPick {
+                models: which,
+                reference: ModelRef::Class(class.clone()),
+            }));
+        }
+        Slot::Exact(ModelRef::Id(s)) => {
+            let mut which: Vec<usize> = (0..models.len())
+                .filter(|&m| models[m].graph_id == *s || models[m].slug == *s || models[m].name == *s)
+                .collect();
+            if which.is_empty() {
+                let lower = s.to_lowercase();
+                which = (0..models.len())
+                    .filter(|&m| models[m].slug == lower || models[m].name.to_lowercase() == lower)
+                    .collect();
+            }
+            match which.len() {
+                1 => {
+                    let m = &models[which[0]];
+                    log.names.insert(m.graph_id.clone(), json!(m.name));
+                    return Ok(Pick::Done(ModelPick {
+                        reference: ModelRef::Id(m.graph_id.clone()),
+                        models: which,
+                    }));
+                }
+                0 if looks_like_id(s) => {
+                    return Err(format!(
+                        "{slot_path}: no model with id '{s}'. Models: {}",
+                        names_of(models, &(0..models.len()).collect::<Vec<_>>())
+                    ));
+                }
+                0 => {
+                    log.notes.push(format!(
+                        "{slot_path}: '{s}' is not a model id, slug or name; it was read as a guess."
+                    ));
+                    GuessSpec::from_plain(s)
+                }
+                _ => {
+                    log.pending.push(
+                        SlotReport::new(slot_path, SlotStatus::Ambiguous)
+                            .guess(&[s.clone()], &[])
+                            .note("several models have this name; pass one by id.")
+                            .candidates(which.iter().map(|m| model_candidate(&models[*m], "name")).collect()),
+                    );
+                    return Ok(Pick::Pending);
+                }
+            }
+        }
+        Slot::Guess(spec) => spec.clone(),
+    };
+
+    let names = spec.names();
+    if names.is_empty() {
+        return Err(format!("{slot_path}: the guess is empty"));
+    }
+    if spec.kind == GuessKind::Description {
+        return Err(format!(
+            "{slot_path}: a model cannot be found by description; give a name or a class. Call `overview` for the models."
+        ));
+    }
+    // The class constraint (hard).
+    let mut allowed: Vec<bool> = vec![true; models.len()];
+    if let Some(class) = &spec.class {
+        let stored: Vec<&str> = models.iter().flat_map(|m| m.classes.iter().map(String::as_str)).collect();
+        let Some(found) = settle_term(class, &stored, &format!("{slot_path}.class"), "classes", log) else {
+            return Ok(Pick::Pending);
+        };
+        if found.is_empty() {
+            let mut have: Vec<&str> = stored.clone();
+            have.sort_unstable();
+            have.dedup();
+            log.pending.push(
+                SlotReport::new(&format!("{slot_path}.class"), SlotStatus::Unmatched)
+                    .guess(&[class.clone()], &[])
+                    .note("no model carries this class (a class beside a guess is a hard constraint). The classes models carry are listed.")
+                    .candidates(
+                        have.iter()
+                            .map(|iri| CandidateOut {
+                                id: iri.to_string(),
+                                label: readable(iri),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
+            );
+            return Ok(Pick::Pending);
+        }
+        for (m, ok) in allowed.iter_mut().enumerate() {
+            *ok = models[m]
+                .classes
+                .iter()
+                .any(|s| found.iter().any(|w| expansion.class_matches(w, s)));
+        }
+    }
+    let items: Vec<Item> = models
+        .iter()
+        .enumerate()
+        .map(|(m, model)| {
+            let mut item = Item::new(m.to_string()).label(LabelKind::Preferred, model.name.clone());
+            if norm(&model.slug) != norm(&model.name) {
+                item = item.label(LabelKind::Alias, model.slug.replace('-', " "));
+            }
+            for form in model.classes.iter().flat_map(|c| label_forms(c)) {
+                item = item.label(LabelKind::Ontology, form);
+            }
+            item
+        })
+        .collect();
+    let index = Index::build(items, &IndexOptions::default());
+    let mut guess = Guess::any(names.clone());
+    for h in spec.hints() {
+        guess = guess.under(h);
+    }
+    let scores = score(&index, &guess, params);
+    let all = ranked(&index, &scores, &|i| allowed[i]);
+    let outcome = decide_ranked(&all, params, CANDIDATE_CAP);
+    let out = |c: &Candidate| model_candidate(&models[c.item], &matched_text(&index, c, &names));
+    match outcome.status {
+        Status::Resolved => {
+            let c = &outcome.candidates[0];
+            let model = &models[c.item];
+            log.names.insert(model.graph_id.clone(), json!(model.name));
+            log.resolved.push(ResolvedSlot {
+                slot: slot_path.to_string(),
+                guess: names.clone(),
+                id: model.graph_id.clone(),
+                label: model.name.clone(),
+                path: String::new(),
+                matched: matched_text(&index, c, &names),
+                records: model.records,
+            });
+            Ok(Pick::Done(ModelPick {
+                models: vec![c.item],
+                reference: ModelRef::Id(model.graph_id.clone()),
+            }))
+        }
+        Status::Ambiguous => {
+            let mut report = SlotReport::new(slot_path, SlotStatus::Ambiguous)
+                .guess(&names, &spec.hints())
+                .candidates(outcome.candidates.iter().map(out).collect());
+            let by_class = outcome.candidates.iter().all(|c| {
+                c.via.is_some_and(|l| index.item(c.item).labels[l].kind == LabelKind::Ontology)
+            });
+            if by_class {
+                report = report.note("these models share the class matched; to query all of them at once pass \"model\": {\"class\": \"<IRI>\"}.");
+            }
+            log.pending.push(report);
+            Ok(Pick::Pending)
+        }
+        Status::Unmatched => {
+            // Recall first: every model allowed, nearest first, then the rest.
+            let mut list: Vec<CandidateOut> = all.iter().map(out).collect();
+            for (m, model) in models.iter().enumerate() {
+                if allowed[m] && !all.iter().any(|c| c.item == m) {
+                    list.push(model_candidate(model, ""));
+                }
+            }
+            log.pending.push(
+                SlotReport::new(slot_path, SlotStatus::Unmatched)
+                    .guess(&names, &spec.hints())
+                    .note("no model name, slug or class label matches. The models are listed, nearest first; `overview` describes them.")
+                    .candidates(list),
+            );
+            Ok(Pick::Pending)
+        }
+    }
+}
+
+fn field_path(models: &[Model], scope: &[usize], m: usize, f: usize) -> String {
+    let model = &models[m];
+    let field = &model.fields[f];
+    // The names of the nodes above it, then its own.
+    let mut names: Vec<&str> = Vec::new();
+    let parts: Vec<&str> = field.path.split('.').collect();
+    for i in 1..parts.len() {
+        let prefix = parts[..i].join(".");
+        if let Some(parent) = model.fields.iter().find(|x| x.path == prefix) {
+            names.push(parent.name.as_str());
+        }
+    }
+    names.push(field.name.as_str());
+    let _ = scope;
+    format!("{} > {}", model.name, names.join(" > "))
+}
+
+fn field_candidate(models: &[Model], scope: &[usize], m: usize, f: usize, matched: &str) -> CandidateOut {
+    let field = &models[m].fields[f];
+    let mut c = CandidateOut {
+        id: field.reference.clone(),
+        label: field.name.clone(),
+        path: field_path(models, scope, m, f),
+        matched: matched.to_string(),
+        ..Default::default()
+    };
+    c.extra.insert("datatype".into(), json!(field.datatype));
+    c.extra.insert("filter".into(), json!(filter_of(field)));
+    if !field.classes.is_empty() {
+        c.extra.insert("class".into(), json!(field.classes.join(", ")));
+    }
+    if !field.properties.is_empty() {
+        c.extra.insert("property".into(), json!(field.properties.join(", ")));
+    }
+    if scope.len() > 1 {
+        c.extra.insert("model".into(), json!(models[m].graph_id));
+    }
+    c
+}
+
+/// The refusal for a field in a nodegroup the tier cut, in the compiler's words.
+fn denied(field: &Field, excluded: &HashSet<String>) -> Option<String> {
+    let ng = field.nodegroup.as_deref()?;
+    excluded.contains(ng).then(|| {
+        format!(
+            "denied: '{}' is out of scope for this tier (nodegroup '{ng}' was excluded at emit)",
+            field.reference
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_field(
+    models: &[Model],
+    scope: &[usize],
+    slot: &FieldSlot,
+    want: Want,
+    slot_path: &str,
+    params: &Params,
+    expansion: &OntologyExpansion,
+    excluded: &HashSet<String>,
+    log: &mut Log,
+) -> Result<Pick<FieldPick>, String> {
+    let scope_names = names_of(models, scope);
+    let fitting = |limit: usize| -> String {
+        let mut v: Vec<&str> = scope
+            .iter()
+            .flat_map(|m| models[*m].fields.iter())
+            .filter(|f| want.fits(f) && denied(f, excluded).is_none())
+            .map(|f| f.reference.as_str())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        let more = v.len().saturating_sub(limit);
+        let mut s = v.into_iter().take(limit).collect::<Vec<_>>().join(", ");
+        if more > 0 {
+            s.push_str(&format!(" (+{more} more; see `browse`)"));
+        }
+        if s.is_empty() {
+            "none".into()
+        } else {
+            s
+        }
+    };
+    let spec = match slot {
+        Slot::Exact(FieldRef::Alias(s)) => {
+            let found: Vec<(usize, usize)> = scope
+                .iter()
+                .flat_map(|&m| {
+                    models[m]
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| f.alias == *s || f.path == *s)
+                        .map(move |(f, _)| (m, f))
+                })
+                .collect();
+            if found.is_empty() {
+                log.notes.push(format!(
+                    "{slot_path}: '{s}' is not a field alias of {scope_names}; it was read as a guess."
+                ));
+                GuessSpec::from_plain(s)
+            } else {
+                let ok: Vec<(usize, usize)> =
+                    found.iter().copied().filter(|(m, f)| want.fits(&models[*m].fields[*f])).collect();
+                if ok.is_empty() {
+                    let f = &models[found[0].0].fields[found[0].1];
+                    return Err(format!(
+                        "{slot_path}: '{s}' is a {} field ({}); this condition needs {}. Fields of {scope_names} that fit: {}",
+                        f.datatype,
+                        match filter_of(f) {
+                            "none" => "not filterable; read it with `get`".to_string(),
+                            k => format!("it takes a `{k}` condition"),
+                        },
+                        want.describe(),
+                        fitting(12)
+                    ));
+                }
+                for (m, f) in &ok {
+                    if let Some(refusal) = denied(&models[*m].fields[*f], excluded) {
+                        return Err(refusal);
+                    }
+                }
+                return Ok(Pick::Done(FieldPick {
+                    fields: ok,
+                    reference: FieldRef::Alias(s.clone()),
+                }));
+            }
+        }
+        Slot::Exact(FieldRef::Property(p)) => {
+            let found: Vec<(usize, usize)> = scope
+                .iter()
+                .flat_map(|&m| {
+                    models[m]
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| want.fits(f) && f.properties.iter().any(|s| expansion.property_matches(p, s)))
+                        .map(move |(f, _)| (m, f))
+                })
+                .collect();
+            if want == Want::Link {
+                // The IR addresses a link by property itself: unchanged.
+                return Ok(Pick::Done(FieldPick {
+                    fields: found,
+                    reference: FieldRef::Property(p.clone()),
+                }));
+            }
+            // Elsewhere the IR takes an alias; the property must single one out.
+            let mut aliases: Vec<&str> = found.iter().map(|(m, f)| models[*m].fields[*f].reference.as_str()).collect();
+            aliases.sort_unstable();
+            aliases.dedup();
+            return match aliases.len() {
+                0 => Err(format!(
+                    "{slot_path}: no field of {scope_names} that is {} carries property '{p}' (an exact property reference is matched as written). Fields that fit: {}",
+                    want.describe(),
+                    fitting(12)
+                )),
+                1 => {
+                    for (m, f) in &found {
+                        if let Some(refusal) = denied(&models[*m].fields[*f], excluded) {
+                            return Err(refusal);
+                        }
+                    }
+                    let reference = aliases[0].to_string();
+                    Ok(Pick::Done(FieldPick {
+                        fields: found,
+                        reference: FieldRef::Alias(reference),
+                    }))
+                }
+                _ => {
+                    log.pending.push(
+                        SlotReport::new(slot_path, SlotStatus::Ambiguous)
+                            .guess(&[p.clone()], &[])
+                            .note("several fields carry this property; this condition takes one field. Pass its alias.")
+                            .candidates(
+                                found
+                                    .iter()
+                                    .filter(|(m, f)| denied(&models[*m].fields[*f], excluded).is_none())
+                                    .map(|(m, f)| field_candidate(models, scope, *m, *f, "property"))
+                                    .collect(),
+                            ),
+                    );
+                    Ok(Pick::Pending)
+                }
+            };
+        }
+        Slot::Guess(spec) => spec.clone(),
+    };
+
+    let names = spec.names();
+    if names.is_empty() {
+        return Err(format!("{slot_path}: the guess is empty"));
+    }
+    // One item per scope model (context only) and per field.
+    let mut items: Vec<Item> = Vec::new();
+    let mut owner: Vec<Option<(usize, usize)>> = Vec::new();
+    for &m in scope {
+        let model = &models[m];
+        let mut item = Item::new(format!("m{m}")).label(LabelKind::Preferred, model.name.clone());
+        if norm(&model.slug) != norm(&model.name) {
+            item = item.label(LabelKind::Alias, model.slug.replace('-', " "));
+        }
+        items.push(item.context_only());
+        owner.push(None);
+        for (f, field) in model.fields.iter().enumerate() {
+            let mut item = Item::new(format!("m{m}:{}", field.path)).label(LabelKind::Preferred, field.name.clone());
+            let alias = field.alias.replace('_', " ");
+            if norm(&alias) != norm(&field.name) {
+                item = item.label(LabelKind::Alias, alias);
+            }
+            for form in field.classes.iter().chain(&field.properties).flat_map(|t| label_forms(t)) {
+                item = item.label(LabelKind::Ontology, form);
+            }
+            let parent = field
+                .path
+                .rfind('.')
+                .map(|i| format!("m{m}:{}", &field.path[..i]))
+                .unwrap_or_else(|| format!("m{m}"));
+            item = item.parent(parent);
+            if let Some(d) = &field.description {
+                item = item.note(d.clone());
+            }
+            items.push(item);
+            owner.push(Some((m, f)));
+        }
+    }
+    let index = Index::build(items, &IndexOptions::default());
+    let field_at = |i: usize| -> Option<&Field> { owner[i].map(|(m, f)| &models[m].fields[f]) };
+
+    // Hard constraints: the kind the operator needs, and the classes.
+    let mut allowed: Vec<bool> = (0..index.len())
+        .map(|i| field_at(i).is_some_and(|f| want.fits(f)))
+        .collect();
+    for (given, what, sub_slot, get) in [
+        (&spec.class, "classes", "class", (|f: &Field| &f.classes) as fn(&Field) -> &Vec<String>),
+        (&spec.domain_class, "classes", "domain_class", |f: &Field| &f.domain_classes),
+    ] {
+        let Some(given) = given else { continue };
+        let stored: Vec<&str> = (0..index.len())
+            .filter(|&i| allowed[i])
+            .filter_map(field_at)
+            .flat_map(|f| get(f).iter().map(String::as_str))
+            .collect();
+        let Some(found) = settle_term(given, &stored, &format!("{slot_path}.{sub_slot}"), what, log) else {
+            return Ok(Pick::Pending);
+        };
+        if found.is_empty() {
+            let mut have = stored.clone();
+            have.sort_unstable();
+            have.dedup();
+            log.pending.push(
+                SlotReport::new(&format!("{slot_path}.{sub_slot}"), SlotStatus::Unmatched)
+                    .guess(&[given.clone()], &[])
+                    .note(format!(
+                        "no field of {scope_names} that is {} carries this class (a class beside a guess is a hard constraint). The classes such fields carry are listed.",
+                        want.describe()
+                    ))
+                    .candidates(
+                        have.iter()
+                            .map(|iri| CandidateOut {
+                                id: iri.to_string(),
+                                label: readable(iri),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
+            );
+            return Ok(Pick::Pending);
+        }
+        for i in 0..index.len() {
+            if allowed[i] {
+                allowed[i] = field_at(i)
+                    .is_some_and(|f| get(f).iter().any(|s| found.iter().any(|w| expansion.class_matches(w, s))));
+            }
+        }
+    }
+
+    if spec.kind == GuessKind::Description {
+        let Some(found) = ros_madair_resolve::describe(&index, &names.join(" "), &|i| allowed[i], CANDIDATE_CAP) else {
+            log.pending.push(
+                SlotReport::new(slot_path, SlotStatus::Unmatched)
+                    .guess(&names, &[])
+                    .note(format!(
+                        "the models carry no field descriptions, so a description cannot be matched; give a name. `browse` lists the fields of {scope_names}."
+                    )),
+            );
+            return Ok(Pick::Pending);
+        };
+        log.pending.push(
+            SlotReport::new(slot_path, SlotStatus::Described)
+                .guess(&names, &[])
+                .note("matched against field descriptions; choose one and pass its id.")
+                .candidates(
+                    found
+                        .iter()
+                        .filter_map(|c| owner[c.item])
+                        .filter(|(m, f)| denied(&models[*m].fields[*f], excluded).is_none())
+                        .map(|(m, f)| field_candidate(models, scope, m, f, "description"))
+                        .collect(),
+                ),
+        );
+        return Ok(Pick::Pending);
+    }
+
+    let mut guess = Guess::any(names.clone());
+    for h in spec.hints() {
+        guess = guess.under(h);
+    }
+    let mut scores = score(&index, &guess, params);
+
+    // The property: evidence, not a filter.
+    let mut property_iri: Option<String> = None;
+    if let Some(given) = &spec.property {
+        let stored: Vec<&str> = (0..index.len())
+            .filter(|&i| allowed[i])
+            .filter_map(field_at)
+            .flat_map(|f| f.properties.iter().map(String::as_str))
+            .collect();
+        let Some(found) = settle_term(given, &stored, &format!("{slot_path}.property"), "properties", log) else {
+            return Ok(Pick::Pending);
+        };
+        match found.into_iter().next() {
+            None => log.notes.push(format!(
+                "{slot_path}: \"property\": \"{given}\" is not recorded on any candidate; used as a hint only."
+            )),
+            Some(iri) => {
+                for i in 0..index.len() {
+                    let Some(f) = field_at(i) else { continue };
+                    if !allowed[i] || f.properties.is_empty() {
+                        continue;
+                    }
+                    let carries = f.properties.iter().any(|s| expansion.property_matches(&iri, s));
+                    let delta = if carries { PROPERTY_EVIDENCE } else { -PROPERTY_EVIDENCE };
+                    scores.leaf[i] = (scores.leaf[i] + delta).max(0.0);
+                    scores.score[i] = (scores.score[i] + delta).max(0.0);
+                }
+                property_iri = Some(iri);
+            }
+        }
+    }
+    let carries = |i: usize| -> bool {
+        match (&property_iri, field_at(i)) {
+            (Some(iri), Some(f)) => f.properties.iter().any(|s| expansion.property_matches(iri, s)),
+            _ => false,
+        }
+    };
+    let matched = |c: &Candidate| -> String {
+        let mut s = matched_text(&index, c, &names);
+        if carries(c.item) {
+            if !s.is_empty() {
+                s.push_str(" + ");
+            }
+            s.push_str(&format!("property {}", readable(property_iri.as_deref().unwrap_or(""))));
+        }
+        s
+    };
+
+    let all = ranked(&index, &scores, &|i| allowed[i]);
+    let outcome = decide_ranked(&all, params, CANDIDATE_CAP);
+    let is_denied = |c: &Candidate| owner[c.item].and_then(|(m, f)| denied(&models[m].fields[f], excluded));
+    let out = |c: &Candidate| {
+        let (m, f) = owner[c.item].expect("only fields are candidates");
+        field_candidate(models, scope, m, f, &matched(c))
+    };
+    let settled: Candidate = match outcome.status {
+        Status::Resolved => outcome.candidates[0],
+        Status::Ambiguous => {
+            let present: Vec<&Candidate> = outcome.candidates.iter().filter(|c| is_denied(c).is_none()).collect();
+            let cut = outcome.candidates.len() - present.len();
+            if cut > 0 && present.len() == 1 {
+                log.notes.push(format!(
+                    "{slot_path}: {cut} equally matching field(s) are out of scope for this tier (excluded at emit) and were not considered."
+                ));
+                *present[0]
+            } else if present.is_empty() {
+                return Err(is_denied(&outcome.candidates[0]).unwrap());
+            } else {
+                let mut report = SlotReport::new(slot_path, SlotStatus::Ambiguous)
+                    .guess(&names, &spec.hints())
+                    .candidates(present.iter().map(|c| out(c)).collect());
+                if cut > 0 {
+                    report = report.note(format!(
+                        "{cut} equally matching field(s) are out of scope for this tier (excluded at emit)."
+                    ));
+                }
+                log.pending.push(report);
+                return Ok(Pick::Pending);
+            }
+        }
+        Status::Unmatched => {
+            let list: Vec<CandidateOut> = all.iter().filter(|c| is_denied(c).is_none()).map(out).collect();
+            let mut report = SlotReport::new(slot_path, SlotStatus::Unmatched)
+                .guess(&names, &spec.hints())
+                .note(format!(
+                    "no field of {scope_names} that is {} matches. The nearest are listed; `browse` with this model lists every field.",
+                    want.describe()
+                ));
+            if list.is_empty() {
+                report = report.note(format!("Fields that fit: {}.", fitting(CANDIDATE_CAP)));
+            }
+            log.pending.push(report.candidates(list));
+            return Ok(Pick::Pending);
+        }
+    };
+    let c = settled;
+    if let Some(refusal) = is_denied(&c) {
+        return Err(refusal);
+    }
+    let (m, f) = owner[c.item].expect("a field");
+    let field = &models[m].fields[f];
+    log.resolved.push(ResolvedSlot {
+        slot: slot_path.to_string(),
+        guess: names.clone(),
+        id: field.reference.clone(),
+        label: field.name.clone(),
+        path: field_path(models, scope, m, f),
+        matched: matched(&c),
+        records: None,
+    });
+    // The same field in the other models of a class scope.
+    let mut fields = vec![(m, f)];
+    for &other in scope {
+        if other != m {
+            if let Some(i) = models[other].fields.iter().position(|x| x.reference == field.reference && want.fits(x)) {
+                fields.push((other, i));
+            }
+        }
+    }
+    Ok(Pick::Done(FieldPick {
+        fields,
+        reference: FieldRef::Alias(field.reference.clone()),
+    }))
+}
