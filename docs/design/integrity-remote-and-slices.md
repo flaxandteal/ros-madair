@@ -1,48 +1,75 @@
 # Integrity for remote heads and offline slices
 
-*2026-11-30. Follows a code trace of the "take an area offline" path. Parts 1 and 2 are approved
-and being built; parts 3 and 4 are proposals that need a decision before code.*
+*2026-11-30. Follows a code trace of the "take an area offline" path. Parts 1 to 3 are built
+and described here as built; part 4 is a proposal that needs a decision and a spike before code.*
 
-## What is checked today
+## What is checked (as built)
 
 | Path | Format version | Signature | File contents |
 |---|---|---|---|
-| `open_layers` (local head directories) | exact match | refuses `Failed`; `Unsigned` opens | files listed in the manifest are re-hashed |
-| `open_http`, `open_http_layers` | none | none; `attestations.json` is never fetched | none |
-| `open`, `open_with`, `open_offline` (file glob) | none | none | none |
-| `excise` / `export_offline_layers` | writes its own | slice is not signed | hashes its own output only |
-| Opening a slice later | none | none; no verifier can parse a slice manifest | none |
+| `open_layers` / `open_layers_with_policy` (local head directories) | exact match | `TrustPolicy`; default refuses `Failed`, opens `Unsigned` | every listed file re-hashed; an unlisted `*.parquet` is `Failed` (signed heads) |
+| `open_http`, `open_http_layers` (+ `_with_policy`) | exact match | same policy, over `manifest.json` + `attestations.json` fetched whole, once | **none**: the manifest is checked against itself and its signature, never against the data files |
+| `open`, `open_with`, `open_offline` (file glob) | none | none | none (documented on each) |
+| `export_offline_layers` (+ `_with_policy`, `_signed`) | sources gated as above | refuses a source the policy rejects; optionally signs the slice with the device key | hashes its own output and the carried source evidence |
+| Opening a slice (`open_layers` on the slice root or its `layer-<i>` dirs) | exact match on the slice manifest | `verify_slice`: `Derived` / `Unsigned` / `Failed`, under the same policy | every listed file re-hashed; unlisted `*.parquet` is `Failed`; carried source evidence re-verified |
 
-Weaknesses on the gated local path:
+Not closed, by design of the permissive default: deleting `attestations.json`, or deleting or
+corrupting `manifest.json`, downgrades a signed local head to one that still opens (as
+`Unsigned` / "no manifest", reported by `layer_trust()`). Only a strict policy refuses those.
+The `hydrate_layers` / `with_layer` path opens layers through the ungated glob opener.
 
-- Deleting `attestations.json` downgrades a head to `Unsigned`, which opens.
-- Files in the head directory that the manifest does not list are never hashed, but the
-  reader's globs pick them up.
-- Trust is on first use: any key inside the envelope yields `Verified`. Pinning is left to the
-  application.
-- A directory whose manifest fails to parse, or that has none, is opened without either gate.
-- The HTTP openers ignore the manifest's access-tier exclusions.
+## Part 1 — local gaps (built)
 
-## Part 1 — close the local gaps (approved)
+- **Unlisted files.** `ros_madair_format::verify::verify_snapshot` returns `Failed`, naming the
+  file, when a SIGNED head directory holds a data file its manifest does not list. A data file
+  is any `*.parquet` (extension compared case-insensitively) found by a recursive walk that
+  mirrors the emitter's (`hash_parquet_artifacts`): so the Hive layout
+  `tiles_<g>/nodegroup_id=<ng>/data_0.parquet` from `--partition-by-nodegroup` is covered, and
+  dot-directories are skipped. Everything else may sit beside a head unlisted: `manifest.json`,
+  `attestations.json`, `graph.json` and `*.nodegroup_intervals.json` (when they were added after
+  a `sign_head`; a `seal_and_sign` lists `*.json` and they are then hashed), a slice's
+  `source-manifest.json` / `source-attestations.json`, and application files (signing keys,
+  `summary.json`, `summary.bin`, `basemap.pmtiles`, `.region`). A listed path that is absolute
+  or contains `..` is `Failed`.
+- **Unsigned heads stay `Unsigned`** with unlisted or altered files: without a signature the
+  manifest is not evidence (whoever adds a file can rewrite the list), and pre-signing stub
+  manifests list nothing. An `attestations.json` that exists but cannot be read or parsed is
+  `Failed`, not `Unsigned`.
+- **`TrustPolicy`** (`ros_madair_format::attest`, re-exported by `ros-madair-duck`):
+  `allow_unsigned`, `pinned_signers: Option<Vec<SignerKey>>`, `allow_missing_manifest`,
+  `allow_derived`, `pinned_devices: Option<Vec<SignerKey>>`. `Failed` is refused by every
+  policy. Constructors: `permissive()` (= `Default`: today's behaviour), `strict(pinned)`,
+  `strict_any_signer()`, and `.with_pinned_devices(keys)`.
+- **`DuckReader::open_layers_with_policy(dirs, &policy)`**; `open_layers` calls it with the
+  default. Each layer is judged once (`check_snapshot` → `HeadCheck`), and the version rule and
+  tier exclusions are read from the manifest that was judged.
+- **`DuckReader::layer_trust()`** → `&[LayerTrust]`, one per layer in stack order: `source`,
+  `trust`, `manifest` (`Present` / `Missing` / `Unreadable`), `snapshot_id`, `signers`
+  (`signer_key_ids()`), `slice_root`. Empty for the glob openers.
 
-- `verify_snapshot` returns `Failed` when the head directory holds a data file the manifest
-  does not list.
-- A `TrustPolicy` passed at open: whether `Unsigned` is acceptable, an optional set of pinned
-  signer keys, and whether a missing or unparseable manifest is acceptable. `open_layers`
-  keeps today's permissive behaviour by default so fixtures and unsigned local builds still
-  open; a strict policy refuses all three.
-- The reader records each layer's trust result and exposes it, so an application can show
-  what it actually opened instead of re-verifying separately.
+## Part 2 — remote heads (built)
 
-## Part 2 — verify a remote head before using it (approved)
-
-- The HTTP openers fetch `manifest.json` and `attestations.json` whole, apply the exact
-  version rule, check the signature over the snapshot id, recompute the snapshot id from the
-  manifest so the manifest is self-consistent, and apply the same `TrustPolicy`.
-- They read only the files the verified manifest lists, and apply its tier exclusions.
-- `export_offline_layers` refuses to cut from a source that fails the policy, and records in
-  the slice what it verified (signer key ids, snapshot id) together with a copy of each
-  source's manifest and attestations.
+- `open_http` / `open_http_layers` fetch `manifest.json` and `attestations.json` whole, once
+  each (`read_blob` over httpfs), and judge them with `judge_remote_head(label, manifest_bytes,
+  attestation_bytes, &policy)` — a pure function, unit-tested without a server. It requires the
+  real `Manifest` type, the exact version, `check_head_bytes` (the same judgement the local path
+  runs, without the file re-hash), then the policy. `_with_policy` variants; the default equals
+  the local default. A missing `attestations.json` is HTTP 404 only; any other fetch failure is
+  an error, not "unsigned".
+- **What is recomputed without the file bytes:** the whole `snapshot_id`, from the manifest's
+  artifact list as listed (each entry's `sha256` string) plus the digest of the manifest with
+  the id removed. So the artifact list, the hashes it claims, `format_version`, the tier
+  exclusions, handlers, models and budgets are all bound to the signed id. **What is not:**
+  that any data file's bytes hash to its listed `sha256`.
+- The store URL lists come from the judged manifest only, and both HTTP openers now enforce its
+  tier exclusions (union over layers), as `open_layers` does.
+- `export_offline_layers_with_policy` refuses a source the policy rejects before writing
+  anything; records per source the trust state, signer keys and judged `snapshot_id`
+  (`SourceSnapshot.trust` / `signers` / `signer_key_ids` / `manifest_file` /
+  `attestations_file`); and copies the judged `manifest.json` / `attestations.json` to
+  `layer-<i>/source-manifest.json` / `source-attestations.json`, listed and hashed with the
+  layer's files. A remote source is fetched once for the composed and the per-layer reader.
+  Stale `*.parquet` and evidence files from a previous export are cleared from layer dirs.
 
 **What this does not prove.** Under range reads the bytes of a data file are never compared
 with the manifest's hash, so a host that serves a valid signed manifest beside altered Parquet
@@ -51,22 +78,47 @@ against tier exclusions being dropped. It does not defend against a hostile file
 part 4 does. Documentation and any UI wording must say "signed manifest", not "verified data",
 for remote reads until then.
 
-## Part 3 — make slices verifiable (proposal)
+## Part 3 — verifiable slices (built)
 
 A slice is a subset, so the publisher's signature over the whole head can never cover it. The
-honest claim is: *this device cut these rows from a head whose manifest it verified as signed
-by K*.
+claim a slice can honestly make is: *this device cut these files, they are unaltered since, and
+at cut time the source's manifest was signed by K*.
 
-- Sign the slice manifest with the device key, with a distinct role ("derived") so it cannot
-  be mistaken for a publisher signature.
-- Add `verify_slice`: re-hash the slice's listed files, refuse unlisted ones, check the device
-  signature, and check the carried source manifest and attestations from part 2.
-- A new trust state, e.g. `Derived { by: device key, from: [source signer, snapshot id] }`,
-  distinct from `Verified`. `open_layers` uses it for slice directories and applies the same
-  policy type (pinned device keys, pinned source keys).
-- Needs: a decision on the trust-state name and what an application should show for it; a
-  `FORMAT_VERSION` consideration (the slice manifest gains fields; the head format does not
-  change).
+- **Signing.** `export_offline_layers_signed(…, &policy, &signer)` takes a
+  `ros_madair_format::attest::SliceSigner` (implemented by `ros_madair_emit::SigningIdentity`)
+  and writes `<slice>/attestations.json`; `ros_madair_emit::sign_slice(dir, key_path)` signs an
+  existing slice in place. Without a signer the slice is unsigned, as before.
+- **Role.** A new `Role::Slice` / `PREDICATE_SLICE`, bound under its own digest key
+  (`slice_id`, not `snapshot_id`). The existing `Role::Derived` is a PUBLISHER role (a packager
+  vouching for a head it derived from public records) and is not reused. Head verification
+  refuses a slice-role attestation; slice verification accepts only the slice role.
+- **Subject.** `ros_madair_format::attest::slice_id(manifest_json_bytes)`: sha256 over a domain
+  tag and the exact bytes of the slice's `manifest.json`, which lists every file's hash.
+- **State.** `HeadTrust::Derived { by: Vec<SignerKey>, from: Vec<DerivedSource> }`, with
+  `DerivedSource { url, snapshot_id, trust: SourceTrust, signers }` and `SourceTrust` one of
+  `Verified`, `Unsigned`, `NoManifest`, `Slice`, `Unrecorded`. A slice never reports `Verified`.
+- **`verify_slice(root)`** (`check_slice` for the full result): re-hashes every listed file of
+  every layer; refuses an unlisted data file (the Part 1 rule, per layer directory); re-judges
+  each source's carried evidence and requires it to equal the record (state, snapshot id,
+  signer keys); then checks the device signature. Returns `Derived`, `Unsigned` (no signature,
+  everything else holds) or `Failed`.
+- **Reader.** `open_layers` accepts a slice by its ROOT (expanding to its layer directories)
+  or by its `layer-<i>` directories (recognised through the slice manifest in the parent
+  directory). Either way the whole slice is judged once and passes the version rule and the
+  policy. A slice layer inherits the tier exclusions of its carried source manifest. A
+  directory inside a slice root that the slice does not list (and with no manifest of its own)
+  is refused.
+- **Policy.** Default: refuse `Failed`; accept `Derived` and unsigned slices. `strict(pubs)`
+  accepts no slice until `.with_pinned_devices(devs)`; then a slice must be `Derived` by a
+  pinned device key and every source must have been `Verified` by a pinned publisher key.
+- **Format.** `FORMAT_VERSION` is unchanged. The new `SourceSnapshot` fields are additive and
+  defaulted; a slice written before them parses and is `Unsigned` at best (signed in place it
+  becomes `Derived` from an `Unrecorded` source). The slice's signature is a separate file.
+
+**What `Derived` does not prove.** That the rows are a faithful subset of the publisher's data
+(part 4); and, for a source read over HTTP, that the source's data files matched its manifest.
+A `layer-<i>` directory moved out of its slice root is an ordinary manifest-less directory:
+the default policy opens it ungated, a strict policy refuses it.
 
 ## Part 4 — prove a range-read subset (proposal, format change)
 
@@ -86,5 +138,5 @@ than a file.
 
 ## Order
 
-1 and 2 now. 3 next if offline slices are to be opened by any application. 4 only after a
-spike shows the read-side check is feasible with duckdb and duckdb-wasm.
+1 to 3 are built. 4 only after a spike shows the read-side check is feasible with duckdb and
+duckdb-wasm.
