@@ -18,6 +18,9 @@ use std::collections::{HashMap, HashSet};
 use alizarin_core::datatype_index::datatype_index_spec;
 use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
+// The ONE reading of a model's ontology annotations, shared with the emitter's
+// relationship summary (`summary.parquet`) so the two agree by construction.
+use ros_madair_handlers::ontology::{link_properties, model_classes};
 pub use ros_madair_query::OntologyExpansion;
 use ros_madair_query::{field_ref, model_ref, ConceptOp, Expr, FieldRef, ModelRef, Query};
 
@@ -1485,45 +1488,6 @@ fn tile_nodegroup(
 /// no caller-written alias can be mistaken for it.
 const NODE_ID_PATH: &str = "\u{0}node:";
 
-/// The ontology properties a link node carries — everything a property-addressed
-/// path is matched against, in this order, deduplicated:
-///
-/// 1. `StaticNode.parentproperty` — the property on the schema edge into the node;
-/// 2. `StaticEdge.ontologyproperty` of each schema edge whose range is the node
-///    (Arches keeps the same property on the edge; a graph may have only one of
-///    the two populated);
-/// 3. each non-empty `config.graphs[].ontologyProperty` — the property Arches
-///    records for the resource-to-resource relation to that target model.
-///
-/// Empty strings are ignored (the CSV model loader writes `""` for 3).
-fn link_properties(graph: &StaticGraph, node: &StaticNode) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut add = |p: &str| {
-        let p = p.trim();
-        if !p.is_empty() && !out.iter().any(|x| x == p) {
-            out.push(p.to_string());
-        }
-    };
-    if let Some(p) = node.parentproperty.as_deref() {
-        add(p);
-    }
-    for edge in graph.edges_slice() {
-        if edge.rangenode_id == node.nodeid {
-            if let Some(p) = edge.ontologyproperty.as_deref() {
-                add(p);
-            }
-        }
-    }
-    if let Some(graphs) = node.config.get("graphs").and_then(|g| g.as_array()) {
-        for entry in graphs {
-            if let Some(p) = entry.get("ontologyProperty").and_then(|p| p.as_str()) {
-                add(p);
-            }
-        }
-    }
-    out
-}
-
 /// The target models a link node declares (`config.graphs[].graphid`); empty if it
 /// declares none (then it may point anywhere).
 fn declared_targets(node: &StaticNode) -> Vec<&str> {
@@ -1538,30 +1502,6 @@ fn declared_targets(node: &StaticNode) -> Vec<&str> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// The ontology classes of a MODEL: its root node's `ontologyclass` (a list — a
-/// model may be typed under more than one ontology, and layering unions them).
-/// Both copies of the root are read (`graph.root` and the node of the same id in
-/// `graph.nodes`), since a layered graph merges classes on the latter.
-fn model_classes(graph: &StaticGraph) -> Vec<String> {
-    let root = graph.get_root();
-    let mut out: Vec<String> = Vec::new();
-    let copies = std::iter::once(root).chain(
-        graph
-            .nodes_slice()
-            .iter()
-            .filter(|n| n.nodeid == root.nodeid),
-    );
-    for node in copies {
-        for class in node.ontologyclass.iter().flatten() {
-            let class = class.trim();
-            if !class.is_empty() && !out.iter().any(|x| x == class) {
-                out.push(class.to_string());
-            }
-        }
-    }
-    out
 }
 
 /// Is this node indexed as a link (resource-instance / -list, or an extension

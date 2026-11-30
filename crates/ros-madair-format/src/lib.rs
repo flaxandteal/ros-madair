@@ -76,7 +76,32 @@ pub mod verify;
 // label and the raw UUID leaks. A v5 reader's `concept_labels` unnests it; the
 // version gates it. (The edge `predicate` column + EDTF `q_lo/q_hi` + the
 // entry-table reconcile remain pending and will share the next bump — not four.)
-pub const FORMAT_VERSION: u32 = 6;
+// v7 adds `summary.parquet` to every head: the ontology-keyed relationship summary
+// (one row per link field x observed target model, with edge/endpoint counts and
+// degree maxima — see [`SUMMARY_FILE`]). It is an ordinary artifact: listed in the
+// manifest and covered by the `snapshot_id`, so a tampered summary fails verify. No
+// existing file changes, but a v7 reader answers existence/count questions from
+// it; the version gates it so "no row" from a v7 head means "no such
+// relationship", not "an older emitter that never wrote the file".
+pub const FORMAT_VERSION: u32 = 7;
+
+/// The relationship summary's file name inside a head (and inside each layer dir
+/// of an offline slice). Schema, one row per (link field, observed target model):
+///
+/// | column | type | meaning |
+/// |---|---|---|
+/// | `src_graph` | VARCHAR | graph id of the model the linking resources belong to |
+/// | `src_model_class` | VARCHAR[] | that model's root class(es); `[]` if unannotated |
+/// | `src_node`, `src_nodegroup` | VARCHAR | the link field — the edge files' band key |
+/// | `domain_class` | VARCHAR[] | class(es) of the field's parent node; `[]` if none |
+/// | `property` | VARCHAR | the field's first ontology property; NULL if none |
+/// | `properties` | VARCHAR[] | every property the field carries; `[]` if none |
+/// | `range_class` | VARCHAR[] | class(es) declared on the field's own node; `[]` if none |
+/// | `tgt_graph` | VARCHAR | model actually reached; NULL = target not in this layer |
+/// | `tgt_model_class` | VARCHAR[] | its root class(es); `[]` = in this layer but unannotated; NULL iff `tgt_graph` is NULL |
+/// | `edge_count`, `src_count`, `tgt_count` | BIGINT | edge rows, distinct sources, distinct targets |
+/// | `max_out`, `max_in` | BIGINT | largest out-degree of a source / in-degree of a target within the row |
+pub const SUMMARY_FILE: &str = "summary.parquet";
 
 // ---------------------------------------------------------------------------
 // Snapshot id derivation (the ONE copy — writer and reader both call it)

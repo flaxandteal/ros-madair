@@ -40,6 +40,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
+
+/// The shared reading of a model's ontology annotations (link property, model
+/// class), used by both the query compiler and the emitter's relationship summary.
+pub mod ontology;
 use alizarin_core::extension_type_registry::{
     ExtensionError, ExtensionTypeHandler, HandlerCapabilities, IndexClass, IndexSpec,
 };
