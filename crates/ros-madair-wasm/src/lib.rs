@@ -33,6 +33,11 @@
 //! reader's (`ros_madair_compile::text_search`). A `Query` with a `text` filter
 //! compiles through [`Compiler::compile`] as before; call `TextIndex.require()`
 //! first, since the compiler does not know whether the view exists.
+//!
+//! The vocabulary detail (`concept_labels.parquet`): [`concept_labels_view_sql`]
+//! gives the `CREATE VIEW concept_labels AS …` over the layers' files, composed
+//! as the native reader composes it. Nothing else is needed: the view is plain
+//! rows, read with ordinary SQL.
 
 use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
@@ -684,6 +689,51 @@ pub fn compile(
     )
 }
 
+/// `CREATE VIEW concept_labels AS …` over the layers' `concept_labels.parquet`
+/// files — the vocabulary detail (collection membership, every label in every
+/// language, scope notes) as the native reader composes it
+/// (`ros_madair_compile::concept_labels`: the topmost layer wins per
+/// (collection, concept, language) for preferred labels, notes and collection
+/// labels; alternative and hidden labels are the union). `undefined` when no
+/// layer has the file — then there is no view.
+///
+/// `layers_json` is a JSON array, one entry per layer (base first): the URL of
+/// that layer's `concept_labels.parquet`, an array of URLs, or `null` / `[]` for
+/// a layer without one. The page names the files (from each layer's manifest
+/// artifact list), as it does for every other store. Throws on malformed JSON.
+#[wasm_bindgen(js_name = conceptLabelsViewSql)]
+pub fn concept_labels_view_sql(layers_json: &str) -> Result<Option<String>, JsError> {
+    concept_labels_view(layers_json).map_err(|e| JsError::new(&e))
+}
+
+/// The pure core of [`concept_labels_view_sql`] (a `JsError` cannot be built off
+/// wasm, so the tests call this).
+fn concept_labels_view(layers_json: &str) -> Result<Option<String>, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(layers_json).map_err(|e| format!("layers JSON: {e}"))?;
+    let arr = val
+        .as_array()
+        .ok_or("layers JSON: expected an array, one entry per layer")?;
+    let mut layers: Vec<Vec<String>> = Vec::with_capacity(arr.len());
+    for layer in arr {
+        layers.push(match layer {
+            serde_json::Value::Null => Vec::new(),
+            serde_json::Value::String(url) => vec![url.clone()],
+            serde_json::Value::Array(urls) => urls
+                .iter()
+                .map(|u| {
+                    u.as_str()
+                        .map(str::to_string)
+                        .ok_or("layers JSON: a layer's files must be strings")
+                })
+                .collect::<Result<_, _>>()?,
+            _ => return Err("layers JSON: a layer is a URL, an array of URLs, or null".into()),
+        });
+    }
+    Ok(ros_madair_compile::concept_labels::concept_labels_select(&layers)
+        .map(|select| format!("CREATE VIEW concept_labels AS {select}")))
+}
+
 /// The grid cells a bounding box overlaps, as a comma-separated list the browser
 /// splices straight into `… WHERE cell IN (<here>)`. Uses the SAME
 /// `ros_madair_handlers::cells_in_box` contract emit's `grid_cell` wrote with, so a
@@ -906,6 +956,40 @@ mod tests {
             .to_string(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_concept_labels_view_is_the_native_composition() {
+        // No layer has the file: no view.
+        assert_eq!(concept_labels_view("[null, []]").unwrap(), None);
+        // One layer: a plain scan of its file.
+        let one = concept_labels_view(r#"[null, "https://h/over/concept_labels.parquet"]"#)
+            .unwrap()
+            .unwrap();
+        assert!(one.starts_with("CREATE VIEW concept_labels AS SELECT concept_id, "), "{one}");
+        assert!(one.contains("read_parquet(['https://h/over/concept_labels.parquet']"), "{one}");
+        assert!(!one.contains(" OVER "), "{one}");
+        // Two layers: ranked base-first, composed by the reader's rule.
+        let two = concept_labels_view(
+            r#"["https://h/base/concept_labels.parquet", ["https://h/over/concept_labels.parquet"]]"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            two,
+            format!(
+                "CREATE VIEW concept_labels AS {}",
+                ros_madair_compile::concept_labels::concept_labels_select(&[
+                    vec!["https://h/base/concept_labels.parquet".to_string()],
+                    vec!["https://h/over/concept_labels.parquet".to_string()],
+                ])
+                .unwrap()
+            )
+        );
+        assert!(two.contains("0 AS _layer") && two.contains("1 AS _layer"), "{two}");
+        assert!(concept_labels_view("{}").is_err());
+        assert!(concept_labels_view("[1]").is_err());
+        assert!(concept_labels_view("[[1]]").is_err());
     }
 
     #[test]
