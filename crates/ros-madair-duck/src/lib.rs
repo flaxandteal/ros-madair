@@ -1026,13 +1026,13 @@ impl DuckReader {
         if has_edges {
             conn.execute_batch(&format!(
                 "CREATE VIEW edges AS {};",
-                shadow_set_union(&edges, &["src_resource", "src_nodegroup"], "*")
+                shadow_set_union_under(&edges, &["src_resource", "src_nodegroup"], "*", &tiles)
             ))?;
         }
         if !redges.is_empty() {
             conn.execute_batch(&format!(
                 "CREATE VIEW edges_rev AS {};",
-                shadow_set_union(&redges, &["src_resource", "src_nodegroup"], "*")
+                shadow_set_union_under(&redges, &["src_resource", "src_nodegroup"], "*", &tiles)
             ))?;
         }
         let has_catalog = !catalog.is_empty();
@@ -1048,14 +1048,14 @@ impl DuckReader {
         if has_concept_index {
             conn.execute_batch(&format!(
                 "CREATE VIEW concept_index AS {};",
-                shadow_set_union(&concepts, &["resource_id", "nodegroup_id"], "*")
+                shadow_set_union_under(&concepts, &["resource_id", "nodegroup_id"], "*", &tiles)
             ))?;
         }
         let has_ordered = !ordered.is_empty();
         if has_ordered {
             conn.execute_batch(&format!(
                 "CREATE VIEW ordered_index AS {};",
-                shadow_set_union(&ordered, &["resource_id", "nodegroup_id"], "*")
+                shadow_set_union_under(&ordered, &["resource_id", "nodegroup_id"], "*", &tiles)
             ))?;
         }
         let has_grid = !grid.is_empty();
@@ -1738,7 +1738,12 @@ impl DuckReader {
                 // offline SLICE carved from an older-schema corpus. Composition keys on
                 // column NAMES, downstream reads by name, so `*` is equivalent for a
                 // current head and strictly more tolerant for an old one.
-                shadow_set_union(&edge_layers, &["src_resource", "src_nodegroup"], "*")
+                shadow_set_union_under(
+                    &edge_layers,
+                    &["src_resource", "src_nodegroup"],
+                    "*",
+                    &tile_layers,
+                )
             ))?;
         }
         // Reverse edge index across layers (the sibling redges_*.parquet), so an
@@ -1749,7 +1754,12 @@ impl DuckReader {
         if !rev_layers.is_empty() {
             conn.execute_batch(&format!(
                 "CREATE VIEW edges_rev AS {};",
-                shadow_set_union(&rev_layers, &["src_resource", "src_nodegroup"], "*")
+                shadow_set_union_under(
+                    &rev_layers,
+                    &["src_resource", "src_nodegroup"],
+                    "*",
+                    &tile_layers,
+                )
             ))?;
         }
 
@@ -1775,7 +1785,12 @@ impl DuckReader {
         if has_concept_index {
             conn.execute_batch(&format!(
                 "CREATE VIEW concept_index AS {};",
-                shadow_set_union(&concept_layers, &["resource_id", "nodegroup_id"], "*")
+                shadow_set_union_under(
+                    &concept_layers,
+                    &["resource_id", "nodegroup_id"],
+                    "*",
+                    &tile_layers,
+                )
             ))?;
         }
         let ordered_layers = layers_with(&conn, dirs, "ordered_*.parquet");
@@ -1783,7 +1798,12 @@ impl DuckReader {
         if has_ordered {
             conn.execute_batch(&format!(
                 "CREATE VIEW ordered_index AS {};",
-                shadow_set_union(&ordered_layers, &["resource_id", "nodegroup_id"], "*")
+                shadow_set_union_under(
+                    &ordered_layers,
+                    &["resource_id", "nodegroup_id"],
+                    "*",
+                    &tile_layers,
+                )
             ))?;
         }
         // Grid edge across layers: a resource's cell is a whole-resource fact (one
@@ -2792,6 +2812,73 @@ fn shadow_set_union(layers: &[(usize, String)], keys: &[&str], cols: &str) -> St
         .join("\nUNION ALL BY NAME\n")
 }
 
+/// [`shadow_set_union`] for a store DERIVED from tiles (`concept_index`,
+/// `ordered_index`, `edges`, `edges_rev`): a layer's row is hidden when a higher
+/// layer carries its key in the SAME store **or carries the tile it was derived
+/// from** (`tiles` = the per-layer tile sources, by rank).
+///
+/// Why the tile keys too. A derived store has a row only where the tile HAS a
+/// value. An overlay that re-emits a tile with the value cleared (a concept list
+/// emptied, a date nulled, a link removed) writes the tile but NO derived row, so
+/// shadowing on the store's own keys alone leaves the lower layer's stale row
+/// visible: the composed `tiles` view says the value is gone while a `Concept` /
+/// `Range` / `HasLink` filter, and every facet, still sees it. The tile is what an
+/// overlay overrides, per `(resource_id, nodegroup_id)`, so that is what hides the
+/// derived rows below it. The store's own keys stay in the set as well: a layer
+/// may carry derived rows without the tile (an edge-only overlay; an offline
+/// slice's reference-grade resources).
+///
+/// `keys` must be the store's names for `(resource, nodegroup)`, in that order.
+///
+/// The anti-join is written `LEFT JOIN (SELECT DISTINCT <keys>) h … WHERE h.<key>
+/// IS NULL`, not as [`shadow_set_union`]'s correlated `NOT EXISTS`. Same rows
+/// (a NULL key never matches, on either side), still no window, and the layer
+/// keeps its own pushable filters (a filter on the left side of a left join
+/// pushes into its scan). The difference is the plan: bundled DuckDB decorrelates
+/// the `NOT EXISTS` through a duplicate-eliminating aggregate over the LAYER's
+/// keys (a hash of every base key the query reaches), where the left join is one
+/// hash join built on the small higher-layer key set. With the tile keys added
+/// to the `NOT EXISTS` form a layered edge scan measured ~1.6x slower than
+/// before; in this form it is ~2x FASTER than before (`docs/design/facets.md`).
+fn shadow_set_union_under(
+    layers: &[(usize, String)],
+    keys: &[&str; 2],
+    cols: &str,
+    tiles: &[(usize, String)],
+) -> String {
+    let mut sorted = layers.to_vec();
+    sorted.sort_by_key(|(r, _)| *r);
+    let [resource, nodegroup] = keys;
+    sorted
+        .iter()
+        .enumerate()
+        .map(|(i, (rank, src))| {
+            let mut higher: Vec<String> = sorted[i + 1..]
+                .iter()
+                .map(|(_, g)| format!("SELECT {resource} AS _rm_r, {nodegroup} AS _rm_ng FROM {g}"))
+                .collect();
+            higher.extend(tiles.iter().filter(|(r, _)| r > rank).map(|(_, t)| {
+                format!("SELECT resource_id AS _rm_r, nodegroup_id AS _rm_ng FROM {t}")
+            }));
+            if higher.is_empty() {
+                // Exactly `shadow_set_union`'s text: a one-layer reader is unchanged.
+                format!("SELECT {cols} FROM {src} base")
+            } else {
+                // `*` must not pick up the join's key columns.
+                let cols = if cols == "*" { "base.*" } else { cols };
+                format!(
+                    "SELECT {cols} FROM {src} base \
+                     LEFT JOIN (SELECT DISTINCT _rm_r, _rm_ng FROM ({})) h \
+                     ON h._rm_r = base.{resource} AND h._rm_ng = base.{nodegroup} \
+                     WHERE h._rm_r IS NULL",
+                    higher.join(" UNION ALL ")
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\nUNION ALL BY NAME\n")
+}
+
 fn open_layer(dir: &Path) -> Result<DuckReader, DuckError> {
     let glob = format!("{}/tiles_*.parquet", dir.display());
     let mut duck = DuckReader::open_with(&glob, SpatialSource::None)?;
@@ -3072,6 +3159,9 @@ pub fn resolve_ids(
 ) -> Result<Vec<String>, DuckError> {
     DuckReader::open(parquet_glob)?.resolve_ids(query, graph, registry)
 }
+
+#[cfg(test)]
+mod shadow_tests;
 
 #[cfg(test)]
 mod tests {
