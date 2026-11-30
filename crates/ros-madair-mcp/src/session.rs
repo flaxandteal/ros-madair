@@ -474,8 +474,9 @@ impl Session {
             info.labels.sort_by_key(|(k, _)| *k != LabelKind::Preferred);
         }
         // Parents from the DFS intervals: the nearest enclosing interval. A
-        // concept with several rows (the unlayered view of a concept in two
-        // collections) gets a parent from each.
+        // concept with several rows (one per collection it belongs to) gets a
+        // parent from each. Rows of different layers lie in separate bands of
+        // numbers, so a row's parent is always a row of its own layer.
         let mut rows_sorted: Vec<&ros_madair_duck::ConceptInterval> = rows.intervals.iter().collect();
         rows_sorted.sort_by(|a, b| a.dfs_enter.cmp(&b.dfs_enter).then(b.dfs_leave.cmp(&a.dfs_leave)));
         let mut stack: Vec<(i64, &str)> = Vec::new();

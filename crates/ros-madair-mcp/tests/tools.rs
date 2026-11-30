@@ -443,17 +443,19 @@ fn a_text_answer_names_the_layers_without_a_text_index() {
     assert!(v["source"].get("text_unindexed").is_none());
 }
 
-/// A concept in two collections (a known fault of the catalogue, pinned in
-/// `ros-madair-duck/tests/vocabulary_claims.rs`): what the resolver shows.
+/// A concept in two collections: what the resolver shows. `gold` the metal is
+/// also listed in Colours, under `yellow`.
 ///
-/// The labels view states the concept's parent in EACH collection, so both
-/// chains are shown. But roll-up counts come from the facet code over the
-/// layered `concepts` view, which keeps ONE of the concept's two intervals:
-/// the records carrying it are counted under one parent and missing under the
-/// other. Which one is not specified, so the test accepts either and checks
-/// that exactly one side is short.
+/// Both of its parent chains are shown, and its records count under BOTH
+/// parents: a roll-up count is the number of records carrying the term or
+/// anything narrower, and gold is narrower than each. (This used to be wrong:
+/// the layered catalogue view kept one of the concept's two intervals, so its
+/// records rolled up to one parent only, and which one was not defined.)
+///
+/// Every count shown is checked against the query it advertises:
+/// `descendant_or_self_of` that term on that field.
 #[test]
-fn a_concept_in_two_collections_shows_both_parents_but_rolls_up_to_one() {
+fn a_concept_in_two_collections_shows_both_parents_and_rolls_up_to_both() {
     let head = emit_with("shared", None, Some(shared_vocabulary()), false);
     let s = open(&head);
     let v = ok(&s, "query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "gold"}}}}));
@@ -463,18 +465,79 @@ fn a_concept_in_two_collections_shows_both_parents_but_rolls_up_to_one() {
     chains.extend(metal["also_under"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()));
     chains.sort();
     assert_eq!(chains, ["Colours > yellow > gold", "Materials > metal > gold"]);
-    assert_eq!(metal["records"], 1, "the concept's own count is right");
-    // Site 1 is gold; with silver (site 3) and metal itself (site 4), `metal`
-    // should roll up to 3. It does only if the surviving interval is the one
-    // under metal; otherwise gold's record is rolled up to `yellow` instead.
-    let v = ok(&s, "browse", json!({"model": "site", "field": "material"}));
-    let count = |id: &str| {
-        v["top"].as_array().unwrap().iter().find(|c| c["id"] == id).map(|c| c["records"].as_u64().unwrap())
+    assert_eq!(metal["records"], 1, "the concept's own count");
+
+    // What the query engine says each term matches on `material`.
+    let matched = |id: &str| -> u64 {
+        let v = ok(
+            &s,
+            "query",
+            json!({"model": "site", "count_only": true,
+                   "where": {"concept": {"path": "material", "value": id, "op": "descendant_or_self_of"}}}),
+        );
+        v["count"].as_u64().unwrap_or_else(|| panic!("no count for {id}: {v}"))
     };
-    let (metal_n, yellow_n) = (count(METAL).unwrap(), count(YELLOW).unwrap_or(0));
-    assert!(
-        (metal_n, yellow_n) == (3, 0) || (metal_n, yellow_n) == (2, 1),
-        "metal={metal_n} yellow={yellow_n}: {v}"
+    // Site 1 is gold, site 3 silver, site 4 metal itself: metal is 3. Gold is
+    // also narrower than yellow, so site 1 counts there too.
+    assert_eq!(matched(METAL), 3);
+    assert_eq!(matched(YELLOW), 1);
+    assert_eq!(matched(GOLD_METAL), 1);
+
+    // `browse` of the field: the top terms and their roll-up counts.
+    let v = ok(&s, "browse", json!({"model": "site", "field": "material"}));
+    let count = |list: &Value, id: &str| -> Option<u64> {
+        list.as_array().unwrap().iter().find(|c| c["id"] == id).map(|c| c["records"].as_u64().unwrap())
+    };
+    assert_eq!(count(&v["top"], METAL), Some(3), "{v}");
+    assert_eq!(count(&v["top"], YELLOW), Some(1), "{v}");
+    for c in v["top"].as_array().unwrap() {
+        let id = c["id"].as_str().unwrap();
+        assert_eq!(c["records"].as_u64().unwrap(), matched(id), "top term {id}: {v}");
+    }
+    // Beneath each parent: gold, with its one record.
+    for parent in [METAL, YELLOW] {
+        let v = ok(&s, "browse", json!({"model": "site", "field": "material", "concept": parent}));
+        assert_eq!(v["concept"]["records"].as_u64().unwrap(), matched(parent), "{v}");
+        assert_eq!(count(&v["narrower"], GOLD_METAL), Some(1), "gold beneath {parent}: {v}");
+        for c in v["narrower"].as_array().unwrap() {
+            let id = c["id"].as_str().unwrap();
+            assert_eq!(c["records"].as_u64().unwrap(), matched(id), "term {id} beneath {parent}: {v}");
+        }
+    }
+}
+
+/// "Nearest broader" for a shared concept goes up EVERY chain. `stone` is a
+/// top-level material that no record uses; here it is also listed in Colours,
+/// under `red`. A query for stone on the colour field is empty, and the nearest
+/// broader term with records is red (site 1's finish) — reachable only through
+/// stone's second position. (When the layered view kept one interval per
+/// concept, which of the two survived was undefined, so this held or not by
+/// chance; on the fixture as it stands it happened to hold.)
+#[test]
+fn the_nearest_broader_term_of_a_shared_concept_is_found_through_either_collection() {
+    let mut vocab = vocabulary();
+    vocab[1]["concepts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": STONE, "prefLabel": {"en": "stone"}, "broader": [RED]}));
+    let head = emit_with("shared-broader", None, Some(vocab), false);
+    let s = open(&head);
+    let v = ok(&s, "query", json!({"model": "site", "where": {"concept": {"path": "finish", "value": STONE}}}));
+    assert_eq!(v["count"], 0, "{v}");
+    let c = v["empty"]["conditions"].as_array().unwrap();
+    assert_eq!(c[0]["count"], 0);
+    assert_eq!(c[0]["broader"], json!({"id": RED, "label": "red", "records": 1}), "{v}");
+    // And red's own roll-up is what the query for red returns.
+    let n = ok(
+        &s,
+        "query",
+        json!({"model": "site", "count_only": true, "where": {"concept": {"path": "finish", "value": RED}}}),
     );
-    eprintln!("shared concept: metal rolls up to {metal_n} (true 3), yellow to {yellow_n} (true 0 on this field)");
+    assert_eq!(n["count"], 1);
+    // On `material`, stone has no broader term with records: its Materials
+    // position is top-level, and red has no record on this field.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"concept": {"path": "material", "value": STONE}}}));
+    assert_eq!(v["count"], 0);
+    let c = v["empty"]["conditions"].as_array().unwrap();
+    assert!(c[0].get("broader").is_none(), "{v}");
 }
