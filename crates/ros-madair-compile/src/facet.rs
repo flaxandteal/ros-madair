@@ -46,7 +46,7 @@ use ros_madair_query::{
 
 use super::{
     compile_query_expanding, describe_model, graphs_of_class, inverse_fields_toward,
-    node_config_value, resolve_node, sql_lit, CompileError,
+    node_config_value, resolve_node, sql_lit, subtree_ids_sql, CompileError,
 };
 
 /// Which backend artifacts the caller has registered — the flags
@@ -470,14 +470,31 @@ impl Cx<'_> {
                     // Ancestors are found per DISTINCT VALUE (a handful of rows
                     // against the catalog), then joined back to the resources. The
                     // UNION keeps a value the catalog does not list as itself.
+                    // A value with several catalogue rows (a concept two
+                    // collections share) joins through each: its ancestors are
+                    // the concepts with an interval containing ANY of its
+                    // intervals. The UNION and the DISTINCT below fold the
+                    // repeats, so a resource still counts once per ancestor.
+                    //
+                    // The catalogue's intervals are read ONCE, into `{f}c`, and
+                    // the range join runs over that. Joining the `concepts` view
+                    // to itself instead left the join's cost to how the view
+                    // happens to be defined (a plain file scan, or a layered
+                    // window): measured on a 5,563-concept catalogue, the same
+                    // roll-up took 240 ms over the one and 66-90 ms over the
+                    // other. Over the materialized rows it is 60-110 ms either way.
                     vec![
                         format!("{f}v AS MATERIALIZED ({values})"),
+                        format!(
+                            "{f}c AS MATERIALIZED (\
+                             SELECT concept_id, dfs_enter, dfs_leave FROM concepts)"
+                        ),
                         format!(
                             "{f}a AS MATERIALIZED (\
                              SELECT d.key AS value, a.concept_id AS key \
                              FROM (SELECT DISTINCT key FROM {f}v) d \
-                             JOIN concepts c ON c.concept_id = d.key \
-                             JOIN concepts a ON c.dfs_enter BETWEEN a.dfs_enter AND a.dfs_leave \
+                             JOIN {f}c c ON c.concept_id = d.key \
+                             JOIN {f}c a ON c.dfs_enter BETWEEN a.dfs_enter AND a.dfs_leave \
                              UNION SELECT DISTINCT key, key FROM {f}v)"
                         ),
                         format!(
@@ -489,12 +506,9 @@ impl Cx<'_> {
                     vec![format!("{f} AS MATERIALIZED ({values})")]
                 };
                 let key_filter = match under {
-                    Some(concept) => format!(
-                        " WHERE key IN (SELECT concept_id FROM concepts WHERE dfs_enter BETWEEN \
-                         (SELECT min(dfs_enter) FROM concepts WHERE concept_id = '{0}') AND \
-                         (SELECT max(dfs_leave) FROM concepts WHERE concept_id = '{0}'))",
-                        sql_lit(concept)
-                    ),
+                    // The subtree of `under` as a set of ids: every interval of
+                    // `under` counts, and nothing between two of them does.
+                    Some(concept) => format!(" WHERE key IN ({})", subtree_ids_sql(concept)),
                     None => String::new(),
                 };
                 Ok(Lowered {
@@ -884,13 +898,33 @@ mod tests {
             under: Some("it's".into()),
         };
         let p = plan(std::slice::from_ref(&spec));
-        assert!(p
-            .sql
-            .contains("c.dfs_enter BETWEEN a.dfs_enter AND a.dfs_leave"));
+        // The roll-up reads the catalogue's intervals once and range-joins them
+        // to themselves: every row of a value against every row of an ancestor.
         assert!(
-            p.sql.contains("concept_id = 'it''s'"),
-            "the concept id is escaped"
+            p.sql.contains(
+                "_rm_f0c AS MATERIALIZED (SELECT concept_id, dfs_enter, dfs_leave FROM concepts),\n\
+                 _rm_f0a AS MATERIALIZED (SELECT d.key AS value, a.concept_id AS key \
+                 FROM (SELECT DISTINCT key FROM _rm_f0v) d \
+                 JOIN _rm_f0c c ON c.concept_id = d.key \
+                 JOIN _rm_f0c a ON c.dfs_enter BETWEEN a.dfs_enter AND a.dfs_leave \
+                 UNION SELECT DISTINCT key, key FROM _rm_f0v)"
+            ),
+            "{}",
+            p.sql
         );
+        // `under` is the set of ids below ANY of the concept's intervals: a join
+        // on its catalogue rows, not a min/max over them (which would span the
+        // gap between the two intervals of a concept two collections share).
+        assert!(
+            p.sql.contains(
+                "FROM _rm_f0 WHERE key IN (SELECT c.concept_id FROM concepts x \
+                 JOIN concepts c ON c.dfs_enter BETWEEN x.dfs_enter AND x.dfs_leave \
+                 WHERE x.concept_id = 'it''s') GROUP BY key"
+            ),
+            "the concept id is escaped: {}",
+            p.sql
+        );
+        assert!(!p.sql.contains("min(dfs_enter)") && !p.sql.contains("max(dfs_leave)"));
         let no_catalog = Capabilities {
             has_catalog: false,
             ..ALL

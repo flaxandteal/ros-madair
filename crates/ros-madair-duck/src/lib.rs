@@ -1103,10 +1103,8 @@ impl DuckReader {
         let has_catalog = !catalog.is_empty();
         if has_catalog {
             conn.execute_batch(&format!(
-                "CREATE VIEW concepts AS \
-                 SELECT concept_id, dfs_enter, dfs_leave, label, value_ids FROM ({}) \
-                 QUALIFY row_number() OVER (PARTITION BY concept_id ORDER BY _layer DESC) = 1;",
-                ranked_union(&catalog)
+                "CREATE VIEW concepts AS {};",
+                layered_concepts_select(&catalog)
             ))?;
         }
         let has_concept_labels = register_concept_labels(&conn, &labels)?;
@@ -1625,7 +1623,9 @@ impl DuckReader {
 
     /// Attach a concept catalog (the `concept_catalog.parquet` projected from
     /// `RdmCache`), enabling `DescendantOrSelfOf` — a subtree range read
-    /// (`dfs_enter BETWEEN pre_X AND submax_X`), zone-map-pruned to the subtree.
+    /// (`dfs_enter BETWEEN pre_X AND submax_X`, for each row of X: a concept
+    /// two collections share has a row in each, and the view is the file as
+    /// written), zone-map-pruned to the subtree.
     /// A `concept_labels.parquet` beside a catalogue file is registered with it
     /// (the `concept_labels` view).
     pub fn with_catalog(mut self, catalog_glob: &str) -> Result<Self, DuckError> {
@@ -1857,17 +1857,16 @@ impl DuckReader {
             ))?;
         }
 
-        // Concept catalog (optional): union the DFS-interval catalogs, topmost wins per
-        // concept_id. (The `concepts` view is the interval catalog — distinct from the
-        // melted `concept_index` store composed below.)
+        // Concept catalog (optional): union the DFS-interval catalogs, the topmost
+        // layer that lists a concept supplying ALL of its rows — see
+        // `layered_concepts_select`. (The `concepts` view is the interval catalog —
+        // distinct from the melted `concept_index` store composed below.)
         let cat_layers = layers_with(&conn, dirs, "concept_catalog.parquet");
         let has_catalog = !cat_layers.is_empty();
         if has_catalog {
             conn.execute_batch(&format!(
-                "CREATE VIEW concepts AS \
-                 SELECT concept_id, dfs_enter, dfs_leave, label, value_ids FROM ({}) \
-                 QUALIFY row_number() OVER (PARTITION BY concept_id ORDER BY _layer DESC) = 1;",
-                ranked_union(&cat_layers)
+                "CREATE VIEW concepts AS {};",
+                layered_concepts_select(&cat_layers)
             ))?;
         }
 
@@ -2055,13 +2054,16 @@ impl DuckReader {
 
     /// The label for a concept id, from the catalog (unblocks `v2_closure`-style
     /// display). `None` if no catalog is attached or the concept is unknown.
+    /// A concept with several catalogue rows (one per collection it belongs to)
+    /// has the same label on each as emitted; should they differ, the least
+    /// label is returned — the choice a facet bucket's label makes too.
     pub fn concept_label(&self, concept_id: &str) -> Result<Option<String>, DuckError> {
         if !self.has_catalog {
             return Ok(None);
         }
         let mut stmt = self
             .conn
-            .prepare("SELECT label FROM concepts WHERE concept_id = ?1 LIMIT 1")?;
+            .prepare("SELECT min(label) FROM concepts WHERE concept_id = ?1")?;
         let mut rows = stmt.query_map([concept_id], |r| r.get::<_, Option<String>>(0))?;
         match rows.next() {
             Some(r) => Ok(r?),
@@ -2212,11 +2214,15 @@ impl DuckReader {
         }
         // Concept-id -> label AND value-id -> label (unnest the per-concept value_ids),
         // so the map resolves whichever identity a tile happens to carry.
+        // A concept has a row per collection it belongs to; the rows are folded
+        // to one label per id (the least, as `concept_label` and a facet bucket
+        // choose), so the map does not depend on the order rows arrive in.
         let mut stmt = self.conn.prepare(
-            "SELECT concept_id, label FROM concepts WHERE label IS NOT NULL AND label <> '' \
+            "SELECT id, min(label) FROM (\
+             SELECT concept_id AS id, label FROM concepts WHERE label IS NOT NULL AND label <> '' \
              UNION ALL \
-             SELECT unnest(value_ids), label FROM concepts \
-             WHERE value_ids IS NOT NULL AND label IS NOT NULL AND label <> ''",
+             SELECT unnest(value_ids) AS id, label FROM concepts \
+             WHERE value_ids IS NOT NULL AND label IS NOT NULL AND label <> '') GROUP BY id",
         )?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
@@ -2957,6 +2963,59 @@ fn ranked_union(layers: &[(usize, String)]) -> String {
         .map(|(i, src)| format!("SELECT *, {i} AS _layer FROM {src}"))
         .collect::<Vec<_>>()
         .join("\nUNION ALL BY NAME\n")
+}
+
+/// The width of one layer's band of DFS numbers in the layered `concepts` view
+/// (see [`layered_concepts_select`]): layer `i`'s intervals are shifted by
+/// `i * CATALOG_LAYER_STRIDE`. Far above any catalogue's row count.
+const CATALOG_LAYER_STRIDE: i64 = 1 << 40;
+
+/// The layered `concepts` view: the concept catalogues of the layers that carry
+/// one, composed.
+///
+/// **The rule.** For each `concept_id`, the TOPMOST layer that lists it supplies
+/// its whole row set — every row, not one. A concept that two collections share
+/// has a row (a DFS interval) in each, and its position in the hierarchy is that
+/// set; keeping one row made it a descendant of only one of its parents. A
+/// layer that restates a concept replaces all of its lower-layer rows (and its
+/// label), as before.
+///
+/// **Numberings do not mix.** Each catalogue numbers its intervals from zero, so
+/// an interval means something only beside the others of the SAME layer.
+/// Compared raw, a concept taken from an overlay and an ancestor taken from the
+/// base would be "contained" or not by coincidence of two unrelated counters.
+/// So each layer's intervals are shifted into a band of their own
+/// (`+ layer * CATALOG_LAYER_STRIDE`; the base layer, index 0, is unshifted):
+/// containment holds only between rows of one layer, with no change to the SQL
+/// that tests it, and the order within a layer is kept.
+///
+/// **The limit this leaves.** Hierarchy across layers is not composed. If an
+/// overlay's catalogue restates a concept but not its ancestors, that concept
+/// is no longer below the base's ancestors (a miss, never a false match); if it
+/// restates a shared concept in only one of its collections, the other
+/// collection's interval is gone with the base rows it replaced. An overlay
+/// catalogue is safe when it is self-contained for what it restates — whole
+/// collections, with every collection its concepts belong to — or lists only
+/// concepts the base does not have. A labels-only overlay
+/// (`concept_labels.parquet`, no catalogue) never touches this view.
+/// `tests/shared_concepts.rs` pins each case.
+///
+/// **Why `rank()`.** It keeps every row tied on the top layer, where the
+/// `row_number()` this replaces kept one. The equivalent
+/// `_layer = max(_layer) OVER (PARTITION BY concept_id)` gives the same rows
+/// but a worse plan for whatever joins the view: measured on a 5,563-concept
+/// catalogue, a roll-up facet took ~4x longer with it (the planner no longer
+/// treats the view as filtered), while `rank() … = 1` plans as the
+/// `row_number() … = 1` form did.
+fn layered_concepts_select(layers: &[(usize, String)]) -> String {
+    format!(
+        "SELECT concept_id, \
+                dfs_enter + _layer * {CATALOG_LAYER_STRIDE} AS dfs_enter, \
+                dfs_leave + _layer * {CATALOG_LAYER_STRIDE} AS dfs_leave, \
+                label, value_ids FROM ({}) \
+         QUALIFY rank() OVER (PARTITION BY concept_id ORDER BY _layer DESC) = 1",
+        ranked_union(layers)
+    )
 }
 
 /// Open a layer dir as a `DuckReader` (tiles glob + optional concept catalog).

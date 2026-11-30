@@ -1006,10 +1006,11 @@ impl<'a> Lowering<'a> {
                         sql_lit(&node.nodeid),
                         sql_lit(value)
                     ))),
-                    // Descendant-or-self: the node's concept must fall in the queried
-                    // concept's DFS interval — range-join the DFS-ordered `concepts` catalog
-                    // over the melted store (works for `concept` AND `reference` — shared
-                    // class). concept_index = the melt; concepts = the interval catalog.
+                    // Descendant-or-self: the node's concept must be in the queried
+                    // concept's subtree — a semijoin of the melted store on the ids
+                    // `subtree_ids_sql` reads from the DFS-ordered `concepts` catalog
+                    // (works for `concept` AND `reference` — shared class).
+                    // concept_index = the melt; concepts = the interval catalog.
                     ConceptOp::DescendantOrSelfOf => {
                         if !self.has_catalog {
                             return Err(CompileError(format!(
@@ -1019,14 +1020,9 @@ impl<'a> Lowering<'a> {
                         }
                         Ok(Frag::sql(format!(
                             "SELECT DISTINCT ci.resource_id FROM concept_index ci \
-                             JOIN concepts c ON c.concept_id = ci.concept_id \
-                             WHERE ci.node_id = '{}' \
-                               AND c.dfs_enter BETWEEN \
-                                 (SELECT dfs_enter FROM concepts WHERE concept_id = '{}') AND \
-                                 (SELECT dfs_leave FROM concepts WHERE concept_id = '{}')",
+                             WHERE ci.node_id = '{}' AND ci.concept_id IN ({})",
                             sql_lit(&node.nodeid),
-                            sql_lit(value),
-                            sql_lit(value)
+                            subtree_ids_sql(value)
                         )))
                     }
                 }
@@ -1398,16 +1394,13 @@ impl<'a> Lowering<'a> {
                                  open with `open_with_catalog`"
                             )));
                         }
-                        // This tile's node-scoped concept falls in the DFS interval.
+                        // This tile's node-scoped concept is in the value's subtree.
                         Ok(Frag::sql(format!(
                             "EXISTS (SELECT 1 FROM concept_index ci \
-                               JOIN concepts c ON c.concept_id = ci.concept_id \
                              WHERE ci.tile_id = t.tileid AND ci.node_id = '{n}' \
-                               AND c.dfs_enter BETWEEN \
-                                 (SELECT dfs_enter FROM concepts WHERE concept_id = '{v}') AND \
-                                 (SELECT dfs_leave FROM concepts WHERE concept_id = '{v}'))",
+                               AND ci.concept_id IN ({ids}))",
                             n = sql_lit(&node.nodeid),
-                            v = sql_lit(value)
+                            ids = subtree_ids_sql(value)
                         )))
                     }
                 }
@@ -2180,6 +2173,28 @@ fn id_list_cond(ids: &[String]) -> String {
 /// UUIDs and paths are trusted, but concept values / file paths get defended.
 pub fn sql_lit(s: &str) -> String {
     s.replace('\'', "''")
+}
+
+/// The ids of the concepts at or below `concept` in the `concepts` catalogue
+/// (its subtree, itself included), as a one-column subquery for `IN (…)`.
+///
+/// A concept's position is the SET of its catalogue rows: a concept that two
+/// collections share has a row, and a DFS interval, in each. So this joins the
+/// catalogue to `concept`'s rows instead of reading "the" interval with a scalar
+/// subquery: a concept is in the subtree when ANY of its intervals starts
+/// inside ANY interval of `concept`. Intervals of one numbering are nested or
+/// disjoint, so starting inside is lying inside. With one row per concept this
+/// is the same range read as before; the consumer semijoins on the ids, which
+/// DuckDB turns into a pushed-down filter on the melted store when that is the
+/// larger side. A concept the catalogue does not list has no rows: the
+/// subquery is empty and nothing matches, as before.
+pub(crate) fn subtree_ids_sql(concept: &str) -> String {
+    format!(
+        "SELECT c.concept_id FROM concepts x \
+         JOIN concepts c ON c.dfs_enter BETWEEN x.dfs_enter AND x.dfs_leave \
+         WHERE x.concept_id = '{}'",
+        sql_lit(concept)
+    )
 }
 
 #[cfg(test)]
@@ -3403,5 +3418,72 @@ mod tests {
             2,
             "{sql}"
         );
+    }
+
+    /// `descendant_or_self_of` is a semijoin on the ids of the value's subtree,
+    /// read by joining the catalogue to the value's rows. The exact text is
+    /// pinned: a scalar subquery here ("the" interval of the value) fails on a
+    /// concept that two collections share, which has two rows.
+    #[test]
+    fn descendant_or_self_joins_the_values_catalogue_rows() {
+        let mut g: StaticGraph = serde_json::from_value(json!({
+            "graphid": "g", "name": "G",
+            "root": {"nodeid": "root", "name": "G", "datatype": "semantic", "graph_id": "g"},
+            "nodes": [
+                {"nodeid": "root", "name": "G", "datatype": "semantic", "graph_id": "g"},
+                {"nodeid": "n-topic", "name": "Topic", "alias": "topic",
+                 "datatype": "reference", "nodegroup_id": "ng-topic",
+                 "graph_id": "g", "is_collector": true},
+            ],
+            "nodegroups": [
+                {"nodegroupid": "ng-topic", "cardinality": "n", "parentnodegroup_id": null},
+            ],
+            "edges": [{"domainnode_id": "root", "rangenode_id": "n-topic", "graph_id": "g"}],
+        }))
+        .unwrap();
+        g.build_indices();
+        let registry = ros_madair_handlers::default_registry();
+        let leaf = Expr::Concept {
+            path: "topic".into(),
+            op: ConceptOp::DescendantOrSelfOf,
+            value: "it's".into(),
+        };
+        let lower = |e: &Expr| {
+            compile_expr(e, &g, &[&g], &registry, true, false, true, false, false, false)
+                .expect("compiles")
+        };
+        const SUBTREE: &str = "SELECT c.concept_id FROM concepts x \
+                               JOIN concepts c ON c.dfs_enter BETWEEN x.dfs_enter AND x.dfs_leave \
+                               WHERE x.concept_id = 'it''s'";
+        assert_eq!(subtree_ids_sql("it's"), SUBTREE);
+        assert_eq!(
+            lower(&leaf),
+            format!(
+                "SELECT DISTINCT ci.resource_id FROM concept_index ci \
+                 WHERE ci.node_id = 'n-topic' AND ci.concept_id IN ({SUBTREE})"
+            )
+        );
+        // Inside `on_tile` the same set, correlated on the tile.
+        let on_tile = lower(&Expr::OnTile(vec![leaf.clone(), leaf]));
+        assert_eq!(
+            on_tile
+                .matches(&format!(
+                    "EXISTS (SELECT 1 FROM concept_index ci \
+                     WHERE ci.tile_id = t.tileid AND ci.node_id = 'n-topic' \
+                     AND ci.concept_id IN ({SUBTREE}))"
+                ))
+                .count(),
+            2,
+            "{on_tile}"
+        );
+        // One statement, no window, and no scalar read of the catalogue.
+        for sql in [lower(&Expr::OnTile(vec![Expr::Concept {
+            path: "topic".into(),
+            op: ConceptOp::DescendantOrSelfOf,
+            value: "x".into(),
+        }])), on_tile] {
+            assert!(!sql.contains("OVER ("), "{sql}");
+            assert!(!sql.contains("(SELECT dfs_enter") && !sql.contains("(SELECT dfs_leave"), "{sql}");
+        }
     }
 }
