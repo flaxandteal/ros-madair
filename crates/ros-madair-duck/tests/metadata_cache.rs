@@ -82,23 +82,23 @@ fn strs(xs: &[&str]) -> Vec<String> {
     xs.iter().map(|s| s.to_string()).collect()
 }
 
-/// The reader API: off by default, switchable either way per reader.
+/// The reader API: on by default for local openers, switchable either way per reader.
 #[test]
-fn the_cache_is_off_by_default_and_can_be_switched() {
+fn the_cache_is_on_by_default_locally_and_can_be_switched() {
     let dir = scratch("api");
     write_head(&dir, &["r1"], "a");
-    assert!(!ros_madair_duck::DEFAULT_PARQUET_METADATA_CACHE);
+    assert!(ros_madair_duck::DEFAULT_PARQUET_METADATA_CACHE);
     for duck in [
         DuckReader::open(&glob(&dir)).unwrap(),
         DuckReader::open_layers(&[dir.as_path()]).unwrap(),
     ] {
-        assert!(!duck.parquet_metadata_cache().unwrap());
-        duck.set_parquet_metadata_cache(true).unwrap();
         assert!(duck.parquet_metadata_cache().unwrap());
         assert_eq!(view(&duck, &["r1"]), (strs(&["r1"]), vec![true]));
         duck.set_parquet_metadata_cache(false).unwrap();
         assert!(!duck.parquet_metadata_cache().unwrap());
         assert_eq!(view(&duck, &["r1"]), (strs(&["r1"]), vec![true]));
+        duck.set_parquet_metadata_cache(true).unwrap();
+        assert!(duck.parquet_metadata_cache().unwrap());
     }
 }
 

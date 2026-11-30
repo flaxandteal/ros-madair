@@ -102,14 +102,17 @@ fn configure_httpfs(conn: &Connection, source: &SpatialSource) -> Result<(), Duc
     match source {
         SpatialSource::None => Ok(()),
         SpatialSource::Auto => {
-            conn.execute_batch("INSTALL httpfs; LOAD httpfs;")?;
+            // Remote heads: metadata cache off (see DEFAULT_PARQUET_METADATA_CACHE).
+            conn.execute_batch(
+                "INSTALL httpfs; LOAD httpfs; SET parquet_metadata_cache = false;",
+            )?;
             Ok(())
         }
         SpatialSource::OfflineDir(dir) => {
             conn.execute_batch(&format!(
                 "SET autoinstall_known_extensions=false; \
                  SET extension_directory='{}'; \
-                 LOAD httpfs;",
+                 LOAD httpfs; SET parquet_metadata_cache = false;",
                 sql_lit(&dir.display().to_string())
             ))?;
             Ok(())
@@ -304,7 +307,7 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
 /// only when neither side has a tag does it fall back to the last-modified time,
 /// trusted only once it is more than 10 s old. File CONTENT is never consulted.
 ///
-/// **Why it is off by default.** A head rewritten under a live reader with the
+/// **The known unsafe corner.** A head rewritten under a live reader with the
 /// same inode, the same size and the same mtime second has an unchanged tag, and
 /// the reader then prunes on the OLD statistics — a lookup can miss rows that are
 /// there (`tests/metadata_cache.rs`). An ordinary re-emit (remove the directory,
@@ -314,14 +317,16 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
 /// that shows a head replaced under the same URL is always detected (it depends
 /// on the server sending a changing ETag), so the HTTP openers leave it off too.
 ///
-/// Two things to know before turning it on: (1) the same corner already affects
-/// a reader with this cache OFF, through DuckDB's external file cache (on by
-/// default, same tag) — so the exposure is not new, only not widened here; and
-/// (2) both caches live in one reader's DuckDB instance, so a reader opened after
-/// a rewrite is always correct: an app that re-opens its reader whenever it
-/// re-emits a head can enable this safely, and re-opening is the only
-/// invalidation there is (DuckDB exposes none per file).
-pub const DEFAULT_PARQUET_METADATA_CACHE: bool = false;
+/// **Why it is nevertheless ON by default for local openers.** (1) The same corner
+/// already affects a reader with this cache OFF, through DuckDB's external file
+/// cache (on by default, same tag), so turning this on does not widen the
+/// exposure; and it roughly halves multi-hop walks at 10M edges
+/// (`bench/multihop/results/spike-1.5.6/`). (2) Both caches live in one reader's
+/// DuckDB instance, so a reader opened after a rewrite is always correct.
+/// **An app that re-emits a head in place must re-open its reader afterwards**;
+/// re-opening is the only invalidation there is (DuckDB exposes none per file).
+/// The HTTP openers switch it OFF again (`configure_httpfs`), for the reason above.
+pub const DEFAULT_PARQUET_METADATA_CACHE: bool = true;
 
 /// The most worker threads a new [`DuckReader`] uses by default: every opener sets
 /// DuckDB to `min(available cores, DEFAULT_MAX_THREADS)` (see [`default_threads`]).
