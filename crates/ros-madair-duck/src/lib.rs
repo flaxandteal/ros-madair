@@ -44,6 +44,7 @@ use ros_madair_compile::{compile_query_expanding, sql_lit, CompileError};
 pub use ros_madair_query::OntologyExpansion;
 use ros_madair_query::Query;
 
+mod facet;
 mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
