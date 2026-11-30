@@ -21,8 +21,9 @@ use std::path::Path;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
 use ros_madair_format::attest::{
-    ed25519_to_multibase, AttestationBundle, HeadTrust, Role, Signature, Statement, Subject,
-    DIGEST_KEY, PAYLOAD_TYPE, PREDICATE_AUTHORED, STATEMENT_TYPE,
+    ed25519_to_multibase, AttestationBundle, HeadTrust, Role, Signature, SliceSigner, Statement,
+    Subject, DIGEST_KEY, PAYLOAD_TYPE, PREDICATE_AUTHORED, PREDICATE_SLICE, SLICE_DIGEST_KEY,
+    STATEMENT_TYPE,
 };
 use ros_madair_format::{hex, Budgets, Manifest};
 use sha2::{Digest, Sha256};
@@ -130,7 +131,7 @@ impl SigningIdentity {
                 }),
             ),
         };
-        let statement = Statement {
+        self.envelope(Statement {
             type_: STATEMENT_TYPE.to_string(),
             subject: vec![Subject {
                 name: subject_name.to_string(),
@@ -140,7 +141,35 @@ impl SigningIdentity {
             }],
             predicate_type,
             predicate,
-        };
+        })
+    }
+
+    /// Produce the bundle for an OFFLINE SLICE: one attestation in the distinct
+    /// device role ([`PREDICATE_SLICE`]) binding `slice_id` under
+    /// [`SLICE_DIGEST_KEY`] — never `snapshot_id`, never a publisher predicate, so
+    /// a reader cannot take it for a publisher's signature over a head (and
+    /// `verify_bundle` refuses it as one). `slice_id` is
+    /// [`ros_madair_format::attest::slice_id`] of the slice's `manifest.json` bytes.
+    pub fn attest_slice(
+        &self,
+        slice_id: &str,
+        subject_name: &str,
+    ) -> Result<AttestationBundle, EmitError> {
+        self.envelope(Statement {
+            type_: STATEMENT_TYPE.to_string(),
+            subject: vec![Subject {
+                name: subject_name.to_string(),
+                digest: [(SLICE_DIGEST_KEY.to_string(), slice_id.to_string())]
+                    .into_iter()
+                    .collect(),
+            }],
+            predicate_type: PREDICATE_SLICE.to_string(),
+            predicate: serde_json::json!({ "slice_id": slice_id }),
+        })
+    }
+
+    /// Sign one statement into a single-attestation bundle.
+    fn envelope(&self, statement: Statement) -> Result<AttestationBundle, EmitError> {
         // Sign the PAE of the EXACT payload bytes we base64 into the envelope.
         let payload = serde_json::to_vec(&statement)?;
         let signed = ros_madair_format::attest::pae(PAYLOAD_TYPE, &payload);
@@ -157,6 +186,45 @@ impl SigningIdentity {
             }],
         })
     }
+}
+
+impl SliceSigner for SigningIdentity {
+    fn sign_slice(&self, slice_id: &str, subject_name: &str) -> Result<AttestationBundle, String> {
+        self.attest_slice(slice_id, subject_name)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Sign an already-written OFFLINE SLICE in place with the device identity at
+/// `key_path` (minted on first use, like [`sign_head`]): read the slice root's
+/// `manifest.json` (it must be a `DerivedManifest`), sign its
+/// [`slice_id`](ros_madair_format::attest::slice_id) in the slice role, and write
+/// `attestations.json` beside it. Returns the signed slice id.
+///
+/// This signs what is on disk NOW — it does not re-check the slice's files
+/// against the manifest; a reader's `verify_slice` does that.
+pub fn sign_slice(slice_dir: &Path, key_path: &Path) -> Result<String, EmitError> {
+    let manifest_path = slice_dir.join("manifest.json");
+    let bytes = fs::read(&manifest_path)
+        .map_err(|e| format!("sign_slice: cannot read {} ({e})", manifest_path.display()))?;
+    let manifest: ros_madair_format::DerivedManifest = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("sign_slice: {} is not a slice manifest: {e}", manifest_path.display()))?;
+    if manifest.kind != ros_madair_format::SLICE_KIND {
+        return Err(format!(
+            "sign_slice: {} is not an offline-slice manifest (kind {:?})",
+            manifest_path.display(),
+            manifest.kind
+        )
+        .into());
+    }
+    let id = ros_madair_format::attest::slice_id(&bytes);
+    let identity = SigningIdentity::load_or_create(key_path)?;
+    let bundle = identity.attest_slice(&id, "offline-slice")?;
+    fs::write(
+        slice_dir.join("attestations.json"),
+        serde_json::to_vec_pretty(&bundle)?,
+    )?;
+    Ok(id)
 }
 
 /// Sign an already-emitted head in place: read its `manifest.json`, sign the

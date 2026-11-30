@@ -123,6 +123,12 @@ fn verify_command(args: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        // `verify_head` judges a HEAD and never returns this; a slice is verified
+        // with `ros_madair_format::verify::verify_slice`.
+        Ok(ros_madair_emit::HeadTrust::Derived { .. }) => {
+            println!("derived (an offline slice, not a head)");
+            ExitCode::from(1)
+        }
         Ok(ros_madair_emit::HeadTrust::Unsigned) => {
             println!("unsigned");
             ExitCode::from(1)
