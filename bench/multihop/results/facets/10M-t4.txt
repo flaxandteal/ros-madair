@@ -1,0 +1,13 @@
+corpus <bench-data>/10M | layers 1 | threads 4 | 20 warm runs
+case                                                           total  count p50  count p95  facet p50  facet p95  buckets
+role / all Buildings                                          767760      37.75      39.46     188.38     191.84  5 of 5 (top 460657, missing 0)
+role / Buildings in bbox F2@10                                    10      25.37      26.03      42.41      43.96  2 of 2 (top 8, missing 0)
+role / Buildings in bbox F2@100                                  100      25.22      26.89      45.62      47.96  5 of 5 (top 65, missing 0)
+role / Buildings in bbox F2@1000                                1002      25.91      26.63      46.57      47.33  5 of 5 (top 620, missing 0)
+role / Buildings in bbox F2@10000                              10001      26.16      26.87      47.70      48.87  5 of 5 (top 6051, missing 0)
+role / Buildings in bbox F2@100000                            100004      29.92      30.50      67.37      70.20  5 of 5 (top 59886, missing 0)
+role / Buildings -keyholder-> Person -member_of-> seed Org     17226      41.19      44.44      90.67      95.47  5 of 5 (top 10208, missing 0)
+keyholder top 10 / all Buildings                              767760      38.10      39.40     388.40     399.03  10 of 570768 (top 9639, missing 192010)
+member_of top 10 / all Persons                                767760      39.34      40.37     228.09     247.82  10 of 76763 (top 11853, missing 255181)
+role + keyholder top 10 / all Buildings (one request)         767760      46.05      47.02     534.94     634.06  5 of 5 (top 460657, missing 0); 10 of 570768 (top 9639, missing 192010)
+role / C1 (role = Shelter in the C1 bbox)                       7967      40.36      41.54      63.06      64.23  1 of 1 (top 7967, missing 0)
