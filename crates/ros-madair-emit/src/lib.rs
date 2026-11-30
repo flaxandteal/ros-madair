@@ -59,6 +59,7 @@ mod labels;
 mod manifest;
 mod parquet;
 mod text;
+mod tiervocab;
 
 #[cfg(feature = "attest")]
 pub use attest::{seal_and_sign, sign_head, sign_slice, verify_head, SigningIdentity};

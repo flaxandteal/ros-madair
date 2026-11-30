@@ -8,6 +8,9 @@
 //! - `ROS_MADAIR_EMIT_CONCEPT_LABELS=0` restores the head the emitter wrote
 //!   before the file existed (a pinned snapshot id);
 //! - it names no concept its head's catalogue does not carry, tiered or not;
+//! - a TIERED head's catalogue and labels hold only the vocabulary the tier's
+//!   remaining fields use (the kept set of the emitter's `tiervocab` module),
+//!   with the full vocabulary's DFS numbers; an untiered head is unchanged;
 //! - which INPUT FORM delivers which kind of label is pinned here, because
 //!   most of them deliver less than the source file holds (see
 //!   [`what_each_input_form_delivers`]).
@@ -54,6 +57,24 @@ const SATIN: &str = "c3000000-0000-4000-8000-000000000008";
 const BARE: &str = "c3000000-0000-4000-8000-000000000009";
 
 const V_GOLD_EN: &str = "c4000000-0000-4000-8000-000000000002";
+const V_CRIMSON_EN: &str = "c4000000-0000-4000-8000-000000000109";
+
+// The tier corpus ([`write_tier_corpus`]) adds to the above: a second field in
+// NG_SECRET that declares the SAME collection as `material`, a concept field
+// that declares no collection, a second model whose one field declares its
+// collection as `controlledList`, and a collection no field uses.
+const N_SECRET_MATERIAL: &str = "c1000000-0000-4000-8000-0000000000b3";
+const NG_SHADE: &str = "c1000000-0000-4000-8000-0000000000d1";
+const N_SHADE: &str = "c1000000-0000-4000-8000-0000000000d2";
+const GRAPH2: &str = "c1000000-0000-4000-8000-000000000011";
+const ROOT2: &str = "c1000000-0000-4000-8000-000000000012";
+const NG_GLAZE: &str = "c1000000-0000-4000-8000-0000000000e1";
+const N_GLAZE: &str = "c1000000-0000-4000-8000-0000000000e2";
+const C_GLAZES: &str = "c2000000-0000-4000-8000-000000000005"; // RdmCollection JSON
+const C_TOOLS: &str = "c2000000-0000-4000-8000-000000000006"; // RdmCollection JSON, unused
+const CELADON: &str = "c3000000-0000-4000-8000-00000000000a";
+const TENMOKU: &str = "c3000000-0000-4000-8000-00000000000b";
+const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 
 /// The snapshot id of [`write_corpus`]`(dir, false)` as emitted at commit
 /// cd1a082 — the last commit before `concept_labels.parquet` existed
@@ -165,7 +186,7 @@ fn colours_json() -> serde_json::Value {
                                  "ta": {"id": "c4000000-0000-4000-8000-000000000108", "value": "சிவப்பு"}},
                   "source": null, "sortOrder": null,
                   "children": [{"id": CRIMSON,
-                                "prefLabels": {"en": {"id": "c4000000-0000-4000-8000-000000000109", "value": "crimson"}},
+                                "prefLabels": {"en": {"id": V_CRIMSON_EN, "value": "crimson"}},
                                 "source": null, "sortOrder": null, "children": null}]},
             BARE: {"id": BARE, "prefLabels": {}, "source": null, "sortOrder": null,
                    "children": null},
@@ -269,6 +290,168 @@ fn write_corpus(dir: &Path, with_rdm: bool) {
     }
 }
 
+/// Two more collections in the `RdmCollection` form (so they carry alternative
+/// labels and scope notes): Glazes, used only by the second model's field, and
+/// Tools, used by no field at all.
+fn glazes_json() -> serde_json::Value {
+    json!({
+        "id": C_GLAZES,
+        "name": "Glazes",
+        "concepts": [
+            {"id": CELADON,
+             "prefLabel": {"en": "celadon"},
+             "altLabels": {"en": ["greenware"]},
+             "scopeNote": {"en": "Jade-green stoneware glaze."}},
+            {"id": TENMOKU,
+             "prefLabel": {"en": "tenmoku"},
+             "broader": [CELADON]},
+        ],
+    })
+}
+
+fn tools_json() -> serde_json::Value {
+    json!({
+        "id": C_TOOLS,
+        "name": "Toolkit",
+        "concepts": [
+            {"id": ADZE,
+             "prefLabel": {"en": "adze"},
+             "altLabels": {"en": ["chisel-axe"]},
+             "scopeNote": {"en": "Woodworking blade."}},
+        ],
+    })
+}
+
+/// [`write_corpus`]`(dir, true)` extended for the tier tests. Same vocabulary
+/// files plus Glazes and Tools; the model and the records are replaced:
+///
+/// | model  | field             | nodegroup  | declares                      |
+/// |--------|-------------------|------------|-------------------------------|
+/// | Thing  | `material`        | NG         | `rdmCollection` = Materials   |
+/// | Thing  | `finish`          | NG_SECRET  | `rdmCollection` = Finishes    |
+/// | Thing  | `secret_material` | NG_SECRET  | `rdmCollection` = Materials   |
+/// | Thing  | `shade`           | NG_SHADE   | nothing                       |
+/// | Vessel | `glaze`           | NG_GLAZE   | `controlledList` = Glazes     |
+///
+/// | record        | material | shade   | finish   | secret_material | glaze   |
+/// |---------------|----------|---------|----------|-----------------|---------|
+/// | Torc (Thing)  | stone    | crimson | polished | gold            |         |
+/// | Ring (Thing)  | silver   |         | satin    |                 |         |
+/// | Bowl (Vessel) |          |         |          |                 | celadon |
+///
+/// Gold is in Materials, Colours, Precious and Finishes, and occurs ONLY in the
+/// NG_SECRET tile; silver is in Materials and Precious; no field uses Precious,
+/// Colours (declared by none; `shade` holds its values) or Tools.
+fn write_tier_corpus(dir: &Path) {
+    write_corpus(dir, true);
+    let node = |graph: &str, id: &str, ng: &str, alias: &str, datatype: &str,
+                config: serde_json::Value| {
+        json!({"nodeid": id, "nodegroup_id": ng, "name": alias, "alias": alias,
+               "datatype": datatype, "graph_id": graph, "istopnode": false,
+               "is_collector": true, "isrequired": false, "issearchable": true,
+               "exportable": false, "sortorder": 0, "config": config})
+    };
+    let root = json!({"nodeid": ROOT, "name": "Thing", "alias": "thing", "datatype": "semantic",
+                      "graph_id": GRAPH, "istopnode": true});
+    let thing = json!({"graph": [{
+        "graphid": GRAPH, "name": "Thing", "root": root.clone(),
+        "nodes": [root,
+                  node(GRAPH, N_MATERIAL, NG, "material", "concept", json!({"rdmCollection": C_MATERIALS})),
+                  node(GRAPH, N_FINISH, NG_SECRET, "finish", "concept", json!({"rdmCollection": C_FINISHES})),
+                  node(GRAPH, N_SECRET_MATERIAL, NG_SECRET, "secret_material", "concept",
+                       json!({"rdmCollection": C_MATERIALS})),
+                  node(GRAPH, N_SHADE, NG_SHADE, "shade", "concept", json!({}))],
+        "nodegroups": [
+            {"nodegroupid": NG, "cardinality": "1", "parentnodegroup_id": null},
+            {"nodegroupid": NG_SECRET, "cardinality": "1", "parentnodegroup_id": null},
+            {"nodegroupid": NG_SHADE, "cardinality": "1", "parentnodegroup_id": null}],
+        "edges": [
+            {"edgeid": "e1", "domainnode_id": ROOT, "rangenode_id": N_MATERIAL, "graph_id": GRAPH},
+            {"edgeid": "e2", "domainnode_id": ROOT, "rangenode_id": N_FINISH, "graph_id": GRAPH},
+            {"edgeid": "e3", "domainnode_id": N_FINISH, "rangenode_id": N_SECRET_MATERIAL, "graph_id": GRAPH},
+            {"edgeid": "e4", "domainnode_id": ROOT, "rangenode_id": N_SHADE, "graph_id": GRAPH}],
+    }]});
+    std::fs::write(
+        dir.join("graphs").join("thing.json"),
+        serde_json::to_vec(&thing).unwrap(),
+    )
+    .unwrap();
+    let root2 = json!({"nodeid": ROOT2, "name": "Vessel", "alias": "vessel", "datatype": "semantic",
+                       "graph_id": GRAPH2, "istopnode": true});
+    let vessel = json!({"graph": [{
+        "graphid": GRAPH2, "name": "Vessel", "root": root2.clone(),
+        "nodes": [root2,
+                  node(GRAPH2, N_GLAZE, NG_GLAZE, "glaze", "reference", json!({"controlledList": C_GLAZES}))],
+        "nodegroups": [
+            {"nodegroupid": NG_GLAZE, "cardinality": "1", "parentnodegroup_id": null}],
+        "edges": [
+            {"edgeid": "e1", "domainnode_id": ROOT2, "rangenode_id": N_GLAZE, "graph_id": GRAPH2}],
+    }]});
+    std::fs::write(
+        dir.join("graphs").join("vessel.json"),
+        serde_json::to_vec(&vessel).unwrap(),
+    )
+    .unwrap();
+
+    let resource = |graph: &str, i: usize, name: &str, tiles: &[(&str, serde_json::Value)]| {
+        let r = format!("c5000000-0000-4000-8000-{i:012x}");
+        let tiles: Vec<serde_json::Value> = tiles
+            .iter()
+            .enumerate()
+            .map(|(k, (ng, data))| {
+                json!({"tileid": format!("c6000000-0000-4000-8000-{:012x}", i * 16 + k),
+                       "nodegroup_id": ng, "parenttile_id": null, "resourceinstance_id": r,
+                       "sortorder": 0, "provisionaledits": null, "data": data})
+            })
+            .collect();
+        json!({
+            "resourceinstance": {"resourceinstanceid": r, "graph_id": graph, "name": name,
+                "legacyid": null,
+                "descriptors": {"en": {"name": name, "description": "", "map_popup": ""}}},
+            "tiles": tiles,
+        })
+    };
+    let rdir = dir.join("resources").join("thing");
+    std::fs::write(
+        rdir.join("things.json"),
+        serde_json::to_vec(&json!({"business_data": {"resources": [
+            resource(GRAPH, 1, "Torc", &[
+                (NG, json!({N_MATERIAL: STONE})),
+                (NG_SHADE, json!({N_SHADE: V_CRIMSON_EN})),
+                (NG_SECRET, json!({N_FINISH: POLISHED, N_SECRET_MATERIAL: V_GOLD_EN})),
+            ]),
+            resource(GRAPH, 2, "Ring", &[
+                (NG, json!({N_MATERIAL: SILVER})),
+                (NG_SECRET, json!({N_FINISH: SATIN})),
+            ]),
+        ]}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let vdir = dir.join("resources").join("vessel");
+    std::fs::create_dir_all(&vdir).unwrap();
+    std::fs::write(
+        vdir.join("vessels.json"),
+        serde_json::to_vec(&json!({"business_data": {"resources": [
+            resource(GRAPH2, 3, "Bowl", &[(NG_GLAZE, json!({N_GLAZE: [CELADON]}))]),
+        ]}}))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let cdir = dir.join("reference_data").join("collections");
+    std::fs::write(
+        cdir.join("glazes.json"),
+        serde_json::to_vec_pretty(&glazes_json()).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        cdir.join("tools.json"),
+        serde_json::to_vec_pretty(&tools_json()).unwrap(),
+    )
+    .unwrap();
+}
+
 /// Emit with the labels switch set as given (`None` = the default, unset).
 fn emit(input: &Path, out: &Path, switch: Option<&str>, tier: Option<&TierFilter>) {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -365,21 +548,6 @@ fn of(rows: &[Row], collection: &str, concept: &str, kind: &str) -> Vec<(String,
 fn pairs(xs: &[(&str, &str)]) -> Vec<(String, String)> {
     xs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
 }
-
-fn catalogue_ids(head: &Path) -> BTreeSet<String> {
-    let conn = Connection::open_in_memory().unwrap();
-    let mut st = conn
-        .prepare(&format!(
-            "SELECT DISTINCT concept_id FROM read_parquet('{}')",
-            head.join("concept_catalog.parquet").display()
-        ))
-        .unwrap();
-    st.query_map([], |r| r.get::<_, String>(0))
-        .unwrap()
-        .map(|x| x.unwrap())
-        .collect()
-}
-
 
 /// **Which input form delivers what.** The fixture's files hold, per concept,
 /// alternative labels, hidden labels and scope notes in all three forms. What
@@ -658,68 +826,425 @@ fn no_catalogue_no_labels_file() {
     assert!(!out.join("concept_labels.parquet").exists());
 }
 
-/// **Tier and absence.** The labels file names exactly the concepts its own
-/// head's catalogue carries — and the catalogue of a TIERED head is the whole
-/// vocabulary: neither a field cut nor a model cut removes a concept from it.
-/// So a tiered head carries the labels (and here the alternative labels and
-/// scope notes) of a vocabulary only an excluded field uses. That is the
-/// catalogue's existing behaviour, pinned here, not changed.
-#[test]
-fn labels_follow_the_catalogue_of_a_tiered_head() {
-    let input = scratch("tier-in");
-    write_corpus(&input, true);
-    let labelled = |head: &Path| -> BTreeSet<String> {
-        rows(head)
-            .into_iter()
+// ---------------------------------------------------------------------------
+// The tier cut of the vocabulary
+// ---------------------------------------------------------------------------
+
+/// The snapshot id of [`write_tier_corpus`] emitted UNTIERED (default flags,
+/// labels on) by the emitter at commit b3b2ba5 — the last commit before a tier
+/// cut the vocabulary. The cut must not change an untiered head by a byte.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "34f45c5955daf097";
+
+fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
+    TierFilter {
+        name: name.into(),
+        exclude_nodegroups: ngs.iter().map(|s| s.to_string()).collect(),
+        exclude_models: models.iter().map(|s| s.to_string()).collect(),
+        include_resources: include.map(|xs| xs.iter().map(|s| s.to_string()).collect()),
+    }
+}
+
+/// The `(collection, concept)` pairs the labels file states, and the
+/// collections that have their own `kind = 'collection'` row.
+fn labelled(head: &Path) -> (BTreeSet<(String, String)>, BTreeSet<String>) {
+    let rows = rows(head);
+    (
+        rows.iter()
             .filter(|r| r.kind != "collection")
-            .map(|r| r.concept)
-            .collect()
-    };
+            .map(|r| (r.collection.clone(), r.concept.clone()))
+            .collect(),
+        rows.iter()
+            .filter(|r| r.kind == "collection")
+            .map(|r| r.collection.clone())
+            .collect(),
+    )
+}
 
-    let full = scratch("tier-full");
-    emit(&input, &full, None, None);
-    assert_eq!(labelled(&full), catalogue_ids(&full));
+fn pair_set(xs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
+    xs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+}
 
-    let tiers = [
-        TierFilter {
-            name: "no-finish".into(),
-            exclude_nodegroups: HashSet::from([NG_SECRET.to_string()]),
-            exclude_models: HashSet::new(),
-            include_resources: None,
-        },
-        TierFilter {
-            name: "no-model".into(),
-            exclude_nodegroups: HashSet::new(),
-            exclude_models: HashSet::from([GRAPH.to_string()]),
-            include_resources: None,
-        },
-    ];
-    for tier in &tiers {
-        let out = scratch("tier-out");
-        emit(&input, &out, None, Some(tier));
-        assert_eq!(
-            labelled(&out),
-            catalogue_ids(&out),
-            "{}: no concept in the labels that is not in this head's catalogue, and none missing",
-            tier.name
-        );
-        // The finding: the cut does not reach the vocabulary.
-        assert_eq!(
-            hash_tree(&out)["concept_catalog.parquet"],
-            hash_tree(&full)["concept_catalog.parquet"],
-            "{}: a tiered head carries the untiered catalogue",
-            tier.name
-        );
-        assert_eq!(
-            hash_tree(&out)["concept_labels.parquet"],
-            hash_tree(&full)["concept_labels.parquet"]
-        );
+/// The catalogue as written: `(concept, dfs_enter, dfs_leave, label, value_ids)`.
+type CatRow = (String, i64, i64, String, Vec<String>);
+fn catalogue(head: &Path) -> Vec<CatRow> {
+    let conn = Connection::open_in_memory().unwrap();
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT concept_id, dfs_enter, dfs_leave, label, \
+                    array_to_string(value_ids, ',') \
+             FROM read_parquet('{}') ORDER BY dfs_enter",
+            head.join("concept_catalog.parquet").display()
+        ))
+        .unwrap();
+    st.query_map([], |r| {
+        let ids: String = r.get(4)?;
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            ids.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect(),
+        ))
+    })
+    .unwrap()
+    .map(|x| x.unwrap())
+    .collect()
+}
+
+fn files_of(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            files_of(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// The files of a head (every file, recursively) whose RAW BYTES contain
+/// `token`, plus the Parquet files in which some row, decoded and cast to text,
+/// contains it (`<name> (decoded)`) — the second because a compressed page need
+/// not hold a string literally.
+fn files_containing(head: &Path, token: &str) -> BTreeSet<String> {
+    let mut files = Vec::new();
+    files_of(head, &mut files);
+    let conn = Connection::open_in_memory().unwrap();
+    let mut hits = BTreeSet::new();
+    for f in files {
+        let name = f.strip_prefix(head).unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&f).unwrap();
+        if bytes.windows(token.len()).any(|w| w == token.as_bytes()) {
+            hits.insert(name.clone());
+        }
+        if name.ends_with(".parquet") {
+            let n: i64 = conn
+                .query_row(
+                    &format!(
+                        "SELECT count(*) FROM read_parquet('{}') t \
+                         WHERE contains(CAST(t AS VARCHAR), '{}')",
+                        f.display(),
+                        token.replace('\'', "''")
+                    ),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            if n > 0 {
+                hits.insert(format!("{name} (decoded)"));
+            }
+        }
+    }
+    hits
+}
+
+/// Every token is in the FULL head (the control: the probe can see it) and in
+/// NO file of the tiered head, raw bytes or decoded rows. Returns the tokens
+/// the control found in the full head's RAW bytes. That is the preferred
+/// labels and the ids only: `concept_catalog.parquet` is uncompressed, but
+/// alternative labels and scope notes exist nowhere except the zstd-compressed
+/// `concept_labels.parquet`, whose raw bytes show no string even in the full
+/// head. For those the decoded probe is the test; the raw one proves nothing.
+fn assert_absent(full: &Path, tiered: &Path, tier: &str, tokens: &[&str]) -> BTreeSet<String> {
+    let mut raw = BTreeSet::new();
+    for token in tokens {
+        let control = files_containing(full, token);
+        assert!(!control.is_empty(), "control: {token:?} must be in the untiered head");
+        if control.iter().any(|f| !f.ends_with("(decoded)")) {
+            raw.insert(token.to_string());
+        }
+        let hits = files_containing(tiered, token);
+        assert!(hits.is_empty(), "{tier}: {token:?} is in the tiered head: {hits:?}");
+    }
+    raw
+}
+
+fn assert_raw_control(raw: &BTreeSet<String>, tokens: &[&str]) {
+    for t in tokens {
         assert!(
-            rows(&out).iter().any(|r| r.collection == C_FINISHES && r.kind == "note"),
-            "{}: the excluded field's vocabulary, scope notes included, is in the head",
-            tier.name
+            raw.contains(*t),
+            "control: the raw-byte probe sees {t:?} in the untiered head (it sees {raw:?})"
         );
     }
+}
+
+/// What every tiered head must satisfy against the full head of the same
+/// input: the labels follow the catalogue, and the catalogue is a SUBSET of
+/// the full one with the same intervals (not renumbered) and no new value id.
+fn check_against_full(full: &Path, tiered: &Path, name: &str, want: &BTreeSet<(String, String)>) {
+    let (pairs, collections) = labelled(tiered);
+    assert_eq!(&pairs, want, "{name}: the (collection, concept) pairs kept");
+    assert_eq!(
+        collections,
+        want.iter().map(|(c, _)| c.clone()).collect(),
+        "{name}: a collection's own row exactly when it has a kept concept"
+    );
+    let cat = catalogue(tiered);
+    assert_eq!(cat.len(), want.len(), "{name}: one catalogue row per kept pair");
+    assert_eq!(
+        cat.iter().map(|r| r.0.clone()).collect::<BTreeSet<_>>(),
+        want.iter().map(|(_, c)| c.clone()).collect(),
+        "{name}: the catalogue's concepts are the labelled ones"
+    );
+    let full_cat = catalogue(full);
+    for row in &cat {
+        let same = full_cat
+            .iter()
+            .find(|f| (f.0.as_str(), f.1, f.2) == (row.0.as_str(), row.1, row.2))
+            .unwrap_or_else(|| panic!("{name}: {row:?} is not a row of the full catalogue"));
+        assert_eq!(same.3, row.3, "{name}: label");
+        assert!(
+            row.4.iter().all(|v| same.4.contains(v)),
+            "{name}: value ids are a subset of the full row's"
+        );
+    }
+    // Containment still holds among the survivors: a kept row's parent (from
+    // the labels) is kept, and its interval contains the child's.
+    for r in rows(tiered).iter().filter(|r| r.kind != "collection") {
+        if let Some(parent) = &r.parent {
+            assert!(
+                want.contains(&(r.collection.clone(), parent.clone())),
+                "{name}: {}'s parent in {} is kept",
+                r.concept,
+                r.collection
+            );
+        }
+    }
+}
+
+/// **Field cut.** `finish` and `secret_material` (NG_SECRET) are excluded.
+///
+/// - Finishes — declared only by the excluded `finish` — is absent: no
+///   catalogue row, no label row, no collection row, and none of its labels,
+///   alternative labels or scope notes in any file of the head.
+/// - Materials is declared by the excluded `secret_material` AND the kept
+///   `material`: it stays, whole (metal and gold are in no kept record).
+/// - `shade` declares nothing: Colours keeps what `shade` holds (crimson) and
+///   its ancestor (red) — not gold, not the unlabelled concept.
+/// - Tools, which no field uses, is absent.
+/// - Precious, which no field uses either, keeps silver and its own label row,
+///   because a kept record holds silver (rule (b): an observed concept keeps
+///   its row in every collection that has it). Gold's row there is gone: gold
+///   occurs only in the excluded tile.
+/// - Glazes stays whole: the Vessel model remains and declares it
+///   (`controlledList`).
+#[test]
+fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
+    let input = scratch("tierf-in");
+    write_tier_corpus(&input);
+    let full = scratch("tierf-full");
+    emit(&input, &full, None, None);
+    let out = scratch("tierf-out");
+    emit(&input, &out, None, Some(&tier("no-finish", &[NG_SECRET], &[], None)));
+
+    let want = pair_set(&[
+        (C_MATERIALS, METAL),
+        (C_MATERIALS, GOLD),
+        (C_MATERIALS, SILVER),
+        (C_MATERIALS, STONE),
+        (C_COLOURS, RED),
+        (C_COLOURS, CRIMSON),
+        (C_PRECIOUS, SILVER),
+        (C_GLAZES, CELADON),
+        (C_GLAZES, TENMOKU),
+    ]);
+    check_against_full(&full, &out, "no-finish", &want);
+
+    let raw = assert_absent(
+        &full,
+        &out,
+        "no-finish",
+        &[
+            // Finishes: ids, labels (two languages), alternative labels, scope notes.
+            C_FINISHES, POLISHED, SATIN, "Finishes", "polished", "snasta", "satin",
+            "burnished", "buffed", "semi-matt", "gilded", "Smoothed to a shine",
+            "Snasta go lonrach", "A gold-coloured finish",
+            // Tools.
+            C_TOOLS, ADZE, "Toolkit", "adze", "chisel-axe", "Woodworking blade",
+            // The parts of Colours `shade` does not hold.
+            BARE,
+            // Gold's Irish label VALUE ID in Colours: gold stays (Materials), but a
+            // value id only a dropped row states does not.
+            "c4000000-0000-4000-8000-000000000105",
+        ],
+    );
+    // The raw-byte probe has a positive control for the excluded vocabulary's
+    // preferred labels and ids (see `assert_absent` for why not the rest).
+    assert_raw_control(&raw, &["polished", "satin", POLISHED, "adze"]);
+    // Gold is kept in Materials only, with the value ids Materials states.
+    let gold: Vec<CatRow> = catalogue(&out).into_iter().filter(|r| r.0 == GOLD).collect();
+    assert_eq!(gold.len(), 1);
+    assert!(gold[0].4.contains(&V_GOLD_EN.to_string()));
+    assert_eq!(catalogue(&full).iter().filter(|r| r.0 == GOLD).count(), 4);
+    // The stated consequence of rule (b), pinned: the unused collection's label
+    // is in the head because one of its concepts is in the tier's records.
+    assert_eq!(
+        of(&rows(&out), C_PRECIOUS, C_PRECIOUS, "collection"),
+        pairs(&[("en", "Precious metals"), ("ga", "Miotail lómhara")])
+    );
+
+    // The untiered head holds all of it (the same probe, the other way round).
+    let (all, _) = labelled(&full);
+    assert!(want.is_subset(&all) && all.len() == 16, "{all:?}");
+}
+
+/// **Model cut**, both ways round, and a row cut.
+#[test]
+fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
+    let input = scratch("tierm-in");
+    write_tier_corpus(&input);
+    let full = scratch("tierm-full");
+    emit(&input, &full, None, None);
+
+    // Vessel excluded: Glazes (declared only by its `glaze`) is absent; so is
+    // Tools. Every Thing field remains, so Materials and Finishes are whole,
+    // and gold — now observed, in the NG_SECRET tile — keeps its row in Colours
+    // and Precious as well.
+    let out = scratch("tierm-novessel");
+    emit(&input, &out, None, Some(&tier("no-vessel", &[], &[GRAPH2], None)));
+    let want = pair_set(&[
+        (C_MATERIALS, METAL),
+        (C_MATERIALS, GOLD),
+        (C_MATERIALS, SILVER),
+        (C_MATERIALS, STONE),
+        (C_FINISHES, POLISHED),
+        (C_FINISHES, SATIN),
+        (C_FINISHES, GOLD),
+        (C_COLOURS, RED),
+        (C_COLOURS, CRIMSON),
+        (C_COLOURS, GOLD),
+        (C_PRECIOUS, GOLD),
+        (C_PRECIOUS, SILVER),
+    ]);
+    check_against_full(&full, &out, "no-vessel", &want);
+    let raw = assert_absent(
+        &full,
+        &out,
+        "no-vessel",
+        &[
+            C_GLAZES, CELADON, TENMOKU, N_GLAZE, "Glazes", "celadon", "tenmoku", "greenware",
+            "Jade-green stoneware glaze", "Bowl",
+            C_TOOLS, ADZE, "Toolkit", "chisel-axe", "Woodworking blade",
+        ],
+    );
+    assert_raw_control(&raw, &["celadon", "tenmoku", CELADON, "Bowl"]);
+    assert!(rows(&out).iter().any(|r| r.collection == C_FINISHES && r.kind == "note"));
+
+    // Thing excluded: only Glazes is left.
+    let out = scratch("tierm-nothing");
+    emit(&input, &out, None, Some(&tier("no-thing", &[], &[GRAPH], None)));
+    let want = pair_set(&[(C_GLAZES, CELADON), (C_GLAZES, TENMOKU)]);
+    check_against_full(&full, &out, "no-thing", &want);
+    assert_absent(
+        &full,
+        &out,
+        "no-thing",
+        &[
+            C_MATERIALS, C_COLOURS, C_PRECIOUS, C_FINISHES, C_TOOLS, GOLD, V_GOLD_EN, CRIMSON,
+            "Materials", "miotal", "Dathanna", "crimson", "Precious metals", "burnished",
+            "Smoothed to a shine", "Toolkit", "Torc",
+        ],
+    );
+
+    // A row cut alone (only the Ring is included; no field or model excluded):
+    // declared collections stay whole whatever the records hold; Colours, which
+    // no field declares, has no observed concept left and is absent; Precious
+    // keeps silver (the Ring's material).
+    let ring = "c5000000-0000-4000-8000-000000000002";
+    let out = scratch("tierm-ring");
+    emit(&input, &out, None, Some(&tier("ring-only", &[], &[], Some(&[ring]))));
+    let want = pair_set(&[
+        (C_MATERIALS, METAL),
+        (C_MATERIALS, GOLD),
+        (C_MATERIALS, SILVER),
+        (C_MATERIALS, STONE),
+        (C_FINISHES, POLISHED),
+        (C_FINISHES, SATIN),
+        (C_FINISHES, GOLD),
+        (C_PRECIOUS, SILVER),
+        (C_GLAZES, CELADON),
+        (C_GLAZES, TENMOKU),
+    ]);
+    check_against_full(&full, &out, "ring-only", &want);
+    assert_absent(
+        &full,
+        &out,
+        "ring-only",
+        &[C_COLOURS, RED, CRIMSON, BARE, "Dathanna", "crimson", "dearg", C_TOOLS, "Toolkit", "Torc", "Bowl"],
+    );
+}
+
+/// A tier that cuts every field that uses a vocabulary leaves no vocabulary
+/// files at all — and a catalogue left in the output directory by an earlier
+/// emit does not survive into the tiered head.
+#[test]
+fn a_tier_that_keeps_no_vocabulary_writes_no_vocabulary_files() {
+    let input = scratch("tiernone-in");
+    write_tier_corpus(&input);
+    let out = scratch("tiernone-out");
+    emit(&input, &out, None, None);
+    let stale = std::fs::read(out.join("concept_catalog.parquet")).unwrap();
+    let stale_labels = std::fs::read(out.join("concept_labels.parquet")).unwrap();
+    let t = tier("nothing", &[], &[GRAPH, GRAPH2], None);
+    // `emit` clears the directory; put the full head's files back first, as a
+    // re-emit into a used directory would find them.
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("concept_catalog.parquet"), &stale).unwrap();
+    std::fs::write(out.join("concept_labels.parquet"), &stale_labels).unwrap();
+    std::env::remove_var("ROS_MADAIR_EMIT_CONCEPT_LABELS");
+    ros_madair_emit::emit_parquet_with_progress(
+        input.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "http://example.org/",
+        &default_registry(),
+        &HashMap::new(),
+        Some(&t),
+        None,
+        None,
+        &mut |_| std::ops::ControlFlow::Continue(()),
+    )
+    .expect("emit");
+    assert!(!out.join("concept_catalog.parquet").exists());
+    assert!(!out.join("concept_labels.parquet").exists());
+    let m = manifest(&out);
+    assert!(!m["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["path"].as_str().unwrap().starts_with("concept_")));
+}
+
+/// The cut changes nothing in an untiered head (a pinned snapshot id from the
+/// commit before it), and a tiered emit is deterministic. With the labels
+/// switched off a tiered head still gets the cut catalogue.
+#[test]
+fn untiered_bytes_are_unchanged_and_a_tiered_emit_is_deterministic() {
+    let input = scratch("tierpin-in");
+    write_tier_corpus(&input);
+    let full = scratch("tierpin-full");
+    emit(&input, &full, None, None);
+    assert_eq!(snapshot_id(&full), SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY);
+
+    let t = tier("no-finish", &[NG_SECRET], &[], None);
+    let (a, b, off) = (scratch("tierpin-a"), scratch("tierpin-b"), scratch("tierpin-off"));
+    emit(&input, &a, None, Some(&t));
+    emit(&input, &b, None, Some(&t));
+    emit(&input, &off, Some("0"), Some(&t));
+    assert_eq!(hash_tree(&a), hash_tree(&b), "same input and tier, same bytes");
+    assert_eq!(snapshot_id(&a), snapshot_id(&b));
+    assert_ne!(
+        hash_tree(&a)["concept_catalog.parquet"],
+        hash_tree(&full)["concept_catalog.parquet"],
+        "the tiered catalogue is not the untiered one"
+    );
+    assert!(!off.join("concept_labels.parquet").exists());
+    assert_eq!(
+        hash_tree(&off)["concept_catalog.parquet"],
+        hash_tree(&a)["concept_catalog.parquet"],
+        "the catalogue is cut the same with the labels off"
+    );
 }
 
 /// A signed head with the file verifies; the file is covered by the signature.
