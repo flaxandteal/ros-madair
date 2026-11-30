@@ -169,6 +169,19 @@ pub enum Expr {
         #[serde(rename = "where")]
         r#where: Box<Expr>,
     },
+    /// Resource-IDENTITY leaf: the listed resources THEMSELVES — those of `ids`
+    /// that are resources of the model in scope (`Query.model` at the top, the
+    /// hop's `model` inside an `OnLink`/`OnBacklink` `where`); an id of another
+    /// model, or one the head does not carry, selects nothing. Every other leaf
+    /// that names a resource id ([`Expr::HasLink`]'s and [`Expr::Backlink`]'s
+    /// `target`) selects that resource's REFERRERS, so without this there is no
+    /// way to anchor a walk that starts AT a known resource and goes forward —
+    /// `OnBacklink { path: p, model: M, where: Resource { ids: [seed] } }` is
+    /// "what the seed links to through `p`" — nor to say "other than this one"
+    /// (`Not(Resource { ids: [seed] })`). `ids: []` selects nothing. Exact
+    /// (negatable). Substrate-only (`ros-madair-duck`/`-compile`). JSON:
+    /// `{"resource": {"ids": ["…"]}}`.
+    Resource { ids: Vec<String> },
 }
 
 /// Operators for [`Expr::Concept`].
@@ -730,6 +743,11 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
             "is the '{path}' target of a '{model}' record where {}",
             explain_expr(r#where, resolver, graph)
         ),
+        Expr::Resource { ids } => match ids.as_slice() {
+            [] => "is one of no resources (nothing)".to_string(),
+            [id] => format!("is the resource {id}"),
+            many => format!("is one of the resources {}", many.join(", ")),
+        },
     }
 }
 
@@ -783,6 +801,8 @@ fn explain_leaf_ng(expr: &Expr, resolver: &PathResolver) -> Option<String> {
         // Backlink / OnBacklink are not node-scoped in THIS model (no local
         // path/nodegroup) — they cannot be an OnTile leaf, so contribute no nodegroup.
         Expr::Backlink { .. } | Expr::OnBacklink { .. } => None,
+        // A resource-identity leaf names resources, not a node: no nodegroup either.
+        Expr::Resource { .. } => None,
     }
 }
 
@@ -949,6 +969,56 @@ mod tests {
         );
         let back: Expr = serde_json::from_str(&json).unwrap();
         assert_eq!(back, ir, "round-trips");
+    }
+
+    #[test]
+    fn resource_serde_roundtrips_and_explains() {
+        // The resource-identity leaf: `{"resource": {"ids": [...]}}`, usable as a
+        // hop's `where` (the forward-from-seed anchor) and under `not`.
+        let ir: Expr = serde_json::from_str(
+            r#"{"all": [
+                {"on_backlink": {"path": "see_also", "model": "Lemma",
+                                 "where": {"resource": {"ids": ["seed-1"]}}}},
+                {"not": {"resource": {"ids": ["seed-1", "seed-2"]}}}
+            ]}"#,
+        )
+        .unwrap();
+        let seed = |ids: &[&str]| Expr::Resource {
+            ids: ids.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(
+            ir,
+            Expr::All(vec![
+                Expr::OnBacklink {
+                    path: "see_also".to_string(),
+                    model: "Lemma".to_string(),
+                    r#where: Box::new(seed(&["seed-1"])),
+                },
+                Expr::Not(Box::new(seed(&["seed-1", "seed-2"]))),
+            ])
+        );
+        let json = serde_json::to_string(&seed(&["seed-1"])).unwrap();
+        assert_eq!(json, r#"{"resource":{"ids":["seed-1"]}}"#);
+        assert_eq!(
+            serde_json::from_str::<Expr>(&json).unwrap(),
+            seed(&["seed-1"])
+        );
+
+        let g = catalog_graph();
+        let text = explain(
+            &Query {
+                model: "thing".to_string(),
+                r#where: Some(ir),
+                measures: vec![Measure::SelectIds],
+                limit: None,
+            },
+            &g,
+        );
+        assert!(text.contains("is the resource seed-1"), "{text}");
+        assert!(
+            text.contains("not (is one of the resources seed-1, seed-2)"),
+            "{text}"
+        );
     }
 
     #[test]

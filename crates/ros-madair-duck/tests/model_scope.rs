@@ -9,6 +9,9 @@
 //! `OnLink`/`OnBacklink` `where` — and stay correct through `open_layers` with an
 //! overlay.
 //!
+//! Also here, because it is defined by the same scope: the resource-identity leaf
+//! `Resource { ids }` (AUDIT G1) — the listed ids themselves, within the model.
+//!
 //! Self-contained: a two-model corpus (Building, Person) emitted via the real
 //! engine, plus an overlay emitted the same way.
 
@@ -450,5 +453,82 @@ fn model_scope_composes_with_an_overlay() {
             Some(Expr::All(vec![to_p2(), Expr::All(vec![])]))
         ),
         set(&[B2]),
+    );
+}
+
+/// The resource-identity leaf (AUDIT G1): `Resource { ids }` selects those ids
+/// THEMSELVES, intersected with the model in scope — the anchor a forward walk
+/// from a known resource needs, and the way to say "other than this one".
+#[test]
+fn resource_leaf_selects_the_ids_within_the_model() {
+    let head = base();
+    let duck = open_glob(&head);
+    let res = |xs: &[&str]| Expr::Resource {
+        ids: xs.iter().map(|s| s.to_string()).collect(),
+    };
+    const ABSENT: &str = "0d000000-0000-4000-8000-0000000000dd";
+
+    // The ids themselves; an id of another model or one the head lacks drops out.
+    assert_eq!(ids(&duck, true, Some(res(&[B1, P1, ABSENT]))), set(&[B1]));
+    assert_eq!(ids(&duck, false, Some(res(&[B1, P1, ABSENT]))), set(&[P1]));
+    assert_eq!(ids(&duck, false, Some(res(&[P2, P1, P2]))), set(&[P1, P2]));
+    assert_eq!(ids(&duck, true, Some(res(&[]))), Vec::<String>::new());
+    // Exact, so it negates — within the model.
+    assert_eq!(
+        ids(&duck, true, Some(Expr::Not(Box::new(res(&[B1]))))),
+        set(&[B2])
+    );
+
+    // Forward from a seed: who P1's carer link points at (P2) — the seed is the
+    // hop's SOURCE, which no other leaf can name.
+    let step = |inner: Expr| Expr::OnBacklink {
+        path: "carer".into(),
+        model: G_P.into(),
+        r#where: Box::new(inner),
+    };
+    assert_eq!(ids(&duck, false, Some(step(res(&[P1])))), set(&[P2]));
+    // Scope follows the hop: the seed is resolved as a BUILDING here, so a Person
+    // id anchors nothing and the Building's keyholder comes back.
+    let keyholders_of = |seed: Expr| Expr::OnBacklink {
+        path: "keyholder".into(),
+        model: G_B.into(),
+        r#where: Box::new(seed),
+    };
+    assert_eq!(
+        ids(&duck, false, Some(keyholders_of(res(&[B1])))),
+        set(&[P1])
+    );
+    assert_eq!(
+        ids(&duck, false, Some(keyholders_of(res(&[P1])))),
+        Vec::<String>::new(),
+        "a Person id is not a Building"
+    );
+    // The Q1 shape, IR-native: everything within 3 carer steps of P1, P1 excluded.
+    let walk = Expr::All(vec![
+        Expr::Any(vec![
+            step(res(&[P1])),
+            step(step(res(&[P1]))),
+            step(step(step(res(&[P1])))),
+        ]),
+        Expr::Not(Box::new(res(&[P1]))),
+    ]);
+    assert_eq!(ids(&duck, false, Some(walk)), set(&[P2, P3, P4]));
+
+    // Layered: an id whose only tiles are in the overlay resolves; scope still holds.
+    let overlay = emit(
+        "over-res",
+        vec![building(B3, &[P2])],
+        vec![person(P6, None, None)],
+    );
+    let layered =
+        DuckReader::open_layers(&[head.as_path(), overlay.as_path()]).expect("open layered");
+    assert_eq!(
+        ids(&layered, true, Some(res(&[B1, B3, P6]))),
+        set(&[B1, B3])
+    );
+    assert_eq!(
+        ids(&layered, false, Some(keyholders_of(res(&[B3])))),
+        set(&[P2]),
+        "seed and its edge both live in the overlay"
     );
 }

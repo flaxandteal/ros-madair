@@ -752,6 +752,23 @@ impl<'a> Lowering<'a> {
                 out.push(")");
                 Ok(out)
             }
+            // Resource-IDENTITY leaf: the listed ids themselves, intersected with the
+            // model in scope — the model's universe (see `model_resources_sql`) with a
+            // `resource_id` filter, so it means exactly "these resources, where they
+            // are resources of this model" and composes with layers the way the
+            // universe does. A literal `IN` list is right HERE (it is the leaf's own
+            // constant, pushed into the scan as a filter); the hops above it stay
+            // semijoins over this set.
+            Expr::Resource { ids } => {
+                if ids.is_empty() {
+                    return Ok(Frag::sql("SELECT resource_id FROM tiles WHERE false"));
+                }
+                Ok(Frag::sql(format!(
+                    "{} AND resource_id {}",
+                    model_resources_sql(graph),
+                    id_list_cond(ids)
+                )))
+            }
             // Same-TILE correlation: every child must hold on ONE tile of the resource.
             // A tile is one nodegroup instance, so all children must resolve to a single
             // nodegroup (else unsatisfiable — a typed error). Promoted leaves read that
@@ -991,6 +1008,15 @@ impl<'a> Lowering<'a> {
                 out.push("))");
                 Ok(out)
             }
+            // Resource identity on the tile row itself: THIS tile belongs to one of
+            // the listed resources. (The tile is already pinned to one of this model's
+            // nodegroups, so the model scope holds by construction.)
+            Expr::Resource { ids } => {
+                if ids.is_empty() {
+                    return Ok(Frag::sql("false"));
+                }
+                Ok(Frag::sql(format!("t.resource_id {}", id_list_cond(ids))))
+            }
             Expr::OnTile(_) => Err(CompileError(
                 "nested on_tile is not supported; flatten the conditions into one on_tile"
                     .to_string(),
@@ -1053,6 +1079,9 @@ fn tile_nodegroup(
              but a (reverse) backlink is resource-graph-wide, not node-scoped"
                 .into(),
         )),
+        // A resource-identity leaf constrains the tile's `resource_id`, whatever its
+        // nodegroup: a valid on_tile child that anchors no nodegroup of its own.
+        Expr::Resource { .. } => Ok(()),
         // A grid-box is a resource-level spatial prune (over the per-resource grid
         // edge), not a single-tile condition.
         Expr::GridBox { .. } => Err(CompileError(
@@ -1138,7 +1167,8 @@ fn first_coarse_path(expr: &Expr, spatial: bool) -> Option<&str> {
         Expr::Concept { .. }
         | Expr::Range { .. }
         | Expr::HasLink { .. }
-        | Expr::Backlink { .. } => None,
+        | Expr::Backlink { .. }
+        | Expr::Resource { .. } => None,
     }
 }
 
@@ -1240,6 +1270,22 @@ fn expect_class(
             "'{path}' (datatype '{}') is not indexed for a {predicate} predicate",
             node.datatype
         )))
+    }
+}
+
+/// The comparison a resource-identity leaf applies to a `resource_id` column:
+/// `= 'a'` for one id, `IN ('a', 'b')` for several (duplicates dropped, order
+/// kept). `ids` must be non-empty — the caller lowers the empty list to "nothing".
+fn id_list_cond(ids: &[String]) -> String {
+    let mut seen = HashSet::new();
+    let lits: Vec<String> = ids
+        .iter()
+        .filter(|id| seen.insert(id.as_str()))
+        .map(|id| format!("'{}'", sql_lit(id)))
+        .collect();
+    match lits.as_slice() {
+        [one] => format!("= {one}"),
+        many => format!("IN ({})", many.join(", ")),
     }
 }
 
@@ -1390,6 +1436,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sql, UNIVERSE);
+    }
+
+    #[test]
+    fn resource_leaf_is_the_ids_within_the_model() {
+        // G1: the ids themselves, filtered to the model in scope.
+        let one = Expr::Resource {
+            ids: vec!["r1".into()],
+        };
+        assert_eq!(lower(&one), format!("{UNIVERSE} AND resource_id = 'r1'"));
+        assert_eq!(
+            lower(&Expr::Resource {
+                ids: vec!["r1".into(), "o'brien".into(), "r1".into()],
+            }),
+            format!("{UNIVERSE} AND resource_id IN ('r1', 'o''brien')"),
+            "several ids: an IN list, quotes escaped, duplicates dropped"
+        );
+        assert_eq!(
+            lower(&Expr::Resource { ids: vec![] }),
+            "SELECT resource_id FROM tiles WHERE false",
+            "no ids selects nothing"
+        );
+        // The forward-from-seed anchor the leaf exists for: one hop over the seed,
+        // and the seed excluded — the seed plan is shared by both uses.
+        let sql = lower(&Expr::All(vec![
+            Expr::OnBacklink {
+                path: "related".into(),
+                model: "g".into(),
+                r#where: Box::new(one.clone()),
+            },
+            Expr::Not(Box::new(one)),
+        ]));
+        assert_eq!(
+            sql,
+            format!(
+                "WITH _rm1 AS MATERIALIZED ({UNIVERSE} AND resource_id = 'r1')\n\
+                 (SELECT DISTINCT target_resource AS resource_id FROM edges \
+                 WHERE src_node = 'n-link' AND src_nodegroup = 'ng-link' \
+                 AND src_resource IN (SELECT resource_id FROM _rm1))\n\
+                 INTERSECT\n\
+                 ({UNIVERSE} EXCEPT (SELECT resource_id FROM _rm1))"
+            )
+        );
+        // Exact, so it negates; and it is a valid same-tile condition.
+        let on_tile = lower(&Expr::OnTile(vec![
+            links_to("x"),
+            Expr::Resource {
+                ids: vec!["r1".into()],
+            },
+        ]));
+        assert!(on_tile.ends_with("AND t.resource_id = 'r1')"), "{on_tile}");
     }
 
     #[test]
