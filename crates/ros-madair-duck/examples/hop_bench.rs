@@ -229,6 +229,7 @@ fn main() {
     let mut verify_csv = false;
     let mut threads_flag: Option<usize> = None;
     let mut dump_sql: Option<PathBuf> = None;
+    let mut native: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -249,6 +250,10 @@ fn main() {
                 only = Some(args[i].split(',').map(String::from).collect());
             }
             "--verify-csv" => verify_csv = true,
+            "--native" => {
+                i += 1;
+                native = Some(args[i].clone());
+            }
             "--threads" => {
                 i += 1;
                 threads_flag = Some(
@@ -323,6 +328,99 @@ fn main() {
     } else {
         false
     };
+    // --native SPEC (SPIKE, "index at open"): replace the Parquet views named in SPEC with
+    // in-memory native tables loaded from them, on the timed connection only. SPEC is a
+    // comma list: `edges` (edges + edges_rev), `tiles`, `resources`, plus modifiers `art`
+    // (ART indexes on src_resource / target_resource of both edge tables) and `srcsort`
+    // (load `edges` ordered (src_node, src_resource, target_resource) instead of file order).
+    // The DuckReader cross-check connection is untouched, so its answers still come from
+    // the Parquet files and are compared with the native ones.
+    let mut native_note = String::new();
+    if let Some(spec) = &native {
+        let parts: Vec<&str> = spec.split(',').collect();
+        let has = |k: &str| parts.contains(&k);
+        let t0 = Instant::now();
+        let load = |view: &str, order: &str| {
+            if flags.get(view).copied().unwrap_or(false) {
+                conn.execute_batch(&format!(
+                    "CREATE TABLE {view}__n AS SELECT * FROM {view}{order}; DROP VIEW {view}; \
+                     ALTER TABLE {view}__n RENAME TO {view};"
+                ))
+                .unwrap_or_else(|e| die(format!("--native load {view}: {e}")));
+            }
+        };
+        if has("edges") && has("perpred") && flags.get("edges").copied().unwrap_or(false) {
+            // One native table per (src_node, src_nodegroup), sorted by src_resource, behind a
+            // UNION ALL view that re-adds the two constant columns: the compiled SQL is
+            // unchanged and DuckDB prunes the other branches on the constant.
+            let preds: Vec<(String, String)> = {
+                let mut st = conn
+                    .prepare("SELECT DISTINCT src_node, src_nodegroup FROM edges ORDER BY 1, 2")
+                    .unwrap_or_else(|e| die(e));
+                st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .unwrap_or_else(|e| die(e))
+                    .map(|r| r.unwrap_or_else(|e| die(e)))
+                    .collect()
+            };
+            let mut branches = Vec::new();
+            for (i, (n, g)) in preds.iter().enumerate() {
+                conn.execute_batch(&format!(
+                    "CREATE TABLE edges__p{i} AS SELECT src_resource, src_tile, target_resource FROM edges \
+                     WHERE src_node = '{}' AND src_nodegroup = '{}' ORDER BY src_resource, target_resource;",
+                    lit(n), lit(g)
+                ))
+                .unwrap_or_else(|e| die(format!("--native perpred {i}: {e}")));
+                if has("art") {
+                    conn.execute_batch(&format!(
+                        "CREATE INDEX edges__p{i}_s ON edges__p{i}(src_resource); \
+                         CREATE INDEX edges__p{i}_t ON edges__p{i}(target_resource);"
+                    ))
+                    .unwrap_or_else(|e| die(format!("--native perpred index {i}: {e}")));
+                }
+                branches.push(format!(
+                    "SELECT src_resource, '{}' AS src_node, '{}' AS src_nodegroup, src_tile, target_resource FROM edges__p{i}",
+                    lit(n), lit(g)
+                ));
+            }
+            conn.execute_batch(&format!("DROP VIEW edges; CREATE VIEW edges AS {};", branches.join(" UNION ALL ")))
+                .unwrap_or_else(|e| die(format!("--native perpred view: {e}")));
+            load("edges_rev", "");
+            if has("art") && flags.get("edges_rev").copied().unwrap_or(false) {
+                conn.execute_batch("CREATE INDEX edges_rev_tgt ON edges_rev(target_resource);")
+                    .unwrap_or_else(|e| die(format!("--native index edges_rev: {e}")));
+            }
+        } else if has("edges") {
+            load("edges", if has("srcsort") { " ORDER BY src_node, src_resource, target_resource" } else { "" });
+            load("edges_rev", "");
+        }
+        if has("tiles") {
+            load("tiles", "");
+        }
+        if has("resources") {
+            load("resources", "");
+        }
+        let load_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let t1 = Instant::now();
+        if has("art") && has("edges") && !has("perpred") {
+            for t in ["edges", "edges_rev"] {
+                if flags.get(t).copied().unwrap_or(false) {
+                    conn.execute_batch(&format!(
+                        "CREATE INDEX {t}_src ON {t}(src_resource); CREATE INDEX {t}_tgt ON {t}(target_resource);"
+                    ))
+                    .unwrap_or_else(|e| die(format!("--native index {t}: {e}")));
+                }
+            }
+        }
+        let index_ms = t1.elapsed().as_secs_f64() * 1e3;
+        let mem: i64 = conn
+            .query_row("SELECT sum(memory_usage_bytes)::BIGINT FROM duckdb_memory()", [], |r| r.get(0))
+            .unwrap_or(-1);
+        native_note = format!(
+            " [SPIKE native={spec}: load {load_ms:.0} ms, index {index_ms:.0} ms, DuckDB memory {:.0} MiB]",
+            mem as f64 / 1048576.0
+        );
+        eprintln!("{native_note}");
+    }
     // --threads N: limit DuckDB on the connection every TIMED statement runs on. The value
     // recorded in each row is read back from DuckDB, not echoed from the flag.
     // The same limit is applied to the `DuckReader` cross-check connection via
@@ -614,6 +712,7 @@ fn main() {
             ans.push((s.clone().unwrap_or_default(), ids));
         }
         let mut notes = job.notes.clone();
+        notes.push_str(&native_note);
         if uses_self {
             notes.push_str(" [seed identity spliced into compiled SQL: gap G1]");
         } else {
