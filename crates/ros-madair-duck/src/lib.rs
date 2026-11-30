@@ -40,7 +40,8 @@ use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
 use alizarin_core::StaticTile;
 use duckdb::Connection;
-use ros_madair_compile::{compile_query, sql_lit, CompileError};
+use ros_madair_compile::{compile_query_expanding, sql_lit, CompileError};
+pub use ros_madair_query::OntologyExpansion;
 use ros_madair_query::Query;
 
 mod hydrate;
@@ -1419,12 +1420,37 @@ impl DuckReader {
         linked: &[&StaticGraph],
         registry: &ExtensionTypeRegistry,
     ) -> Result<Vec<String>, DuckError> {
+        self.resolve_ids_linked_expanding(
+            query,
+            graph,
+            linked,
+            registry,
+            &OntologyExpansion::default(),
+        )
+    }
+
+    /// [`resolve_ids_linked`](Self::resolve_ids_linked) with caller-supplied
+    /// sub-property / sub-class lists for ontology-addressed paths and models
+    /// (`{"property": …}` / `{"class": …}`): a reference to P then also matches
+    /// what `expansion` lists under P. Nothing is inferred; the default (what
+    /// every other entry point uses) is exact matching.
+    ///
+    /// For a query whose `model` is a class, pass every candidate model in
+    /// `graph` + `linked`; the result spans the models of that class.
+    pub fn resolve_ids_linked_expanding(
+        &self,
+        query: &Query,
+        graph: &StaticGraph,
+        linked: &[&StaticGraph],
+        registry: &ExtensionTypeRegistry,
+        expansion: &OntologyExpansion,
+    ) -> Result<Vec<String>, DuckError> {
         let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + linked.len());
         graphs.push(graph);
         graphs.extend_from_slice(linked);
         let sql = format!(
             "SELECT resource_id FROM ({}) t ORDER BY resource_id",
-            self.matching_ids_select(query, graph, &graphs, registry)?
+            self.matching_ids_select(query, graph, &graphs, registry, expansion)?
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -1460,7 +1486,13 @@ impl DuckReader {
         graphs.extend_from_slice(linked);
         let sql = format!(
             "SELECT COUNT(*) FROM ({}) t",
-            self.matching_ids_select(query, graph, &graphs, registry)?
+            self.matching_ids_select(
+                query,
+                graph,
+                &graphs,
+                registry,
+                &OntologyExpansion::default()
+            )?
         );
         let n: i64 = self.conn.query_row(&sql, [], |r| r.get(0))?;
         Ok(n.max(0) as usize)
@@ -1474,8 +1506,9 @@ impl DuckReader {
         graph: &StaticGraph,
         graphs: &[&StaticGraph],
         registry: &ExtensionTypeRegistry,
+        expansion: &OntologyExpansion,
     ) -> Result<String, DuckError> {
-        Ok(compile_query(
+        Ok(compile_query_expanding(
             query,
             graph,
             graphs,
@@ -1487,6 +1520,7 @@ impl DuckReader {
             self.has_grid,
             self.spatial,
             &self.excluded_nodegroups,
+            expansion,
         )?)
     }
 }

@@ -18,7 +18,8 @@ use std::collections::{HashMap, HashSet};
 use alizarin_core::datatype_index::datatype_index_spec;
 use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
-use ros_madair_query::{ConceptOp, Expr, Query};
+pub use ros_madair_query::OntologyExpansion;
+use ros_madair_query::{field_ref, model_ref, ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown
 /// path alias, a datatype not indexed for the predicate, a coarse predicate under a
@@ -129,6 +130,38 @@ fn model_resources_sql(graph: &StaticGraph) -> String {
 /// no typed positive sibling — only `Not`s, or only untyped `Backlink` positives —
 /// the universe lowering is kept, so `All([Backlink{..}, Not(..)])` still returns
 /// referrers of the query's model only.
+///
+/// **Ontology addressing.** A link `path` may name its field by ontology PROPERTY
+/// and a hop `model` (or `Query.model`) its model by ontology CLASS — see
+/// [`ros_madair_query::FieldRef`] / [`ros_madair_query::ModelRef`]. Both are
+/// resolved here, at compile time, purely against the annotations on the graphs
+/// supplied; nothing in the emitted head is consulted or changed. The rules:
+///
+/// - **The property of a link field** is any of: the link node's `parentproperty`
+///   (the property on the schema edge INTO the node — what a model author writes
+///   in a CSV's `parent_property` column); the `ontologyproperty` of the schema
+///   edge whose range is the node (the same fact, as Arches stores it on the
+///   edge); and each non-empty `config.graphs[].ontologyProperty` (the property
+///   Arches records for the resource-to-resource relation itself). See
+///   [`link_properties`]. `inverseOntologyProperty` is NOT matched.
+/// - **The class of a model** is its root node's `ontologyclass` — a list, so a
+///   model typed under several ontologies matches any of them. See
+///   [`model_classes`].
+/// - Matching is exact on the string as stored, plus whatever the caller's
+///   [`OntologyExpansion`] lists as sub-properties / sub-classes
+///   ([`compile_query_expanding`]); no inference, no ontology loaded.
+/// - A property path expands to the `Any` of the alias form for every matching
+///   link field; a class model to the `Any` over every supplied model of the
+///   class. With both, a (field, model) pair is dropped when the field declares
+///   its target models (`config.graphs[].graphid`) and the model is not one of
+///   them. Each branch is the ordinary alias/graph-id hop, lowered and interned
+///   like any other sub-plan, so model scoping, the relative complement and
+///   shared sub-plans all apply unchanged; one match lowers to exactly the alias
+///   form's SQL.
+/// - `Query.model` by class: `where` is lowered once per supplied model of the
+///   class (`graphs`, in order) and the results unioned, so they span models; the
+///   `graph` argument is then not used. The tier check runs per model.
+/// - Not accepted inside `on_tile` (a tile is one nodegroup; name the field).
 #[allow(clippy::too_many_arguments)]
 pub fn compile_query(
     query: &Query,
@@ -147,26 +180,91 @@ pub fn compile_query(
     // this turns the silent-empty into a typed, attributed refusal. Empty = untiered.
     excluded_nodegroups: &HashSet<String>,
 ) -> Result<String, CompileError> {
-    match &query.r#where {
-        Some(expr) => {
-            if !excluded_nodegroups.is_empty() {
-                check_tier(expr, graph, excluded_nodegroups)?;
+    compile_query_expanding(
+        query,
+        graph,
+        graphs,
+        registry,
+        has_catalog,
+        has_edges,
+        has_concept_index,
+        has_ordered,
+        has_grid,
+        spatial,
+        excluded_nodegroups,
+        &OntologyExpansion::default(),
+    )
+}
+
+/// [`compile_query`] with caller-supplied sub-property / sub-class knowledge: a
+/// property or class reference then also matches what `expansion` lists under it.
+/// This is the whole seam for ontology reasoning — the compiler infers nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_query_expanding(
+    query: &Query,
+    graph: &StaticGraph,
+    graphs: &[&StaticGraph],
+    registry: &ExtensionTypeRegistry,
+    has_catalog: bool,
+    has_edges: bool,
+    has_concept_index: bool,
+    has_ordered: bool,
+    has_grid: bool,
+    spatial: bool,
+    excluded_nodegroups: &HashSet<String>,
+    expansion: &OntologyExpansion,
+) -> Result<String, CompileError> {
+    let mut lowering = Lowering {
+        graphs,
+        registry,
+        expansion,
+        has_catalog,
+        has_edges,
+        has_concept_index,
+        has_ordered,
+        has_grid,
+        spatial,
+        memo: HashMap::new(),
+        plans: Vec::new(),
+    };
+    // The models the query ranges over: the caller's `graph`, or — addressed by
+    // class — every supplied model of that class.
+    let roots: Vec<&StaticGraph> = match model_ref(&query.model) {
+        ModelRef::Model(_) => vec![graph],
+        ModelRef::Class(class) => graphs_of_class(graphs, class, expansion)?,
+    };
+    let mut plans = Vec::with_capacity(roots.len());
+    for root in roots {
+        plans.push(match &query.r#where {
+            Some(expr) => {
+                if !excluded_nodegroups.is_empty() {
+                    check_tier(expr, root, excluded_nodegroups, registry, expansion)?;
+                }
+                lowering.set(expr, root)?
             }
-            compile_expr(
-                expr,
-                graph,
-                graphs,
-                registry,
-                has_catalog,
-                has_edges,
-                has_concept_index,
-                has_ordered,
-                has_grid,
-                spatial,
-            )
-        }
-        None => Ok(model_resources_sql(graph)),
+            None => lowering.universe(root),
+        });
     }
+    let root = match plans.as_slice() {
+        [one] => *one,
+        // Several models: the union of the per-model plans, as a plan of its own.
+        many => {
+            let parts = many
+                .iter()
+                .map(|plan| {
+                    let mut part = Frag::default();
+                    part.push_ref(*plan);
+                    part
+                })
+                .collect();
+            lowering.plans.push(Plan {
+                body: Frag::join(parts, "(", ")\nUNION\n(", ")"),
+                refs: 1,
+            });
+            lowering.plans.len() - 1
+        }
+    };
+    Ok(lowering.render(root))
 }
 
 /// L1 tier refusal: walk the predicate tree and REFUSE any leaf whose `path`
@@ -180,6 +278,8 @@ fn check_tier(
     expr: &Expr,
     graph: &StaticGraph,
     excluded: &HashSet<String>,
+    registry: &ExtensionTypeRegistry,
+    expansion: &OntologyExpansion,
 ) -> Result<(), CompileError> {
     let refuse = |path: &str, ng: &str| {
         CompileError(format!(
@@ -188,6 +288,19 @@ fn check_tier(
         ))
     };
     let check_path = |path: &str| -> Result<(), CompileError> {
+        // A property-addressed path stands for every link field carrying the
+        // property: refuse if ANY of them is cut (fail closed — the expansion
+        // would otherwise quietly read around the excluded field).
+        if let FieldRef::Property(property) = field_ref(path) {
+            for node in link_nodes_with_property(graph, property, registry, expansion) {
+                if let Some(ng) = node.nodegroup_id.as_ref() {
+                    if excluded.contains(ng) {
+                        return Err(refuse(path, ng));
+                    }
+                }
+            }
+            return Ok(());
+        }
         if let Ok((_, ng)) = resolve(graph, path) {
             if excluded.contains(&ng) {
                 return Err(refuse(path, &ng));
@@ -198,10 +311,10 @@ fn check_tier(
     match expr {
         Expr::All(children) | Expr::Any(children) | Expr::OnTile(children) => {
             for c in children {
-                check_tier(c, graph, excluded)?;
+                check_tier(c, graph, excluded, registry, expansion)?;
             }
         }
-        Expr::Not(inner) => check_tier(inner, graph, excluded)?,
+        Expr::Not(inner) => check_tier(inner, graph, excluded, registry, expansion)?,
         Expr::Concept { path, .. }
         | Expr::HasLink { path, .. }
         | Expr::Range { path, .. }
@@ -245,9 +358,11 @@ pub fn compile_expr(
     has_grid: bool,
     spatial: bool,
 ) -> Result<String, CompileError> {
+    let expansion = OntologyExpansion::default();
     let mut lowering = Lowering {
         graphs,
         registry,
+        expansion: &expansion,
         has_catalog,
         has_edges,
         has_concept_index,
@@ -320,6 +435,9 @@ struct Plan {
 struct Lowering<'a> {
     graphs: &'a [&'a StaticGraph],
     registry: &'a ExtensionTypeRegistry,
+    /// Caller-supplied sub-property / sub-class lists for ontology-addressed
+    /// paths and models (empty = exact matching).
+    expansion: &'a OntologyExpansion,
     has_catalog: bool,
     has_edges: bool,
     has_concept_index: bool,
@@ -497,6 +615,170 @@ impl<'a> Lowering<'a> {
         Ok(out)
     }
 
+    /// If `expr` is a link predicate that addresses its field by PROPERTY and/or
+    /// its far-side model by CLASS, the equivalent alias/graph-id predicates, one
+    /// per matching (field, model) pair; `None` for the plain form (and for every
+    /// other expression). The rules are stated on [`compile_query`]. An expansion
+    /// that matches nothing is an error that names what WOULD match.
+    fn expand_ontology(
+        &self,
+        expr: &Expr,
+        graph: &StaticGraph,
+    ) -> Result<Option<Vec<Expr>>, CompileError> {
+        let (registry, expansion) = (self.registry, self.expansion);
+        match expr {
+            Expr::HasLink { path, target } => {
+                let FieldRef::Property(property) = field_ref(path) else {
+                    return Ok(None);
+                };
+                let nodes = link_nodes_with_property(graph, property, registry, expansion);
+                if nodes.is_empty() {
+                    return Err(no_such_property(graph, property, registry));
+                }
+                Ok(Some(
+                    nodes
+                        .into_iter()
+                        .map(|n| Expr::HasLink {
+                            path: node_path(graph, n),
+                            target: target.clone(),
+                        })
+                        .collect(),
+                ))
+            }
+            // Forward hop: the field is in the model in scope, the model is the TARGET.
+            Expr::OnLink {
+                path,
+                model,
+                r#where,
+            } => {
+                let (field, far) = (field_ref(path), model_ref(model));
+                if matches!((field, far), (FieldRef::Alias(_), ModelRef::Model(_))) {
+                    return Ok(None);
+                }
+                let fields: Vec<(String, Vec<&str>)> = match field {
+                    FieldRef::Alias(alias) => {
+                        let (node, _) = resolve(graph, alias)?;
+                        vec![(alias.to_string(), declared_targets(node))]
+                    }
+                    FieldRef::Property(property) => {
+                        let nodes = link_nodes_with_property(graph, property, registry, expansion);
+                        if nodes.is_empty() {
+                            return Err(no_such_property(graph, property, registry));
+                        }
+                        nodes
+                            .into_iter()
+                            .map(|n| (node_path(graph, n), declared_targets(n)))
+                            .collect()
+                    }
+                };
+                let targets: Vec<&str> = match far {
+                    ModelRef::Model(id) => vec![id],
+                    ModelRef::Class(class) => graphs_of_class(self.graphs, class, expansion)?
+                        .into_iter()
+                        .map(|g| g.graphid.as_str())
+                        .collect(),
+                };
+                let mut out = Vec::new();
+                for (field_path, declared) in &fields {
+                    for target in &targets {
+                        // A field that declares its target models cannot reach others.
+                        if !declared.is_empty() && !declared.contains(target) {
+                            continue;
+                        }
+                        out.push(Expr::OnLink {
+                            path: field_path.clone(),
+                            model: target.to_string(),
+                            r#where: r#where.clone(),
+                        });
+                    }
+                }
+                if out.is_empty() {
+                    return Err(CompileError(format!(
+                        "on-link {}: no matching link field of model {} declares a target \
+                         among the matching models ({}); the fields declare: {}",
+                        describe_hop(path, model),
+                        describe_model(graph),
+                        targets.join(", "),
+                        fields
+                            .iter()
+                            .map(|(f, d)| format!("{} -> [{}]", display_path(f), d.join(", ")))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    )));
+                }
+                Ok(Some(out))
+            }
+            // Reverse hop: field AND model both describe the SOURCE side; the model
+            // in scope is the target.
+            Expr::OnBacklink {
+                path,
+                model,
+                r#where,
+            } => {
+                let (field, far) = (field_ref(path), model_ref(model));
+                if matches!((field, far), (FieldRef::Alias(_), ModelRef::Model(_))) {
+                    return Ok(None);
+                }
+                let sources: Vec<&StaticGraph> = match far {
+                    ModelRef::Model(id) => vec![self.hop_model(id, "reverse on-link source")?],
+                    ModelRef::Class(class) => graphs_of_class(self.graphs, class, expansion)?,
+                };
+                let mut out = Vec::new();
+                for source in &sources {
+                    let nodes: Vec<&StaticNode> = match field {
+                        // An alias need not exist in every model of a class: the
+                        // models that lack it simply contribute no branch.
+                        FieldRef::Alias(alias) => resolve_node(source, alias).into_iter().collect(),
+                        FieldRef::Property(property) => {
+                            link_nodes_with_property(source, property, registry, expansion)
+                        }
+                    };
+                    for node in nodes {
+                        let declared = declared_targets(node);
+                        if !declared.is_empty() && !declared.contains(&graph.graphid.as_str()) {
+                            continue;
+                        }
+                        out.push(Expr::OnBacklink {
+                            path: node_path(source, node),
+                            model: source.graphid.clone(),
+                            r#where: r#where.clone(),
+                        });
+                    }
+                }
+                if out.is_empty() {
+                    return Err(match (field, sources.as_slice()) {
+                        (FieldRef::Property(property), [only]) => {
+                            no_such_property(only, property, registry)
+                        }
+                        _ => CompileError(format!(
+                            "reverse on-link {}: none of the source models ({}) has a \
+                             matching link field that can target model {}; their link \
+                             fields carry: {}",
+                            describe_hop(path, model),
+                            sources
+                                .iter()
+                                .map(|g| describe_model(g))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            describe_model(graph),
+                            sources
+                                .iter()
+                                .map(|g| format!(
+                                    "{}: {}",
+                                    describe_model(g),
+                                    describe_link_properties(g, registry)
+                                ))
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        )),
+                    });
+                }
+                Ok(Some(out))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// The hop's other-side model, by graph id.
     fn hop_model(&self, model: &str, what: &str) -> Result<&'a StaticGraph, CompileError> {
         self.graphs
@@ -514,6 +796,20 @@ impl<'a> Lowering<'a> {
     fn set_body(&mut self, expr: &Expr, graph: &StaticGraph) -> Result<Frag, CompileError> {
         let registry = self.registry;
         let spatial = self.spatial;
+        // A property-addressed path / class-addressed model is the `Any` of its
+        // alias/graph-id forms. Each branch goes back through `set`, so it is
+        // interned (and shared, scoped, complemented) exactly like a hand-written
+        // one; a single match reads that one plan and renders as its SQL.
+        if let Some(branches) = self.expand_ontology(expr, graph)? {
+            return match branches.as_slice() {
+                [one] => {
+                    let mut out = Frag::default();
+                    out.push_ref(self.set(one, graph)?);
+                    Ok(out)
+                }
+                _ => self.set_op(&branches, graph, "UNION"),
+            };
+        }
         match expr {
             // (`All([])` never reaches here — `set` answers it with the universe.)
             Expr::All(children) => self.all(children, graph),
@@ -1125,6 +1421,22 @@ fn tile_nodegroup(
             Ok(())
         }
         Expr::Not(inner) => tile_nodegroup(inner, graph, acc),
+        Expr::HasLink { path, .. } | Expr::OnLink { path, .. }
+            if matches!(field_ref(path), FieldRef::Property(_)) =>
+        {
+            Err(CompileError(format!(
+                "a property-addressed link path ({}) cannot be an on_tile child — a tile \
+                 is one nodegroup instance, and a property may name fields in several; \
+                 name the field by alias inside on_tile",
+                display_path(path)
+            )))
+        }
+        Expr::OnLink { model, .. } if matches!(model_ref(model), ModelRef::Class(_)) => {
+            Err(CompileError(format!(
+                "a class-addressed hop model ('{model}') is not supported inside on_tile; \
+                 name the target model there"
+            )))
+        }
         Expr::Concept { path, .. }
         | Expr::Range { path, .. }
         | Expr::Bbox { path, .. }
@@ -1161,6 +1473,256 @@ fn tile_nodegroup(
              prune, not node-scoped to one tile"
                 .into(),
         )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ontology addressing: what the graphs carry, and how references match it
+// ---------------------------------------------------------------------------
+
+/// Internal path prefix naming a node by id — how the ontology expansion refers
+/// to a matched link node whose alias is missing or not unique. Starts with NUL so
+/// no caller-written alias can be mistaken for it.
+const NODE_ID_PATH: &str = "\u{0}node:";
+
+/// The ontology properties a link node carries — everything a property-addressed
+/// path is matched against, in this order, deduplicated:
+///
+/// 1. `StaticNode.parentproperty` — the property on the schema edge into the node;
+/// 2. `StaticEdge.ontologyproperty` of each schema edge whose range is the node
+///    (Arches keeps the same property on the edge; a graph may have only one of
+///    the two populated);
+/// 3. each non-empty `config.graphs[].ontologyProperty` — the property Arches
+///    records for the resource-to-resource relation to that target model.
+///
+/// Empty strings are ignored (the CSV model loader writes `""` for 3).
+fn link_properties(graph: &StaticGraph, node: &StaticNode) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |p: &str| {
+        let p = p.trim();
+        if !p.is_empty() && !out.iter().any(|x| x == p) {
+            out.push(p.to_string());
+        }
+    };
+    if let Some(p) = node.parentproperty.as_deref() {
+        add(p);
+    }
+    for edge in graph.edges_slice() {
+        if edge.rangenode_id == node.nodeid {
+            if let Some(p) = edge.ontologyproperty.as_deref() {
+                add(p);
+            }
+        }
+    }
+    if let Some(graphs) = node.config.get("graphs").and_then(|g| g.as_array()) {
+        for entry in graphs {
+            if let Some(p) = entry.get("ontologyProperty").and_then(|p| p.as_str()) {
+                add(p);
+            }
+        }
+    }
+    out
+}
+
+/// The target models a link node declares (`config.graphs[].graphid`); empty if it
+/// declares none (then it may point anywhere).
+fn declared_targets(node: &StaticNode) -> Vec<&str> {
+    node.config
+        .get("graphs")
+        .and_then(|g| g.as_array())
+        .map(|graphs| {
+            graphs
+                .iter()
+                .filter_map(|entry| entry.get("graphid").and_then(|id| id.as_str()))
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The ontology classes of a MODEL: its root node's `ontologyclass` (a list — a
+/// model may be typed under more than one ontology, and layering unions them).
+/// Both copies of the root are read (`graph.root` and the node of the same id in
+/// `graph.nodes`), since a layered graph merges classes on the latter.
+fn model_classes(graph: &StaticGraph) -> Vec<String> {
+    let root = graph.get_root();
+    let mut out: Vec<String> = Vec::new();
+    let copies = std::iter::once(root).chain(
+        graph
+            .nodes_slice()
+            .iter()
+            .filter(|n| n.nodeid == root.nodeid),
+    );
+    for node in copies {
+        for class in node.ontologyclass.iter().flatten() {
+            let class = class.trim();
+            if !class.is_empty() && !out.iter().any(|x| x == class) {
+                out.push(class.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Is this node indexed as a link (resource-instance / -list, or an extension
+/// datatype of the same class)?
+fn is_link_node(node: &StaticNode, registry: &ExtensionTypeRegistry) -> bool {
+    matches!(
+        datatype_index_spec(
+            &node.datatype,
+            &serde_json::Value::Null,
+            node_config_value(node).as_ref(),
+            Some(registry),
+        )
+        .class,
+        IndexClass::Link
+    )
+}
+
+/// Every link node of `graph` carrying `property` (exactly, or as one of the
+/// sub-properties `expansion` lists under it), in graph order.
+fn link_nodes_with_property<'g>(
+    graph: &'g StaticGraph,
+    property: &str,
+    registry: &ExtensionTypeRegistry,
+    expansion: &OntologyExpansion,
+) -> Vec<&'g StaticNode> {
+    graph
+        .nodes_slice()
+        .iter()
+        .filter(|n| n.nodegroup_id.is_some() && is_link_node(n, registry))
+        .filter(|n| {
+            link_properties(graph, n)
+                .iter()
+                .any(|stored| expansion.property_matches(property, stored))
+        })
+        .collect()
+}
+
+/// Every supplied model of `class` (exactly, or as one of the sub-classes
+/// `expansion` lists under it), in the order supplied — or an error listing the
+/// classes the supplied models do have.
+fn graphs_of_class<'g>(
+    graphs: &[&'g StaticGraph],
+    class: &str,
+    expansion: &OntologyExpansion,
+) -> Result<Vec<&'g StaticGraph>, CompileError> {
+    let mut seen = HashSet::new();
+    let matched: Vec<&StaticGraph> = graphs
+        .iter()
+        .copied()
+        .filter(|g| seen.insert(g.graphid.as_str()))
+        .filter(|g| {
+            model_classes(g)
+                .iter()
+                .any(|stored| expansion.class_matches(class, stored))
+        })
+        .collect();
+    if matched.is_empty() {
+        let mut seen = HashSet::new();
+        let have = graphs
+            .iter()
+            .filter(|g| seen.insert(g.graphid.as_str()))
+            .map(|g| {
+                let classes = model_classes(g);
+                format!(
+                    "{}: {}",
+                    describe_model(g),
+                    if classes.is_empty() {
+                        "(no class)".to_string()
+                    } else {
+                        classes.join(" | ")
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(CompileError(format!(
+            "no supplied model has class '{class}'; the supplied models are: {have}"
+        )));
+    }
+    Ok(matched)
+}
+
+/// "No link field of this model carries that property" — naming the model and
+/// listing the properties its link fields DO carry, so a caller can correct itself.
+fn no_such_property(
+    graph: &StaticGraph,
+    property: &str,
+    registry: &ExtensionTypeRegistry,
+) -> CompileError {
+    CompileError(format!(
+        "no link field of model {} carries property '{property}'; its link fields carry: {}",
+        describe_model(graph),
+        describe_link_properties(graph, registry)
+    ))
+}
+
+/// `alias: property | property, alias: (no property), …` for a model's link fields.
+fn describe_link_properties(graph: &StaticGraph, registry: &ExtensionTypeRegistry) -> String {
+    let fields: Vec<String> = graph
+        .nodes_slice()
+        .iter()
+        .filter(|n| n.nodegroup_id.is_some() && is_link_node(n, registry))
+        .map(|n| {
+            let props = link_properties(graph, n);
+            format!(
+                "{}: {}",
+                n.alias.as_deref().unwrap_or(n.nodeid.as_str()),
+                if props.is_empty() {
+                    "(no property)".to_string()
+                } else {
+                    props.join(" | ")
+                }
+            )
+        })
+        .collect();
+    if fields.is_empty() {
+        "(it has no link fields)".to_string()
+    } else {
+        fields.join(", ")
+    }
+}
+
+/// `'Name' (graph-id)` for error messages.
+fn describe_model(graph: &StaticGraph) -> String {
+    format!("'{}' ({})", graph.name, graph.graphid)
+}
+
+/// A path as the caller wrote it, for messages (never the internal node-id form).
+fn display_path(path: &str) -> String {
+    match field_ref(path) {
+        FieldRef::Property(property) => format!("property '{property}'"),
+        FieldRef::Alias(alias) => match alias.strip_prefix(NODE_ID_PATH) {
+            Some(id) => format!("node {id}"),
+            None => format!("'{alias}'"),
+        },
+    }
+}
+
+/// `property 'P' -> class 'C'` etc., for hop error messages.
+fn describe_hop(path: &str, model: &str) -> String {
+    let model = match model_ref(model) {
+        ModelRef::Class(class) => format!("class '{class}'"),
+        ModelRef::Model(id) => format!("model '{id}'"),
+    };
+    format!("{} -> {model}", display_path(path))
+}
+
+/// The path the ontology expansion uses for a matched node: its alias when that
+/// alias resolves back to this very node, otherwise the internal node-id form.
+fn node_path(graph: &StaticGraph, node: &StaticNode) -> String {
+    match node.alias.as_deref() {
+        Some(alias)
+            if !alias.is_empty()
+                && !alias.contains(['.', ':'])
+                && graph
+                    .find_node_by_alias(alias)
+                    .is_some_and(|found| found.nodeid == node.nodeid) =>
+        {
+            alias.to_string()
+        }
+        _ => format!("{NODE_ID_PATH}{}", node.nodeid),
     }
 }
 
@@ -1316,6 +1878,20 @@ fn resolve<'g>(
 /// e.g. `address.location`. Mirrors `ros-madair-query`'s `PathResolver` so both
 /// compilers resolve paths identically; independent of `build_indices`.
 fn resolve_node<'g>(graph: &'g StaticGraph, path: &str) -> Result<&'g StaticNode, CompileError> {
+    // Internal: a node the ontology expansion matched but that has no usable alias.
+    if let Some(id) = path.strip_prefix(NODE_ID_PATH) {
+        return graph
+            .nodes_slice()
+            .iter()
+            .find(|n| n.nodeid == id)
+            .ok_or_else(|| CompileError(format!("unknown node id '{id}'")));
+    }
+    if let FieldRef::Property(property) = field_ref(path) {
+        return Err(CompileError(format!(
+            "'{property}' is an ontology property; only link predicates \
+             (has_link / on_link / on_backlink, outside on_tile) can address a field by property"
+        )));
+    }
     let components: Vec<&str> = path.split('.').collect();
     if components.len() == 1 {
         return graph
@@ -1730,6 +2306,549 @@ mod tests {
             },
         ]));
         assert!(on_tile.ends_with("AND t.resource_id = 'r1')"), "{on_tile}");
+    }
+
+    // ---- ontology addressing ------------------------------------------------
+
+    const P14: &str = "http://www.cidoc-crm.org/cidoc-crm/P14_carried_out_by";
+    const ASSISTED: &str = "https://example.org/onto#assisted_by";
+    const P107I: &str = "http://www.cidoc-crm.org/cidoc-crm/P107i_is_current_or_former_member_of";
+    const E7: &str = "http://www.cidoc-crm.org/cidoc-crm/E7_Activity";
+    const E5: &str = "http://www.cidoc-crm.org/cidoc-crm/E5_Event";
+    const E21: &str = "http://www.cidoc-crm.org/cidoc-crm/E21_Person";
+    const E39: &str = "http://www.cidoc-crm.org/cidoc-crm/E39_Actor";
+    const E74: &str = "http://www.cidoc-crm.org/cidoc-crm/E74_Group";
+
+    /// A model `id` of the given root classes with link fields
+    /// `(alias, parentproperty, declared target graph ids)`; each field is its own
+    /// nodegroup `<id>-<alias>-ng`, node `<id>-<alias>`.
+    fn onto_model(id: &str, classes: &[&str], links: &[(&str, &str, &[&str])]) -> StaticGraph {
+        let root = json!({"nodeid": format!("{id}-root"), "name": id, "datatype": "semantic",
+                          "graph_id": id, "ontologyclass": classes});
+        let mut nodes = vec![root.clone()];
+        let mut nodegroups = vec![];
+        let mut edges = vec![];
+        for (alias, property, targets) in links {
+            let ng = format!("{id}-{alias}-ng");
+            let graphs: Vec<_> = targets
+                .iter()
+                .map(|g| json!({"graphid": g, "ontologyProperty": "", "inverseOntologyProperty": ""}))
+                .collect();
+            nodes.push(
+                json!({"nodeid": format!("{id}-{alias}"), "name": alias, "alias": alias,
+                "datatype": "resource-instance-list", "nodegroup_id": ng, "graph_id": id,
+                "is_collector": true, "parentproperty": property,
+                "config": {"graphs": graphs}}),
+            );
+            nodegroups
+                .push(json!({"nodegroupid": ng, "cardinality": "n", "parentnodegroup_id": null}));
+            edges.push(json!({"domainnode_id": format!("{id}-root"),
+                "rangenode_id": format!("{id}-{alias}"), "graph_id": id}));
+        }
+        let mut g: StaticGraph = serde_json::from_value(json!({
+            "graphid": id, "name": id, "root": root, "nodes": nodes,
+            "nodegroups": nodegroups, "edges": edges,
+        }))
+        .unwrap();
+        g.build_indices();
+        g
+    }
+
+    /// Event and Survey both carry P14, under different aliases; Survey also has an
+    /// `assistant` field with a property of its own. Person / Org are the targets.
+    fn onto_models() -> Vec<StaticGraph> {
+        vec![
+            onto_model("event", &[E5, E7], &[("carried_out_by", P14, &[])]),
+            onto_model(
+                "survey",
+                &[E7],
+                &[
+                    ("surveyor", P14, &["person", "org"]),
+                    ("assistant", ASSISTED, &["person"]),
+                    ("lead", P14, &["person"]),
+                ],
+            ),
+            onto_model("person", &[E21], &[("member_of", P107I, &["org"])]),
+            onto_model("org", &[E74], &[]),
+        ]
+    }
+
+    /// Lower `expr` on model `scope` over the ontology models.
+    fn onto_lower_with(
+        scope: &str,
+        expr: &Expr,
+        expansion: &OntologyExpansion,
+    ) -> Result<String, CompileError> {
+        onto_query(scope, scope, Some(expr.clone()), expansion, &HashSet::new())
+    }
+    fn onto_query(
+        scope: &str,
+        model: &str,
+        r#where: Option<Expr>,
+        expansion: &OntologyExpansion,
+        excluded: &HashSet<String>,
+    ) -> Result<String, CompileError> {
+        let models = onto_models();
+        let all: Vec<&StaticGraph> = models.iter().collect();
+        let graph = all.iter().copied().find(|g| g.graphid == scope).unwrap();
+        compile_query_expanding(
+            &Query {
+                model: model.into(),
+                r#where,
+                measures: vec![],
+                limit: None,
+            },
+            graph,
+            &all,
+            &ros_madair_handlers::default_registry(),
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            excluded,
+            expansion,
+        )
+    }
+    fn onto_lower(scope: &str, expr: &Expr) -> String {
+        onto_lower_with(scope, expr, &OntologyExpansion::default()).expect("compiles")
+    }
+    fn by_p(property: &str) -> String {
+        ros_madair_query::by_property(property)
+    }
+    fn by_c(class: &str) -> String {
+        ros_madair_query::by_class(class)
+    }
+    fn any_person() -> Box<Expr> {
+        Box::new(Expr::All(vec![]))
+    }
+
+    #[test]
+    fn a_property_path_is_the_union_of_the_fields_that_carry_it() {
+        let has = |path: &str| Expr::HasLink {
+            path: path.into(),
+            target: None,
+        };
+        // One match: byte-identical to the alias form.
+        assert_eq!(
+            onto_lower("event", &has(&by_p(P14))),
+            onto_lower("event", &has("carried_out_by"))
+        );
+        assert_eq!(
+            onto_lower("person", &has(&by_p(P107I))),
+            onto_lower("person", &has("member_of"))
+        );
+        // Several: the Any of the alias forms, in graph order.
+        assert_eq!(
+            onto_lower("survey", &has(&by_p(P14))),
+            onto_lower("survey", &Expr::Any(vec![has("surveyor"), has("lead")]))
+        );
+        // Forward hop by property to a named model: only the fields that can
+        // target it (`lead` and `surveyor` declare person; all do here).
+        let hop = |path: &str, model: &str| Expr::OnLink {
+            path: path.into(),
+            model: model.into(),
+            r#where: any_person(),
+        };
+        assert_eq!(
+            onto_lower("survey", &hop(&by_p(P14), "person")),
+            onto_lower(
+                "survey",
+                &Expr::Any(vec![hop("surveyor", "person"), hop("lead", "person")])
+            )
+        );
+        // `lead` declares only person, so toward org it drops out.
+        assert_eq!(
+            onto_lower("survey", &hop(&by_p(P14), "org")),
+            onto_lower("survey", &hop("surveyor", "org"))
+        );
+    }
+
+    #[test]
+    fn a_class_model_is_the_union_of_the_models_of_that_class() {
+        let hop = |path: &str, model: &str| Expr::OnLink {
+            path: path.into(),
+            model: model.into(),
+            r#where: any_person(),
+        };
+        // Exact class: one model, identical to naming it.
+        assert_eq!(
+            onto_lower("survey", &hop("surveyor", &by_c(E21))),
+            onto_lower("survey", &hop("surveyor", "person"))
+        );
+        // Property + class: "follow P14 to a Person, whatever the field is called".
+        assert_eq!(
+            onto_lower("survey", &hop(&by_p(P14), &by_c(E21))),
+            onto_lower(
+                "survey",
+                &Expr::Any(vec![hop("surveyor", "person"), hop("lead", "person")])
+            )
+        );
+        // REVERSE hop by property + class, from the target side: every activity
+        // model (Event is E5|E7, Survey E7), every P14 field of each.
+        let back = |path: &str, model: &str| Expr::OnBacklink {
+            path: path.into(),
+            model: model.into(),
+            r#where: Box::new(Expr::All(vec![])),
+        };
+        assert_eq!(
+            onto_lower("person", &back(&by_p(P14), &by_c(E7))),
+            onto_lower(
+                "person",
+                &Expr::Any(vec![
+                    back("carried_out_by", "event"),
+                    back("surveyor", "survey"),
+                    back("lead", "survey"),
+                ])
+            )
+        );
+        // …toward org, `lead` (person only) drops out; event declares nothing.
+        assert_eq!(
+            onto_lower("org", &back(&by_p(P14), &by_c(E7))),
+            onto_lower(
+                "org",
+                &Expr::Any(vec![
+                    back("carried_out_by", "event"),
+                    back("surveyor", "survey")
+                ])
+            )
+        );
+        // An alias with a class: models of the class lacking the alias are skipped.
+        assert_eq!(
+            onto_lower("person", &back("surveyor", &by_c(E7))),
+            onto_lower("person", &back("surveyor", "survey"))
+        );
+    }
+
+    #[test]
+    fn sub_property_and_sub_class_lists_widen_the_match() {
+        let has = |path: &str| Expr::HasLink {
+            path: path.into(),
+            target: None,
+        };
+        let mut x = OntologyExpansion::default();
+        x.sub_properties.insert(P14.into(), vec![ASSISTED.into()]);
+        x.sub_classes
+            .insert(E39.into(), vec![E21.into(), E74.into()]);
+        // P14 now also means `assistant` (graph order: surveyor, assistant, lead).
+        assert_eq!(
+            onto_lower_with("survey", &has(&by_p(P14)), &x).unwrap(),
+            onto_lower(
+                "survey",
+                &Expr::Any(vec![has("surveyor"), has("assistant"), has("lead")])
+            )
+        );
+        // …and only downward: the sub-property does not match its parent.
+        assert_eq!(
+            onto_lower_with("survey", &has(&by_p(ASSISTED)), &x).unwrap(),
+            onto_lower("survey", &has("assistant"))
+        );
+        // E39_Actor is nobody's stored class; with the list it is Person and Org.
+        let hop = |path: &str, model: &str| Expr::OnLink {
+            path: path.into(),
+            model: model.into(),
+            r#where: any_person(),
+        };
+        assert!(onto_lower_with(
+            "survey",
+            &hop("surveyor", &by_c(E39)),
+            &OntologyExpansion::default()
+        )
+        .is_err());
+        assert_eq!(
+            onto_lower_with("survey", &hop("surveyor", &by_c(E39)), &x).unwrap(),
+            onto_lower(
+                "survey",
+                &Expr::Any(vec![hop("surveyor", "person"), hop("surveyor", "org")])
+            )
+        );
+    }
+
+    #[test]
+    fn a_class_addressed_query_spans_the_models_of_the_class() {
+        let x = OntologyExpansion::default();
+        let none = HashSet::new();
+        let has_p14 = Expr::HasLink {
+            path: by_p(P14),
+            target: None,
+        };
+        let per_model =
+            |scope: &str| onto_query(scope, scope, Some(has_p14.clone()), &x, &none).unwrap();
+        // `graph` (the first argument) is irrelevant for a class query.
+        for scope in ["event", "person"] {
+            assert_eq!(
+                onto_query(scope, &by_c(E7), Some(has_p14.clone()), &x, &none).unwrap(),
+                format!("({})\nUNION\n({})", per_model("event"), per_model("survey"))
+            );
+        }
+        // No filter: the union of the models' universes.
+        assert_eq!(
+            onto_query("event", &by_c(E7), None, &x, &none).unwrap(),
+            "(SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = 'event-carried_out_by-ng')\n\
+             UNION\n\
+             (SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id IN \
+             ('survey-assistant-ng', 'survey-lead-ng', 'survey-surveyor-ng'))"
+        );
+        // One model of the class: exactly that model's query.
+        assert_eq!(
+            onto_query("event", &by_c(E5), Some(has_p14.clone()), &x, &none).unwrap(),
+            per_model("event")
+        );
+    }
+
+    #[test]
+    fn ontology_expansion_shares_sub_plans_and_keeps_the_complement() {
+        // The same property hop twice: one CTE, lowered once.
+        let back = Expr::OnBacklink {
+            path: by_p(P14),
+            model: by_c(E7),
+            r#where: Box::new(Expr::All(vec![])),
+        };
+        let sql = onto_lower(
+            "person",
+            &Expr::Any(vec![
+                back.clone(),
+                Expr::OnLink {
+                    path: "member_of".into(),
+                    model: "org".into(),
+                    r#where: Box::new(Expr::OnBacklink {
+                        path: by_p(P107I),
+                        model: by_c(E21),
+                        r#where: Box::new(back.clone()),
+                    }),
+                },
+            ]),
+        );
+        assert_eq!(sql.matches("'event-carried_out_by'").count(), 1, "{sql}");
+        // Two CTEs: the repeated hop, and (inside it) the Survey universe that its
+        // `surveyor` and `lead` branches both read.
+        assert_eq!(sql.matches(" AS MATERIALIZED (").count(), 2, "{sql}");
+        // Typed, so a Not sibling is a relative complement: no universe scan
+        // beyond the hops' own `All([])` sources.
+        let sql = onto_lower(
+            "person",
+            &Expr::All(vec![
+                Expr::HasLink {
+                    path: by_p(P107I),
+                    target: None,
+                },
+                Expr::Not(Box::new(Expr::Resource {
+                    ids: vec!["p1".into()],
+                })),
+            ]),
+        );
+        assert!(sql.contains("\nEXCEPT\n("), "{sql}");
+        assert_eq!(
+            sql.matches("FROM tiles").count(),
+            1,
+            "only the Resource leaf: {sql}"
+        );
+    }
+
+    #[test]
+    fn ontology_errors_say_what_would_match() {
+        let has = |path: &str| Expr::HasLink {
+            path: path.into(),
+            target: None,
+        };
+        let x = OntologyExpansion::default();
+        let err = |scope: &str, e: &Expr| onto_lower_with(scope, e, &x).unwrap_err().0;
+        assert_eq!(
+            err("survey", &has(&by_p(P107I))),
+            format!(
+                "no link field of model 'survey' (survey) carries property '{P107I}'; its link \
+                 fields carry: surveyor: {P14}, assistant: {ASSISTED}, lead: {P14}"
+            )
+        );
+        assert_eq!(
+            err("org", &has(&by_p(P14))),
+            format!(
+                "no link field of model 'org' (org) carries property '{P14}'; its link fields \
+                 carry: (it has no link fields)"
+            )
+        );
+        assert_eq!(
+            err(
+                "survey",
+                &Expr::OnLink {
+                    path: "surveyor".into(),
+                    model: by_c(E39),
+                    r#where: any_person(),
+                }
+            ),
+            format!(
+                "no supplied model has class '{E39}'; the supplied models are: \
+                 'event' (event): {E5} | {E7}; 'survey' (survey): {E7}; \
+                 'person' (person): {E21}; 'org' (org): {E74}"
+            )
+        );
+        // A property that exists, but on no field able to reach the class.
+        let e = err(
+            "survey",
+            &Expr::OnLink {
+                path: by_p(ASSISTED),
+                model: by_c(E74),
+                r#where: any_person(),
+            },
+        );
+        assert!(
+            e.contains("declares a target among the matching models (org)"),
+            "{e}"
+        );
+        assert!(e.contains("'assistant' -> [person]"), "{e}");
+        // Reverse, one named source model: the plain "no such property" error.
+        assert!(err(
+            "person",
+            &Expr::OnBacklink {
+                path: by_p(P107I),
+                model: "survey".into(),
+                r#where: Box::new(Expr::All(vec![])),
+            }
+        )
+        .starts_with("no link field of model 'survey' (survey) carries property"));
+        // The unknown-alias error is unchanged.
+        assert_eq!(err("survey", &has("nope")), "unknown path alias 'nope'");
+        // A class query over no matching model.
+        assert!(onto_query("event", &by_c(E39), None, &x, &HashSet::new())
+            .unwrap_err()
+            .0
+            .starts_with(&format!("no supplied model has class '{E39}'")));
+        // Not inside on_tile; not on a non-link predicate.
+        let e = err("survey", &Expr::OnTile(vec![has(&by_p(P14))]));
+        assert!(e.contains("cannot be an on_tile child"), "{e}");
+        let e = err(
+            "survey",
+            &Expr::Bbox {
+                path: by_p(P14),
+                min_lng: 0.0,
+                min_lat: 0.0,
+                max_lng: 1.0,
+                max_lat: 1.0,
+            },
+        );
+        assert!(e.contains("only link predicates"), "{e}");
+    }
+
+    #[test]
+    fn a_tier_cut_refuses_a_property_that_reaches_the_cut_field() {
+        // Fail closed: P14 on survey stands for `surveyor` AND `lead`; with `lead`'s
+        // nodegroup excluded from the tier the property-addressed query is refused,
+        // exactly as naming `lead` would be.
+        let cut: HashSet<String> = ["survey-lead-ng".to_string()].into();
+        let x = OntologyExpansion::default();
+        let has = |path: &str| Expr::HasLink {
+            path: path.into(),
+            target: None,
+        };
+        let by_alias = onto_query("survey", "survey", Some(has("lead")), &x, &cut).unwrap_err();
+        let by_prop = onto_query("survey", "survey", Some(has(&by_p(P14))), &x, &cut).unwrap_err();
+        assert!(
+            by_alias.0.starts_with("denied: 'lead' is out of scope"),
+            "{by_alias}"
+        );
+        assert!(by_prop.0.starts_with("denied: "), "{by_prop}");
+        assert!(by_prop.0.contains("survey-lead-ng"), "{by_prop}");
+        // A property whose fields are all in scope still compiles.
+        assert!(onto_query("survey", "survey", Some(has(&by_p(ASSISTED))), &x, &cut).is_ok());
+        // …and through a class-addressed query the check runs per model.
+        assert!(onto_query("event", &by_c(E7), Some(has(&by_p(P14))), &x, &cut).is_err());
+    }
+
+    #[test]
+    fn a_matched_field_without_a_usable_alias_is_still_reached() {
+        // Two link nodes share the alias `dup` (so the alias cannot name the second)
+        // and one has none: the expansion addresses them by node id.
+        let root =
+            json!({"nodeid": "m-root", "name": "m", "datatype": "semantic", "graph_id": "m"});
+        let link = |id: &str, alias: Option<&str>| {
+            json!({"nodeid": id, "name": id, "alias": alias,
+                "datatype": "resource-instance-list", "nodegroup_id": format!("{id}-ng"),
+                "graph_id": "m", "is_collector": true, "parentproperty": P14})
+        };
+        let mut g: StaticGraph = serde_json::from_value(json!({
+            "graphid": "m", "name": "m", "root": root.clone(),
+            "nodes": [root, link("n1", Some("dup")), link("n2", Some("dup")), link("n3", None)],
+            "nodegroups": [
+                {"nodegroupid": "n1-ng", "cardinality": "n", "parentnodegroup_id": null},
+                {"nodegroupid": "n2-ng", "cardinality": "n", "parentnodegroup_id": null},
+                {"nodegroupid": "n3-ng", "cardinality": "n", "parentnodegroup_id": null}],
+            "edges": [
+                {"domainnode_id": "m-root", "rangenode_id": "n1", "graph_id": "m"},
+                {"domainnode_id": "m-root", "rangenode_id": "n2", "graph_id": "m"},
+                {"domainnode_id": "m-root", "rangenode_id": "n3", "graph_id": "m"}],
+        }))
+        .unwrap();
+        g.build_indices();
+        let sql = compile_expr(
+            &Expr::HasLink {
+                path: by_p(P14),
+                target: None,
+            },
+            &g,
+            &[&g],
+            &ros_madair_handlers::default_registry(),
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        for node in ["n1", "n2", "n3"] {
+            assert_eq!(
+                sql.matches(&format!("src_node = '{node}'")).count(),
+                1,
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_edge_and_config_annotations_also_define_a_links_property() {
+        // No `parentproperty`: the property is on the schema edge for `a`, and in
+        // `config.graphs[].ontologyProperty` for `b`.
+        let root =
+            json!({"nodeid": "m-root", "name": "m", "datatype": "semantic", "graph_id": "m"});
+        let mut g: StaticGraph = serde_json::from_value(json!({
+            "graphid": "m", "name": "m", "root": root.clone(),
+            "nodes": [root,
+                {"nodeid": "na", "name": "a", "alias": "a", "datatype": "resource-instance",
+                 "nodegroup_id": "na-ng", "graph_id": "m", "is_collector": true},
+                {"nodeid": "nb", "name": "b", "alias": "b", "datatype": "resource-instance",
+                 "nodegroup_id": "nb-ng", "graph_id": "m", "is_collector": true,
+                 "config": {"graphs": [{"graphid": "m", "ontologyProperty": ASSISTED,
+                                        "inverseOntologyProperty": P107I}]}}],
+            "nodegroups": [
+                {"nodegroupid": "na-ng", "cardinality": "1", "parentnodegroup_id": null},
+                {"nodegroupid": "nb-ng", "cardinality": "1", "parentnodegroup_id": null}],
+            "edges": [
+                {"domainnode_id": "m-root", "rangenode_id": "na", "graph_id": "m",
+                 "ontologyproperty": P14},
+                {"domainnode_id": "m-root", "rangenode_id": "nb", "graph_id": "m"}],
+        }))
+        .unwrap();
+        g.build_indices();
+        let registry = ros_madair_handlers::default_registry();
+        let lower = |path: String| {
+            compile_expr(
+                &Expr::HasLink { path, target: None },
+                &g,
+                &[&g],
+                &registry,
+                false,
+                true,
+                false,
+                false,
+                false,
+                false,
+            )
+        };
+        assert_eq!(lower(by_p(P14)).unwrap(), lower("a".into()).unwrap());
+        assert_eq!(lower(by_p(ASSISTED)).unwrap(), lower("b".into()).unwrap());
+        // The INVERSE property is not a match.
+        assert!(lower(by_p(P107I)).is_err());
     }
 
     #[test]

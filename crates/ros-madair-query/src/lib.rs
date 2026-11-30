@@ -42,7 +42,10 @@ pub const DEFAULT_SELECT_LIMIT: u32 = 1000;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Query {
     /// Model reference: the emitted slug (e.g. `"group"`), the graph
-    /// UUID, or the graph's display name.
+    /// UUID, or the graph's display name — or a CLASS reference (see
+    /// [`ModelRef`]; JSON `{"class": "<IRI>"}`), which selects every supplied
+    /// model of that ontology class, so the results span models.
+    #[serde(with = "model_ref_serde")]
     pub model: String,
     /// Filter tree; `None` selects every record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,7 +79,12 @@ pub enum Expr {
     /// `target` (a resource UUID) narrows to links plausibly pointing at
     /// that resource; `None` means "has any link on this node".
     /// Always compiles coarse (chunk-granularity) — see module docs.
+    ///
+    /// `path` may instead address the field by ONTOLOGY PROPERTY (see
+    /// [`FieldRef`]; JSON `"path": {"property": "<IRI>"}`): every link field of
+    /// the model that carries that property, whatever its alias.
     HasLink {
+        #[serde(with = "field_ref_serde")]
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
@@ -128,8 +136,18 @@ pub enum Expr {
     /// target, so the hop declares it. Nestable: a `where` that is itself an
     /// `OnLink` is a multi-hop chain. Substrate-only — it lowers to an edge-table
     /// semijoin (`ros-madair-duck`), not head SQL.
+    ///
+    /// Both ends may be addressed through the ontology instead of per-model names:
+    /// `path` by PROPERTY (`{"property": "<IRI>"}`, see [`FieldRef`]) — every link
+    /// field of the model in scope carrying it — and `model` by CLASS
+    /// (`{"class": "<IRI>"}`, see [`ModelRef`]) — every supplied model of that
+    /// class. Together: "follow property P to anything of class C, whatever each
+    /// model calls the field". The hop is then the union over the matching
+    /// (field, model) pairs.
     OnLink {
+        #[serde(with = "field_ref_serde")]
         path: String,
+        #[serde(with = "model_ref_serde")]
         model: String,
         #[serde(rename = "where")]
         r#where: Box<Expr>,
@@ -163,8 +181,15 @@ pub enum Expr {
     /// predicate over that source. Lowers to the forward edge-table semijoin read
     /// from the target side — keep each `target_resource` whose `src_resource` is in
     /// the inner set. Substrate-only; exact (the semijoin is not a coarse superset).
+    ///
+    /// As with [`Expr::OnLink`], `path` may be a PROPERTY and `model` a CLASS
+    /// reference; here both describe the SOURCE side, so the hop is the union over
+    /// every source model of the class and every link field of it carrying the
+    /// property.
     OnBacklink {
+        #[serde(with = "field_ref_serde")]
         path: String,
+        #[serde(with = "model_ref_serde")]
         model: String,
         #[serde(rename = "where")]
         r#where: Box<Expr>,
@@ -183,6 +208,147 @@ pub enum Expr {
     /// `{"resource": {"ids": ["…"]}}`.
     Resource { ids: Vec<String> },
 }
+
+// ---------------------------------------------------------------------------
+// Ontology addressing: a field by property, a model by class
+// ---------------------------------------------------------------------------
+
+/// In-memory marker of a property-addressed link path (see [`FieldRef`]).
+pub const PROPERTY_PREFIX: &str = "property:";
+/// In-memory marker of a class-addressed model (see [`ModelRef`]).
+pub const CLASS_PREFIX: &str = "class:";
+
+/// How a link `path` (`HasLink` / `OnLink` / `OnBacklink`) names its field.
+///
+/// - **`Alias`** — the model's own node alias (optionally dot-qualified), as
+///   always. JSON: a plain string, `"path": "keyholder"`.
+/// - **`Property`** — an ontology property IRI/CURIE, matched against the
+///   annotations the model itself carries; it stands for EVERY link field of the
+///   model with that property. JSON: `"path": {"property": "<IRI>"}`.
+///
+/// In memory the `path` field stays a `String` (so existing code that builds or
+/// matches on it is untouched): the property form is that string prefixed with
+/// [`PROPERTY_PREFIX`] — build it with [`by_property`], read it with
+/// [`field_ref`]. A node alias never contains `:`, so the two cannot collide. The
+/// prefixed string is also accepted on the wire; it is always WRITTEN as the
+/// object form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldRef<'a> {
+    Alias(&'a str),
+    Property(&'a str),
+}
+
+/// How a hop (`OnLink.model` / `OnBacklink.model`) or a query (`Query.model`)
+/// names its model: by the model itself (`Model`: graph id / slug / name, as
+/// always, a plain JSON string) or by ontology `Class` — every supplied model
+/// whose class matches. JSON: `"model": {"class": "<IRI>"}`; in memory the string
+/// prefixed with [`CLASS_PREFIX`] ([`by_class`] / [`model_ref`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRef<'a> {
+    Model(&'a str),
+    Class(&'a str),
+}
+
+/// Read a link `path`: alias or property.
+pub fn field_ref(path: &str) -> FieldRef<'_> {
+    match path.strip_prefix(PROPERTY_PREFIX) {
+        Some(property) => FieldRef::Property(property),
+        None => FieldRef::Alias(path),
+    }
+}
+
+/// Read a `model`: a model, or a class of models.
+pub fn model_ref(model: &str) -> ModelRef<'_> {
+    match model.strip_prefix(CLASS_PREFIX) {
+        Some(class) => ModelRef::Class(class),
+        None => ModelRef::Model(model),
+    }
+}
+
+/// The `path` value addressing link fields by ontology `property`.
+pub fn by_property(property: &str) -> String {
+    format!("{PROPERTY_PREFIX}{property}")
+}
+
+/// The `model` value addressing models by ontology `class`.
+pub fn by_class(class: &str) -> String {
+    format!("{CLASS_PREFIX}{class}")
+}
+
+/// Caller-supplied sub-property / sub-class knowledge — the ONLY ontology
+/// reasoning there is. Matching a property or class reference against a model's
+/// annotations is exact on the string as stored; with an expansion, a reference
+/// to `P` also matches everything listed under `P` here. Nothing is inferred and
+/// no ontology is loaded: the lists are taken as given and are NOT closed
+/// transitively (list every descendant you mean). The default is empty — exact
+/// matching only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OntologyExpansion {
+    /// property → the properties that also count as it (its sub-properties).
+    pub sub_properties: HashMap<String, Vec<String>>,
+    /// class → the classes that also count as it (its sub-classes).
+    pub sub_classes: HashMap<String, Vec<String>>,
+}
+
+impl OntologyExpansion {
+    /// Does a field annotated `stored` satisfy a reference to property `wanted`?
+    pub fn property_matches(&self, wanted: &str, stored: &str) -> bool {
+        wanted == stored
+            || self
+                .sub_properties
+                .get(wanted)
+                .is_some_and(|subs| subs.iter().any(|s| s == stored))
+    }
+    /// Does a model annotated `stored` satisfy a reference to class `wanted`?
+    pub fn class_matches(&self, wanted: &str, stored: &str) -> bool {
+        wanted == stored
+            || self
+                .sub_classes
+                .get(wanted)
+                .is_some_and(|subs| subs.iter().any(|s| s == stored))
+    }
+}
+
+/// Wire form of a reference that is a plain string or a one-key object
+/// (`{"property": …}` / `{"class": …}`), held in memory as a prefixed string.
+macro_rules! ref_serde {
+    ($module:ident, $key:literal, $prefix:expr) => {
+        mod $module {
+            use serde::ser::SerializeMap;
+            use serde::{Deserialize, Deserializer, Serializer};
+
+            #[derive(Deserialize)]
+            #[serde(untagged)]
+            enum Wire {
+                Plain(String),
+                Tagged {
+                    #[serde(rename = $key)]
+                    value: String,
+                },
+            }
+
+            pub fn serialize<S: Serializer>(v: &str, s: S) -> Result<S::Ok, S::Error> {
+                match v.strip_prefix($prefix) {
+                    Some(value) => {
+                        let mut map = s.serialize_map(Some(1))?;
+                        map.serialize_entry($key, value)?;
+                        map.end()
+                    }
+                    None => s.serialize_str(v),
+                }
+            }
+
+            pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+                Ok(match Wire::deserialize(d)? {
+                    Wire::Plain(s) => s,
+                    Wire::Tagged { value } => format!("{}{value}", $prefix),
+                })
+            }
+        }
+    };
+}
+ref_serde!(field_ref_serde, "property", super::PROPERTY_PREFIX);
+ref_serde!(model_ref_serde, "class", super::CLASS_PREFIX);
 
 /// Operators for [`Expr::Concept`].
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -684,7 +850,10 @@ pub fn explain(query: &Query, graph: &StaticGraph) -> String {
         Some(e) => format!("where {}", explain_expr(e, &resolver, graph)),
         None => "(no filter)".to_string(),
     };
-    format!("{verb} '{}' records {clause}.", query.model)
+    match model_ref(&query.model) {
+        ModelRef::Model(model) => format!("{verb} '{model}' records {clause}."),
+        ModelRef::Class(class) => format!("{verb} records of class '{class}' {clause}."),
+    }
 }
 
 fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> String {
@@ -717,16 +886,21 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
         } => {
             format!("{path} lies in a grid cell overlapping ({min_lng}, {min_lat})–({max_lng}, {max_lat})")
         }
-        Expr::HasLink { path, target } => match target {
-            Some(t) => format!("{path} links to {t}"),
-            None => format!("{path} has any link"),
-        },
+        Expr::HasLink { path, target } => {
+            let path = explain_field(path);
+            match target {
+                Some(t) => format!("{path} links to {t}"),
+                None => format!("{path} has any link"),
+            }
+        }
         Expr::OnLink {
             path,
             model,
             r#where,
         } => format!(
-            "{path} points to a '{model}' record where {}",
+            "{} points to {} where {}",
+            explain_field(path),
+            explain_model(model),
             explain_expr(r#where, resolver, graph)
         ),
         Expr::OnTile(cs) => format!(
@@ -740,7 +914,12 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
             model,
             r#where,
         } => format!(
-            "is the '{path}' target of a '{model}' record where {}",
+            "is the {} target of {} where {}",
+            match field_ref(path) {
+                FieldRef::Alias(alias) => format!("'{alias}'"),
+                FieldRef::Property(property) => format!("property '{property}'"),
+            },
+            explain_model(model),
             explain_expr(r#where, resolver, graph)
         ),
         Expr::Resource { ids } => match ids.as_slice() {
@@ -748,6 +927,22 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
             [id] => format!("is the resource {id}"),
             many => format!("is one of the resources {}", many.join(", ")),
         },
+    }
+}
+
+/// A link path in English: the alias as written, or the property it stands for.
+fn explain_field(path: &str) -> String {
+    match field_ref(path) {
+        FieldRef::Alias(alias) => alias.to_string(),
+        FieldRef::Property(property) => format!("any link field with property '{property}'"),
+    }
+}
+
+/// A hop's far-side model in English.
+fn explain_model(model: &str) -> String {
+    match model_ref(model) {
+        ModelRef::Model(model) => format!("a '{model}' record"),
+        ModelRef::Class(class) => format!("a record of class '{class}'"),
     }
 }
 
@@ -1019,6 +1214,97 @@ mod tests {
             text.contains("not (is one of the resources seed-1, seed-2)"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn property_and_class_references_roundtrip_and_explain() {
+        const P14: &str = "http://www.cidoc-crm.org/cidoc-crm/P14_carried_out_by";
+        const E39: &str = "http://www.cidoc-crm.org/cidoc-crm/E39_Actor";
+        let json = format!(
+            r#"{{"model": {{"class": "{E39}"}},
+                "where": {{"all": [
+                    {{"on_link": {{"path": {{"property": "{P14}"}},
+                                   "model": {{"class": "{E39}"}},
+                                   "where": {{"has_link": {{"path": {{"property": "{P14}"}}}}}}}}}},
+                    {{"on_backlink": {{"path": {{"property": "{P14}"}}, "model": "Person",
+                                       "where": {{"has_link": {{"path": "maker"}}}}}}}}
+                ]}},
+                "measures": ["select_ids"]}}"#
+        );
+        let q: Query = serde_json::from_str(&json).unwrap();
+        assert_eq!(model_ref(&q.model), ModelRef::Class(E39));
+        let by_p = Expr::HasLink {
+            path: by_property(P14),
+            target: None,
+        };
+        assert_eq!(
+            q.r#where,
+            Some(Expr::All(vec![
+                Expr::OnLink {
+                    path: by_property(P14),
+                    model: by_class(E39),
+                    r#where: Box::new(by_p),
+                },
+                Expr::OnBacklink {
+                    path: by_property(P14),
+                    model: "Person".to_string(),
+                    r#where: Box::new(Expr::HasLink {
+                        path: "maker".to_string(),
+                        target: None,
+                    }),
+                },
+            ]))
+        );
+        // Written back as the object form; the alias form stays a plain string.
+        let out = serde_json::to_value(&q).unwrap();
+        assert_eq!(out["model"], serde_json::json!({ "class": E39 }));
+        let hop = &out["where"]["all"][0]["on_link"];
+        assert_eq!(hop["path"], serde_json::json!({ "property": P14 }));
+        assert_eq!(hop["model"], serde_json::json!({ "class": E39 }));
+        let back = &out["where"]["all"][1]["on_backlink"];
+        assert_eq!(back["model"], serde_json::json!("Person"));
+        assert_eq!(
+            back["where"]["has_link"]["path"],
+            serde_json::json!("maker")
+        );
+        assert_eq!(serde_json::from_value::<Query>(out).unwrap(), q);
+        // The prefixed string is accepted on the wire too.
+        let s: Expr =
+            serde_json::from_str(&format!(r#"{{"has_link": {{"path": "property:{P14}"}}}}"#))
+                .unwrap();
+        assert_eq!(
+            s,
+            Expr::HasLink {
+                path: by_property(P14),
+                target: None
+            }
+        );
+
+        let text = explain(&q, &catalog_graph());
+        assert!(
+            text.starts_with(&format!("List records of class '{E39}' where")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "any link field with property '{P14}' points to a record of class '{E39}' where"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "is the property '{P14}' target of a 'Person' record where"
+            )),
+            "{text}"
+        );
+
+        // The expansion seam: exact by default, plus what the caller lists.
+        let mut x = OntologyExpansion::default();
+        assert!(x.property_matches("P14", "P14") && !x.property_matches("P14", "P14.1"));
+        x.sub_properties.insert("P14".into(), vec!["P14.1".into()]);
+        x.sub_classes.insert("E39".into(), vec!["E21".into()]);
+        assert!(x.property_matches("P14", "P14.1") && !x.property_matches("P14.1", "P14"));
+        assert!(x.class_matches("E39", "E21") && !x.class_matches("E21", "E39"));
     }
 
     #[test]
