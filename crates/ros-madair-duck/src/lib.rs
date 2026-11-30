@@ -255,12 +255,85 @@ impl From<CompileError> for DuckError {
 /// the files on disk and check it against the attestation. Returns the
 /// three-state [`ros_madair_format::attest::HeadTrust`] — Verified / Unsigned /
 /// Failed — for a caller that wants to inspect trust explicitly. [`DuckReader::open_layers`]
-/// calls this and refuses a `Failed` (tampered) layer; `Unsigned` and unsigned
-/// local builds proceed. The verify implementation lives in `ros-madair-format`
+/// runs the same judgement and refuses a `Failed` (tampered) layer; what else it
+/// refuses is its [`TrustPolicy`] (by default `Unsigned` and unsigned local builds
+/// proceed). The verify implementation lives in `ros-madair-format`
 /// (shared with the emitter's signing), so a signed id and a recomputed id
 /// cannot drift.
 pub fn verify_snapshot(dir: &Path) -> Result<ros_madair_format::attest::HeadTrust, DuckError> {
     ros_madair_format::verify::verify_snapshot(dir).map_err(|e| DuckError::Compile(e.to_string()))
+}
+
+pub use ros_madair_format::attest::{HeadTrust, ManifestStatus, SignerKey, TrustPolicy};
+
+/// What the reader established about ONE layer when it opened it — the record
+/// behind [`DuckReader::layer_trust`], so an application shows the trust of what
+/// was ACTUALLY opened instead of verifying a second time (and possibly a
+/// different set of bytes).
+#[derive(Debug, Clone)]
+pub struct LayerTrust {
+    /// The layer as the caller named it: a directory path or a base URL.
+    pub source: String,
+    /// Verified / Unsigned / Failed. (A `Failed` layer never opens, so a reader
+    /// never reports one.) A layer with no readable manifest reports `Unsigned`
+    /// with [`manifest`](Self::manifest) saying why nothing was checked.
+    pub trust: HeadTrust,
+    /// Whether the layer had a readable `manifest.json`. When it did not, NEITHER
+    /// read gate (format version, integrity) was applied to it.
+    pub manifest: ManifestStatus,
+    /// The manifest's `snapshot_id` (`""` without a manifest). For `Verified` it
+    /// is the id the signature binds; for `Unsigned` it is only the manifest's claim.
+    pub snapshot_id: String,
+    /// The keys whose signatures made the layer `Verified` (empty otherwise).
+    pub signers: Vec<SignerKey>,
+}
+
+impl LayerTrust {
+    /// The signers' advisory key ids (first 16 hex of sha256(public key)).
+    pub fn signer_key_ids(&self) -> Vec<String> {
+        self.signers.iter().map(|k| k.key_id()).collect()
+    }
+
+    fn of(source: String, check: &ros_madair_format::attest::HeadCheck) -> Self {
+        LayerTrust {
+            source,
+            trust: check.trust.clone(),
+            manifest: check.manifest_status.clone(),
+            snapshot_id: check.snapshot_id.clone(),
+            signers: check.signers.clone(),
+        }
+    }
+}
+
+/// The exact FORMAT_VERSION rule, in ONE place for every gated opener: a layer
+/// emitted at a version this reader does not implement is refused — a loud,
+/// actionable error (re-emit) instead of a cryptic failure on a since-renamed or
+/// dropped column downstream. A `format_version` of 0 (a pre-versioning manifest)
+/// is refused too, since no reader is v0.
+fn check_format_version(label: &str, format_version: u32) -> Result<(), DuckError> {
+    if format_version != ros_madair_format::FORMAT_VERSION {
+        return Err(DuckError::Compile(format!(
+            "layer {label}: snapshot FORMAT_VERSION {format_version} is not supported by this              reader (expected {}); re-emit the snapshot",
+            ros_madair_format::FORMAT_VERSION
+        )));
+    }
+    Ok(())
+}
+
+/// Both read gates for one judged head, in order: the format version (when there
+/// is a manifest to read it from), then the caller's [`TrustPolicy`] over the
+/// trust state. Shared by the local and the HTTP openers.
+fn gate_head(
+    label: &str,
+    check: &ros_madair_format::attest::HeadCheck,
+    policy: &TrustPolicy,
+) -> Result<(), DuckError> {
+    if let Some(m) = &check.manifest {
+        check_format_version(label, m.format_version)?;
+    }
+    check
+        .admit(policy)
+        .map_err(|why| DuckError::Compile(format!("layer {label}: {why}")))
 }
 
 /// A DuckDB connection with a `tiles` view over one model's Parquet, and
@@ -306,6 +379,10 @@ pub struct DuckReader {
     /// [`fields_for`](Self::fields_for) answer from, with no edge reads. A layer
     /// without the file makes those answers "unknown", never "none".
     summary: summary::LayerSummaries,
+    /// One entry per layer, in stack order, for the GATED openers
+    /// ([`open_layers`](Self::open_layers) and the HTTP openers); empty for the
+    /// glob openers, which check nothing. See [`layer_trust`](Self::layer_trust).
+    layer_trust: Vec<LayerTrust>,
 }
 
 /// Where DuckDB's spatial extension comes from. `json` is statically bundled
@@ -330,6 +407,11 @@ impl DuckReader {
     /// Open a reader over a Parquet path/glob (a single `tiles_<slug>.parquet`,
     /// or a Hive-partitioned glob), installing spatial over the network if
     /// needed. For offline/on-device use [`open_offline`](Self::open_offline).
+    ///
+    /// **No gate.** This opener reads whatever the glob matches: it reads no
+    /// manifest, so it applies NO format-version check, NO integrity or signature
+    /// check and NO tier exclusions, and [`layer_trust`](Self::layer_trust) is
+    /// empty. Use [`open_layers`](Self::open_layers) for a head directory.
     pub fn open(parquet_glob: &str) -> Result<Self, DuckError> {
         Self::open_with(parquet_glob, SpatialSource::Auto)
     }
@@ -337,11 +419,17 @@ impl DuckReader {
     /// Open for **offline** use: json is bundled (compiled in), and spatial loads
     /// from `extension_dir` with no network. Parquet reading is core. This is the
     /// deployment path for a bundled app.
+    ///
+    /// **No gate**, exactly like [`open`](Self::open): no format-version check, no
+    /// integrity or signature check, no tier exclusions.
     pub fn open_offline(parquet_glob: &str, extension_dir: &Path) -> Result<Self, DuckError> {
         Self::open_with(parquet_glob, SpatialSource::OfflineDir(extension_dir))
     }
 
     /// Open with an explicit spatial source.
+    ///
+    /// **No gate**, exactly like [`open`](Self::open): no format-version check, no
+    /// integrity or signature check, no tier exclusions.
     pub fn open_with(parquet_glob: &str, spatial: SpatialSource) -> Result<Self, DuckError> {
         let conn = Connection::open_in_memory()?;
         // json_extract* are available with NO INSTALL — the `json` cargo feature
@@ -453,6 +541,7 @@ impl DuckReader {
             // feature). An untiered reader never refuses on scope.
             excluded_nodegroups: std::collections::HashSet::new(),
             summary,
+            layer_trust: Vec::new(),
         })
     }
 
@@ -505,6 +594,7 @@ impl DuckReader {
             spatial,
             excluded_nodegroups: std::collections::HashSet::new(),
             summary,
+            layer_trust: Vec::new(),
         })
     }
 
@@ -638,6 +728,7 @@ impl DuckReader {
             spatial,
             excluded_nodegroups: std::collections::HashSet::new(),
             summary,
+            layer_trust: Vec::new(),
         })
     }
 
@@ -1078,21 +1169,35 @@ impl DuckReader {
     /// that tile wins, and everything it does not touch falls through to the base.
     /// (This is the cardinality-1 rule; cardinality-n tile merge — as
     /// `hydrate_layers` does — is a refinement.)
+    ///
+    /// Each layer passes two read gates first — the exact FORMAT_VERSION rule and
+    /// integrity ([`ros_madair_format::verify::check_snapshot`]) — under the
+    /// PERMISSIVE default [`TrustPolicy`]: only a proven tamper (`Failed`) is
+    /// refused; an unsigned layer opens, and a directory with no readable manifest
+    /// opens with neither gate applied. Use
+    /// [`open_layers_with_policy`](Self::open_layers_with_policy) with
+    /// [`TrustPolicy::strict`] to require pinned signatures.
     pub fn open_layers(dirs: &[&Path]) -> Result<Self, DuckError> {
+        Self::open_layers_with_policy(dirs, &TrustPolicy::default())
+    }
+
+    /// [`open_layers`](Self::open_layers) under an explicit [`TrustPolicy`]. Every
+    /// layer is judged ONCE (`check_snapshot`: re-hash the listed files, refuse an
+    /// unlisted data file, check the signature); the manifest that was judged is
+    /// the one the version rule and the tier exclusions are read from; and the
+    /// result is kept for [`layer_trust`](Self::layer_trust). A layer the policy
+    /// does not accept refuses the whole open, naming the layer and the reason.
+    pub fn open_layers_with_policy(dirs: &[&Path], policy: &TrustPolicy) -> Result<Self, DuckError> {
         if dirs.is_empty() {
             return Err(DuckError::Compile("open_layers: no layers".into()));
         }
-        // Two read-side gates per layer:
+        // Two read-side gates per layer (`gate_head`):
         //  1. FORMAT_VERSION. Refuse a layer emitted at a version this reader does
-        //     not implement — a loud, actionable error (re-emit) instead of a
-        //     cryptic failure on a since-renamed/dropped column downstream. A layer
-        //     with no manifest (a raw local glob) is not gated; a `format_version`
-        //     of 0 (a pre-versioning manifest) is refused, since no reader is v0.
-        //  2. Tamper. Refuse a layer whose SIGNED content has been altered since it
-        //     was signed — closes the sign→verify loop. A layer with no
-        //     manifest/attestations (a local or unsigned build) verifies as
-        //     Unsigned, or is simply not a signed snapshot; both proceed. Only a
-        //     proven tamper (`Failed`) is fatal.
+        //     not implement. A layer with no manifest (a raw local glob) cannot be
+        //     gated — whether it may open at all is `policy.allow_missing_manifest`.
+        //  2. Trust. `Failed` (altered since signing, an unlisted data file, a bad
+        //     signature) is always fatal; `Unsigned`, an unpinned signer and a
+        //     missing/unparseable manifest are the policy's call.
         // The tier field cut (L1): the UNION of every layer's
         // `manifest.tier.exclude_nodegroups`. Union is fail-closed — if ANY layer in
         // the stack scoped a field out, a query touching it is refused; the insurer
@@ -1100,31 +1205,15 @@ impl DuckReader {
         // union IS the insurer head's exclusions.
         let mut excluded_nodegroups: std::collections::HashSet<String> =
             std::collections::HashSet::new();
+        let mut layer_trust: Vec<LayerTrust> = Vec::with_capacity(dirs.len());
         for dir in dirs {
-            if let Ok(bytes) = std::fs::read(dir.join("manifest.json")) {
-                if let Ok(m) = serde_json::from_slice::<ros_madair_format::Manifest>(&bytes) {
-                    if m.format_version != ros_madair_format::FORMAT_VERSION {
-                        return Err(DuckError::Compile(format!(
-                            "layer {}: snapshot FORMAT_VERSION {} is not supported by this \
-                             reader (expected {}); re-emit the snapshot",
-                            dir.display(),
-                            m.format_version,
-                            ros_madair_format::FORMAT_VERSION
-                        )));
-                    }
-                    if let Some(t) = &m.tier {
-                        excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
-                    }
-                }
+            let label = dir.display().to_string();
+            let check = ros_madair_format::verify::check_snapshot(dir);
+            gate_head(&label, &check, policy)?;
+            if let Some(t) = check.manifest.as_ref().and_then(|m| m.tier.as_ref()) {
+                excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
             }
-            if let Ok(ros_madair_format::attest::HeadTrust::Failed { reason }) =
-                ros_madair_format::verify::verify_snapshot(dir)
-            {
-                return Err(DuckError::Compile(format!(
-                    "layer {}: snapshot verification failed — {reason}",
-                    dir.display()
-                )));
-            }
+            layer_trust.push(LayerTrust::of(label, &check));
         }
         let conn = Connection::open_in_memory()?;
         // Match the hydration layer path: no network. A Bbox then compiles coarse.
@@ -1262,7 +1351,20 @@ impl DuckReader {
             spatial,
             excluded_nodegroups,
             summary,
+            layer_trust,
         })
+    }
+
+    /// What was established about each layer at open, one entry per layer in stack
+    /// order (base first) — trust state, signer keys / key ids, the `snapshot_id`,
+    /// and whether there was a manifest to check at all. Filled by the GATED
+    /// openers ([`open_layers`](Self::open_layers) and the HTTP openers, with or
+    /// without an explicit policy). EMPTY for the glob openers
+    /// ([`open`](Self::open), [`open_with`](Self::open_with),
+    /// [`open_offline`](Self::open_offline)): they apply no gate, so there is
+    /// nothing to report — an empty slice means "unchecked", never "trusted".
+    pub fn layer_trust(&self) -> &[LayerTrust] {
+        &self.layer_trust
     }
 
     /// The label for a concept id, from the catalog (unblocks `v2_closure`-style
