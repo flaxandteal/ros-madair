@@ -53,7 +53,8 @@ use ros_madair_query::OntologyExpansion;
 use crate::DuckError;
 
 /// The temp table (on the reader's connection) holding every layer's summary rows
-/// as stored, plus a `layer` column.
+/// as stored, plus a `layer` column. [`DuckReader::excise`](crate::DuckReader::excise)
+/// joins it for the annotations of a recomputed slice summary.
 pub(crate) const SUMMARY_TABLE: &str = "rm_summary";
 
 /// The stored columns, in file order.
@@ -342,7 +343,7 @@ impl LayerSummaries {
     }
 
     /// Whether every layer carries a summary.
-    fn complete(&self) -> bool {
+    pub(crate) fn complete(&self) -> bool {
         self.unknown_layers.is_empty()
     }
 
@@ -553,4 +554,87 @@ pub(crate) fn beside_tiles_glob(parquet_glob: &str) -> Option<String> {
 pub(crate) fn in_dir(dir: &std::path::Path) -> Option<String> {
     let path = dir.join(ros_madair_format::SUMMARY_FILE);
     path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
+/// The statement that RECOMPUTES a summary from a slice's own edge and resource
+/// files (decision 3: a slice does not carry the full head's summary). Counts come
+/// from `edges_src` / `resources_src` (table-source expressions over the slice's
+/// files; `resources_src` `None` = the slice names no resources, so every target is
+/// external); the annotations — which the slice's files do not carry — come from
+/// the source reader's stored rows in [`SUMMARY_TABLE`], keyed by field and by
+/// model. Same shape as the emitter's statement.
+pub(crate) fn recompute_sql(edges_src: Option<&str>, resources_src: Option<&str>) -> String {
+    let edges = match edges_src {
+        Some(src) => format!(
+            "SELECT src_node, src_nodegroup, src_resource, target_resource FROM {src}"
+        ),
+        None => "SELECT NULL::VARCHAR AS src_node, NULL::VARCHAR AS src_nodegroup, \
+                 NULL::VARCHAR AS src_resource, NULL::VARCHAR AS target_resource WHERE false"
+            .to_string(),
+    };
+    let resources = match resources_src {
+        Some(src) => format!("SELECT resource_id, graph_id FROM {src}"),
+        None => "SELECT NULL::VARCHAR AS resource_id, NULL::VARCHAR AS graph_id WHERE false"
+            .to_string(),
+    };
+    format!(
+        "WITH tgt AS (
+           SELECT resource_id, min(graph_id) AS graph_id FROM ({resources}) GROUP BY resource_id
+         ), e AS NOT MATERIALIZED (
+           SELECT e.src_node, e.src_nodegroup, e.src_resource, e.target_resource,
+                  t.graph_id AS tgt_graph
+           FROM ({edges}) e LEFT JOIN tgt t ON t.resource_id = e.target_resource
+         ), by_src AS (
+           SELECT src_node, src_nodegroup, tgt_graph, src_resource, count(*) AS n
+           FROM e GROUP BY ALL
+         ), by_tgt AS (
+           SELECT src_node, src_nodegroup, tgt_graph, target_resource, count(*) AS n
+           FROM e GROUP BY ALL
+         ), o AS (
+           SELECT src_node, src_nodegroup, tgt_graph, sum(n)::BIGINT AS edge_count,
+                  count(*)::BIGINT AS src_count, max(n)::BIGINT AS max_out
+           FROM by_src GROUP BY ALL
+         ), i AS (
+           SELECT src_node, src_nodegroup, tgt_graph, count(*)::BIGINT AS tgt_count,
+                  max(n)::BIGINT AS max_in
+           FROM by_tgt GROUP BY ALL
+         ), field AS (
+           SELECT src_node, src_graph, src_model_class, domain_class, property, properties,
+                  range_class
+           FROM {SUMMARY_TABLE}
+           QUALIFY row_number() OVER (PARTITION BY src_node
+                                      ORDER BY layer DESC, tgt_graph NULLS LAST) = 1
+         ), model AS (
+           SELECT graph_id, classes FROM (
+             SELECT layer, src_graph AS graph_id, src_model_class AS classes FROM {SUMMARY_TABLE}
+             UNION ALL
+             SELECT layer, tgt_graph, tgt_model_class FROM {SUMMARY_TABLE}
+             WHERE tgt_graph IS NOT NULL)
+           QUALIFY row_number() OVER (PARTITION BY graph_id ORDER BY layer DESC, classes) = 1
+         )
+         SELECT
+           coalesce(f.src_graph, '') AS src_graph,
+           coalesce(f.src_model_class, []::VARCHAR[]) AS src_model_class,
+           o.src_node AS src_node,
+           o.src_nodegroup AS src_nodegroup,
+           coalesce(f.domain_class, []::VARCHAR[]) AS domain_class,
+           f.property AS property,
+           coalesce(f.properties, []::VARCHAR[]) AS properties,
+           coalesce(f.range_class, []::VARCHAR[]) AS range_class,
+           o.tgt_graph AS tgt_graph,
+           CASE WHEN o.tgt_graph IS NULL THEN NULL
+                ELSE coalesce(m.classes, []::VARCHAR[]) END AS tgt_model_class,
+           o.edge_count AS edge_count,
+           o.src_count AS src_count,
+           i.tgt_count AS tgt_count,
+           o.max_out AS max_out,
+           i.max_in AS max_in
+         FROM o
+         JOIN i ON i.src_node = o.src_node
+               AND i.src_nodegroup IS NOT DISTINCT FROM o.src_nodegroup
+               AND i.tgt_graph IS NOT DISTINCT FROM o.tgt_graph
+         LEFT JOIN field f ON f.src_node = o.src_node
+         LEFT JOIN model m ON m.graph_id = o.tgt_graph
+         ORDER BY src_graph, o.src_node, o.src_nodegroup, o.tgt_graph NULLS LAST"
+    )
 }

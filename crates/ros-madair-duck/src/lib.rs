@@ -659,6 +659,11 @@ impl DuckReader {
     /// are always kept — so excising the spatial seed touches a few row groups, not the
     /// whole backdrop. Returns the written file paths. (The derived-provenance manifest
     /// is layered on by [`export_offline`].)
+    ///
+    /// The slice also gets its own `summary.parquet`, RECOMPUTED from the slice's edge
+    /// and resource files (never the source head's summary copied) — provided this
+    /// reader has a summary for every layer to take the ontology annotations from;
+    /// otherwise none is written and the slice's summary reads as "unknown".
     pub fn excise(
         &self,
         closure: &[String],
@@ -719,6 +724,31 @@ impl DuckReader {
             let path = out_dir.join(&fname);
             self.conn.execute_batch(&format!(
                 "COPY (SELECT * FROM {view} WHERE {filter}) TO '{}' (FORMAT PARQUET);",
+                sql_lit(&path.display().to_string())
+            ))?;
+            written.push(path);
+        }
+        // The slice's OWN relationship summary, recomputed from the edge and resource
+        // files just written (it must describe the slice, not the head it was carved
+        // from: a slice keeps a fraction of the edges, and a target outside it is no
+        // longer "in this layer"). The counts come from those files; the ontology
+        // annotations, which the slice's files do not carry, come from this reader's
+        // loaded summary. So it is written only when this reader HAS a summary for
+        // every layer — otherwise the slice gets none and reads as "unknown", which
+        // is the truth, rather than a summary with invented (empty) annotations.
+        if self.summary.complete() {
+            let slice_src = |fname: String| -> Option<String> {
+                let path = out_dir.join(fname);
+                written
+                    .contains(&path)
+                    .then(|| format!("read_parquet('{}')", sql_lit(&path.display().to_string())))
+            };
+            let edges_src = slice_src(format!("edges_{stem}.parquet"));
+            let resources_src = slice_src(format!("resources_{stem}.parquet"));
+            let path = out_dir.join(ros_madair_format::SUMMARY_FILE);
+            self.conn.execute_batch(&format!(
+                "COPY ({}) TO '{}' (FORMAT PARQUET);",
+                summary::recompute_sql(edges_src.as_deref(), resources_src.as_deref()),
                 sql_lit(&path.display().to_string())
             ))?;
             written.push(path);
