@@ -493,6 +493,22 @@ fn what_each_input_form_delivers() {
         .collect();
     assert_eq!(gold_in, BTreeSet::from([C_MATERIALS, C_COLOURS, C_PRECIOUS, C_FINISHES]));
 
+    // ...and one CATALOGUE row per collection too (four intervals for one id):
+    // the catalogue's de-duplication is per collection. What the readers make
+    // of that is pinned in ros-madair-duck's `descendant` test.
+    let gold_rows: i64 = Connection::open_in_memory()
+        .unwrap()
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM read_parquet('{}') WHERE concept_id = '{GOLD}'",
+                out.join("concept_catalog.parquet").display()
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(gold_rows, 4);
+
     // The tree: parent and depth per collection; the pref label's value id.
     let one = |coll: &str, concept: &str| {
         rows.iter()
