@@ -316,6 +316,20 @@ fn http_connection() -> Result<(Connection, bool), DuckError> {
     Ok((conn, spatial))
 }
 
+/// The union of the layers' `manifest.tier.exclude_nodegroups` (fail-closed: a
+/// field ANY layer scoped out is refused) — the same rule for local and remote.
+fn tier_exclusions<'a>(
+    manifests: impl IntoIterator<Item = &'a ros_madair_format::Manifest>,
+) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for m in manifests {
+        if let Some(t) = &m.tier {
+            out.extend(t.exclude_nodegroups.iter().cloned());
+        }
+    }
+    out
+}
+
 /// Why a DuckDB read failed.
 #[derive(Debug)]
 pub enum DuckError {
@@ -733,7 +747,8 @@ impl DuckReader {
             has_grid,
             has_resources,
             spatial,
-            excluded_nodegroups: std::collections::HashSet::new(),
+            // The remote tier's field cut, from the judged manifest (L1).
+            excluded_nodegroups: tier_exclusions([&head.manifest]),
             summary,
             layer_trust: vec![head.trust.clone()],
         })
@@ -890,7 +905,8 @@ impl DuckReader {
             has_grid,
             has_resources,
             spatial,
-            excluded_nodegroups: std::collections::HashSet::new(),
+            // The union of the remote tiers' field cuts, from the judged manifests.
+            excluded_nodegroups: tier_exclusions(heads.iter().map(|h| &h.manifest)),
             summary,
             layer_trust: heads.iter().map(|h| h.trust.clone()).collect(),
         })
