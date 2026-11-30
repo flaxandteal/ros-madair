@@ -52,6 +52,17 @@ pub use summary::{
     FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
 };
 
+/// The ONE place a reader's DuckDB connection is created and configured — every
+/// opener (local glob, layered, HTTP) goes through it, so the settings below hold
+/// for every [`DuckReader`].
+fn new_connection() -> Result<Connection, DuckError> {
+    let conn = Connection::open_in_memory()?;
+    conn.execute_batch(&format!(
+        "SET parquet_metadata_cache = {DEFAULT_PARQUET_METADATA_CACHE};"
+    ))?;
+    Ok(conn)
+}
+
 /// Apply the spatial-extension source to a fresh connection. Best-effort for the
 /// online path (a non-spatial query still works if it fails); for the offline
 /// path it disables autoinstall so a missing local binary is a loud error, not a
@@ -273,6 +284,43 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
     Ok(s)
 }
 
+/// Whether a new [`DuckReader`] turns on DuckDB's Parquet metadata cache
+/// (`SET parquet_metadata_cache`); switch it per reader with
+/// [`DuckReader::set_parquet_metadata_cache`].
+///
+/// **What it buys.** DuckDB keeps each Parquet file's footer (schema, row-group
+/// offsets, min/max statistics) per reader and stops re-parsing it on every
+/// query. Benchmarks on local Parquet at 10M edges show multi-hop walks roughly
+/// halve.
+///
+/// **What it validates on** (DuckDB 1.5.6: `ParquetFileMetadataCache::IsValid` →
+/// `ExternalFileCache::IsValid`, `src/storage/external_file_cache.cpp`). Each time
+/// a file is opened for a query its *version tag* is compared with the cached
+/// one. For a local file the tag is `(st_dev, st_ino, st_size, st_mtime in whole
+/// seconds)` (`GetPosixVersionTag`, `src/common/local_file_system.cpp`); for a
+/// remote file it is whatever the file system reports (httpfs: the ETag), and
+/// only when neither side has a tag does it fall back to the last-modified time,
+/// trusted only once it is more than 10 s old. File CONTENT is never consulted.
+///
+/// **Why it is off by default.** A head rewritten under a live reader with the
+/// same inode, the same size and the same mtime second has an unchanged tag, and
+/// the reader then prunes on the OLD statistics — a lookup can miss rows that are
+/// there (`tests/metadata_cache.rs`). An ordinary re-emit (remove the directory,
+/// write new files) is seen correctly, since the files are new inodes; the unsafe
+/// case needs an in-place overwrite, or a filesystem that reuses the inode
+/// number, AND an equal size AND the same second. Over HTTP there is nothing here
+/// that shows a head replaced under the same URL is always detected (it depends
+/// on the server sending a changing ETag), so the HTTP openers leave it off too.
+///
+/// Two things to know before turning it on: (1) the same corner already affects
+/// a reader with this cache OFF, through DuckDB's external file cache (on by
+/// default, same tag) — so the exposure is not new, only not widened here; and
+/// (2) both caches live in one reader's DuckDB instance, so a reader opened after
+/// a rewrite is always correct: an app that re-opens its reader whenever it
+/// re-emits a head can enable this safely, and re-opening is the only
+/// invalidation there is (DuckDB exposes none per file).
+pub const DEFAULT_PARQUET_METADATA_CACHE: bool = false;
+
 /// Why a DuckDB read failed.
 #[derive(Debug)]
 pub enum DuckError {
@@ -404,7 +452,7 @@ impl DuckReader {
     /// no manifest: no FORMAT_VERSION gate, no integrity check — fixtures and
     /// single-file use.
     pub fn open_with(parquet_glob: &str, spatial: SpatialSource) -> Result<Self, DuckError> {
-        let conn = Connection::open_in_memory()?;
+        let conn = new_connection()?;
         // json_extract* are available with NO INSTALL — the `json` cargo feature
         // statically links the JSON extension into libduckdb. parquet is core.
         configure_spatial(&conn, &spatial);
@@ -535,7 +583,7 @@ impl DuckReader {
     /// is an error naming the URL and both versions. There is NO signature or
     /// tamper check over HTTP.
     pub fn open_http(base_url: &str) -> Result<Self, DuckError> {
-        let conn = Connection::open_in_memory()?;
+        let conn = new_connection()?;
         configure_httpfs(&conn, &SpatialSource::Auto)?;
         // GridBox (the spatial seed) prunes on the grid's `cell` zone-map and needs
         // no spatial extension; only a Bbox fine-step would. Load it best-effort so
@@ -592,7 +640,7 @@ impl DuckReader {
         if base_urls.is_empty() {
             return Err(DuckError::Compile("open_http_layers: no layers".into()));
         }
-        let conn = Connection::open_in_memory()?;
+        let conn = new_connection()?;
         configure_httpfs(&conn, &SpatialSource::Auto)?;
         let _ = conn.execute_batch("INSTALL spatial; LOAD spatial;");
         let spatial = probe_spatial(&conn);
@@ -1004,6 +1052,26 @@ impl DuckReader {
         }
     }
 
+    /// Turn DuckDB's Parquet metadata cache on or off for this reader
+    /// (`SET parquet_metadata_cache`). See [`DEFAULT_PARQUET_METADATA_CACHE`] for
+    /// what it buys, what it validates on, and why it is off by default. Applies to
+    /// subsequent queries; turning it off stops the cache being consulted (entries
+    /// already cached are not freed until the reader is dropped).
+    pub fn set_parquet_metadata_cache(&self, on: bool) -> Result<(), DuckError> {
+        self.conn
+            .execute_batch(&format!("SET parquet_metadata_cache = {on};"))?;
+        Ok(())
+    }
+
+    /// Whether this reader's Parquet metadata cache is on.
+    pub fn parquet_metadata_cache(&self) -> Result<bool, DuckError> {
+        Ok(self.conn.query_row(
+            "SELECT current_setting('parquet_metadata_cache')::BOOLEAN",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Limit this reader's DuckDB instance to `n` worker threads (`SET threads`).
     ///
     /// Every `open*` leaves DuckDB at its default (one thread per core). Small, selective
@@ -1209,7 +1277,7 @@ impl DuckReader {
                 )));
             }
         }
-        let conn = Connection::open_in_memory()?;
+        let conn = new_connection()?;
         // Match the hydration layer path: no network. A Bbox then compiles coarse.
         configure_spatial(&conn, &SpatialSource::None);
         let spatial: bool = conn
