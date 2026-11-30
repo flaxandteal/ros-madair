@@ -336,6 +336,14 @@ fn main() {
 
     // --- the mirror connection: open_layers' single-layer views, verbatim ---
     let conn = Connection::open_in_memory().unwrap();
+    // Mirror the reader's open-time defaults (thread cap, Parquet metadata cache) so the
+    // timed connection measures what a `DuckReader` does; --threads / --set override below.
+    conn.execute_batch(&format!(
+        "SET threads = {}; SET parquet_metadata_cache = {};",
+        ros_madair_duck::default_threads(),
+        ros_madair_duck::DEFAULT_PARQUET_METADATA_CACHE
+    ))
+    .unwrap_or_else(|e| die(format!("reader defaults: {e}")));
     let glob_has = |pat: &str| -> Option<String> {
         let g = format!("{}/{}", head.display(), pat);
         let n: i64 = conn
