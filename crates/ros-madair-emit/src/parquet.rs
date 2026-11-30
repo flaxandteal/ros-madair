@@ -1480,7 +1480,12 @@ impl TileStage {
     }
 
     /// Write `summary.parquet` — the ontology-keyed relationship summary: one row
-    /// per (link field, observed target model) over EVERY model's staged edges.
+    /// per (link field, observed target model) over EVERY model's staged edges,
+    /// plus one MODEL row (`src_node` NULL) per model this head declares — every
+    /// loaded graph the tier does not exclude, whether or not it has resources or
+    /// edges here — carrying its root class(es) and its resource count. The model
+    /// rows are what lets a reader union a model's classes across layers without
+    /// missing a layer that only extends the model.
     /// The schema is documented on [`ros_madair_format::SUMMARY_FILE`].
     ///
     /// Two inputs, joined in one statement:
@@ -1499,13 +1504,15 @@ impl TileStage {
     /// model/field this head knows (`[]` = unannotated); `tgt_model_class` is NULL
     /// exactly when `tgt_graph` is NULL (external target), and `[]` when the target
     /// IS in this head but its model has no root class. A head with no link edges
-    /// gets a valid zero-row file with the same schema.
+    /// gets a valid file with the same schema and only its model rows.
     ///
     /// Deterministic: the row key `(src_graph, src_node, src_nodegroup, tgt_graph)`
-    /// is unique and is the sort key. Returns the number of rows written.
+    /// is unique and is the sort key (a model row sorts before its model's
+    /// relationship rows). Returns the number of rows written.
     fn write_summary(
         &self,
         models: &[crate::input::LoadedModel],
+        excluded_models: &std::collections::HashSet<String>,
         path: &Path,
     ) -> Result<usize, EmitError> {
         use ros_madair_handlers::ontology;
@@ -1535,7 +1542,11 @@ impl TileStage {
         let mut inserts = String::new();
         let mut by_slug: HashMap<&str, &StaticGraph> = HashMap::new();
         for m in models {
-            if !seen_graphs.insert(m.graph.graphid.as_str()) {
+            // A model the tier excludes wholesale is not declared by this head: no
+            // model row, and (having no staged resources) it is never a target model.
+            if excluded_models.contains(m.graph.graphid.as_str())
+                || !seen_graphs.insert(m.graph.graphid.as_str())
+            {
                 continue;
             }
             let slug_owner = seen_slugs.insert(m.slug.as_str());
@@ -1607,7 +1618,8 @@ impl TileStage {
 /// join of the edges against the per-resource model lookup (`tgt`, one row per
 /// staged resource). The outer level then folds those to one row per (field,
 /// target model): `edge_count = sum(n)`, `src_count` / `tgt_count` = the number of
-/// per-endpoint groups, `max_out` / `max_in` = the largest group. `e` is NOT
+/// per-endpoint groups, `max_out` / `max_in` = the largest group. The model rows
+/// add one small aggregation over the staged resources. `e` is NOT
 /// materialized, so neither pass holds the joined edge list; both aggregations
 /// spill under the stage's memory limit like the edge-file sorts do.
 const SUMMARY_SELECT: &str = "
@@ -1634,6 +1646,7 @@ WITH tgt AS (
          count(*)::BIGINT AS tgt_count, max(n)::BIGINT AS max_in
   FROM by_tgt GROUP BY ALL
 )
+SELECT * FROM (
 SELECT
   coalesce(sm.graph_id, '') AS src_graph,
   coalesce(sm.classes, []::VARCHAR[]) AS src_model_class,
@@ -1650,7 +1663,8 @@ SELECT
   o.src_count AS src_count,
   i.tgt_count AS tgt_count,
   o.max_out AS max_out,
-  i.max_in AS max_in
+  i.max_in AS max_in,
+  NULL::BIGINT AS resource_count
 FROM o
 JOIN i ON i.model_slug = o.model_slug AND i.src_node = o.src_node
       AND i.src_nodegroup IS NOT DISTINCT FROM o.src_nodegroup
@@ -1658,7 +1672,18 @@ JOIN i ON i.model_slug = o.model_slug AND i.src_node = o.src_node
 LEFT JOIN summary_models sm ON sm.model_slug = o.model_slug AND sm.slug_owner
 LEFT JOIN summary_fields f ON f.model_slug = o.model_slug AND f.node_id = o.src_node
 LEFT JOIN summary_models tm ON tm.graph_id = o.tgt_graph
-ORDER BY src_graph, o.src_node, o.src_nodegroup, o.tgt_graph NULLS LAST";
+UNION ALL
+-- Model rows: every declared model, with zero resources allowed.
+SELECT
+  m.graph_id, m.classes, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR[], NULL::VARCHAR,
+  NULL::VARCHAR[], NULL::VARCHAR[], NULL::VARCHAR, NULL::VARCHAR[],
+  NULL::BIGINT, NULL::BIGINT, NULL::BIGINT, NULL::BIGINT, NULL::BIGINT,
+  coalesce(rc.n, 0)::BIGINT
+FROM summary_models m
+LEFT JOIN (SELECT graph_id, count(DISTINCT resource_id) AS n
+           FROM resources_stage GROUP BY graph_id) rc ON rc.graph_id = m.graph_id
+)
+ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 
 /// A **tier** — the egress-by-emit cut that makes a default-deny scoped head (the
 /// insurer window). The withheld data is physically ABSENT from the emitted
@@ -1967,7 +1992,12 @@ pub fn emit_parquet_with_progress(
     // `out`, so `hash_parquet_artifacts` below lists it in the manifest and the
     // snapshot id (and therefore the signature) covers it like every other file.
     let summary_started = std::time::Instant::now();
-    let summary_rows = stage.write_summary(&models, &out.join(ros_madair_format::SUMMARY_FILE))?;
+    let no_excluded_models = std::collections::HashSet::new();
+    let summary_rows = stage.write_summary(
+        &models,
+        tier.map(|t| &t.exclude_models).unwrap_or(&no_excluded_models),
+        &out.join(ros_madair_format::SUMMARY_FILE),
+    )?;
     if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
         eprintln!(
             "ros-madair-emit: summary.parquet: {summary_rows} rows in {:.3}s",

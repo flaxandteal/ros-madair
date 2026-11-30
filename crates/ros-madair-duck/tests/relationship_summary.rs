@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use alizarin_core::graph::StaticGraph;
 use ros_madair_duck::{
-    DuckReader, FanStats, FieldBand, OntologyExpansion, PathShape, Reach, ShapeStep,
-    SummaryAnswer, SummaryRow,
+    DuckReader, FanStats, FieldBand, ModelSummary, OntologyExpansion, PathShape, Reach,
+    ShapeStep, SummaryAnswer, SummaryRow,
 };
 use ros_madair_handlers::default_registry;
 use ros_madair_query::{by_class, by_property, Expr, Measure, Query};
@@ -211,6 +211,15 @@ fn resource(graph: &str, r: &str, links: &[(u8, &[&str])]) -> Value {
 
 /// Emit a head from `(model slug, resources)` over the given graphs.
 fn emit_with(tag: &str, graphs: Vec<(&str, Value)>, data: Vec<(&str, Vec<Value>)>) -> PathBuf {
+    emit_tiered(tag, graphs, data, None)
+}
+/// As [`emit_with`], optionally through a tier (field / row / model cut).
+fn emit_tiered(
+    tag: &str,
+    graphs: Vec<(&str, Value)>,
+    data: Vec<(&str, Vec<Value>)>,
+    tier: Option<&ros_madair_emit::TierFilter>,
+) -> PathBuf {
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (g, v) in graphs {
@@ -233,12 +242,16 @@ fn emit_with(tag: &str, graphs: Vec<(&str, Value)>, data: Vec<(&str, Vec<Value>)
         .unwrap();
     }
     let out = scratch(&format!("{tag}-out"));
-    ros_madair_emit::emit_parquet(
+    ros_madair_emit::emit_parquet_with_progress(
         dir.to_str().unwrap(),
         out.to_str().unwrap(),
         "https://example.org/",
         &default_registry(),
         &std::collections::HashMap::new(),
+        tier,
+        None,
+        None,
+        &mut |_| std::ops::ControlFlow::Continue(()),
     )
     .expect("emit");
     out
@@ -361,6 +374,37 @@ fn counts_by_full_query(edges: &str, resources: &str) -> Vec<Counts> {
         .unwrap();
     v.sort();
     v
+}
+/// `(graph id, resources)` by FULL query over a head's resource files.
+fn resources_by_model(dir: &Path) -> Vec<(String, u64)> {
+    let con = sql();
+    let mut stmt = con
+        .prepare(&format!(
+            "SELECT graph_id, count(DISTINCT resource_id) FROM read_parquet('{}')
+             GROUP BY graph_id ORDER BY graph_id",
+            dir.join("resources_*.parquet").display()
+        ))
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    rows
+}
+/// `(graph id, summed resource count)` of the models that have resources.
+fn populated(models: &[ModelSummary]) -> Vec<(String, u64)> {
+    models
+        .iter()
+        .filter(|m| m.resource_count() > 0)
+        .map(|m| (m.graph_id.clone(), m.resource_count()))
+        .collect()
+}
+fn model_of<'a>(models: &'a [ModelSummary], graph: &str) -> &'a ModelSummary {
+    models
+        .iter()
+        .find(|m| m.graph_id == graph)
+        .unwrap_or_else(|| panic!("no model row for {graph}"))
 }
 fn head_counts(dir: &Path) -> Vec<Counts> {
     counts_by_full_query(
@@ -540,7 +584,7 @@ fn the_head_carries_a_summary_that_matches_its_edges() {
             &format!(
                 "SELECT count(*) FILTER (tgt_graph IS NULL AND tgt_model_class IS NULL),
                         count(*) FILTER (tgt_graph IS NOT NULL AND tgt_model_class IS NULL)
-                 FROM read_parquet('{}')",
+                 FROM read_parquet('{}') WHERE src_node IS NOT NULL",
                 head.join("summary.parquet").display()
             ),
             [],
@@ -583,12 +627,120 @@ fn a_head_with_no_link_edges_gets_an_empty_summary() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((rows, columns), (0, 15), "zero rows, full schema");
+    // No relationship rows; one model row per declared model (all four graphs
+    // were supplied, only Organisation has resources); the full 16-column schema.
+    assert_eq!((rows, columns), (4, 16));
 
     let duck = open_layers(&[head.as_path()]);
     assert_eq!(duck.relationships(None, None, None), SummaryAnswer::Known(vec![]));
     assert_eq!(duck.can_reach(&shape(None, &[ShapeStep::any()])), Reach::No);
     assert_eq!(duck.fan_out(&nid(G_PERSON, 1)), SummaryAnswer::Known(None));
+    let models = known(duck.models(None));
+    assert_eq!(models.len(), 4);
+    assert_eq!(populated(&models), [(G_ORG.to_string(), 2)]);
+    assert_eq!(model_of(&models, G_PERSON).resource_counts, [(0, 0)]);
+}
+
+/// Model rows: every model the head declares, with its classes and resource
+/// count — and no relationship-facing call ever returns one.
+#[test]
+fn models_are_declared_with_or_without_edges() {
+    let head = base();
+    let duck = open_layers(&[head.as_path()]);
+    let models = known(duck.models(None));
+    let ids: Vec<&str> = models.iter().map(|m| m.graph_id.as_str()).collect();
+    assert_eq!(ids, [G_SURVEY, G_ORG, G_PERSON, G_EVENT], "ordered by graph id");
+    // Resource counts are the full query over the resource files.
+    assert_eq!(populated(&models), resources_by_model(&head));
+    assert_eq!(model_of(&models, G_ORG).classes, strs(&[E74]), "no edges leave an Org");
+    assert_eq!(model_of(&models, G_EVENT).classes, strs(&[E5, E7]));
+    assert_eq!(model_of(&models, G_EVENT).resource_counts, [(0, 3)]);
+
+    // By class, exact and through the caller's expansion map.
+    let of = |models: Vec<ModelSummary>| -> Vec<String> {
+        models.into_iter().map(|m| m.graph_id).collect()
+    };
+    assert_eq!(of(known(duck.models(Some(E7)))), [G_SURVEY, G_EVENT]);
+    assert!(known(duck.models(Some(E39))).is_empty());
+    let mut x = OntologyExpansion::default();
+    x.sub_classes.insert(E39.into(), vec![E21.into(), E74.into()]);
+    assert_eq!(of(known(duck.models_expanding(Some(E39), &x))), [G_ORG, G_PERSON]);
+
+    // On disk a model row has NULL in every relationship column; the reader's
+    // relationship calls see none of them.
+    let (model_rows, clean): (i64, i64) = sql()
+        .query_row(
+            &format!(
+                "SELECT count(*) FILTER (src_node IS NULL),
+                        count(*) FILTER (src_node IS NULL AND src_nodegroup IS NULL
+                          AND domain_class IS NULL AND property IS NULL AND properties IS NULL
+                          AND range_class IS NULL AND tgt_graph IS NULL
+                          AND tgt_model_class IS NULL AND edge_count IS NULL
+                          AND src_count IS NULL AND tgt_count IS NULL AND max_out IS NULL
+                          AND max_in IS NULL AND resource_count IS NOT NULL)
+                 FROM read_parquet('{}')",
+                head.join("summary.parquet").display()
+            ),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((model_rows, clean), (4, 4));
+    let rows = known(duck.relationships(None, None, None));
+    assert_eq!(rows.len(), 6);
+    assert!(rows.iter().all(|r| !r.src_node.is_empty() && r.edge_count > 0));
+    assert!(known(duck.relationships(Some(E74), None, None)).is_empty());
+    assert_eq!(duck.fan_out(""), SummaryAnswer::Known(None));
+    assert_eq!(duck.fan_in(""), SummaryAnswer::Known(None));
+}
+
+/// The tier cut reaches the summary: a withheld field group has no row, a
+/// withheld resource is not counted (as a source, a target, or a resource), and a
+/// model excluded wholesale is not declared.
+#[test]
+fn a_tiered_head_summarises_only_what_it_carries() {
+    let everyone = [EV1, EV2, EV3, S1, S2, P1, P3, P4, O1, O2]; // not P2
+    let tier = ros_madair_emit::TierFilter {
+        name: "cut".into(),
+        exclude_nodegroups: [ng(G_SURVEY, 1)].into_iter().collect(),
+        exclude_models: Default::default(),
+        include_resources: Some(everyone.iter().map(|s| s.to_string()).collect()),
+    };
+    let head = emit_tiered("tier", graphs(true), base_data(), Some(&tier));
+    let duck = open_layers(&[head.as_path()]);
+    let rows = known(duck.relationships(None, None, None));
+    // The summary is the full query over the files the tiered head carries.
+    assert_eq!(counts_of(&rows), head_counts(&head));
+    // The surveyor group was withheld: no row, no band, no fan statistics.
+    assert!(rows.iter().all(|r| r.src_node != nid(G_SURVEY, 1)));
+    assert!(rows.iter().all(|r| r.src_graph != G_SURVEY));
+    assert_eq!(known(duck.fields_for(P14, None)).len(), 1, "only Event's field");
+    assert_eq!(duck.fan_out(&nid(G_SURVEY, 1)), SummaryAnswer::Known(None));
+    // P2 was withheld: member_of counts P1 -> O2 only.
+    let member = row(&rows, &nid(G_PERSON, 1), Some(G_ORG));
+    assert_eq!((member.edge_count, member.src_count, member.tgt_count), (1, 1, 1));
+    // Resource counts exclude the cut; Survey is still declared (it has resources).
+    let models = known(duck.models(None));
+    assert_eq!(populated(&models), resources_by_model(&head));
+    assert_eq!(model_of(&models, G_PERSON).resource_counts, [(0, 3)]);
+    assert_eq!(model_of(&models, G_SURVEY).resource_counts, [(0, 2)]);
+
+    // A model excluded wholesale is not declared, and links to it are external.
+    let tier = ros_madair_emit::TierFilter {
+        name: "no-orgs".into(),
+        exclude_nodegroups: Default::default(),
+        exclude_models: [G_ORG.to_string()].into_iter().collect(),
+        include_resources: None,
+    };
+    let head = emit_tiered("tier-model", graphs(true), base_data(), Some(&tier));
+    let duck = open_layers(&[head.as_path()]);
+    let models = known(duck.models(None));
+    assert!(models.iter().all(|m| m.graph_id != G_ORG));
+    assert_eq!(models.len(), 3);
+    let rows = known(duck.relationships(None, None, None));
+    assert_eq!(counts_of(&rows), head_counts(&head));
+    assert!(rows.iter().all(|r| r.tgt_graph.as_deref() != Some(G_ORG)));
+    assert!(row(&rows, &nid(G_PERSON, 1), None).is_external());
 }
 
 // ---- reader calls vs the full query ---------------------------------------------
@@ -1005,6 +1157,100 @@ fn can_reach_consults_every_layer_and_never_says_a_false_no() {
     );
 }
 
+/// A model's classes are unioned across layers at open — including from a layer
+/// that declares the model but has no edge (and no resource) touching it.
+///
+/// Base: Person is an E21. Overlay: emitted with a Person model that is ALSO an
+/// E39, but carrying only an Organisation — so no relationship row of the overlay
+/// mentions Person. Without the overlay's model row the union would miss E39 and
+/// `can_reach` would answer a false "no" for a shape that needs it.
+#[test]
+fn a_class_only_one_layer_declares_is_unioned_at_open() {
+    // No EV3: every base target is in the base, so nothing is "external" and the
+    // answers below rest on the class union alone.
+    let closed: Vec<(&str, Vec<Value>)> = base_data()
+        .into_iter()
+        .map(|(slug, rs)| match slug {
+            "event" => (slug, rs.into_iter().take(2).collect()),
+            _ => (slug, rs),
+        })
+        .collect();
+    let b = emit("union-base", closed);
+    let extended: Vec<(&str, Value)> = graphs(true)
+        .into_iter()
+        .map(|(g, v)| match g {
+            G_PERSON => (
+                g,
+                model(G_PERSON, "Person", &[E21, E39], &[("member_of", Some(P107I))]),
+            ),
+            _ => (g, v),
+        })
+        .collect();
+    let o = emit_with(
+        "union-overlay",
+        extended,
+        vec![("org", vec![resource(G_ORG, O1, &[])])],
+    );
+    // The overlay has no relationship row at all, only model rows.
+    let overlay_only = open_layers(&[o.as_path()]);
+    assert!(known(overlay_only.relationships(None, None, None)).is_empty());
+    assert_eq!(
+        model_of(&known(overlay_only.models(None)), G_PERSON).resource_counts,
+        [(0, 0)]
+    );
+
+    let to_an_actor = shape(Some(E7), &[ShapeStep::new(P14, E39)]);
+    let actors_in_a_group = shape(
+        Some(E7),
+        &[ShapeStep::new(P14, E39), ShapeStep::new(P107I, E74)],
+    );
+    // The base alone states Person = [E21]: an exact no.
+    let base_only = open_layers(&[b.as_path()]);
+    assert_eq!(base_only.can_reach(&to_an_actor), Reach::No);
+    assert_eq!(model_of(&known(base_only.models(None)), G_PERSON).classes, strs(&[E21]));
+
+    // Stacked: Person is [E21, E39], on the model AND on every row that names it.
+    let stacked = open_layers(&[b.as_path(), o.as_path()]);
+    let models = known(stacked.models(None));
+    let person = model_of(&models, G_PERSON);
+    assert_eq!(person.classes, strs(&[E21, E39]));
+    assert_eq!(person.resource_counts, [(0, 4), (1, 0)]);
+    assert_eq!(person.resource_count(), 4);
+    // Organisation is in both layers (O1 twice): the sum is an upper bound.
+    let org = model_of(&models, G_ORG);
+    assert_eq!(org.resource_counts, [(0, 2), (1, 1)]);
+    assert!(org.resource_count() > 2, "2 distinct Organisations in the stack");
+    assert_eq!(
+        known(stacked.models(Some(E39)))
+            .iter()
+            .map(|m| m.graph_id.as_str())
+            .collect::<Vec<_>>(),
+        [G_PERSON]
+    );
+    let rows = known(stacked.relationships(None, None, None));
+    assert_eq!(
+        row(&rows, &nid(G_SURVEY, 1), Some(G_PERSON)).tgt_model_class,
+        strs(&[E21, E39])
+    );
+    assert_eq!(
+        row(&rows, &nid(G_PERSON, 1), Some(G_ORG)).src_model_class,
+        strs(&[E21, E39])
+    );
+    assert_eq!(known(stacked.relationships(None, Some(P14), Some(E39))).len(), 2);
+    // ...so the shape that needs the overlay's class is NOT ruled out.
+    assert_eq!(stacked.can_reach(&to_an_actor), Reach::Yes);
+    assert_eq!(stacked.can_reach(&actors_in_a_group), Reach::Yes);
+    assert_eq!(
+        stacked.can_reach(&shape(Some(E39), &[ShapeStep::new(P107I, E74)])),
+        Reach::Yes
+    );
+    // And what the union still does not contain stays an exact no.
+    assert_eq!(
+        stacked.can_reach(&shape(Some(E7), &[ShapeStep::new(P14, E5)])),
+        Reach::No
+    );
+}
+
 // ---- unannotated models ---------------------------------------------------------
 
 /// Models with no ontology annotation at all (the benchmark corpus): rows are
@@ -1032,7 +1278,7 @@ fn unannotated_models_still_get_rows_keyed_by_field() {
                         count(*) FILTER (property IS NULL),
                         count(*) FILTER (tgt_graph IS NOT NULL AND tgt_model_class = []),
                         count(*) FILTER (tgt_graph IS NULL AND tgt_model_class IS NULL)
-                 FROM read_parquet('{}')",
+                 FROM read_parquet('{}') WHERE src_node IS NOT NULL",
                 head.join("summary.parquet").display()
             ),
             [],
@@ -1132,6 +1378,22 @@ fn a_slice_recomputes_its_summary_from_its_own_contents() {
     assert_eq!(r.properties, strs(&[P14]));
     assert_eq!(r.range_class, strs(&[E39]));
     assert_eq!(r.tgt_model_class, strs(&[E21]));
+    // Model rows: every model the source declares keeps its classes; the
+    // resource counts are the slice's own (full query over its resource file).
+    let models = known(duck.models(None));
+    assert_eq!(models.len(), 4);
+    assert_eq!(
+        populated(&models),
+        [
+            (G_SURVEY.to_string(), 2),
+            (G_ORG.to_string(), 1),
+            (G_PERSON.to_string(), 1)
+        ]
+    );
+    assert_eq!(populated(&models), resources_by_model(&slice));
+    assert_eq!(model_of(&models, G_EVENT).resource_counts, [(0, 0)]);
+    assert_eq!(model_of(&models, G_EVENT).classes, strs(&[E5, E7]));
+    assert_ne!(populated(&models), populated(&known(source.models(None))));
     // And the calls answer for the SLICE: membership is gone from it.
     assert_eq!(
         duck.can_reach(&shape(None, &[ShapeStep::by_property(P107I)])),
@@ -1188,7 +1450,7 @@ fn a_tampered_summary_refuses_the_head() {
     let forged = head.join("forged.tmp");
     sql()
         .execute_batch(&format!(
-            "COPY (SELECT * FROM read_parquet('{}') WHERE src_node <> '{}')
+            "COPY (SELECT * FROM read_parquet('{}') WHERE src_node IS DISTINCT FROM '{}')
              TO '{}' (FORMAT PARQUET);",
             summary.display(),
             nid(G_PERSON, 1),

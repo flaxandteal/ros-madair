@@ -48,7 +48,9 @@ mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
 mod summary;
-pub use summary::{FanStats, FieldBand, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow};
+pub use summary::{
+    FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
+};
 
 /// Apply the spatial-extension source to a fresh connection. Best-effort for the
 /// online path (a non-spatial query still works if it fails); for the offline
@@ -851,6 +853,26 @@ impl DuckReader {
         expansion: &OntologyExpansion,
     ) -> SummaryAnswer<Vec<FieldBand>> {
         self.summary.fields_for(property, class, expansion)
+    }
+
+    /// The models the layers DECLARE — every model a layer was emitted with,
+    /// whether or not it has resources or link edges there — of `class` if given
+    /// (`None` = all), ordered by graph id. Each carries its root classes UNIONED
+    /// across layers (the same union every class match in the summary calls uses)
+    /// and its per-layer resource counts; their sum
+    /// ([`ModelSummary::resource_count`]) is exact for one layer and an upper bound
+    /// under overlays, like the other counts. Same Known / Unknown convention.
+    pub fn models(&self, class: Option<&str>) -> SummaryAnswer<Vec<ModelSummary>> {
+        self.models_expanding(class, &OntologyExpansion::default())
+    }
+
+    /// [`models`](Self::models) with sub-class expansion.
+    pub fn models_expanding(
+        &self,
+        class: Option<&str>,
+        expansion: &OntologyExpansion,
+    ) -> SummaryAnswer<Vec<ModelSummary>> {
+        self.summary.models(class, expansion)
     }
 
     /// The layers (by index, base = 0) that carry no readable `summary.parquet` —
