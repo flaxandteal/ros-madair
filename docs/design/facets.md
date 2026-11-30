@@ -64,7 +64,17 @@ tried and was slower: 190 ms against 142 ms for the role facet over all Building
   of the concept catalog. A value the catalog does not list stays its own bucket.
 - **Concept `under`.** Only buckets for that concept and its descendants (the concept itself
   included). An `under` concept that is not in the catalog is an error.
-- **Labels.** A concept bucket carries the catalog label when the reader has a catalog. Link
+- **A concept in several collections** has a catalog row, and an interval, in each; its
+  position is the set of them. Its ancestors are the concepts with an interval containing
+  any of its intervals, so a roll-up counts its resources under every parent chain (once per
+  ancestor), and `under: X` keeps the concepts with an interval inside any interval of X.
+  (`under` used to take `min(dfs_enter)`/`max(dfs_leave)` over X's rows, which for a shared X
+  spanned everything numbered between its two positions; it now joins X's rows.) In a layered
+  reader the topmost layer that lists a concept supplies all of its rows, and intervals of
+  different layers are never compared: see "A concept in two collections" in
+  `llm-query-resolution.md` for the limit that leaves. `tests/shared_concepts.rs`.
+- **Labels.** A concept bucket carries the catalog label when the reader has a catalog (the
+  least label over the concept's rows, so it does not depend on row order). Link
   and model buckets carry none; name a resource with `DuckReader::descriptors`.
 - **Ordered boundaries** are quantized keys, strictly ascending, in the field's key space:
   the same integers `Expr::Range` takes. `quantize_ordered` converts a raw date or number
@@ -124,7 +134,8 @@ view SQL alone.
 is hidden when a higher layer has its key in the same store *or has the tile*
 `(resource_id, nodegroup_id)`. Both, because a layer can hold derived rows without the tile
 (an edge-only overlay, an offline slice's reference-grade resources). `tiles`, `grid`,
-`resources` and the catalog are composed as before. Both layered openers (`open_layers`,
+`resources` and the catalog are composed as before (the catalog's rule has since changed, for
+a concept in several collections: see above). Both layered openers (`open_layers`,
 `open_http_layers`) use it. A one-layer reader's view text is unchanged.
 
 **No window, and faster than before.** Adding the tile keys to the existing correlated
