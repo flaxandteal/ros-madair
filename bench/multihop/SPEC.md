@@ -61,7 +61,7 @@ they own; the lead commits after review.
 |---|---|
 | WP0.1 (+0.2) | `crates/ros-madair-emit/examples/gen_hop_corpus.rs`, `crates/ros-madair-duck/examples/hop_bench.rs`, `bench/multihop/queries/`, `bench/multihop/AUDIT.md`, `bench/multihop/results/rm-*.json` |
 | WP0.3 | `crates/ros-madair-duck/examples/hop_bytes.rs`, `bench/multihop/BYTES.md`, `bench/multihop/results/bytes-*.json` |
-| WP0.4 | `bench/multihop/baselines/`, `bench/multihop/results/{neo4j,duckpgq}-*.json` |
+| WP0.4 | `bench/multihop/baselines/`, `bench/multihop/results/{neo4j,duckpgq,duckdb-sql}-*.json` |
 
 Corpora go to `/home/philtweir/Cód/Oscailte/magic/rm-bench-data/<scale>/`:
 `input/` (emit input: `graphs/` + `resources/`), `head/` (emitted, signed head),
