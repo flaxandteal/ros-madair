@@ -258,14 +258,18 @@ fn fetch_whole(conn: &Connection, url: &str) -> Result<Option<Vec<u8>>, DuckErro
         |r| r.get::<_, Vec<u8>>(0),
     ) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if is_http_not_found(&e.to_string()) => Ok(None),
+        Err(e) if is_http_not_found(&e.to_string(), url) => Ok(None),
         Err(e) => Err(DuckError::Compile(format!("could not fetch {url}: {e}"))),
     }
 }
 
-/// Does a DuckDB httpfs error say the object does not exist (HTTP 404)?
-fn is_http_not_found(message: &str) -> bool {
-    message.contains("404")
+/// Does a DuckDB httpfs error say the object does not exist (HTTP 404)? httpfs
+/// words it `HTTP Error: HTTP GET error on '<url>' (HTTP 404 Not Found)`. The URL
+/// is removed before matching, so a URL that happens to contain "404" (a port, a
+/// path) cannot turn some OTHER failure — connection refused, a 403, a 500 — into
+/// "not there", which for `attestations.json` would mean "unsigned".
+fn is_http_not_found(message: &str, url: &str) -> bool {
+    message.replace(url, "").contains("HTTP 404")
 }
 
 /// Judge a REMOTE head from the bytes of its `manifest.json` and (if it has one)
@@ -3245,5 +3249,27 @@ mod tests {
             )
             .expect("spatial loaded offline from the local extension_directory");
         assert_eq!(area, 4.0);
+    }
+
+    /// Only a real 404 status is "not there"; "404" inside the URL is not.
+    #[test]
+    fn only_an_http_404_status_reads_as_not_found() {
+        let url = "http://127.0.0.1:40404/attestations.json";
+        let not_found = format!("HTTP Error: HTTP GET error on '{url}' (HTTP 404 Not Found)");
+        assert!(is_http_not_found(&not_found, url));
+        for other in [
+            format!("IO Error: Could not establish connection error for HTTP GET to '{url}'"),
+            format!("HTTP Error: HTTP GET error on '{url}' (HTTP 403 Forbidden)"),
+            format!("HTTP Error: HTTP GET error on '{url}' (HTTP 500 Internal Server Error)"),
+            format!("IO Error: Connection error for HTTP HEAD to '{url}'"),
+        ] {
+            assert!(!is_http_not_found(&other, url), "{other}");
+        }
+        // A URL built to look like the status does not count either.
+        let sly = "http://h/x(HTTP 404 Not Found)/attestations.json";
+        assert!(!is_http_not_found(
+            &format!("HTTP Error: HTTP GET error on '{sly}' (HTTP 500 Internal Server Error)"),
+            sly
+        ));
     }
 }

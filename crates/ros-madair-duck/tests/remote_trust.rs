@@ -435,3 +435,18 @@ fn http_a_cut_from_a_good_remote_source_records_the_signer_and_carries_the_evide
     let duck = DuckReader::open_layers(&dirs).expect("the slice opens offline");
     assert_eq!(duck.entry_resource_ids().unwrap().len(), 3);
 }
+
+/// A host that cannot be reached is an ERROR, never "this head is unsigned" — even
+/// when the URL itself contains "404".
+#[test]
+#[ignore = "needs the httpfs extension; run explicitly with --ignored"]
+fn http_an_unreachable_host_is_an_error_not_an_unsigned_head() {
+    // A port in 40400..40500 with nothing listening on it.
+    let port = (40400u16..40500)
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+        .expect("a free port in 404xx");
+    let url = format!("http://127.0.0.1:{port}");
+    let msg = err_of(DuckReader::open_http(&url));
+    assert!(msg.contains("could not fetch"), "{msg}");
+    assert!(!msg.contains("no manifest.json"), "not misread as a 404: {msg}");
+}
