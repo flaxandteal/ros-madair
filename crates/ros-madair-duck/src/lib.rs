@@ -168,22 +168,13 @@ struct LayerStores {
     summary: Option<String>,
 }
 
-/// Read a remote snapshot's `manifest.json` THROUGH duckdb (httpfs json reader — no
-/// extra HTTP client) and group its artifact paths into per-store URL lists. Shared by
-/// [`DuckReader::open_http`] (one snapshot) and [`DuckReader::open_http_layers`]
-/// (compose several). `artifacts` is a list of `{path, bytes, sha256}` structs.
-fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, DuckError> {
-    let base = base_url.trim_end_matches('/').to_string();
-    let manifest_url = format!("{base}/manifest.json");
-    let mut stmt = conn.prepare(&format!(
-        "SELECT a.path AS f FROM (SELECT UNNEST(artifacts) AS a \
-         FROM read_json_auto('{}')) t",
-        sql_lit(&manifest_url)
-    ))?;
-    let files: Vec<String> = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<_, _>>()?;
-    drop(stmt);
+/// Group a manifest's artifact paths into per-store URL lists under `base_url`.
+/// Pure: the list comes from the [`ros_madair_format::Manifest`] the caller has
+/// ALREADY judged ([`judge_remote_head`]), never from a second read of the remote
+/// file. Shared by [`DuckReader::open_http`] (one snapshot) and
+/// [`DuckReader::open_http_layers`] (compose several).
+fn layer_stores(base_url: &str, manifest: &ros_madair_format::Manifest) -> LayerStores {
+    let base = base_url.trim_end_matches('/');
     let mut s = LayerStores {
         tiles: vec![],
         edges: vec![],
@@ -197,7 +188,7 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
     };
     // Order matters: `redges_`/`concept_catalog` before the `edges_`/`concepts_`
     // prefixes they could be confused with.
-    for f in &files {
+    for f in manifest.artifacts.iter().map(|a| a.path.as_str()) {
         let url = format!("{base}/{f}");
         if f.starts_with("tiles_") {
             s.tiles.push(url);
@@ -219,7 +210,110 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
             s.summary = Some(url);
         }
     }
-    Ok(s)
+    s
+}
+
+/// Fetch one small remote file WHOLE through duckdb's httpfs (`read_blob` — no
+/// extra HTTP client). `Ok(None)` only for a definite "not there" (HTTP 404);
+/// every other failure is an error, so an unreachable or erroring host can never
+/// be mistaken for "this head has no such file".
+fn fetch_whole(conn: &Connection, url: &str) -> Result<Option<Vec<u8>>, DuckError> {
+    match conn.query_row(
+        &format!("SELECT content FROM read_blob('{}')", sql_lit(url)),
+        [],
+        |r| r.get::<_, Vec<u8>>(0),
+    ) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if is_http_not_found(&e.to_string()) => Ok(None),
+        Err(e) => Err(DuckError::Compile(format!("could not fetch {url}: {e}"))),
+    }
+}
+
+/// Does a DuckDB httpfs error say the object does not exist (HTTP 404)?
+fn is_http_not_found(message: &str) -> bool {
+    message.contains("404")
+}
+
+/// Judge a REMOTE head from the bytes of its `manifest.json` and (if it has one)
+/// its `attestations.json`, and apply both read gates — the pure decision behind
+/// the HTTP openers, with no I/O, so it can be tested (and reused) without a
+/// server. In order:
+///
+///  1. the manifest must parse as the real [`ros_madair_format::Manifest`] type —
+///     a remote head is opened from its artifact LIST, so unlike a local directory
+///     it cannot be opened without one, whatever the policy says;
+///  2. the exact FORMAT_VERSION rule;
+///  3. [`ros_madair_format::attest::check_head_bytes`] — the same judgement the
+///     local path runs, minus re-hashing the data files: no attestations →
+///     `Unsigned`; otherwise the manifest's `snapshot_id` must equal the id
+///     re-derived from the manifest itself (its listed artifact hashes + its own
+///     id-less digest), and a valid signature must bind that id;
+///  4. `policy` over the result (`Failed` is always refused).
+///
+/// See [`DuckReader::open_http`] for what this does and does not defend against.
+pub fn judge_remote_head(
+    label: &str,
+    manifest_bytes: &[u8],
+    attestations: Option<&[u8]>,
+    policy: &TrustPolicy,
+) -> Result<ros_madair_format::attest::HeadCheck, DuckError> {
+    let check = ros_madair_format::attest::check_head_bytes(manifest_bytes, attestations);
+    if let ManifestStatus::Unreadable(why) = &check.manifest_status {
+        return Err(DuckError::Compile(format!(
+            "layer {label}: {why} — a remote head cannot be opened without its manifest"
+        )));
+    }
+    gate_head(label, &check, policy)?;
+    Ok(check)
+}
+
+/// One remote head, fetched ONCE and judged: every later step (the store URL
+/// lists, the tier exclusions, the trust record, a slice's evidence files) reads
+/// from this, never from the network again.
+struct RemoteHead {
+    base: String,
+    manifest: ros_madair_format::Manifest,
+    trust: LayerTrust,
+}
+
+/// Fetch `manifest.json` and `attestations.json` of the head at `base_url` (each
+/// exactly once, whole) and run [`judge_remote_head`] over them.
+fn fetch_remote_head(
+    conn: &Connection,
+    base_url: &str,
+    policy: &TrustPolicy,
+) -> Result<RemoteHead, DuckError> {
+    let base = base_url.trim_end_matches('/').to_string();
+    let manifest_bytes = fetch_whole(conn, &format!("{base}/manifest.json"))?.ok_or_else(|| {
+        DuckError::Compile(format!(
+            "layer {base}: no manifest.json (HTTP 404) — a remote head cannot be opened without \
+             its manifest"
+        ))
+    })?;
+    let attestations = fetch_whole(conn, &format!("{base}/attestations.json"))?;
+    let check = judge_remote_head(&base, &manifest_bytes, attestations.as_deref(), policy)?;
+    let trust = LayerTrust::of(base_url.to_string(), &check);
+    let manifest = check
+        .manifest
+        .expect("judge_remote_head refuses a head without a parsed manifest");
+    Ok(RemoteHead {
+        base,
+        manifest,
+        trust,
+    })
+}
+
+/// A fresh in-memory connection set up for remote reads: httpfs loaded (loudly),
+/// spatial best-effort. Returns the connection and whether spatial loaded.
+fn http_connection() -> Result<(Connection, bool), DuckError> {
+    let conn = Connection::open_in_memory()?;
+    configure_httpfs(&conn, &SpatialSource::Auto)?;
+    // GridBox (the spatial seed) prunes on the grid's `cell` zone-map and needs
+    // no spatial extension; only a Bbox fine-step would. Load it best-effort so
+    // an exact Bbox still works online, but never fail the open on it.
+    let _ = conn.execute_batch("INSTALL spatial; LOAD spatial;");
+    let spatial = probe_spatial(&conn);
+    Ok((conn, spatial))
 }
 
 /// Why a DuckDB read failed.
@@ -286,9 +380,22 @@ pub struct LayerTrust {
     pub snapshot_id: String,
     /// The keys whose signatures made the layer `Verified` (empty otherwise).
     pub signers: Vec<SignerKey>,
+    manifest_bytes: Option<Vec<u8>>,
+    attestations_bytes: Option<Vec<u8>>,
 }
 
 impl LayerTrust {
+    /// The exact `manifest.json` bytes that were judged (`None` without a
+    /// readable manifest) — what a derived slice carries as evidence.
+    pub fn manifest_bytes(&self) -> Option<&[u8]> {
+        self.manifest_bytes.as_deref()
+    }
+
+    /// The exact `attestations.json` bytes that were judged (`None` if unsigned).
+    pub fn attestations_bytes(&self) -> Option<&[u8]> {
+        self.attestations_bytes.as_deref()
+    }
+
     /// The signers' advisory key ids (first 16 hex of sha256(public key)).
     pub fn signer_key_ids(&self) -> Vec<String> {
         self.signers.iter().map(|k| k.key_id()).collect()
@@ -301,6 +408,8 @@ impl LayerTrust {
             manifest: check.manifest_status.clone(),
             snapshot_id: check.snapshot_id.clone(),
             signers: check.signers.clone(),
+            manifest_bytes: check.manifest_bytes.clone(),
+            attestations_bytes: check.attestations_bytes.clone(),
         }
     }
 }
@@ -554,21 +663,53 @@ impl DuckReader {
     /// `tiles_<g>/…/data_0.parquet` partitions are named explicitly
     /// (`hive_partitioning=true` recovers the `nodegroup_id` column). Every model in
     /// the snapshot unions into one set of views (resource/node ids are globally
-    /// unique), so a cross-model hop resolves. The manifest is read THROUGH duckdb's
-    /// json reader over httpfs — no extra HTTP client dependency.
+    /// unique), so a cross-model hop resolves.
+    ///
+    /// # What is checked before anything is read
+    ///
+    /// `manifest.json` and `attestations.json` are fetched WHOLE, once each
+    /// (through duckdb's httpfs — no extra HTTP client), and judged by
+    /// [`judge_remote_head`]: the manifest must parse as a real `Manifest`, match
+    /// this reader's FORMAT_VERSION exactly, be self-consistent (its `snapshot_id`
+    /// re-derives from its own content) and — if there is an `attestations.json` —
+    /// carry a valid signature over that id. The default [`TrustPolicy`] is the
+    /// same as [`open_layers`](Self::open_layers)': a `Failed` head is refused, an
+    /// `Unsigned` one (no `attestations.json`, HTTP 404) opens; use
+    /// [`open_http_with_policy`](Self::open_http_with_policy) to require a pinned
+    /// signer. Only the artifacts THAT manifest lists are read, and its access-tier
+    /// exclusions are enforced exactly as locally (a query into an excluded field
+    /// is refused, not answered empty). The result is in
+    /// [`layer_trust`](Self::layer_trust).
+    ///
+    /// # What this does NOT prove
+    ///
+    /// Under range reads the bytes of a data file are not compared with the
+    /// manifest's hash. So this defends against a wrong, stale, unsigned or
+    /// re-signed head and against dropped tier exclusions; it does NOT defend
+    /// against a host serving altered data files beside a valid manifest. What is
+    /// verified here is a signed MANIFEST, not the data — word any UI accordingly.
+    /// (A failure to fetch `attestations.json` other than a 404 is an error, not
+    /// "unsigned".)
     pub fn open_http(base_url: &str) -> Result<Self, DuckError> {
-        let conn = Connection::open_in_memory()?;
-        configure_httpfs(&conn, &SpatialSource::Auto)?;
-        // GridBox (the spatial seed) prunes on the grid's `cell` zone-map and needs
-        // no spatial extension; only a Bbox fine-step would. Load it best-effort so
-        // an exact Bbox still works online, but never fail the open on it.
-        let _ = conn.execute_batch("INSTALL spatial; LOAD spatial;");
-        let spatial = probe_spatial(&conn);
+        Self::open_http_with_policy(base_url, &TrustPolicy::default())
+    }
 
-        let s = http_layer_stores(&conn, base_url)?;
+    /// [`open_http`](Self::open_http) under an explicit [`TrustPolicy`]
+    /// (`allow_missing_manifest` has no effect here: a remote head is never opened
+    /// without a parseable manifest).
+    pub fn open_http_with_policy(base_url: &str, policy: &TrustPolicy) -> Result<Self, DuckError> {
+        let (conn, spatial) = http_connection()?;
+        let head = fetch_remote_head(&conn, base_url, policy)?;
+        Self::from_remote_head(conn, spatial, &head)
+    }
+
+    /// Build the single-snapshot reader over an ALREADY judged remote head.
+    fn from_remote_head(conn: Connection, spatial: bool, head: &RemoteHead) -> Result<Self, DuckError> {
+        let s = layer_stores(&head.base, &head.manifest);
         if !create_url_view(&conn, "tiles", &s.tiles, true)? {
             return Err(DuckError::Compile(format!(
-                "open_http: manifest at {base_url}/manifest.json listed no tiles_* artifacts"
+                "open_http: manifest at {}/manifest.json listed no tiles_* artifacts",
+                head.base
             )));
         }
         let has_edges = create_url_view(&conn, "edges", &s.edges, false)?;
@@ -594,7 +735,7 @@ impl DuckReader {
             spatial,
             excluded_nodegroups: std::collections::HashSet::new(),
             summary,
-            layer_trust: Vec::new(),
+            layer_trust: vec![head.trust.clone()],
         })
     }
 
@@ -607,23 +748,47 @@ impl DuckReader {
     /// keyholder in an overlay. Each layer's RAW rows are excised separately (re-open
     /// with [`open_http`](Self::open_http)), so the exported slice re-composes
     /// dynamically offline rather than being flattened.
+    ///
+    /// Every layer passes the checks described on [`open_http`](Self::open_http)
+    /// before anything is read (manifest + attestations fetched once each, exact
+    /// FORMAT_VERSION, self-consistent manifest, signature, default policy: refuse
+    /// `Failed`, allow `Unsigned`), and the tier exclusions are the UNION over the
+    /// layers, as in `open_layers`. The same limit applies: under range reads the
+    /// bytes of a data file are not compared with the manifest's hash, so this
+    /// defends against a wrong, stale, unsigned or re-signed head and against
+    /// dropped tier exclusions, not against a host serving altered data files
+    /// beside a valid manifest.
     pub fn open_http_layers(base_urls: &[&str]) -> Result<Self, DuckError> {
+        Self::open_http_layers_with_policy(base_urls, &TrustPolicy::default())
+    }
+
+    /// [`open_http_layers`](Self::open_http_layers) under an explicit [`TrustPolicy`],
+    /// applied to every layer.
+    pub fn open_http_layers_with_policy(
+        base_urls: &[&str],
+        policy: &TrustPolicy,
+    ) -> Result<Self, DuckError> {
         if base_urls.is_empty() {
             return Err(DuckError::Compile("open_http_layers: no layers".into()));
         }
-        let conn = Connection::open_in_memory()?;
-        configure_httpfs(&conn, &SpatialSource::Auto)?;
-        let _ = conn.execute_batch("INSTALL spatial; LOAD spatial;");
-        let spatial = probe_spatial(&conn);
+        let (conn, spatial) = http_connection()?;
+        let heads = base_urls
+            .iter()
+            .map(|base| fetch_remote_head(&conn, base, policy))
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::from_remote_heads(conn, spatial, &heads)
+    }
 
+    /// Build the composed reader over ALREADY judged remote heads (base-first).
+    fn from_remote_heads(conn: Connection, spatial: bool, heads: &[RemoteHead]) -> Result<Self, DuckError> {
         // Per store, the (rank, source-expr) of each layer that carries it.
         let (mut tiles, mut edges, mut redges) = (Vec::new(), Vec::new(), Vec::new());
         let (mut concepts, mut ordered, mut grid) = (Vec::new(), Vec::new(), Vec::new());
         let (mut resources, mut catalog) = (Vec::new(), Vec::new());
         // Per layer (ALL of them, in order), its summary file — `None` = unknown.
         let mut summaries: Vec<Option<String>> = Vec::new();
-        for (i, base) in base_urls.iter().enumerate() {
-            let s = http_layer_stores(&conn, base)?;
+        for (i, head) in heads.iter().enumerate() {
+            let s = layer_stores(&head.base, &head.manifest);
             summaries.push(s.summary.clone());
             if !s.tiles.is_empty() {
                 tiles.push((i, url_src(&s.tiles, true)));
@@ -661,10 +826,9 @@ impl DuckReader {
         ))?;
         // Projections are `*` (not explicit column lists): the composition only needs
         // the KEY columns to exist, and `*` + `UNION ALL BY NAME` tolerates schema
-        // drift between a corpus's snapshot version and this reader (the R2 backdrop is
-        // an older grid schema), filling absent columns with NULL rather than binding-
-        // erroring. (The composed reader is used to resolve the closure — tiles+edges —
-        // so a looser projection on the other stores costs nothing.)
+        // differences between layers, filling absent columns with NULL rather than
+        // binding-erroring. (The composed reader is used to resolve the closure —
+        // tiles+edges — so a looser projection on the other stores costs nothing.)
         let has_edges = !edges.is_empty();
         if has_edges {
             conn.execute_batch(&format!(
@@ -728,7 +892,7 @@ impl DuckReader {
             spatial,
             excluded_nodegroups: std::collections::HashSet::new(),
             summary,
-            layer_trust: Vec::new(),
+            layer_trust: heads.iter().map(|h| h.trust.clone()).collect(),
         })
     }
 
@@ -1106,9 +1270,11 @@ impl DuckReader {
         Ok(out)
     }
 
-    /// Read the `snapshot_id` of a REMOTE snapshot's `manifest.json` over httpfs on this
-    /// reader's connection — used to record a slice's `derived_from`. `None` if
-    /// unreadable/absent.
+    /// Read the `snapshot_id` a REMOTE snapshot's `manifest.json` CLAIMS, over httpfs
+    /// on this reader's connection. `None` if unreadable/absent. This is a fresh,
+    /// UNVERIFIED read (no signature or consistency check, and not necessarily the
+    /// manifest this reader was opened from): for the id that was actually judged at
+    /// open, use [`layer_trust`](Self::layer_trust). The slice export no longer uses it.
     pub fn read_remote_snapshot_id(&self, base_url: &str) -> Option<String> {
         let url = format!("{}/manifest.json", base_url.trim_end_matches('/'));
         self.conn
