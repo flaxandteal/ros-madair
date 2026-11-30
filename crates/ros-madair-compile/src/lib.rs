@@ -34,19 +34,6 @@ impl std::fmt::Display for CompileError {
 }
 impl std::error::Error for CompileError {}
 
-/// Join set-operation operands, each PARENTHESIZED. DuckDB ranks `INTERSECT`
-/// above `UNION`/`EXCEPT`, so concatenating bare `SELECT`s lets a later term bind
-/// to an earlier `EXCEPT`'s right side (a sibling constraint silently narrowing the
-/// subtrahend instead of the result — an `All[…]` that grows when you add a `Not`).
-/// Wrapping every operand makes the grouping exactly what the IR says.
-fn set_join(parts: Vec<String>, op: &str) -> String {
-    parts
-        .iter()
-        .map(|p| format!("({p})"))
-        .collect::<Vec<_>>()
-        .join(&format!("\n{op}\n"))
-}
-
 /// Every resource of the model in scope — the universe that `where: None`,
 /// `All([])` and the minuend of `Not(x)` range over.
 ///
@@ -202,6 +189,17 @@ fn check_tier(
 // Expr → a SELECT of DISTINCT resource_id
 // ---------------------------------------------------------------------------
 
+/// Lower one predicate to a `SELECT` of distinct `resource_id`s. `graph` is the
+/// model in scope (this level's aliases); `graphs` resolves a hop's target model.
+///
+/// **Shared sub-plans.** A sub-expression that occurs more than once under the
+/// same model scope is lowered ONCE, into a `WITH … AS MATERIALIZED` CTE that every
+/// occurrence reads (`SELECT resource_id FROM _rmN`). This is what keeps an
+/// unrolled transitive query — `Any(chain_1, …, chain_d)`, where `chain_k`
+/// contains `chain_{k-1}` — at `d` edge semijoins instead of `1 + 2 + … + d`. A
+/// query with no repeated sub-expression has no CTE and lowers to exactly the
+/// nested-semijoin text it always did. Because the result may start with `WITH`,
+/// embed it as a subquery (`FROM (…) t`, `IN (…)`), never by textual prefixing.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_expr(
     expr: &Expr,
@@ -217,440 +215,795 @@ pub fn compile_expr(
     has_grid: bool,
     spatial: bool,
 ) -> Result<String, CompileError> {
-    match expr {
-        Expr::All(children) => {
-            if children.is_empty() {
-                return Ok(model_resources_sql(graph));
-            }
-            let parts: Result<Vec<_>, _> = children
-                .iter()
-                .map(|c| {
-                    compile_expr(
-                        c,
-                        graph,
-                        graphs,
-                        registry,
-                        has_catalog,
-                        has_edges,
-                        has_concept_index,
-                        has_ordered,
-                        has_grid,
-                        spatial,
-                    )
-                })
-                .collect();
-            Ok(set_join(parts?, "INTERSECT"))
+    let mut lowering = Lowering {
+        graphs,
+        registry,
+        has_catalog,
+        has_edges,
+        has_concept_index,
+        has_ordered,
+        has_grid,
+        spatial,
+        memo: HashMap::new(),
+        plans: Vec::new(),
+    };
+    let root = lowering.set(expr, graph)?;
+    Ok(lowering.render(root))
+}
+
+/// One piece of a lowered sub-plan's SQL: literal text, or a reference to another
+/// sub-plan (by index into [`Lowering::plans`]) whose SQL is spliced in at render
+/// time — inline if that plan is used once, as a CTE read if it is shared.
+enum Piece {
+    Sql(String),
+    Ref(usize),
+}
+
+/// SQL under construction: text interleaved with sub-plan references.
+#[derive(Default)]
+struct Frag(Vec<Piece>);
+
+impl Frag {
+    fn sql(s: impl Into<String>) -> Self {
+        Frag(vec![Piece::Sql(s.into())])
+    }
+    fn push(&mut self, s: impl AsRef<str>) {
+        match self.0.last_mut() {
+            Some(Piece::Sql(last)) => last.push_str(s.as_ref()),
+            _ => self.0.push(Piece::Sql(s.as_ref().to_string())),
         }
-        Expr::Any(children) => {
-            if children.is_empty() {
-                return Ok("SELECT resource_id FROM tiles WHERE false".to_string());
+    }
+    fn push_ref(&mut self, plan: usize) {
+        self.0.push(Piece::Ref(plan));
+    }
+    fn append(&mut self, other: Frag) {
+        for piece in other.0 {
+            match piece {
+                Piece::Sql(s) => self.push(s),
+                Piece::Ref(p) => self.push_ref(p),
             }
-            let parts: Result<Vec<_>, _> = children
-                .iter()
-                .map(|c| {
-                    compile_expr(
-                        c,
-                        graph,
-                        graphs,
-                        registry,
-                        has_catalog,
-                        has_edges,
-                        has_concept_index,
-                        has_ordered,
-                        has_grid,
-                        spatial,
-                    )
-                })
-                .collect();
-            Ok(set_join(parts?, "UNION"))
         }
-        Expr::Not(inner) => {
-            // Soundness: `EXCEPT inner` is set-complement over resource_id, so if
-            // `inner` compiles to a SUPERSET (a coarse predicate) the complement
-            // UNDER-approximates and silently drops real matches. The only coarse
-            // leaf in this backend is a `Bbox` WITHOUT the spatial extension (the
-            // bbox-overlap superset, no exact ST_Intersects fine step). Refuse it
-            // rather than mis-answer — the exact analogue of the head compiler's
-            // `NegatedCoarsePredicate`. With spatial loaded a Bbox is exact and
-            // this passes, so a Bbox under `Not` REQUIRES spatial.
-            if let Some(path) = first_coarse_path(inner, spatial) {
-                return Err(CompileError(format!(
-                    "cannot negate the bbox predicate on '{path}' without the spatial \
-                     extension: bbox-overlap over-approximates, so EXCEPT would drop \
-                     matching resources; open with the spatial extension (exact \
-                     ST_Intersects) to negate a spatial predicate"
-                )));
+    }
+    /// `open` + the fragments joined by `sep` + `close`.
+    fn join(parts: Vec<Frag>, open: &str, sep: &str, close: &str) -> Frag {
+        let mut out = Frag::sql(open);
+        for (i, part) in parts.into_iter().enumerate() {
+            if i > 0 {
+                out.push(sep);
             }
-            let inner_sql = compile_expr(
-                inner,
-                graph,
-                graphs,
-                registry,
-                has_catalog,
-                has_edges,
-                has_concept_index,
-                has_ordered,
-                has_grid,
-                spatial,
-            )?;
-            // Parenthesize the subtrahend: DuckDB gives INTERSECT higher precedence
-            // than EXCEPT, so a bare `… EXCEPT a INTERSECT b` would regroup as
-            // `(…) EXCEPT (a INTERSECT b)` and silently swallow a sibling term. The
-            // whole Not is itself wrapped by the enclosing All/Any (see `set_join`).
-            // The minuend is the MODEL IN SCOPE (see `model_resources_sql`), never
-            // the whole head: `Not(x)` on Building is "the Buildings that do not
-            // match x", not "every resource of every model that does not".
-            Ok(format!(
-                "{} EXCEPT ({inner_sql})",
-                model_resources_sql(graph)
-            ))
+            out.append(part);
         }
-        Expr::Concept { path, op, value } => {
-            if !has_concept_index {
-                return Err(CompileError(format!(
-                    "concept filter on '{path}' needs the melted concept store — this \
-                     reader has no concepts_*.parquet (this head carries no concept fields)"
-                )));
-            }
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::ConceptHierarchical { .. }),
-                path,
-                "concept",
-            )?;
-            match op {
-                // Node-scoped EXACT membership over the melted concept store, keyed on
-                // the node (globally unique) — so two concept nodes in one nodegroup, or
-                // a concept-list node's several values, stay distinct. No cross-node
-                // conflation, and the (node_id, concept_id) sort zone-map-prunes.
-                ConceptOp::Is => Ok(format!(
-                    "SELECT DISTINCT resource_id FROM concept_index \
-                     WHERE node_id = '{}' AND concept_id = '{}'",
-                    sql_lit(&node.nodeid),
-                    sql_lit(value)
-                )),
-                // Descendant-or-self: the node's concept must fall in the queried
-                // concept's DFS interval — range-join the DFS-ordered `concepts` catalog
-                // over the melted store (works for `concept` AND `reference` — shared
-                // class). concept_index = the melt; concepts = the interval catalog.
-                ConceptOp::DescendantOrSelfOf => {
-                    if !has_catalog {
-                        return Err(CompileError(format!(
-                            "descendant-or-self on '{path}' needs the concept \
-                             catalog — open with `open_with_catalog`"
-                        )));
+        out.push(close);
+        out
+    }
+}
+
+/// A distinct set-valued sub-plan (a `SELECT` of `resource_id`) and how many
+/// places in the lowered query read it.
+struct Plan {
+    body: Frag,
+    refs: usize,
+}
+
+/// One lowering run: the backend capabilities, plus the table of distinct
+/// sub-plans built so far (the common-subexpression memo).
+struct Lowering<'a> {
+    graphs: &'a [&'a StaticGraph],
+    registry: &'a ExtensionTypeRegistry,
+    has_catalog: bool,
+    has_edges: bool,
+    has_concept_index: bool,
+    has_ordered: bool,
+    has_grid: bool,
+    spatial: bool,
+    /// `(model in scope, expression)` → its plan. The scope is part of the key
+    /// because the same expression means different things under different models
+    /// (aliases resolve per graph; `Not`/`All([])` range over the model in scope).
+    /// The expression is keyed by its `Debug` text: structural, total over `f64`
+    /// fields, and needing no `Hash`/`Eq` on the IR. The empty string keys the
+    /// model's universe (no expression's `Debug` text is empty).
+    memo: HashMap<(String, String), usize>,
+    plans: Vec<Plan>,
+}
+
+impl<'a> Lowering<'a> {
+    /// The plan for `expr` under `graph`, lowering it on first sight and counting
+    /// one more reader otherwise. A repeat is NOT re-lowered, so the reader counts
+    /// of its own sub-plans stay those of the DAG, not of the expanded tree: only
+    /// a plan genuinely read from two places becomes a CTE.
+    fn set(&mut self, expr: &Expr, graph: &StaticGraph) -> Result<usize, CompileError> {
+        // `All([])` is the model's universe itself, not a plan wrapping it.
+        if matches!(expr, Expr::All(children) if children.is_empty()) {
+            return Ok(self.universe(graph));
+        }
+        let key = (graph.graphid.clone(), format!("{expr:?}"));
+        if let Some(&plan) = self.memo.get(&key) {
+            self.plans[plan].refs += 1;
+            return Ok(plan);
+        }
+        let body = self.set_body(expr, graph)?;
+        Ok(self.intern(key, body))
+    }
+
+    /// The plan for "every resource of the model in scope" (see
+    /// [`model_resources_sql`]) — shared like any other, so several `Not`s under
+    /// one model scan the model once.
+    fn universe(&mut self, graph: &StaticGraph) -> usize {
+        let key = (graph.graphid.clone(), String::new());
+        if let Some(&plan) = self.memo.get(&key) {
+            self.plans[plan].refs += 1;
+            return plan;
+        }
+        self.intern(key, Frag::sql(model_resources_sql(graph)))
+    }
+
+    fn intern(&mut self, key: (String, String), body: Frag) -> usize {
+        self.plans.push(Plan { body, refs: 1 });
+        let plan = self.plans.len() - 1;
+        self.memo.insert(key, plan);
+        plan
+    }
+
+    /// The final SQL for plan `root`: every plan read more than once becomes a
+    /// materialized CTE (in creation order, which is dependency order — a plan's
+    /// sub-plans are interned before it), everything else is spliced inline.
+    ///
+    /// `AS MATERIALIZED` is explicit so the sharing does not depend on the
+    /// engine's inlining heuristics (DuckDB ≥ 0.8 accepts it; newer versions
+    /// materialize multiply-referenced CTEs by default anyway).
+    fn render(&self, root: usize) -> String {
+        let names: HashMap<usize, String> = self
+            .plans
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.refs > 1)
+            .enumerate()
+            .map(|(n, (plan, _))| (plan, format!("_rm{}", n + 1)))
+            .collect();
+        if names.is_empty() {
+            return self.plan_sql(root, &names);
+        }
+        let mut shared: Vec<usize> = names.keys().copied().collect();
+        shared.sort_unstable();
+        let ctes = shared
+            .iter()
+            .map(|plan| {
+                format!(
+                    "{} AS MATERIALIZED ({})",
+                    names[plan],
+                    self.plan_sql(*plan, &names)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",\n");
+        format!("WITH {ctes}\n{}", self.plan_sql(root, &names))
+    }
+
+    /// Plan `plan`'s own SQL, with each sub-plan reference resolved: a read of its
+    /// CTE if it has one, its SQL inline otherwise.
+    fn plan_sql(&self, plan: usize, names: &HashMap<usize, String>) -> String {
+        let mut out = String::new();
+        for piece in &self.plans[plan].body.0 {
+            match piece {
+                Piece::Sql(s) => out.push_str(s),
+                Piece::Ref(sub) => match names.get(sub) {
+                    Some(name) => {
+                        out.push_str("SELECT resource_id FROM ");
+                        out.push_str(name);
                     }
-                    Ok(format!(
-                        "SELECT DISTINCT ci.resource_id FROM concept_index ci \
-                         JOIN concepts c ON c.concept_id = ci.concept_id \
-                         WHERE ci.node_id = '{}' \
-                           AND c.dfs_enter BETWEEN \
-                             (SELECT dfs_enter FROM concepts WHERE concept_id = '{}') AND \
-                             (SELECT dfs_leave FROM concepts WHERE concept_id = '{}')",
+                    None => out.push_str(&self.plan_sql(*sub, names)),
+                },
+            }
+        }
+        out
+    }
+
+    /// Join set-operation operands, each PARENTHESIZED. DuckDB ranks `INTERSECT`
+    /// above `UNION`/`EXCEPT`, so concatenating bare `SELECT`s lets a later term bind
+    /// to an earlier `EXCEPT`'s right side (a sibling constraint silently narrowing the
+    /// subtrahend instead of the result — an `All[…]` that grows when you add a `Not`).
+    /// Wrapping every operand makes the grouping exactly what the IR says.
+    fn set_op(
+        &mut self,
+        children: &[Expr],
+        graph: &StaticGraph,
+        op: &str,
+    ) -> Result<Frag, CompileError> {
+        let mut parts = Vec::with_capacity(children.len());
+        for c in children {
+            let mut part = Frag::default();
+            part.push_ref(self.set(c, graph)?);
+            parts.push(part);
+        }
+        Ok(Frag::join(parts, "(", &format!(")\n{op}\n("), ")"))
+    }
+
+    /// The hop's other-side model, by graph id.
+    fn hop_model(&self, model: &str, what: &str) -> Result<&'a StaticGraph, CompileError> {
+        self.graphs
+            .iter()
+            .copied()
+            .find(|g| g.graphid == *model)
+            .ok_or_else(|| {
+                CompileError(format!(
+                    "{what} model '{model}' not available to the compiler \
+                     (open the reader over all linked models)"
+                ))
+            })
+    }
+
+    fn set_body(&mut self, expr: &Expr, graph: &StaticGraph) -> Result<Frag, CompileError> {
+        let registry = self.registry;
+        let spatial = self.spatial;
+        match expr {
+            // (`All([])` never reaches here — `set` answers it with the universe.)
+            Expr::All(children) => self.set_op(children, graph, "INTERSECT"),
+            Expr::Any(children) => {
+                if children.is_empty() {
+                    return Ok(Frag::sql("SELECT resource_id FROM tiles WHERE false"));
+                }
+                self.set_op(children, graph, "UNION")
+            }
+            Expr::Not(inner) => {
+                // Soundness: `EXCEPT inner` is set-complement over resource_id, so if
+                // `inner` compiles to a SUPERSET (a coarse predicate) the complement
+                // UNDER-approximates and silently drops real matches. The only coarse
+                // leaf in this backend is a `Bbox` WITHOUT the spatial extension (the
+                // bbox-overlap superset, no exact ST_Intersects fine step). Refuse it
+                // rather than mis-answer — the exact analogue of the head compiler's
+                // `NegatedCoarsePredicate`. With spatial loaded a Bbox is exact and
+                // this passes, so a Bbox under `Not` REQUIRES spatial.
+                if let Some(path) = first_coarse_path(inner, spatial) {
+                    return Err(CompileError(format!(
+                        "cannot negate the bbox predicate on '{path}' without the spatial \
+                         extension: bbox-overlap over-approximates, so EXCEPT would drop \
+                         matching resources; open with the spatial extension (exact \
+                         ST_Intersects) to negate a spatial predicate"
+                    )));
+                }
+                // The minuend is the MODEL IN SCOPE (see `model_resources_sql`), never
+                // the whole head: `Not(x)` on Building is "the Buildings that do not
+                // match x", not "every resource of every model that does not".
+                //
+                // Parenthesize the subtrahend: DuckDB gives INTERSECT higher precedence
+                // than EXCEPT, so a bare `… EXCEPT a INTERSECT b` would regroup as
+                // `(…) EXCEPT (a INTERSECT b)` and silently swallow a sibling term. The
+                // whole Not is itself wrapped by the enclosing All/Any (see `set_op`).
+                let mut out = Frag::default();
+                out.push_ref(self.universe(graph));
+                out.push(" EXCEPT (");
+                out.push_ref(self.set(inner, graph)?);
+                out.push(")");
+                Ok(out)
+            }
+            Expr::Concept { path, op, value } => {
+                if !self.has_concept_index {
+                    return Err(CompileError(format!(
+                        "concept filter on '{path}' needs the melted concept store — this \
+                         reader has no concepts_*.parquet (this head carries no concept fields)"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::ConceptHierarchical { .. }),
+                    path,
+                    "concept",
+                )?;
+                match op {
+                    // Node-scoped EXACT membership over the melted concept store, keyed on
+                    // the node (globally unique) — so two concept nodes in one nodegroup, or
+                    // a concept-list node's several values, stay distinct. No cross-node
+                    // conflation, and the (node_id, concept_id) sort zone-map-prunes.
+                    ConceptOp::Is => Ok(Frag::sql(format!(
+                        "SELECT DISTINCT resource_id FROM concept_index \
+                         WHERE node_id = '{}' AND concept_id = '{}'",
                         sql_lit(&node.nodeid),
-                        sql_lit(value),
                         sql_lit(value)
-                    ))
+                    ))),
+                    // Descendant-or-self: the node's concept must fall in the queried
+                    // concept's DFS interval — range-join the DFS-ordered `concepts` catalog
+                    // over the melted store (works for `concept` AND `reference` — shared
+                    // class). concept_index = the melt; concepts = the interval catalog.
+                    ConceptOp::DescendantOrSelfOf => {
+                        if !self.has_catalog {
+                            return Err(CompileError(format!(
+                                "descendant-or-self on '{path}' needs the concept \
+                                 catalog — open with `open_with_catalog`"
+                            )));
+                        }
+                        Ok(Frag::sql(format!(
+                            "SELECT DISTINCT ci.resource_id FROM concept_index ci \
+                             JOIN concepts c ON c.concept_id = ci.concept_id \
+                             WHERE ci.node_id = '{}' \
+                               AND c.dfs_enter BETWEEN \
+                                 (SELECT dfs_enter FROM concepts WHERE concept_id = '{}') AND \
+                                 (SELECT dfs_leave FROM concepts WHERE concept_id = '{}')",
+                            sql_lit(&node.nodeid),
+                            sql_lit(value),
+                            sql_lit(value)
+                        )))
+                    }
                 }
             }
-        }
-        Expr::Range { path, lo, hi } => {
-            if !has_ordered {
-                return Err(CompileError(format!(
-                    "range filter on '{path}' needs the melted ordered store — this \
-                     reader has no ordered_*.parquet (re-emit with the melt)"
-                )));
+            Expr::Range { path, lo, hi } => {
+                if !self.has_ordered {
+                    return Err(CompileError(format!(
+                        "range filter on '{path}' needs the melted ordered store — this \
+                         reader has no ordered_*.parquet (re-emit with the melt)"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::Ordered),
+                    path,
+                    "range",
+                )?;
+                // Node-scoped range over the (node_id, q_ordered)-sorted ordered store, so
+                // the predicate zone-map-prunes instead of scanning the geo-clustered tile row.
+                Ok(Frag::sql(format!(
+                    "SELECT DISTINCT resource_id FROM ordered_index \
+                     WHERE node_id = '{}' AND q_ordered BETWEEN {lo} AND {hi}",
+                    sql_lit(&node.nodeid)
+                )))
             }
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::Ordered),
+            Expr::Bbox {
                 path,
-                "range",
-            )?;
-            // Node-scoped range over the (node_id, q_ordered)-sorted ordered store, so
-            // the predicate zone-map-prunes instead of scanning the geo-clustered tile row.
-            Ok(format!(
-                "SELECT DISTINCT resource_id FROM ordered_index \
-                 WHERE node_id = '{}' AND q_ordered BETWEEN {lo} AND {hi}",
-                sql_lit(&node.nodeid)
-            ))
-        }
-        Expr::Bbox {
-            path,
-            min_lng,
-            min_lat,
-            max_lng,
-            max_lat,
-        } => {
-            let (node, ng) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::SpatialBbox),
-                path,
-                "bbox",
-            )?;
-            // Coarse zone-map overlap (a sound SUPERSET) AND, when spatial is loaded,
-            // an exact ST_Intersects against EVERY feature of the tile (see
-            // `bbox_predicate`). No spatial → coarse-only superset (the mobile path).
-            let pred = bbox_predicate(
-                "",
-                &node.nodeid,
-                *min_lng,
-                *min_lat,
-                *max_lng,
-                *max_lat,
-                spatial,
-            );
-            Ok(format!(
-                "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '{}' AND {pred}",
-                sql_lit(&ng)
-            ))
-        }
-        // Spatial prune over the cell-sorted grid edge: the box → its overlapping
-        // cells (the SHARED `cells_in_box` contract emit's `grid_cell` agrees with),
-        // then a `cell IN (…)` semijoin that reads only those cells' row groups. A
-        // cell-granular SUPERSET (see `first_coarse_path`), so no exact refine here.
-        Expr::GridBox {
-            path,
-            min_lng,
-            min_lat,
-            max_lng,
-            max_lat,
-        } => {
-            if !has_grid {
-                return Err(CompileError(format!(
-                    "grid-box on '{path}' needs the grid edge — this reader has no \
-                     grid_*.parquet (this head carries no geo resources)"
-                )));
+                min_lng,
+                min_lat,
+                max_lng,
+                max_lat,
+            } => {
+                let (node, ng) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::SpatialBbox),
+                    path,
+                    "bbox",
+                )?;
+                // Coarse zone-map overlap (a sound SUPERSET) AND, when spatial is loaded,
+                // an exact ST_Intersects against EVERY feature of the tile (see
+                // `bbox_predicate`). No spatial → coarse-only superset (the mobile path).
+                let pred = bbox_predicate(
+                    "",
+                    &node.nodeid,
+                    *min_lng,
+                    *min_lat,
+                    *max_lng,
+                    *max_lat,
+                    spatial,
+                );
+                Ok(Frag::sql(format!(
+                    "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '{}' AND {pred}",
+                    sql_lit(&ng)
+                )))
             }
-            // Validate the path names a geometry node (good errors), even though the
-            // grid edge is per-resource (one centroid cell), not per-node.
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::SpatialBbox),
+            // Spatial prune over the cell-sorted grid edge: the box → its overlapping
+            // cells (the SHARED `cells_in_box` contract emit's `grid_cell` agrees with),
+            // then a `cell IN (…)` semijoin that reads only those cells' row groups. A
+            // cell-granular SUPERSET (see `first_coarse_path`), so no exact refine here.
+            Expr::GridBox {
                 path,
-                "grid_box",
-            )?;
-            let cells = ros_madair_handlers::cells_in_box(*min_lng, *min_lat, *max_lng, *max_lat)
-                .map_err(CompileError)?;
-            let list = cells
-                .iter()
-                .map(|c| c.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            Ok(format!(
-                "SELECT DISTINCT resource_id FROM grid WHERE cell IN ({list})"
-            ))
-        }
-        Expr::HasLink { path, target } => {
-            if !has_edges {
-                return Err(CompileError(format!(
-                    "has-link on '{path}' needs the edge table — this reader has no \
-                     edges_*.parquet (open a snapshot emitted with the edge slice)"
-                )));
+                min_lng,
+                min_lat,
+                max_lng,
+                max_lat,
+            } => {
+                if !self.has_grid {
+                    return Err(CompileError(format!(
+                        "grid-box on '{path}' needs the grid edge — this reader has no \
+                         grid_*.parquet (this head carries no geo resources)"
+                    )));
+                }
+                // Validate the path names a geometry node (good errors), even though the
+                // grid edge is per-resource (one centroid cell), not per-node.
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::SpatialBbox),
+                    path,
+                    "grid_box",
+                )?;
+                let cells =
+                    ros_madair_handlers::cells_in_box(*min_lng, *min_lat, *max_lng, *max_lat)
+                        .map_err(CompileError)?;
+                let list = cells
+                    .iter()
+                    .map(|c| c.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Ok(Frag::sql(format!(
+                    "SELECT DISTINCT resource_id FROM grid WHERE cell IN ({list})"
+                )))
             }
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::Link),
+            Expr::HasLink { path, target } => {
+                if !self.has_edges {
+                    return Err(CompileError(format!(
+                        "has-link on '{path}' needs the edge table — this reader has no \
+                         edges_*.parquet (open a snapshot emitted with the edge slice)"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::Link),
+                    path,
+                    "link",
+                )?;
+                // EXACT membership over the columnar edge table — per node via src_node
+                // (globally unique), so a multi-link nodegroup stays precise. `None`
+                // target = "has any link on this node".
+                let cond = match target {
+                    Some(t) => format!(" AND target_resource = '{}'", sql_lit(t)),
+                    None => String::new(),
+                };
+                Ok(Frag::sql(format!(
+                    "SELECT DISTINCT src_resource AS resource_id FROM edges \
+                     WHERE src_node = '{}'{cond}",
+                    sql_lit(&node.nodeid)
+                )))
+            }
+            // Untyped reverse lookup: every resource that links to `target` through
+            // ANY predicate ("what references this resource"). Over the REVERSE edge
+            // index (`edges_rev`, sorted target-first) so this target-anchored lookup
+            // zone-map prunes — the src-first forward `edges` could not. EXACT, so it
+            // negates soundly (unlike Bbox). `redges_` co-emits with `edges_`, so the
+            // edge-table availability flag gates it.
+            //
+            // NOT model-scoped, on purpose (G5): the referrers come back whatever
+            // their model, and `graph` plays no part. `Not(Backlink)` IS scoped (the
+            // minuend is the model in scope), and `All([Backlink{..}, All([])])` is
+            // the way to say "only referrers of this model".
+            Expr::Backlink { target } => {
+                if !self.has_edges {
+                    return Err(CompileError(format!(
+                        "backlink to '{target}' needs the reverse edge index — this reader \
+                         has no redges_*.parquet / edges_rev view (open a snapshot emitted \
+                         with the reverse edge slice)"
+                    )));
+                }
+                Ok(Frag::sql(format!(
+                    "SELECT DISTINCT src_resource AS resource_id FROM edges_rev \
+                     WHERE target_resource = '{}'",
+                    sql_lit(target)
+                )))
+            }
+            // Cross-resource PATH predicate → an edge-table semijoin. Compile the inner
+            // predicate against the TARGET model (a set of target resource ids), then
+            // keep the source resources whose `path` link lands in that set. Nested
+            // OnLinks fold naturally: each wraps the inner set in another semijoin, and
+            // because the inner is nested INSIDE the semijoin the selective leaf is
+            // evaluated first.
+            Expr::OnLink {
                 path,
-                "link",
-            )?;
-            // EXACT membership over the columnar edge table — per node via src_node
-            // (globally unique), so a multi-link nodegroup stays precise. `None`
-            // target = "has any link on this node".
-            let cond = match target {
-                Some(t) => format!(" AND target_resource = '{}'", sql_lit(t)),
-                None => String::new(),
-            };
-            Ok(format!(
-                "SELECT DISTINCT src_resource AS resource_id FROM edges \
-                 WHERE src_node = '{}'{cond}",
-                sql_lit(&node.nodeid)
-            ))
-        }
-        // Untyped reverse lookup: every resource that links to `target` through
-        // ANY predicate ("what references this resource"). Over the REVERSE edge
-        // index (`edges_rev`, sorted target-first) so this target-anchored lookup
-        // zone-map prunes — the src-first forward `edges` could not. EXACT, so it
-        // negates soundly (unlike Bbox). `redges_` co-emits with `edges_`, so the
-        // edge-table availability flag gates it.
-        //
-        // NOT model-scoped, on purpose (G5): the referrers come back whatever
-        // their model, and `graph` plays no part. `Not(Backlink)` IS scoped (the
-        // minuend is the model in scope), and `All([Backlink{..}, All([])])` is
-        // the way to say "only referrers of this model".
-        Expr::Backlink { target } => {
-            if !has_edges {
-                return Err(CompileError(format!(
-                    "backlink to '{target}' needs the reverse edge index — this reader \
-                     has no redges_*.parquet / edges_rev view (open a snapshot emitted \
-                     with the reverse edge slice)"
-                )));
-            }
-            Ok(format!(
-                "SELECT DISTINCT src_resource AS resource_id FROM edges_rev \
-                 WHERE target_resource = '{}'",
-                sql_lit(target)
-            ))
-        }
-        // Cross-resource PATH predicate → an edge-table semijoin. Compile the inner
-        // predicate against the TARGET model (a set of target resource ids), then
-        // keep the source resources whose `path` link lands in that set. Nested
-        // OnLinks fold naturally: each wraps the inner set in another semijoin, and
-        // because the inner is nested INSIDE the semijoin the selective leaf is
-        // evaluated first.
-        Expr::OnLink {
-            path,
-            model,
-            r#where,
-        } => {
-            if !has_edges {
-                return Err(CompileError(format!(
-                    "on-link path '{path}' needs the edge table — this reader has no \
-                     edges_*.parquet (open a snapshot emitted with the edge slice)"
-                )));
-            }
-            let (link_node, src_ng) = resolve(graph, path)?;
-            expect_class(
-                link_node,
-                registry,
-                |c| matches!(c, IndexClass::Link),
-                path,
-                "link",
-            )?;
-            // The hop declares its target model (the link node's config does not
-            // carry it), so the inner predicate's aliases resolve against the right
-            // model. Match by graph id.
-            let target = graphs
-                .iter()
-                .copied()
-                .find(|g| g.graphid == *model)
-                .ok_or_else(|| {
-                    CompileError(format!(
-                        "on-link target model '{model}' not available to the compiler \
-                         (open the reader over all linked models)"
-                    ))
-                })?;
-            let inner = compile_expr(
+                model,
                 r#where,
-                target,
-                graphs,
-                registry,
-                has_catalog,
-                has_edges,
-                has_concept_index,
-                has_ordered,
-                has_grid,
-                spatial,
-            )?;
-            Ok(format!(
-                "SELECT DISTINCT src_resource AS resource_id FROM edges \
-                 WHERE src_node = '{}' AND src_nodegroup = '{}' \
-                   AND target_resource IN ({inner})",
-                sql_lit(&link_node.nodeid),
-                sql_lit(&src_ng)
-            ))
-        }
-        // Typed REVERSE hop → the SAME edge-table semijoin read from the TARGET side.
-        // `path` + `where` belong to the SOURCE model (the one that owns the forward
-        // link), so resolve them against that graph; keep each `target_resource` whose
-        // `src_resource` is in the inner set. "buildings whose keyholder works for an
-        // NGO" → the buildings, not the people.
-        Expr::OnBacklink {
-            path,
-            model,
-            r#where,
-        } => {
-            if !has_edges {
-                return Err(CompileError(format!(
-                    "reverse on-link path '{path}' needs the edge table — this reader \
-                     has no edges_*.parquet (open a snapshot emitted with the edge slice)"
-                )));
+            } => {
+                if !self.has_edges {
+                    return Err(CompileError(format!(
+                        "on-link path '{path}' needs the edge table — this reader has no \
+                         edges_*.parquet (open a snapshot emitted with the edge slice)"
+                    )));
+                }
+                let (link_node, src_ng) = resolve(graph, path)?;
+                expect_class(
+                    link_node,
+                    registry,
+                    |c| matches!(c, IndexClass::Link),
+                    path,
+                    "link",
+                )?;
+                // The hop declares its target model (the link node's config does not
+                // carry it), so the inner predicate's aliases resolve against the right
+                // model. Match by graph id.
+                let target = self.hop_model(model, "on-link target")?;
+                let inner = self.set(r#where, target)?;
+                let mut out = Frag::sql(format!(
+                    "SELECT DISTINCT src_resource AS resource_id FROM edges \
+                     WHERE src_node = '{}' AND src_nodegroup = '{}' \
+                       AND target_resource IN (",
+                    sql_lit(&link_node.nodeid),
+                    sql_lit(&src_ng)
+                ));
+                out.push_ref(inner);
+                out.push(")");
+                Ok(out)
             }
-            let source = graphs
-                .iter()
-                .copied()
-                .find(|g| g.graphid == *model)
-                .ok_or_else(|| {
-                    CompileError(format!(
-                        "reverse on-link source model '{model}' not available to the \
-                         compiler (open the reader over all linked models)"
-                    ))
-                })?;
-            let (link_node, src_ng) = resolve(source, path)?;
-            expect_class(
-                link_node,
-                registry,
-                |c| matches!(c, IndexClass::Link),
+            // Typed REVERSE hop → the SAME edge-table semijoin read from the TARGET side.
+            // `path` + `where` belong to the SOURCE model (the one that owns the forward
+            // link), so resolve them against that graph; keep each `target_resource` whose
+            // `src_resource` is in the inner set. "buildings whose keyholder works for an
+            // NGO" → the buildings, not the people.
+            Expr::OnBacklink {
                 path,
-                "link",
-            )?;
-            let inner = compile_expr(
+                model,
                 r#where,
-                source,
-                graphs,
-                registry,
-                has_catalog,
-                has_edges,
-                has_concept_index,
-                has_ordered,
-                has_grid,
-                spatial,
-            )?;
-            Ok(format!(
-                "SELECT DISTINCT target_resource AS resource_id FROM edges \
-                 WHERE src_node = '{}' AND src_nodegroup = '{}' \
-                   AND src_resource IN ({inner})",
-                sql_lit(&link_node.nodeid),
-                sql_lit(&src_ng)
-            ))
-        }
-        // Same-TILE correlation: every child must hold on ONE tile of the resource.
-        // A tile is one nodegroup instance, so all children must resolve to a single
-        // nodegroup (else unsatisfiable — a typed error). Promoted leaves read that
-        // tile row `t`'s columns directly; a link/hop child becomes `t.tileid IN
-        // (edges semijoin on src_tile)`, so the link must originate from THIS tile.
-        // The result is the resources with such a tile — distinct from `All`, which
-        // only requires each child somewhere in the resource.
-        Expr::OnTile(children) => {
-            let mut ng = None;
-            for c in children {
-                tile_nodegroup(c, graph, &mut ng)?;
+            } => {
+                if !self.has_edges {
+                    return Err(CompileError(format!(
+                        "reverse on-link path '{path}' needs the edge table — this reader \
+                         has no edges_*.parquet (open a snapshot emitted with the edge slice)"
+                    )));
+                }
+                let source = self.hop_model(model, "reverse on-link source")?;
+                let (link_node, src_ng) = resolve(source, path)?;
+                expect_class(
+                    link_node,
+                    registry,
+                    |c| matches!(c, IndexClass::Link),
+                    path,
+                    "link",
+                )?;
+                let inner = self.set(r#where, source)?;
+                let mut out = Frag::sql(format!(
+                    "SELECT DISTINCT target_resource AS resource_id FROM edges \
+                     WHERE src_node = '{}' AND src_nodegroup = '{}' \
+                       AND src_resource IN (",
+                    sql_lit(&link_node.nodeid),
+                    sql_lit(&src_ng)
+                ));
+                out.push_ref(inner);
+                out.push(")");
+                Ok(out)
             }
-            let ng = ng.ok_or_else(|| {
-                CompileError(
-                    "on_tile has no leaf predicate to anchor a nodegroup (it needs at \
-                     least one concept/range/bbox/link condition)"
-                        .to_string(),
-                )
-            })?;
-            let cond = compile_tile_cond(
-                &Expr::All(children.clone()),
-                &ng,
-                graph,
-                graphs,
-                registry,
-                has_catalog,
-                has_edges,
-                has_concept_index,
-                has_ordered,
-                has_grid,
-                spatial,
-            )?;
-            Ok(format!(
-                "SELECT DISTINCT t.resource_id FROM tiles t \
-                 WHERE t.nodegroup_id = '{}' AND {cond}",
-                sql_lit(&ng)
-            ))
+            // Same-TILE correlation: every child must hold on ONE tile of the resource.
+            // A tile is one nodegroup instance, so all children must resolve to a single
+            // nodegroup (else unsatisfiable — a typed error). Promoted leaves read that
+            // tile row `t`'s columns directly; a link/hop child becomes `t.tileid IN
+            // (edges semijoin on src_tile)`, so the link must originate from THIS tile.
+            // The result is the resources with such a tile — distinct from `All`, which
+            // only requires each child somewhere in the resource.
+            Expr::OnTile(children) => {
+                let mut ng = None;
+                for c in children {
+                    tile_nodegroup(c, graph, &mut ng)?;
+                }
+                let ng = ng.ok_or_else(|| {
+                    CompileError(
+                        "on_tile has no leaf predicate to anchor a nodegroup (it needs at \
+                         least one concept/range/bbox/link condition)"
+                            .to_string(),
+                    )
+                })?;
+                let cond = self.tile_cond(&Expr::All(children.clone()), &ng, graph)?;
+                let mut out = Frag::sql(format!(
+                    "SELECT DISTINCT t.resource_id FROM tiles t \
+                     WHERE t.nodegroup_id = '{}' AND ",
+                    sql_lit(&ng)
+                ));
+                out.append(cond);
+                Ok(out)
+            }
+        }
+    }
+
+    /// Compile an `OnTile` child into a boolean SQL fragment over the tile row bound
+    /// as `t` — every fragment constrains THE SAME tile. Promoted leaves read `t`'s
+    /// columns; a link/hop child becomes `t.tileid IN (edges semijoin on src_tile)`,
+    /// so the link must originate from this tile. Booleans compose. `ng` is the single
+    /// nodegroup every child belongs to (validated by [`tile_nodegroup`] first).
+    ///
+    /// The fragment itself is correlated to `t` and is never shared; the set a hop
+    /// child ranges over (its `where`, in the target model) is an ordinary sub-plan
+    /// and is.
+    fn tile_cond(
+        &mut self,
+        expr: &Expr,
+        ng: &str,
+        graph: &StaticGraph,
+    ) -> Result<Frag, CompileError> {
+        let registry = self.registry;
+        let spatial = self.spatial;
+        match expr {
+            Expr::All(children) => {
+                if children.is_empty() {
+                    return Ok(Frag::sql("true"));
+                }
+                let mut parts = Vec::with_capacity(children.len());
+                for c in children {
+                    parts.push(self.tile_cond(c, ng, graph)?);
+                }
+                Ok(Frag::join(parts, "(", " AND ", ")"))
+            }
+            Expr::Any(children) => {
+                if children.is_empty() {
+                    return Ok(Frag::sql("false"));
+                }
+                let mut parts = Vec::with_capacity(children.len());
+                for c in children {
+                    parts.push(self.tile_cond(c, ng, graph)?);
+                }
+                Ok(Frag::join(parts, "(", " OR ", ")"))
+            }
+            Expr::Not(inner) => {
+                // Same coarse-negation soundness rule as the top-level `Not`: a coarse
+                // bbox (no spatial) complemented under-approximates.
+                if let Some(path) = first_coarse_path(inner, spatial) {
+                    return Err(CompileError(format!(
+                        "cannot negate the bbox predicate on '{path}' without the spatial \
+                         extension inside on_tile: bbox-overlap over-approximates, so the \
+                         negation would drop matching tiles"
+                    )));
+                }
+                let mut out = Frag::sql("NOT (");
+                out.append(self.tile_cond(inner, ng, graph)?);
+                out.push(")");
+                Ok(out)
+            }
+            Expr::Concept { path, op, value } => {
+                if !self.has_concept_index {
+                    return Err(CompileError(format!(
+                        "concept filter on '{path}' inside on_tile needs the melted concept \
+                         store (concepts_*.parquet)"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::ConceptHierarchical { .. }),
+                    path,
+                    "concept",
+                )?;
+                match op {
+                    // Same-tile, node-scoped membership: THIS tile carries the (node, value)
+                    // in the melted store (tile_id correlates back to t, like edges.src_tile).
+                    ConceptOp::Is => Ok(Frag::sql(format!(
+                        "t.tileid IN (SELECT tile_id FROM concept_index \
+                         WHERE node_id = '{}' AND concept_id = '{}')",
+                        sql_lit(&node.nodeid),
+                        sql_lit(value)
+                    ))),
+                    ConceptOp::DescendantOrSelfOf => {
+                        if !self.has_catalog {
+                            return Err(CompileError(format!(
+                                "descendant-or-self on '{path}' needs the concept catalog — \
+                                 open with `open_with_catalog`"
+                            )));
+                        }
+                        // This tile's node-scoped concept falls in the DFS interval.
+                        Ok(Frag::sql(format!(
+                            "EXISTS (SELECT 1 FROM concept_index ci \
+                               JOIN concepts c ON c.concept_id = ci.concept_id \
+                             WHERE ci.tile_id = t.tileid AND ci.node_id = '{n}' \
+                               AND c.dfs_enter BETWEEN \
+                                 (SELECT dfs_enter FROM concepts WHERE concept_id = '{v}') AND \
+                                 (SELECT dfs_leave FROM concepts WHERE concept_id = '{v}'))",
+                            n = sql_lit(&node.nodeid),
+                            v = sql_lit(value)
+                        )))
+                    }
+                }
+            }
+            Expr::Range { path, lo, hi } => {
+                if !self.has_ordered {
+                    return Err(CompileError(format!(
+                        "range filter on '{path}' inside on_tile needs the melted ordered store"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::Ordered),
+                    path,
+                    "range",
+                )?;
+                Ok(Frag::sql(format!(
+                    "t.tileid IN (SELECT tile_id FROM ordered_index \
+                     WHERE node_id = '{}' AND q_ordered BETWEEN {lo} AND {hi})",
+                    sql_lit(&node.nodeid)
+                )))
+            }
+            Expr::Bbox {
+                path,
+                min_lng,
+                min_lat,
+                max_lng,
+                max_lat,
+            } => {
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::SpatialBbox),
+                    path,
+                    "bbox",
+                )?;
+                Ok(Frag::sql(bbox_predicate(
+                    "t.",
+                    &node.nodeid,
+                    *min_lng,
+                    *min_lat,
+                    *max_lng,
+                    *max_lat,
+                    spatial,
+                )))
+            }
+            Expr::HasLink { path, target } => {
+                if !self.has_edges {
+                    return Err(CompileError(format!(
+                        "has-link on '{path}' needs the edge table"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::Link),
+                    path,
+                    "link",
+                )?;
+                let cond = match target {
+                    Some(t) => format!(" AND target_resource = '{}'", sql_lit(t)),
+                    None => String::new(),
+                };
+                Ok(Frag::sql(format!(
+                    "t.tileid IN (SELECT src_tile FROM edges \
+                     WHERE src_node = '{}' AND src_nodegroup = '{}'{cond})",
+                    sql_lit(&node.nodeid),
+                    sql_lit(ng)
+                )))
+            }
+            Expr::OnLink {
+                path,
+                model,
+                r#where,
+            } => {
+                if !self.has_edges {
+                    return Err(CompileError(format!(
+                        "on-link path '{path}' needs the edge table"
+                    )));
+                }
+                let (link_node, _) = resolve(graph, path)?;
+                expect_class(
+                    link_node,
+                    registry,
+                    |c| matches!(c, IndexClass::Link),
+                    path,
+                    "link",
+                )?;
+                let target = self
+                    .graphs
+                    .iter()
+                    .copied()
+                    .find(|g| g.graphid == *model)
+                    .ok_or_else(|| {
+                        CompileError(format!(
+                            "on-link target model '{model}' not available to the compiler"
+                        ))
+                    })?;
+                let inner = self.set(r#where, target)?;
+                let mut out = Frag::sql(format!(
+                    "t.tileid IN (SELECT src_tile FROM edges \
+                     WHERE src_node = '{}' AND src_nodegroup = '{}' \
+                       AND target_resource IN (",
+                    sql_lit(&link_node.nodeid),
+                    sql_lit(ng)
+                ));
+                out.push_ref(inner);
+                out.push("))");
+                Ok(out)
+            }
+            Expr::OnTile(_) => Err(CompileError(
+                "nested on_tile is not supported; flatten the conditions into one on_tile"
+                    .to_string(),
+            )),
+            // A (reverse) backlink is resource-graph-wide, not a single-tile condition.
+            Expr::Backlink { .. } | Expr::OnBacklink { .. } => Err(CompileError(
+                "backlink cannot be an on_tile child — it is not node-scoped".to_string(),
+            )),
+            // A grid-box is a resource-level spatial prune, not a single-tile condition.
+            Expr::GridBox { .. } => Err(CompileError(
+                "grid_box cannot be an on_tile child — it is a resource-level spatial prune"
+                    .to_string(),
+            )),
         }
     }
 }
@@ -706,278 +1059,6 @@ fn tile_nodegroup(
             "grid_box cannot be an on_tile child — it is a resource-level spatial \
              prune, not node-scoped to one tile"
                 .into(),
-        )),
-    }
-}
-
-/// Compile an `OnTile` child into a boolean SQL fragment over the tile row bound
-/// as `t` — every fragment constrains THE SAME tile. Promoted leaves read `t`'s
-/// columns; a link/hop child becomes `t.tileid IN (edges semijoin on src_tile)`,
-/// so the link must originate from this tile. Booleans compose. `ng` is the single
-/// nodegroup every child belongs to (validated by [`tile_nodegroup`] first).
-#[allow(clippy::too_many_arguments)]
-fn compile_tile_cond(
-    expr: &Expr,
-    ng: &str,
-    graph: &StaticGraph,
-    graphs: &[&StaticGraph],
-    registry: &ExtensionTypeRegistry,
-    has_catalog: bool,
-    has_edges: bool,
-    has_concept_index: bool,
-    has_ordered: bool,
-    has_grid: bool,
-    spatial: bool,
-) -> Result<String, CompileError> {
-    match expr {
-        Expr::All(children) => {
-            if children.is_empty() {
-                return Ok("true".to_string());
-            }
-            let parts: Result<Vec<_>, _> = children
-                .iter()
-                .map(|c| {
-                    compile_tile_cond(
-                        c,
-                        ng,
-                        graph,
-                        graphs,
-                        registry,
-                        has_catalog,
-                        has_edges,
-                        has_concept_index,
-                        has_ordered,
-                        has_grid,
-                        spatial,
-                    )
-                })
-                .collect();
-            Ok(format!("({})", parts?.join(" AND ")))
-        }
-        Expr::Any(children) => {
-            if children.is_empty() {
-                return Ok("false".to_string());
-            }
-            let parts: Result<Vec<_>, _> = children
-                .iter()
-                .map(|c| {
-                    compile_tile_cond(
-                        c,
-                        ng,
-                        graph,
-                        graphs,
-                        registry,
-                        has_catalog,
-                        has_edges,
-                        has_concept_index,
-                        has_ordered,
-                        has_grid,
-                        spatial,
-                    )
-                })
-                .collect();
-            Ok(format!("({})", parts?.join(" OR ")))
-        }
-        Expr::Not(inner) => {
-            // Same coarse-negation soundness rule as the top-level `Not`: a coarse
-            // bbox (no spatial) complemented under-approximates.
-            if let Some(path) = first_coarse_path(inner, spatial) {
-                return Err(CompileError(format!(
-                    "cannot negate the bbox predicate on '{path}' without the spatial \
-                     extension inside on_tile: bbox-overlap over-approximates, so the \
-                     negation would drop matching tiles"
-                )));
-            }
-            Ok(format!(
-                "NOT ({})",
-                compile_tile_cond(
-                    inner,
-                    ng,
-                    graph,
-                    graphs,
-                    registry,
-                    has_catalog,
-                    has_edges,
-                    has_concept_index,
-                    has_ordered,
-                    has_grid,
-                    spatial
-                )?
-            ))
-        }
-        Expr::Concept { path, op, value } => {
-            if !has_concept_index {
-                return Err(CompileError(format!(
-                    "concept filter on '{path}' inside on_tile needs the melted concept \
-                     store (concepts_*.parquet)"
-                )));
-            }
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::ConceptHierarchical { .. }),
-                path,
-                "concept",
-            )?;
-            match op {
-                // Same-tile, node-scoped membership: THIS tile carries the (node, value)
-                // in the melted store (tile_id correlates back to t, like edges.src_tile).
-                ConceptOp::Is => Ok(format!(
-                    "t.tileid IN (SELECT tile_id FROM concept_index \
-                     WHERE node_id = '{}' AND concept_id = '{}')",
-                    sql_lit(&node.nodeid),
-                    sql_lit(value)
-                )),
-                ConceptOp::DescendantOrSelfOf => {
-                    if !has_catalog {
-                        return Err(CompileError(format!(
-                            "descendant-or-self on '{path}' needs the concept catalog — \
-                             open with `open_with_catalog`"
-                        )));
-                    }
-                    // This tile's node-scoped concept falls in the DFS interval.
-                    Ok(format!(
-                        "EXISTS (SELECT 1 FROM concept_index ci \
-                           JOIN concepts c ON c.concept_id = ci.concept_id \
-                         WHERE ci.tile_id = t.tileid AND ci.node_id = '{n}' \
-                           AND c.dfs_enter BETWEEN \
-                             (SELECT dfs_enter FROM concepts WHERE concept_id = '{v}') AND \
-                             (SELECT dfs_leave FROM concepts WHERE concept_id = '{v}'))",
-                        n = sql_lit(&node.nodeid),
-                        v = sql_lit(value)
-                    ))
-                }
-            }
-        }
-        Expr::Range { path, lo, hi } => {
-            if !has_ordered {
-                return Err(CompileError(format!(
-                    "range filter on '{path}' inside on_tile needs the melted ordered store"
-                )));
-            }
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::Ordered),
-                path,
-                "range",
-            )?;
-            Ok(format!(
-                "t.tileid IN (SELECT tile_id FROM ordered_index \
-                 WHERE node_id = '{}' AND q_ordered BETWEEN {lo} AND {hi})",
-                sql_lit(&node.nodeid)
-            ))
-        }
-        Expr::Bbox {
-            path,
-            min_lng,
-            min_lat,
-            max_lng,
-            max_lat,
-        } => {
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::SpatialBbox),
-                path,
-                "bbox",
-            )?;
-            Ok(bbox_predicate(
-                "t.",
-                &node.nodeid,
-                *min_lng,
-                *min_lat,
-                *max_lng,
-                *max_lat,
-                spatial,
-            ))
-        }
-        Expr::HasLink { path, target } => {
-            if !has_edges {
-                return Err(CompileError(format!(
-                    "has-link on '{path}' needs the edge table"
-                )));
-            }
-            let (node, _) = resolve(graph, path)?;
-            expect_class(
-                node,
-                registry,
-                |c| matches!(c, IndexClass::Link),
-                path,
-                "link",
-            )?;
-            let cond = match target {
-                Some(t) => format!(" AND target_resource = '{}'", sql_lit(t)),
-                None => String::new(),
-            };
-            Ok(format!(
-                "t.tileid IN (SELECT src_tile FROM edges \
-                 WHERE src_node = '{}' AND src_nodegroup = '{}'{cond})",
-                sql_lit(&node.nodeid),
-                sql_lit(ng)
-            ))
-        }
-        Expr::OnLink {
-            path,
-            model,
-            r#where,
-        } => {
-            if !has_edges {
-                return Err(CompileError(format!(
-                    "on-link path '{path}' needs the edge table"
-                )));
-            }
-            let (link_node, _) = resolve(graph, path)?;
-            expect_class(
-                link_node,
-                registry,
-                |c| matches!(c, IndexClass::Link),
-                path,
-                "link",
-            )?;
-            let target = graphs
-                .iter()
-                .copied()
-                .find(|g| g.graphid == *model)
-                .ok_or_else(|| {
-                    CompileError(format!(
-                        "on-link target model '{model}' not available to the compiler"
-                    ))
-                })?;
-            let inner = compile_expr(
-                r#where,
-                target,
-                graphs,
-                registry,
-                has_catalog,
-                has_edges,
-                has_concept_index,
-                has_ordered,
-                has_grid,
-                spatial,
-            )?;
-            Ok(format!(
-                "t.tileid IN (SELECT src_tile FROM edges \
-                 WHERE src_node = '{}' AND src_nodegroup = '{}' \
-                   AND target_resource IN ({inner}))",
-                sql_lit(&link_node.nodeid),
-                sql_lit(ng)
-            ))
-        }
-        Expr::OnTile(_) => Err(CompileError(
-            "nested on_tile is not supported; flatten the conditions into one on_tile".to_string(),
-        )),
-        // A (reverse) backlink is resource-graph-wide, not a single-tile condition.
-        Expr::Backlink { .. } | Expr::OnBacklink { .. } => Err(CompileError(
-            "backlink cannot be an on_tile child — it is not node-scoped".to_string(),
-        )),
-        // A grid-box is a resource-level spatial prune, not a single-tile condition.
-        Expr::GridBox { .. } => Err(CompileError(
-            "grid_box cannot be an on_tile child — it is a resource-level spatial prune"
-                .to_string(),
         )),
     }
 }
@@ -1229,8 +1310,56 @@ mod tests {
             target: Some(target.into()),
         }
     }
+    fn hop(inner: Expr) -> Expr {
+        Expr::OnLink {
+            path: "related".into(),
+            model: "g".into(),
+            r#where: Box::new(inner),
+        }
+    }
+    /// `chain(k)` = k `related` steps ending at `seed`: a `HasLink` leaf under
+    /// `k - 1` nested hops. `chain(k)` contains `chain(k - 1)`.
+    fn chain(k: usize) -> Expr {
+        (1..k).fold(links_to("seed"), |inner, _| hop(inner))
+    }
+    /// The unrolled transitive query: `Any(chain(1), …, chain(d))`.
+    fn unrolled(d: usize) -> Expr {
+        Expr::Any((1..=d).map(chain).collect())
+    }
+    /// Edge-table reads in the lowered SQL — one per hop/leaf actually evaluated.
+    fn edge_reads(sql: &str) -> usize {
+        sql.matches("FROM edges WHERE").count()
+    }
+
     const UNIVERSE: &str = "SELECT DISTINCT resource_id FROM tiles \
                             WHERE nodegroup_id IN ('ng-link', 'ng-name')";
+
+    #[test]
+    fn set_operands_are_parenthesized() {
+        // Without the parens, `a INTERSECT b EXCEPT c INTERSECT d` regroups under
+        // DuckDB precedence to `(a ∩ b) EXCEPT (c ∩ d)` — the bug that made an
+        // All[…] grow when a Not was added. Each operand must be wrapped.
+        let leaf = |t: &str| {
+            format!(
+                "SELECT DISTINCT src_resource AS resource_id FROM edges \
+                 WHERE src_node = 'n-link' AND target_resource = '{t}'"
+            )
+        };
+        let sql = lower(&Expr::All(vec![
+            links_to("a"),
+            Expr::Not(Box::new(links_to("x"))),
+            links_to("c"),
+        ]));
+        assert_eq!(
+            sql,
+            format!(
+                "({})\nINTERSECT\n({UNIVERSE} EXCEPT ({}))\nINTERSECT\n({})",
+                leaf("a"),
+                leaf("x"),
+                leaf("c")
+            )
+        );
+    }
 
     #[test]
     fn vacuous_and_negated_lowerings_are_model_scoped() {
@@ -1264,14 +1393,67 @@ mod tests {
     }
 
     #[test]
-    fn set_join_parenthesizes_every_operand() {
-        // Without the parens, `a INTERSECT b EXCEPT c INTERSECT d` regroups under
-        // DuckDB precedence to `(a ∩ b) EXCEPT (c ∩ d)` — the bug that made an
-        // All[…] grow when a Not was added. Each operand must be wrapped.
-        let sql = set_join(
-            vec!["a".into(), "b EXCEPT x".into(), "c".into()],
-            "INTERSECT",
+    fn a_query_without_repeats_has_no_cte() {
+        // A plain chain is the nested semijoin it always was.
+        let sql = lower(&chain(3));
+        assert!(!sql.contains("WITH"), "{sql}");
+        assert_eq!(edge_reads(&sql), 3);
+        assert_eq!(
+            sql,
+            "SELECT DISTINCT src_resource AS resource_id FROM edges \
+             WHERE src_node = 'n-link' AND src_nodegroup = 'ng-link' AND target_resource IN (\
+             SELECT DISTINCT src_resource AS resource_id FROM edges \
+             WHERE src_node = 'n-link' AND src_nodegroup = 'ng-link' AND target_resource IN (\
+             SELECT DISTINCT src_resource AS resource_id FROM edges \
+             WHERE src_node = 'n-link' AND target_resource = 'seed'))"
         );
-        assert_eq!(sql, "(a)\nINTERSECT\n(b EXCEPT x)\nINTERSECT\n(c)");
+    }
+
+    #[test]
+    fn unrolled_chains_share_their_prefixes() {
+        // G2: Any(chain_1..chain_d) evaluates d edge semijoins, not 1 + 2 + … + d.
+        for d in [2usize, 4, 8, 10] {
+            let sql = lower(&unrolled(d));
+            assert_eq!(edge_reads(&sql), d, "depth {d}:\n{sql}");
+            // chain_1 … chain_{d-1} are each read twice (by the union and by the
+            // next chain); chain_d once, so it stays inline.
+            assert_eq!(sql.matches(" AS MATERIALIZED (").count(), d - 1, "{sql}");
+        }
+        assert_eq!(
+            lower(&unrolled(2)),
+            "WITH _rm1 AS MATERIALIZED (SELECT DISTINCT src_resource AS resource_id FROM edges \
+             WHERE src_node = 'n-link' AND target_resource = 'seed')\n\
+             (SELECT resource_id FROM _rm1)\nUNION\n\
+             (SELECT DISTINCT src_resource AS resource_id FROM edges \
+             WHERE src_node = 'n-link' AND src_nodegroup = 'ng-link' AND target_resource IN (\
+             SELECT resource_id FROM _rm1))"
+        );
+    }
+
+    #[test]
+    fn only_plans_read_twice_become_ctes() {
+        // X = hop(hop(seed)) appears twice; its inner hop(seed) and the leaf are
+        // read only through X, so X alone is shared and they stay inline in it.
+        let x = chain(3);
+        let sql = lower(&Expr::All(vec![
+            x.clone(),
+            Expr::Not(Box::new(Expr::All(vec![x, links_to("other")]))),
+        ]));
+        assert_eq!(sql.matches(" AS MATERIALIZED (").count(), 1, "{sql}");
+        assert_eq!(edge_reads(&sql), 4, "{sql}");
+    }
+
+    #[test]
+    fn the_model_universe_is_shared_between_negations() {
+        let sql = lower(&Expr::Any(vec![
+            Expr::Not(Box::new(links_to("a"))),
+            Expr::Not(Box::new(links_to("b"))),
+        ]));
+        assert_eq!(sql.matches("FROM tiles").count(), 1, "{sql}");
+        assert_eq!(
+            sql.matches("SELECT resource_id FROM _rm1 EXCEPT (").count(),
+            2,
+            "{sql}"
+        );
     }
 }
