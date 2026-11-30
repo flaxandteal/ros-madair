@@ -466,8 +466,9 @@ impl ArtifactEntry {
 /// `layer-<i>/source-manifest.json` / `source-attestations.json`, listed and
 /// hashed in [`SliceLayer::artifacts`] like every other slice file.
 ///
-/// So from a slice ALONE a reader can:
-///  * re-hash the slice's files against this manifest (internal consistency);
+/// So from a slice ALONE a reader ([`verify::verify_slice`]) can:
+///  * re-hash the slice's files against this manifest and refuse unlisted data
+///    files (internal consistency);
 ///  * re-check the carried source manifest + attestations
 ///    ([`attest::check_head_bytes`]): that the publisher's key really signed a
 ///    manifest with that `snapshot_id`, and that the recorded signer is the one
@@ -479,10 +480,16 @@ impl ArtifactEntry {
 ///    The publisher's signature covers the source manifest, never the slice. (A
 ///    cryptographic subset proof needs per-row-group commitments in the source
 ///    manifest — not built.)
-///  * **who cut it, or that the record is honest.** This manifest is NOT signed:
-///    anyone who can write the directory can rewrite the files, their hashes and
-///    the recorded trust together. The carried evidence stops one specific lie —
-///    naming a signer who never signed such a manifest — and no other.
+///  * **who cut it, or that the record is honest — unless the slice is signed.**
+///    This manifest carries no signature of its own. UNSIGNED, anyone who can
+///    write the directory can rewrite the files, their hashes and the recorded
+///    trust together; the carried evidence then stops one specific lie — naming a
+///    signer who never signed such a manifest — and no other. SIGNED by the
+///    cutting device (a detached `attestations.json` at the slice root over
+///    [`attest::slice_id`] of this file's bytes, in the slice role), the slice
+///    verifies as [`attest::HeadTrust::Derived`]: the device key vouches that it
+///    cut these files and that they are unaltered — which is still the device's
+///    word, not the publisher's, for the rows themselves.
 ///  * for a source read over HTTP, that the source's DATA FILES matched its
 ///    manifest (range reads never compare file bytes with the manifest's hashes).
 ///
