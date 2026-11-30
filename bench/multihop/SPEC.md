@@ -43,6 +43,12 @@ have at least one outgoing edge on the first hop. Report p50/p95 over seeds.
 | C2 | Every resource linking to the seed Building, any predicate | 1 |
 | C3 | Count of distinct keyholders per Organisation across all Buildings (via `member_of`) | 2, dense |
 
+Resolved semantics (lead, after WP0.4): **Q1 excludes the seed.** **Q2 and Q5 return the root
+only** (the ancestor with no outgoing link on that predicate), one row. **C3 is the real
+aggregate**; an IR that only selects the organisations must be paired with the SQL that
+counts. `hop_frontier` counts nodes *first reached* at each depth (BFS, deduplicated against
+shallower depths).
+
 Transitive queries (Q1, Q2, Q5) may be unrolled to fixed depth where the IR cannot express
 variable length; the audit records that.
 
