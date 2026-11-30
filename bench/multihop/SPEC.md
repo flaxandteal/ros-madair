@@ -52,6 +52,30 @@ shallower depths).
 Transitive queries (Q1, Q2, Q5) may be unrolled to fixed depth where the IR cannot express
 variable length; the audit records that.
 
+## Frontier-size dimension (added after the first G0 review)
+
+Q1–Q7 all start from one seed and keep 1–5 nodes per hop, so they only measure each
+system's fixed cost per query. F1 and F2 vary the frontier (nodes expanded per hop).
+Parameters come from `<corpus>/frontier.json`, written by `bench/multihop/frontier_seeds.py`
+(lead-owned). It is **not** in the corpus fingerprint; it carries `corpus_fingerprint` and a
+harness must refuse it if that differs from `READY`.
+
+| Id | Shape | Parameter |
+|---|---|---|
+| F1 | Organisation seed → Persons whose `member_of` is the seed → `lives_at` → `keyholder`; distinct Persons (the keyholders) | one seed; buckets by the seed's member count ≈ 1, 10, 100, 1000, … (`F1.buckets[].seeds`, ≤ 5 seeds each) |
+| F2 | Buildings in a bbox (any role) → `keyholder` → `member_of`; distinct Organisations | no seed; concentric bboxes holding ≈ 10, 100, 1000, 10000, … Buildings (`F2.buckets[].bbox`, inclusive bounds as C1) |
+
+F1 is the "district entity" case: one seed whose first hop fans out. F2 is the "area" case:
+a filter result is the frontier. Only buckets present in `frontier.json` are run (a scale
+may lack the largest).
+
+Results: one record **per bucket**, `query` = `"F1@<bucket>"` / `"F2@<bucket>"`, same fields
+as the other queries, with `hop_frontier_p50` filled (F1: `[members, buildings, keyholders]`;
+F2: `[buildings, keyholders, organisations]`). F1 times each seed like Q1–Q7 (p50/p95 over
+the bucket's seeds); F2 is seedless like C1 (20 timed runs after warm-up). Answers are
+verified against the CSV reference like every other query. Bytes (`hop_bytes`) treat F1 as a
+chain and F2 as a full-query wire measurement.
+
 ## Files and ownership
 
 Repo: `magic/RosMadair-sandbox-parquet`, branch `feat/multihop`. Agents create only the files

@@ -1,0 +1,3 @@
+-- F1: compiled by ros_madair_compile::compile_query (seed Some("03000000-0000-4000-8000-000000000bab"))
+-- (IR-native: no $SELF splice; shown for the first bucket's parameters)
+SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '01b00003-0000-4000-8000-000000000000' AND src_nodegroup = '01c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '02b00004-0000-4000-8000-000000000000' AND src_nodegroup = '02c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT DISTINCT src_resource AS resource_id FROM edges WHERE src_node = '02b00002-0000-4000-8000-000000000000' AND target_resource = '03000000-0000-4000-8000-000000000bab'))

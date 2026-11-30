@@ -142,6 +142,42 @@ predicate band (no src-sorted copy of the edges). Compiled Q4 on native+ART regr
 - Hops nest as `IN (subquery)` semijoins (leaf first), consistent with the §9 finding that
   semijoins, not inlined `IN` lists, are the right lowering.
 
+## Frontier-size queries F1 / F2 (SPEC "Frontier-size dimension")
+
+| Query | IR file | Compiles | Expressible in IR alone | Lowered shape | Gap |
+|---|---|---|---|---|---|
+| F1 | `queries/F1.json` | y | **yes** | 3-deep nested `edges` semijoin; leaf is `HasLink(member_of, target = seed)` | none |
+| F2 | `queries/F2.json` | y | **yes** | 2-deep nested `edges` semijoin over a `tiles` geo-overlap leaf (`Bbox`) | none |
+
+Both are IR-native (no `$SELF` splice, no hand SQL): F1's first hop is a reverse hop, like Q7,
+and F2 starts from a filter. The harness also runs both through
+`DuckReader::open_layers(..).resolve_ids_linked(..)` and asserts identical ids. Lowered SQL:
+`queries/lowered/F1.sql`, `F2.sql`. Placeholders: `"$SEED"` (F1), `"$BBOX.min_lng"` etc. (F2),
+filled per bucket from `<corpus>/frontier.json`.
+
+`hop_frontier_p50` for F1/F2 is the **plain distinct set size at each hop** (F1 `[members,
+buildings, keyholders]`, F2 `[buildings, keyholders, organisations]`), not the first-reached
+(BFS-deduplicated) count used for Q1–Q7: the point of F1/F2 is the number of nodes expanded,
+and F1's members and keyholders are both Persons. The harness aborts if the hop-1 size differs
+from `frontier.json` (`first_hop` / `buildings`). The baselines report the same values
+(confirmed by the lead), so the frontier columns are directly comparable across systems.
+
+What in the compiled SQL scales with the frontier (read off the SQL; not profiled):
+- **F1 leaf** `edges WHERE src_node = <member_of> AND target_resource = '<seed>'` — the one hop
+  that uses the `(src_node, target_resource)` sort, so it is a pruned point read at any size.
+- **Every forward hop** (`… AND src_resource IN (<frontier>)`) scans the whole predicate band
+  (`lives_at` 74k, `keyholder` 117k, `member_of` 78k rows at 1M) and hash-probes the frontier;
+  the band is not sorted by `src_resource`, so nothing below the band prunes. Cost is therefore
+  ~flat in the frontier and linear in the band: at 1M, F1 goes 12 → 18 ms and F2 19 → 24 ms
+  while the frontier grows 1 → ~400 and 10 → 10,000. The frontier-dependent part will only
+  show once the band is large (10M/100M) or the reads are remote (bytes, WP0.3).
+- **F2 leaf** `SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = … AND NOT (geo_* …)`
+  reads the `tiles` view over every model's file; only Building tiles carry `geo_*`, and
+  pruning depends on the tiles' cluster-key order giving tight row-group geo min/max.
+- Each hop is `SELECT DISTINCT … IN (SELECT DISTINCT …)`: a hash aggregate per level, which
+  grows with the frontier but is small next to the band scan at these sizes.
+- Neither query hits G4 (no `Not`, no `All([])`), so there is no all-model `tiles EXCEPT` scan.
+
 ## Corpus properties that shape the numbers (documented, generator unchanged)
 - **Resource #0 of every model is a hub on every incoming predicate at once.** `pick()` draws
   25% of targets from `n · u⁴`, which concentrates on the lowest indices, and every predicate

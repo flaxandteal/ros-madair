@@ -177,3 +177,29 @@ fn backlink_finds_all_referrers_across_predicates() {
 
     eprintln!("OK: untyped backlinks resolve across predicates and negate soundly");
 }
+
+/// `set_threads` is a tuning knob: it takes effect on the reader's own DuckDB instance,
+/// reads back through `threads()`, rejects 0, and never changes an answer.
+#[test]
+fn set_threads_takes_effect_and_leaves_answers_unchanged() {
+    let (pq, graph) = corpus();
+    let registry = default_registry();
+    let duck = DuckReader::open(pq.to_str().unwrap()).expect("open");
+    let ids = || {
+        let mut v = duck
+            .resolve_ids(&q(Expr::Backlink { target: T.into() }), &graph, &registry)
+            .unwrap();
+        v.sort();
+        v
+    };
+    let before = ids();
+    assert!(!before.is_empty());
+
+    for n in [1usize, 2] {
+        duck.set_threads(n).expect("set_threads");
+        assert_eq!(duck.threads().unwrap(), n, "threads() reads the setting back");
+        assert_eq!(ids(), before, "answer is independent of thread count ({n})");
+    }
+    assert!(duck.set_threads(0).is_err(), "0 threads is rejected");
+    assert_eq!(duck.threads().unwrap(), 2, "a rejected value leaves the setting alone");
+}

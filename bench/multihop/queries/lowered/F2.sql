@@ -1,0 +1,3 @@
+-- F2: compiled by ros_madair_compile::compile_query (seed None)
+-- (IR-native: no $SELF splice; shown for the first bucket's parameters)
+SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '02b00002-0000-4000-8000-000000000000' AND src_nodegroup = '02c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '01b00003-0000-4000-8000-000000000000' AND src_nodegroup = '01c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '01c00000-0000-4000-8000-000000000000' AND NOT (geo_min_lng > 80.270811 OR geo_max_lng < 80.269189 OR geo_min_lat > 13.080811 OR geo_max_lat < 13.079189)))

@@ -1,0 +1,105 @@
+{
+  "id": "F2",
+  "shape": "Buildings in a bbox (any role) -> keyholder -> member_of; distinct Organisations",
+  "seed_model": null,
+  "unrolled": false,
+  "params": "frontier.json F2.buckets[].bbox ($BBOX.*)",
+  "query": {
+    "model": "Organisation",
+    "where": {
+      "on_backlink": {
+        "path": "member_of",
+        "model": "Person",
+        "where": {
+          "on_backlink": {
+            "path": "keyholder",
+            "model": "Building",
+            "where": {
+              "bbox": {
+                "path": "footprint",
+                "min_lng": "$BBOX.min_lng",
+                "min_lat": "$BBOX.min_lat",
+                "max_lng": "$BBOX.max_lng",
+                "max_lat": "$BBOX.max_lat"
+              }
+            }
+          }
+        }
+      }
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Building",
+      "where": {
+        "bbox": {
+          "path": "footprint",
+          "min_lng": "$BBOX.min_lng",
+          "min_lat": "$BBOX.min_lat",
+          "max_lng": "$BBOX.max_lng",
+          "max_lat": "$BBOX.max_lat"
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Person",
+      "where": {
+        "on_backlink": {
+          "path": "keyholder",
+          "model": "Building",
+          "where": {
+            "bbox": {
+              "path": "footprint",
+              "min_lng": "$BBOX.min_lng",
+              "min_lat": "$BBOX.min_lat",
+              "max_lng": "$BBOX.max_lng",
+              "max_lat": "$BBOX.max_lat"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Organisation",
+      "where": {
+        "on_backlink": {
+          "path": "member_of",
+          "model": "Person",
+          "where": {
+            "on_backlink": {
+              "path": "keyholder",
+              "model": "Building",
+              "where": {
+                "bbox": {
+                  "path": "footprint",
+                  "min_lng": "$BBOX.min_lng",
+                  "min_lat": "$BBOX.min_lat",
+                  "max_lng": "$BBOX.max_lng",
+                  "max_lat": "$BBOX.max_lat"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "frontier": "plain distinct set size at each hop [buildings, keyholders, organisations]",
+  "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1."
+}

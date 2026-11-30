@@ -749,6 +749,28 @@ impl DuckReader {
         }
     }
 
+    /// Limit this reader's DuckDB instance to `n` worker threads (`SET threads`).
+    ///
+    /// Every `open*` leaves DuckDB at its default (one thread per core). Small, selective
+    /// queries are often no faster — and over `open_http*` fetch more bytes — at a high
+    /// thread count, so a caller on a constrained device, or one that wants reproducible
+    /// range-read counts, can lower it. A tuning knob only: results never depend on it.
+    /// `n == 0` is rejected by DuckDB. Applies to subsequent queries on this reader.
+    pub fn set_threads(&self, n: usize) -> Result<(), DuckError> {
+        self.conn.execute_batch(&format!("SET threads = {n};"))?;
+        Ok(())
+    }
+
+    /// The worker-thread count this reader's DuckDB instance is currently using.
+    pub fn threads(&self) -> Result<usize, DuckError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT current_setting('threads')::BIGINT",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
+    }
+
     /// Row count of the `tiles` view (whole snapshot, or a slice). Test/diagnostic.
     pub fn count_tiles(&self) -> Result<usize, DuckError> {
         let n: i64 = self

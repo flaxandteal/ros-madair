@@ -1,0 +1,441 @@
+[
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "Q3",
+  "seeds": 20,
+  "p50_ms": 8.872,
+  "p95_ms": 10.491,
+  "rows_out_p50": 3.0,
+  "hop_frontier_p50": [
+   2.5,
+   2.0,
+   3.0,
+   3.0
+  ],
+  "warm": true,
+  "notes": "timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "Q4",
+  "seeds": 20,
+  "p50_ms": 9.31,
+  "p95_ms": 10.517,
+  "rows_out_p50": 5.0,
+  "hop_frontier_p50": [
+   1.5,
+   1.5,
+   5.0
+  ],
+  "warm": true,
+  "notes": "seed excluded from the answer | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "Q6",
+  "seeds": 20,
+  "p50_ms": 12.16,
+  "p95_ms": 24.917,
+  "rows_out_p50": 1.0,
+  "hop_frontier_p50": [
+   1.0,
+   1.0,
+   3.5,
+   1.0
+  ],
+  "warm": true,
+  "notes": "the seed's own policy counts among 'Policies with that insurer' | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "Q7",
+  "seeds": 20,
+  "p50_ms": 7.811,
+  "p95_ms": 8.718,
+  "rows_out_p50": 1.0,
+  "hop_frontier_p50": [
+   1.5,
+   1.0,
+   1.0
+  ],
+  "warm": true,
+  "notes": "timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "C1",
+  "seeds": 0,
+  "p50_ms": 5.045,
+  "p95_ms": 5.523,
+  "rows_out_p50": 7967,
+  "hop_frontier_p50": [
+   7967
+  ],
+  "warm": true,
+  "notes": "seedless: p50/p95 over 20 timed runs; inclusive bbox | single-vertex GRAPH_TABLE pattern with filter | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "C2",
+  "seeds": 20,
+  "p50_ms": 8.137,
+  "p95_ms": 8.911,
+  "rows_out_p50": 2.0,
+  "hop_frontier_p50": [
+   2.0
+  ],
+  "warm": true,
+  "notes": "UNION of one GRAPH_TABLE pattern per predicate into Building (lives_at, holds_keys_for, covers) | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "C3",
+  "seeds": 0,
+  "p50_ms": 238.667,
+  "p95_ms": 258.444,
+  "rows_out_p50": 76637,
+  "hop_frontier_p50": [
+   570768,
+   76637
+  ],
+  "warm": true,
+  "notes": "seedless: p50/p95 over 20 timed runs; real aggregate, rows_out = organisations with >=1 keyholder | GRAPH_TABLE pattern + SQL GROUP BY | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F1@1",
+  "seeds": 5,
+  "p50_ms": 7.973,
+  "p95_ms": 8.971,
+  "rows_out_p50": 0,
+  "hop_frontier_p50": [
+   1,
+   1,
+   0
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F1@10",
+  "seeds": 5,
+  "p50_ms": 9.43,
+  "p95_ms": 10.908,
+  "rows_out_p50": 15,
+  "hop_frontier_p50": [
+   10,
+   9,
+   15
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F1@100",
+  "seeds": 5,
+  "p50_ms": 42.652,
+  "p95_ms": 44.188,
+  "rows_out_p50": 150,
+  "hop_frontier_p50": [
+   100,
+   95,
+   150
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F1@1000",
+  "seeds": 5,
+  "p50_ms": 43.632,
+  "p95_ms": 46.656,
+  "rows_out_p50": 1325,
+  "hop_frontier_p50": [
+   937,
+   881,
+   1325
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F1@10000",
+  "seeds": 1,
+  "p50_ms": 53.096,
+  "p95_ms": 53.096,
+  "rows_out_p50": 15522,
+  "hop_frontier_p50": [
+   11853,
+   10899,
+   15522
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F2@10",
+  "seeds": 0,
+  "p50_ms": 14.985,
+  "p95_ms": 17.329,
+  "rows_out_p50": 12,
+  "hop_frontier_p50": [
+   10,
+   12,
+   12
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | bbox filter inside the GRAPH_TABLE vertex pattern | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F2@100",
+  "seeds": 0,
+  "p50_ms": 31.775,
+  "p95_ms": 34.026,
+  "rows_out_p50": 152,
+  "hop_frontier_p50": [
+   100,
+   155,
+   152
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | bbox filter inside the GRAPH_TABLE vertex pattern | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F2@1000",
+  "seeds": 0,
+  "p50_ms": 32.619,
+  "p95_ms": 34.914,
+  "rows_out_p50": 1447,
+  "hop_frontier_p50": [
+   1002,
+   1503,
+   1447
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | bbox filter inside the GRAPH_TABLE vertex pattern | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F2@10000",
+  "seeds": 0,
+  "p50_ms": 37.927,
+  "p95_ms": 42.239,
+  "rows_out_p50": 12509,
+  "hop_frontier_p50": [
+   10001,
+   14550,
+   12509
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | bbox filter inside the GRAPH_TABLE vertex pattern | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "duckpgq",
+  "version": "DuckDB v1.5.6 + duckpgq 61f5d082",
+  "scale_edges": 9983448,
+  "query": "F2@100000",
+  "seeds": 0,
+  "p50_ms": 68.359,
+  "p95_ms": 72.314,
+  "rows_out_p50": 60062,
+  "hop_frontier_p50": [
+   100004,
+   129403,
+   60062
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | bbox filter inside the GRAPH_TABLE vertex pattern | timed in-process (no network); DuckDB threads=20; SQL re-planned every run with the seed as a literal",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "config": {
+   "memory_limit": "8GB",
+   "threads": 20,
+   "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
+   "client": "duckdb python package (same engine build as the CLI), in-process"
+  },
+  "timed_runs_per_seed": 20
+ }
+]

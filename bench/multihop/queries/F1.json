@@ -1,0 +1,93 @@
+{
+  "id": "F1",
+  "shape": "Organisation seed -> Persons whose member_of is the seed -> lives_at -> keyholder; distinct Persons (the keyholders)",
+  "seed_model": "Organisation",
+  "unrolled": false,
+  "params": "frontier.json F1.buckets[].seeds ($SEED)",
+  "query": {
+    "model": "Person",
+    "where": {
+      "on_backlink": {
+        "path": "keyholder",
+        "model": "Building",
+        "where": {
+          "on_backlink": {
+            "path": "lives_at",
+            "model": "Person",
+            "where": {
+              "has_link": {
+                "path": "member_of",
+                "target": "$SEED"
+              }
+            }
+          }
+        }
+      }
+    },
+    "measures": [
+      "select_ids"
+    ],
+    "limit": null
+  },
+  "hop_prefixes": [
+    {
+      "model": "Person",
+      "where": {
+        "has_link": {
+          "path": "member_of",
+          "target": "$SEED"
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Building",
+      "where": {
+        "on_backlink": {
+          "path": "lives_at",
+          "model": "Person",
+          "where": {
+            "has_link": {
+              "path": "member_of",
+              "target": "$SEED"
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    },
+    {
+      "model": "Person",
+      "where": {
+        "on_backlink": {
+          "path": "keyholder",
+          "model": "Building",
+          "where": {
+            "on_backlink": {
+              "path": "lives_at",
+              "model": "Person",
+              "where": {
+                "has_link": {
+                  "path": "member_of",
+                  "target": "$SEED"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measures": [
+        "select_ids"
+      ],
+      "limit": null
+    }
+  ],
+  "frontier": "plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)",
+  "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set)."
+}

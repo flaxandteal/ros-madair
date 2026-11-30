@@ -4,7 +4,17 @@ query set, warm, 20 seeds, SPEC result format.
 
   python -I run.py --corpus DIR --duckdb DB --scale LABEL [--systems neo4j,duckpgq,duckdb-sql]
                    [--runs 5] [--queries Q1,...] [--bbox minx,miny,maxx,maxy] [--timeout 120]
-                   [--out RESULTS_DIR]
+                   [--out RESULTS_DIR] [--merge]
+
+--queries takes Q1..Q7, C1..C3, F1, F2 (every bucket in DIR/frontier.json) or one bucket as
+F1@100 / F2@1000. F1/F2 are skipped with a message when DIR has no frontier.json; the file
+is refused if its corpus_fingerprint differs from READY / stats.json+seeds.json. Each bucket
+is one record, query "F1@<bucket>" / "F2@<bucket>". For duckdb-sql F1/F2 the record also
+carries threads1_p50_ms / threads1_p95_ms (same timing protocol after SET threads=1), since
+Neo4j Community runs each query on one thread.
+--check-only runs the guards and builds the reference answers, then exits without timing.
+--merge keeps the records already in the output file for queries not run this time (refused
+if their corpus_fingerprint differs).
 
 DIR holds stats.json, seeds.json and params.json (C1 bbox). Neo4j must already be up
 (neo4j_ctl.py start). Writes RESULTS_DIR/{neo4j,duckpgq,duckdb-sql}-LABEL.json.
@@ -17,7 +27,7 @@ value make_corpus.sh writes into READY (corpus_fingerprint_sha1 kept for older r
 Timing: per (system, query), one global warm-up pass over every seed first (JIT / caches);
 then per seed, 1 warm-up then --runs timed executions; the seed's time is the median of
 its timed runs; p50/p95 are over the 20 seed times (p95 = nearest rank, i.e. 19th of 20).
-Seedless queries (C1, C3) use 20 timed runs after 1 warm-up instead. Times are client wall
+Seedless queries (C1, C3, F2) use 20 timed runs after 1 warm-up instead. Times are client wall
 clock including fetching every row (Neo4j: Bolt round trip on localhost; DuckDB: in-process).
 Neo4j server-side time (result_available_after + result_consumed_after) is also recorded.
 
@@ -29,8 +39,10 @@ import argparse, hashlib, json, math, os, re, statistics, sys, threading, time
 import duckdb
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-QUERIES = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "C1", "C2", "C3"]
-SEEDLESS = {"C1", "C3"}
+QUERIES = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "C1", "C2", "C3", "F1", "F2"]
+SEEDLESS = {"C1", "C3", "F2"}
+BBOXED = {"C1", "F2"}
+FRONTIER = {"F1", "F2"}
 UUID = re.compile(r"^[0-9a-fA-F-]{36}$")
 INTO_BUILDING = {("Person", "lives_at"), ("Organisation", "holds_keys_for"), ("Policy", "covers")}
 
@@ -45,6 +57,8 @@ PLANS = {
     "Q6": ("path", [("insured_by", "f"), ("insurer", "f"), ("insurer", "r"), ("covers", "f")]),
     "Q7": ("path", [("lives_at", "r"), ("carer", "f"), ("lives_at", "f")]),
     "C2": ("path", [("*building", "r")]),
+    "F1": ("path", [("member_of", "r"), ("lives_at", "f"), ("keyholder", "f")]),
+    "F2": ("path", [("keyholder", "f"), ("member_of", "f")]),  # after the bbox scan
 }
 EXCLUDE_SEED = {"Q1", "Q4"}
 ROOT_ONLY = {"Q2", "Q5"}
@@ -73,6 +87,13 @@ NOTES = {
     ("*", "C3"): "seedless: p50/p95 over 20 timed runs; real aggregate, rows_out = organisations with >=1 keyholder",
     ("duckpgq", "C3"): "GRAPH_TABLE pattern + SQL GROUP BY",
 }
+NOTES.update({
+    ("*", "F1"): "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds",
+    ("*", "F2"): "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role",
+    ("neo4j", "F2"): "point.withinBBox on POINT-indexed b.location",
+    ("duckpgq", "F2"): "bbox filter inside the GRAPH_TABLE vertex pattern",
+    ("duckdb-sql", "F2"): "plain SQL filter, no spatial index",
+})
 VAR_LEN = {"Q1", "Q2", "Q5"}
 
 
@@ -209,6 +230,11 @@ def ref_expand(duck, q, seed, bbox):
     plan = PLANS[q]
     if plan[0] == "path":
         front, fr = {seed}, []
+        if q == "F2":
+            front = {r[0] for r in c.execute(
+                "SELECT id FROM n_Building WHERE lng >= ? AND lng <= ? AND lat >= ? AND lat <= ?",
+                [bbox[0], bbox[2], bbox[1], bbox[3]]).fetchall()}
+            fr.append(len(front))
         for i, (p, d) in enumerate(plan[1]):
             front = step(front, p, d)
             if q == "Q6" and i == 3 and front:
@@ -250,6 +276,9 @@ def main():
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--duck-mem", default="8GB")
     ap.add_argument("--out", default=os.path.join(HERE, "..", "results"))
+    ap.add_argument("--merge", action="store_true")
+    ap.add_argument("--check-only", action="store_true",
+                    help="run the corpus guard, the frontier.json check and the reference expansion, then exit")
     a = ap.parse_args()
 
     seeds = json.load(open(os.path.join(a.corpus, "seeds.json")))
@@ -304,11 +333,52 @@ def main():
         sys.exit("CORPUS GUARD: loaded databases do not match stats.json; reload them.\n  " + "\n  ".join(bad[:30]))
     print(f"corpus guard OK: {sum(want_n.values())} nodes, {scale_edges} edges, fingerprint {fingerprint[:12]}")
 
+    # Jobs: (label, base query, seed list, bbox). F1/F2 expand to one job per frontier.json bucket.
+    frontier, fr_p = None, os.path.join(a.corpus, "frontier.json")
+    if any(q.split("@")[0] in FRONTIER for q in queries):
+        if not os.path.exists(fr_p):
+            print(f"F1/F2 skipped: no {fr_p}")
+        else:
+            frontier = json.load(open(fr_p))
+            if frontier.get("corpus_fingerprint") != fingerprint:
+                sys.exit(f"CORPUS GUARD: frontier.json corpus_fingerprint {str(frontier.get('corpus_fingerprint'))[:12]} "
+                         f"!= corpus {fingerprint[:12]}; regenerate it with frontier_seeds.py")
+    jobs = []
+    for q in queries:
+        base, _, only = q.partition("@")
+        if base not in FRONTIER:
+            jobs.append((q, q, [None] if q in SEEDLESS else seeds[q], bbox))
+            continue
+        if frontier is None:
+            continue
+        bk = [b for b in frontier[base]["buckets"] if not only or b["bucket"] == only]
+        if only and not bk:
+            sys.exit(f"{q}: no such bucket in frontier.json")
+        for b in bk:
+            if base == "F1":
+                jobs.append((f"F1@{b['bucket']}", "F1", b["seeds"], None))
+            else:
+                bb = b["bbox"]
+                jobs.append((f"F2@{b['bucket']}", "F2", [None],
+                             [bb["min_lng"], bb["min_lat"], bb["max_lng"], bb["max_lat"]]))
+
     # Reference answers + frontiers
     ref = {}
-    for q in queries:
-        for s in ([None] if q in SEEDLESS else seeds[q]):
-            ref[(q, s)] = ref_expand(duck, q, s, bbox)
+    for label, base, sl, jb in jobs:
+        for s in sl:
+            ref[(label, s)] = ref_expand(duck, base, s, jb)
+    if frontier:
+        for label, base, sl, jb in jobs:
+            if base == "F1":
+                b = next(x for x in frontier["F1"]["buckets"] if label == f"F1@{x['bucket']}")
+                got = [ref[(label, s)][1][0] for s in sl]
+                if got != b["first_hop"]:
+                    sys.exit(f"{label}: member counts {got} != frontier.json first_hop {b['first_hop']}")
+            elif base == "F2":
+                b = next(x for x in frontier["F2"]["buckets"] if label == f"F2@{x['bucket']}")
+                if ref[(label, None)][1][0] != b["buildings"]:
+                    sys.exit(f"{label}: {ref[(label, None)][1][0]} buildings in bbox != frontier.json {b['buildings']}")
+        print("frontier.json OK: fingerprint matches; F1 member counts and F2 building counts match the loaded DB")
     if "C1" in queries and c1_expected is not None:
         n = len(ref[("C1", None)][0])
         print(f"C1 bbox {bbox}: {n} rows (generator expected_rows {c1_expected})"
@@ -319,71 +389,93 @@ def main():
         print(f"Q1: {cyc}/{len(seeds['Q1'])} seeds lie on a see_also cycle of length <= 4 "
               "(only these differ between seed-included and seed-excluded semantics)")
 
+    if a.check_only:
+        print(f"check-only: guard passed for {','.join(systems)}; reference built for {len(jobs)} jobs; no timings run")
+        return
+
     out = {k: [] for k in ("neo4j", "duckpgq", "duckdb-sql")}
     mism = []
     for system in systems:
-        for q in queries:
+        for label, q, sl, jb in jobs:
             text = read(DIALECT[system], q)
             if text is None:
                 print(f"{system} {q}: no query file", file=sys.stderr)
                 continue
-            sl = [None] if q in SEEDLESS else seeds[q]
-            times, server, rows_n, fronts, timeouts, errors = [], [], [], [], 0, []
+            seedless = q in SEEDLESS
+            reps = 20 if seedless else a.runs
+
+            def nparams(s):
+                if q in BBOXED:
+                    return dict(zip(["minx", "miny", "maxx", "maxy"], jb))
+                return {"seed": s} if s else {}
 
             def once(s):
                 if system == "neo4j":
-                    p = {"seed": s} if s else {}
-                    if q == "C1":
-                        p = dict(zip(["minx", "miny", "maxx", "maxy"], bbox))
-                    return neo.run(text, p, a.timeout)
-                return duck.run(sql_fill(text, s, bbox), a.timeout)
+                    return neo.run(text, nparams(s), a.timeout)
+                return duck.run(sql_fill(text, s, jb), a.timeout)
 
-            # global warm-up pass so JIT / plan-cache / buffer warm-up is not charged to early seeds
-            for s in sl * (3 if q in SEEDLESS else 1):
-                try:
-                    once(s)
-                except Exception:
-                    pass
-            for s in sl:
-                ans_ref, fr = ref[(q, s)]
-                reps = 20 if q in SEEDLESS else a.runs
-                per = []
-                try:
-                    for i in range(1 + reps):
-                        ms, rows, srv = once(s)
-                        if i == 0:
-                            got = {tuple(r) if len(r) > 1 else r[0] for r in rows}
-                            if len(got) != len(rows):
-                                errors.append(f"{s}: duplicate rows ({len(rows)} vs {len(got)} distinct)")
-                            if got != ans_ref:
-                                mism.append((system, q, s, len(got), len(ans_ref)))
-                            rows_n.append(len(rows))
-                            continue
-                        per.append(ms)
-                        if srv is not None:
-                            server.append(srv)
-                except Exception as e:  # timeout / engine error
-                    msg = str(e).splitlines()[0][:200]
-                    if "nterrupt" in msg or "imeout" in msg or "terminated" in msg:
-                        timeouts += 1
-                    errors.append(f"{s}: {msg}")
-                    continue
-                if q in SEEDLESS:
-                    times.extend(per)
-                else:
-                    times.append(statistics.median(per))
-                fronts.append(fr)
+            def is_timeout(msg):
+                return "nterrupt" in msg or "imeout" in msg or "terminated" in msg
+
+            def measure(check):
+                """Global warm-up pass, then per seed 1 warm-up (answer checked) + timed runs."""
+                times, server, rows_n, fronts, timeouts, errors, dead = [], [], [], [], 0, [], {}
+                # global warm-up so JIT / plan-cache / buffer warm-up is not charged to early seeds;
+                # a seed whose warm-up fails or times out is not retried
+                for s in sl * (3 if seedless else 1):
+                    if s in dead:
+                        continue
+                    try:
+                        once(s)
+                    except Exception as e:
+                        dead[s] = str(e).splitlines()[0][:200]
+                for s in sl:
+                    ans_ref, fr = ref[(label, s)]
+                    per = []
+                    try:
+                        if s in dead:
+                            raise RuntimeError(dead[s])
+                        for i in range(1 + reps):
+                            ms, rows, srv = once(s)
+                            if i == 0:
+                                if check:
+                                    got = {tuple(r) if len(r) > 1 else r[0] for r in rows}
+                                    if len(got) != len(rows):
+                                        errors.append(f"{s}: duplicate rows ({len(rows)} vs {len(got)} distinct)")
+                                    if got != ans_ref:
+                                        mism.append((system, label, s, len(got), len(ans_ref)))
+                                rows_n.append(len(rows))
+                                continue
+                            per.append(ms)
+                            if srv is not None:
+                                server.append(srv)
+                    except Exception as e:  # timeout / engine error
+                        msg = str(e).splitlines()[0][:200]
+                        if is_timeout(msg):
+                            timeouts += 1
+                        errors.append(f"{s}: {msg}")
+                        continue
+                    if seedless:
+                        times.extend(per)
+                    else:
+                        times.append(statistics.median(per))
+                    fronts.append(fr)
+                return times, server, rows_n, fronts, timeouts, errors
+
+            times, server, rows_n, fronts, timeouts, errors = measure(True)
+            if not fronts:  # every seed failed: still report the reference frontier
+                fronts = [ref[(label, s)][1] for s in sl]
             nf = max((len(f) for f in fronts), default=0)
             hop_fr = [statistics.median([f[i] if i < len(f) else 0 for f in fronts]) for i in range(nf)]
             ver = neo.version if system == "neo4j" else f"DuckDB {duck.version} + duckpgq {duck.pgq}"
             notes = [NOTES.get(("*", q), ""), NOTES.get((system, q), ""), asymmetry(system, q, duck.threads)]
             if timeouts:
-                notes.append(f"{timeouts} seed(s) hit the {a.timeout:.0f}s timeout and are excluded")
+                notes.append(f"TIMEOUT: {timeouts} of {len(sl)} seed(s) hit the {a.timeout:.0f}s timeout and are excluded")
             if errors:
                 notes.append("errors: " + "; ".join(errors[:3]))
             rec = {
-                "system": system, "version": ver, "scale_edges": scale_edges, "query": q,
-                "seeds": 0 if q in SEEDLESS else len(sl),
+                "system": system, "version": ver, "scale_edges": scale_edges, "query": label,
+                "seeds": 0 if seedless else len(sl),
                 "p50_ms": round(pct(times, 0.5), 3) if times else None,
                 "p95_ms": round(pct(times, 0.95), 3) if times else None,
                 "rows_out_p50": statistics.median(rows_n) if rows_n else None,
@@ -392,19 +484,32 @@ def main():
                 "corpus_fingerprint": fingerprint,
                 "corpus_fingerprint_sha1": fingerprint_sha1,
             }
+            if timeouts:
+                rec["timed_out_seeds"] = timeouts
+                rec["timeout_s"] = a.timeout
             if system == "neo4j":
                 rec["server_p50_ms"] = round(pct(server, 0.5), 3) if server else None
                 rec["config"] = neo_cfg
-                p0 = {"seed": sl[0]} if sl[0] else {}
-                if q == "C1":
-                    p0 = dict(zip(["minx", "miny", "maxx", "maxy"], bbox))
-                rec["plan"] = neo.plan(text, p0)
+                rec["plan"] = neo.plan(text, nparams(sl[0]))
             else:
                 rec["config"] = {"memory_limit": a.duck_mem, "threads": duck.threads,
                                  "indexes": "ART on every e_<pred>(src) and (tgt), PRIMARY KEY on n_<Model>(id), ART on n_Building(role)",
                                  "client": "duckdb python package (same engine build as the CLI), in-process"}
-            rec["timed_runs_per_seed"] = 20 if q in SEEDLESS else a.runs
-            print(json.dumps({k: rec[k] for k in ("system", "query", "p50_ms", "p95_ms", "rows_out_p50", "hop_frontier_p50")}),
+            if system == "duckdb-sql" and q in FRONTIER:
+                # like-for-like with Neo4j Community's one thread per query
+                duck.con.execute("SET threads = 1")
+                try:
+                    t1, _, _, _, to1, _ = measure(False)
+                finally:
+                    duck.con.execute(f"SET threads = {int(duck.threads)}")
+                rec["threads1_p50_ms"] = round(pct(t1, 0.5), 3) if t1 else None
+                rec["threads1_p95_ms"] = round(pct(t1, 0.95), 3) if t1 else None
+                rec["notes"] += (" | threads1_p50_ms/threads1_p95_ms: same protocol after SET threads=1"
+                                 + (f" ({to1} seed(s) timed out)" if to1 else ""))
+            rec["timed_runs_per_seed"] = reps
+            print(json.dumps({k: rec[k] for k in ("system", "query", "p50_ms", "p95_ms", "rows_out_p50", "hop_frontier_p50")
+                              } | ({"threads1_p50_ms": rec["threads1_p50_ms"]} if "threads1_p50_ms" in rec else {})
+                             | ({"timed_out_seeds": timeouts} if timeouts else {})),
                   flush=True)
             out[system].append(rec)
 
@@ -412,6 +517,12 @@ def main():
     for k, recs in out.items():
         if recs:
             p = os.path.join(a.out, f"{k}-{a.scale}.json")
+            if a.merge and os.path.exists(p):
+                old = json.load(open(p))
+                if any(r.get("corpus_fingerprint") != fingerprint for r in old):
+                    sys.exit(f"--merge refused: {p} holds records from another corpus")
+                ran = {r["query"] for r in recs}
+                recs = [r for r in old if r["query"] not in ran] + recs
             json.dump(recs, open(p, "w"), indent=1)
             print("wrote", p)
     nerr = sum(r["notes"].count("errors:") for v in out.values() for r in v)

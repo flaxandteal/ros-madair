@@ -1,0 +1,3362 @@
+[
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q1",
+  "seeds": 20,
+  "p50_ms": 2.993,
+  "p95_ms": 6.606,
+  "rows_out_p50": 22.5,
+  "hop_frontier_p50": [
+   1.5,
+   4.0,
+   5.5,
+   8.0
+  ],
+  "warm": true,
+  "notes": "seed excluded from the answer (SPEC) | var-length *1..4 (trail semantics; same reachable set as walks within depth 4), seed filtered | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 2,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "VarLengthExpand(Pruning,BFS,All)",
+    "NodeIndexSeek[RANGE INDEX s:Lemma(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q2",
+  "seeds": 20,
+  "p50_ms": 2.128,
+  "p95_ms": 2.463,
+  "rows_out_p50": 1.0,
+  "hop_frontier_p50": [
+   1.0,
+   0.5,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "warm": true,
+  "notes": "returns the root only (ancestor with no outgoing derived_from) (SPEC) | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "VarLengthExpand(Pruning,BFS,All)",
+    "NodeIndexSeek[RANGE INDEX s:Lemma(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q3",
+  "seeds": 20,
+  "p50_ms": 1.455,
+  "p95_ms": 2.109,
+  "rows_out_p50": 3.0,
+  "hop_frontier_p50": [
+   2.5,
+   2.0,
+   3.0,
+   3.0
+  ],
+  "warm": true,
+  "notes": "timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX s:Lemma(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q4",
+  "seeds": 20,
+  "p50_ms": 1.268,
+  "p95_ms": 2.537,
+  "rows_out_p50": 5.0,
+  "hop_frontier_p50": [
+   1.5,
+   1.5,
+   5.0
+  ],
+  "warm": true,
+  "notes": "seed excluded from the answer | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX s:Building(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q5",
+  "seeds": 20,
+  "p50_ms": 1.072,
+  "p95_ms": 1.391,
+  "rows_out_p50": 1.0,
+  "hop_frontier_p50": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "warm": true,
+  "notes": "returns the root only (ancestor with no outgoing parent) (SPEC) | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 0,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "VarLengthExpand(Pruning,BFS,All)",
+    "NodeIndexSeek[RANGE INDEX s:Organisation(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q6",
+  "seeds": 20,
+  "p50_ms": 1.268,
+  "p95_ms": 18.35,
+  "rows_out_p50": 1.0,
+  "hop_frontier_p50": [
+   1.0,
+   1.0,
+   3.5,
+   1.0
+  ],
+  "warm": true,
+  "notes": "the seed's own policy counts among 'Policies with that insurer' | two MATCH clauses so relationship-uniqueness cannot drop the seed's own :insurer edge | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX s:Building(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "Q7",
+  "seeds": 20,
+  "p50_ms": 0.76,
+  "p95_ms": 1.16,
+  "rows_out_p50": 1.0,
+  "hop_frontier_p50": [
+   1.5,
+   1.0,
+   1.0
+  ],
+  "warm": true,
+  "notes": "two MATCH clauses so relationship-uniqueness cannot drop a self-carer | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 0,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX s:Building(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "C1",
+  "seeds": 0,
+  "p50_ms": 101.671,
+  "p95_ms": 107.533,
+  "rows_out_p50": 7967,
+  "hop_frontier_p50": [
+   7967
+  ],
+  "warm": true,
+  "notes": "seedless: p50/p95 over 20 timed runs; inclusive bbox | point.withinBBox on POINT-indexed b.location (composite (role,lng) range index also present) | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 55,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Projection",
+    "Filter",
+    "NodeIndexSeekByRange[POINT INDEX b:Building(location) WHERE point.withinBBox(location, point($minx, $]"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "C2",
+  "seeds": 20,
+  "p50_ms": 0.823,
+  "p95_ms": 1.143,
+  "rows_out_p50": 2.0,
+  "hop_frontier_p50": [
+   2.0
+  ],
+  "warm": true,
+  "notes": "timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 0,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX s:Building(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "C3",
+  "seeds": 0,
+  "p50_ms": 2158.64,
+  "p95_ms": 2217.18,
+  "rows_out_p50": 76637,
+  "hop_frontier_p50": [
+   570768,
+   76637
+  ],
+  "warm": true,
+  "notes": "seedless: p50/p95 over 20 timed runs; real aggregate, rows_out = organisations with >=1 keyholder | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1300,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "EagerAggregation",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "CacheProperties",
+    "NodeByLabelScan"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F1@1",
+  "seeds": 5,
+  "p50_ms": 0.963,
+  "p95_ms": 1.354,
+  "rows_out_p50": 0,
+  "hop_frontier_p50": [
+   1,
+   1,
+   0
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 0,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX o:Organisation(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F1@10",
+  "seeds": 5,
+  "p50_ms": 1.45,
+  "p95_ms": 1.926,
+  "rows_out_p50": 15,
+  "hop_frontier_p50": [
+   10,
+   9,
+   15
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 0,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX o:Organisation(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F1@100",
+  "seeds": 5,
+  "p50_ms": 3.399,
+  "p95_ms": 3.494,
+  "rows_out_p50": 150,
+  "hop_frontier_p50": [
+   100,
+   95,
+   150
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX o:Organisation(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F1@1000",
+  "seeds": 5,
+  "p50_ms": 16.673,
+  "p95_ms": 25.015,
+  "rows_out_p50": 1325,
+  "hop_frontier_p50": [
+   937,
+   881,
+   1325
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 4,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX o:Organisation(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F1@10000",
+  "seeds": 1,
+  "p50_ms": 184.222,
+  "p95_ms": 184.222,
+  "rows_out_p50": 15522,
+  "hop_frontier_p50": [
+   11853,
+   10899,
+   15522
+  ],
+  "warm": true,
+  "notes": "frontier dimension: hop_frontier = [members, buildings, keyholders]; p50/p95 over the bucket's seeds | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 49,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeek[RANGE INDEX o:Organisation(id) WHERE id = $seed]"
+   ]
+  },
+  "timed_runs_per_seed": 5
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F2@10",
+  "seeds": 0,
+  "p50_ms": 1.091,
+  "p95_ms": 1.659,
+  "rows_out_p50": 12,
+  "hop_frontier_p50": [
+   10,
+   12,
+   12
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | point.withinBBox on POINT-indexed b.location | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 0,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeekByRange[POINT INDEX b:Building(location) WHERE point.withinBBox(location, point($minx, $]"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F2@100",
+  "seeds": 0,
+  "p50_ms": 2.978,
+  "p95_ms": 3.438,
+  "rows_out_p50": 152,
+  "hop_frontier_p50": [
+   100,
+   155,
+   152
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | point.withinBBox on POINT-indexed b.location | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 1,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeekByRange[POINT INDEX b:Building(location) WHERE point.withinBBox(location, point($minx, $]"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F2@1000",
+  "seeds": 0,
+  "p50_ms": 18.065,
+  "p95_ms": 19.729,
+  "rows_out_p50": 1447,
+  "hop_frontier_p50": [
+   1002,
+   1503,
+   1447
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | point.withinBBox on POINT-indexed b.location | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 5,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeekByRange[POINT INDEX b:Building(location) WHERE point.withinBBox(location, point($minx, $]"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F2@10000",
+  "seeds": 0,
+  "p50_ms": 148.504,
+  "p95_ms": 160.896,
+  "rows_out_p50": 12509,
+  "hop_frontier_p50": [
+   10001,
+   14550,
+   12509
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | point.withinBBox on POINT-indexed b.location | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 48,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeekByRange[POINT INDEX b:Building(location) WHERE point.withinBBox(location, point($minx, $]"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ },
+ {
+  "system": "neo4j",
+  "version": "Neo4j Kernel 2026.10.2 community",
+  "scale_edges": 9983448,
+  "query": "F2@100000",
+  "seeds": 0,
+  "p50_ms": 794.443,
+  "p95_ms": 828.062,
+  "rows_out_p50": 60062,
+  "hop_frontier_p50": [
+   100004,
+   129403,
+   60062
+  ],
+  "warm": true,
+  "notes": "frontier dimension, seedless: p50/p95 over 20 timed runs; hop_frontier = [buildings, keyholders, organisations]; inclusive bbox, any role | point.withinBBox on POINT-indexed b.location | timed client-side over Bolt (localhost) incl. Python record materialisation; server_p50_ms is integer ms; Community runtime is single-threaded per query; Cypher parameterised, plan cached after warm-up",
+  "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
+  "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
+  "server_p50_ms": 435,
+  "config": {
+   "image": "neo4j:2026.10.2-community",
+   "heap": "4G",
+   "pagecache": "store size x 1.2, capped at 4G (min 128M); computed at start, recorded per run",
+   "container_memory_limit": "10g",
+   "import_heap": "2G",
+   "import_max_off_heap": "2G",
+   "auth": "none",
+   "bolt": "127.0.0.1:7687",
+   "indexes": [
+    "RANGE INDEX on :<Model>(id) for every model",
+    "RANGE INDEX on :Building(role)",
+    "POINT INDEX on :Building(location) (location = point({longitude: lng, latitude: lat}), WGS-84)",
+    "RANGE INDEX on :Building(role, lng) (composite)"
+   ],
+   "effective_settings": {
+    "server.memory.heap.initial_size": "4.00GiB",
+    "server.memory.heap.max_size": "4.00GiB",
+    "server.memory.pagecache.size": "1.48GiB"
+   },
+   "index_list": [
+    {
+     "name": "idx_Building_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_location",
+     "type": "POINT",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "location"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Building_role_lng",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Building"
+     ],
+     "properties": [
+      "role",
+      "lng"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Example_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Example"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Lemma_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Lemma"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Organisation_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Organisation"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Person_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Person"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Policy_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Policy"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    },
+    {
+     "name": "idx_Sense_id",
+     "type": "RANGE",
+     "labelsOrTypes": [
+      "Sense"
+     ],
+     "properties": [
+      "id"
+     ],
+     "state": "ONLINE"
+    }
+   ]
+  },
+  "plan": {
+   "runtime": "SLOTTED",
+   "operators": [
+    "ProduceResults",
+    "Distinct",
+    "Filter",
+    "Expand(All)",
+    "Filter",
+    "Expand(All)",
+    "NodeIndexSeekByRange[POINT INDEX b:Building(location) WHERE point.withinBBox(location, point($minx, $]"
+   ]
+  },
+  "timed_runs_per_seed": 20
+ }
+]
