@@ -55,7 +55,10 @@ pub fn concept_candidate(scope: &Scope, i: usize, matched: &str) -> CandidateOut
     if chains.len() > 1 {
         c.extra.insert(
             "also_under".into(),
-            json!(chains[1..].iter().map(|ch| scope.index.render(ch)).collect::<Vec<_>>()),
+            json!(chains[1..]
+                .iter()
+                .map(|ch| crate::slots::short_path(&scope.index.render(ch)))
+                .collect::<Vec<_>>()),
         );
     }
     c
@@ -710,7 +713,7 @@ impl<'a> Resolver<'a> {
                 fields: Vec::new(),
                 mode: Default::default(),
             };
-            if let Some(t) = self.expr(&t, &model.models, "text")? {
+            if let Some(t) = self.expr(&t, &model.models, "request")? {
                 filter = Some(match filter {
                     Some(Expr::All(mut parts)) => {
                         parts.push(t);

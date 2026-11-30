@@ -47,6 +47,16 @@ pub struct CandidateOut {
     pub extra: Map<String, Value>,
 }
 
+/// A long path with its middle elided: the root, then the last three steps.
+/// The root says which vocabulary or model; the tail says which sense.
+pub fn short_path(path: &str) -> String {
+    let parts: Vec<&str> = path.split(" > ").collect();
+    if parts.len() <= 5 {
+        return path.to_string();
+    }
+    format!("{} > … > {}", parts[0], parts[parts.len() - 3..].join(" > "))
+}
+
 impl CandidateOut {
     pub fn to_json(&self) -> Value {
         let mut o = Map::new();
@@ -55,7 +65,7 @@ impl CandidateOut {
             o.insert("label".into(), json!(self.label));
         }
         if !self.path.is_empty() && self.path != self.label {
-            o.insert("path".into(), json!(self.path));
+            o.insert("path".into(), json!(short_path(&self.path)));
         }
         if !self.matched.is_empty() {
             o.insert("matched".into(), json!(self.matched));
@@ -183,7 +193,7 @@ impl ResolvedSlot {
             o.insert("label".into(), json!(self.label));
         }
         if !self.path.is_empty() && self.path != self.label {
-            o.insert("path".into(), json!(self.path));
+            o.insert("path".into(), json!(short_path(&self.path)));
         }
         if !self.matched.is_empty() {
             o.insert("matched".into(), json!(self.matched));
