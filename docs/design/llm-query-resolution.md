@@ -170,7 +170,7 @@ came from:
 Observed alone cannot resolve a valid term that no record uses yet; declared
 alone is absent for most fields. A candidate outside both is not offered.
 
-Two side findings, not yet verified by a test:
+Two side findings (both since verified; see "Step 3 as built"):
 
 - A concept that belongs to two collections gets a catalogue row in each (the
   de-duplication is per collection). The layered `concepts` view keeps one row
@@ -227,12 +227,130 @@ In order; each step is usable without the next.
    opening layers through the trust policy and reporting `layer_trust()` and
    unindexed layers with every answer.
 3. **Vocabulary detail in the head**: collection id per catalogue row, all
-   labels in every language, scope notes. An additive side file
-   (`concept_labels.parquet`) would avoid changing `concept_catalog.parquet`.
-   Needs a decision; it is what makes declared scope and synonyms work.
+   labels in every language, scope notes. Built as the additive side file
+   `concept_labels.parquet`; see "Step 3 as built" below. It is what makes
+   declared scope and synonyms work.
 4. **Membership check in the compiler**: refuse a concept that is in neither
    scope of its field, naming both.
 5. **Optional vector file**, if step 1 measured on real guesses falls short.
+
+## Step 3 as built: `concept_labels.parquet`
+
+Written beside `concept_catalog.parquet` whenever a catalogue is written, on by
+default (`--no-concept-labels` / `ROS_MADAIR_EMIT_CONCEPT_LABELS=0` omits it and
+gives the head an earlier emitter wrote, byte for byte). Listed in the manifest
+and covered by the signature. `FORMAT_VERSION` stays 7: no store glob matches
+the name, so a reader that does not know the file never opens it. The
+catalogue's bytes do not change.
+
+**Schema.** One row per (collection, concept, language, kind, text):
+
+| column | type | |
+|---|---|---|
+| `concept_id` | VARCHAR | on a `collection` row, the collection id |
+| `collection_id` | VARCHAR | |
+| `lang` | VARCHAR | as the source gave it; `''` = none stated |
+| `kind` | VARCHAR | `collection`, `pref`, `alt`, `hidden`, `note` |
+| `text` | VARCHAR | |
+| `value_id` | VARCHAR | the label's value id where the source has one (what a tile stores); else NULL |
+| `parent_id` | VARCHAR | the parent in this collection; NULL for a top concept and on `collection` rows |
+| `depth` | INTEGER | 0 for a top concept; NULL on `collection` rows |
+
+Membership is `SELECT DISTINCT collection_id, concept_id … WHERE kind <> 'collection'`.
+Every catalogue concept has at least one row (a concept with no label gets one
+`pref` row with empty `lang` and `text`). The rows are derived from the
+catalogue rows, so no concept appears that the head's catalogue does not carry.
+
+`parent_id` is single-valued: the parent in the catalogue's own tree, the one
+its DFS interval nests in. A concept with several parents is reached under the
+first parent the walk comes to and its other parents are not recorded, here or in the
+catalogue. DFS intervals are not repeated in this file: they are per-layer
+numbering, and labels compose across layers.
+
+**Sort.** `collection_id`, then that collection's own label rows, then
+`concept_id`, kind (in the order above), `lang`, `text`. Row groups of 8,192
+rows, zstd. The common read, one collection's rows, is a contiguous range and
+prunes on the row-group statistics.
+
+**Reader.** The view `concept_labels` (those eight columns, always) is
+registered by `open_layers`, the HTTP openers (from the judged manifest) and
+`with_catalog` (a sibling file); `has_concept_labels()` says whether.
+`collections()` and `collection_labels(id)` are the two reads provided. The
+browser gets the same `CREATE VIEW` from `conceptLabelsViewSql`.
+
+**Layer rule.** A layer with no labels file hides nothing. Otherwise:
+
+- `pref`, `note`, `collection` (one value per language): the topmost layer that
+  states a (collection, concept, language, kind) replaces the lower rows for it.
+- `alt`, `hidden` (many values): the union of all layers.
+- `parent_id`, `depth`: per (collection, concept), from the topmost layer that
+  states them; a layer that leaves them NULL inherits.
+
+So an overlay holding only `hidden` rows adds synonyms to a base vocabulary
+without restating it, two such overlays both count in either order, and a
+one-row overlay corrects one preferred label. Such an overlay is a directory
+with that one file (the five contract columns are enough), sealed and signed
+like any head. The price of the union: a layer cannot remove a lower layer's
+alternative or hidden label. Replacing a concept's whole label set per layer,
+as the catalogue does per concept, would make a synonym layer restate every
+preferred label it touches and drop the languages it did not restate.
+
+A labels-only overlay does not change the catalogue: the `label` a hydrated
+record shows stays the base's. An overlay that ships a catalogue of its own
+renumbers the DFS intervals of the concepts it restates (existing behaviour of
+the `concepts` view), so a synonym or correction layer should carry no catalogue.
+
+**What reaches the file.** Less than the sources hold:
+
+| input form | pref, all languages | alt | hidden | scope note | collection label |
+|---|---|---|---|---|---|
+| SKOS XML `ConceptScheme` | yes | lost | lost | lost | `dcterms:title` as `en`; its `prefLabel`s lost |
+| SKOS XML `Collection` | yes | lost | lost | lost | every language |
+| `SkosCollection` JSON | yes | lost | lost | lost | every language |
+| `RdmCollection` JSON | yes | yes | no field | yes | `name`, no language |
+
+The losses are in alizarin-core (2.0.0-alpha.152): `SkosConcept` has preferred
+labels only, so neither the XML parser (which does read a concept's `altLabel`
+and `scopeNote` triples) nor serde over the JSON can keep them, and
+`skos_to_rdm_collection` fills `RdmConcept::alt_labels` / `scope_note` with
+empty maps. Nothing there models hidden labels. Until that changes, a
+vocabulary that needs synonyms or scope notes in the head goes in as
+`RdmCollection` JSON (`{id, name, concepts: [{id, prefLabel, altLabels,
+scopeNote, broader}]}`), which the emitter now loads from the same directories;
+alizarin's SKOS loader rejects that form, so the emitter did not load it
+before. `bench/terms/aat_to_rdm_head_input.py` writes it from the AAT extract.
+Collection-level alternative labels and scope notes do arrive and are not
+emitted (no kind for them).
+
+**Tier.** The catalogue of a tiered head is the whole vocabulary: neither a
+field cut nor a model cut removes a concept. The labels file follows the
+catalogue exactly, so a tiered head also carries the labels, synonyms and scope
+notes of a vocabulary only an excluded field uses. That is a leak by the
+project's own rule (excluded data is absent), it predates this file, and this
+file widens what leaks. Not changed here.
+
+**Slices.** `excise` has never copied the catalogue, so an offline slice carries
+neither file and has no `concepts` or `concept_labels` view.
+
+**Size and cost**, on the 5,563-concept AAT extract (two collections, 11,008
+alternative labels, 5,326 scope notes; 2,000 synthetic records): 21,899 rows,
+686 KB (1.76 MB uncompressed; the catalogue beside it is 511 KB), 0.03 s to
+build and write. Through the view: all 19,736 rows of the larger collection in
+20 ms, the smaller (2,163 rows) in 5 ms; with a 557-row synonym overlay
+composed on top, 40 ms and 12 ms.
+
+**The duplicate-row finding, verified.** A concept in two collections has one
+catalogue row in each. The single-layer reader answers every ancestor query
+correctly, but a `descendant-or-self` whose value is the shared concept itself
+fails (the compiler reads the value's interval with a scalar subquery, which
+returns two rows). The layered `concepts` view keeps one row per `concept_id`,
+so that query works but the descendants of the concept's ancestors in one of
+the two collections silently miss it; which one is undefined. Both are pinned
+in `ros-madair-duck/tests/descendant.rs` and neither is fixed: the repair is
+the layered view (keep every row of the winning layer) together with the
+compiled SQL (join the value's intervals instead of a scalar subquery), and the
+facet code's `min`/`max` over a concept's rows. An Arches export that lists a
+scheme's concepts again in its collections makes shared concepts the norm.
 
 ## Not covered
 
