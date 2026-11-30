@@ -158,10 +158,13 @@ fn render_display_value(v: &serde_json::Value) -> Option<serde_json::Value> {
 
 /// Build the grid `render_fields` JSON (`{alias: display_value}`) for the configured node
 /// aliases, scanning a resource's tiles. `None` when no field is configured/found (no column).
+/// A tile in `exclude_nodegroups` (the tier's field cut) is not read: a render field
+/// configured on an excluded node gets no value, exactly as that node gets no tile row.
 fn build_render_fields(
     tiles: &[alizarin_core::StaticTile],
     graph: &StaticGraph,
     aliases: &[String],
+    exclude_nodegroups: &std::collections::HashSet<String>,
 ) -> Option<String> {
     if aliases.is_empty() {
         return None;
@@ -178,6 +181,9 @@ fn build_render_fields(
     }
     let mut out = serde_json::Map::new();
     for tile in tiles {
+        if exclude_nodegroups.contains(tile.nodegroup_id.as_str()) {
+            continue;
+        }
         for (node_id, value) in &tile.data {
             if value.is_null() {
                 continue;
@@ -348,15 +354,15 @@ fn nodegroup_dfs_intervals(ngs: &[StaticNodegroup]) -> HashMap<String, (i64, i64
 /// reimplemented — the cache is the source of resolution, hierarchy, and labels.
 pub(crate) struct ConceptCatalogRow {
     pub(crate) concept_id: String,
-    dfs_enter: i64,
-    dfs_leave: i64,
+    pub(crate) dfs_enter: i64,
+    pub(crate) dfs_leave: i64,
     label: String,
     /// Every prefLabel VALUE id this concept owns — what a tile actually stores
     /// (Arches: `concept.id != prefLabels.en.id`). The bridge that lets the reader
     /// resolve a tile's value-id to this concept's label on hydrate (v5); without it
     /// the value-id leaks raw. Projected from the same `value_to_concept` resolution
     /// the melted concept store uses, so both sides agree on identity.
-    value_ids: Vec<String>,
+    pub(crate) value_ids: Vec<String>,
     // The three fields below are NOT written to `concept_catalog.parquet` (its
     // schema and bytes are unchanged). They record where the DFS found this row,
     // for `concept_labels.parquet`, which is derived row for row from these.
@@ -482,6 +488,43 @@ pub(crate) fn build_concept_catalog(
     (rows, value_to_concept)
 }
 
+/// Write the vocabulary files of a head from its catalogue rows:
+/// `concept_labels.parquet` (unless switched off) and `concept_catalog.parquet`.
+/// Nothing is written for an empty catalogue. The rows are the whole cache for
+/// an untiered head, and the tier's kept set ([`crate::tiervocab`]) for a
+/// tiered one; the labels are derived from the SAME rows, so they name no
+/// concept the catalogue beside them does not carry.
+fn write_vocabulary(
+    cache: &RdmCache,
+    catalog_rows: Vec<ConceptCatalogRow>,
+    collection_labels: &std::collections::BTreeMap<String, Vec<crate::closure::CollectionLabel>>,
+    out: &Path,
+) -> Result<(), EmitError> {
+    if catalog_rows.is_empty() {
+        return Ok(());
+    }
+    // A `*.parquet` in `out`, so the manifest lists it and the snapshot id
+    // covers it.
+    if crate::labels::enabled() {
+        let started = std::time::Instant::now();
+        let label_rows =
+            crate::labels::build_concept_labels(cache, &catalog_rows, collection_labels);
+        let n = crate::labels::write_concept_labels(
+            &label_rows,
+            &out.join(ros_madair_format::CONCEPT_LABELS_FILE),
+        )?;
+        if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
+            eprintln!(
+                "ros-madair-emit: {}: {n} rows in {:.3}s",
+                ros_madair_format::CONCEPT_LABELS_FILE,
+                started.elapsed().as_secs_f64()
+            );
+        }
+    }
+    write_concept_catalog(catalog_rows, &out.join("concept_catalog.parquet"))?;
+    Ok(())
+}
+
 /// Write the concept catalog to `<out>/concept_catalog.parquet`, DFS-ordered so a
 /// subtree is a contiguous row range (zone-map-prunable). Skipped when empty.
 fn write_concept_catalog(
@@ -552,14 +595,20 @@ fn node_config_value(node: &StaticNode) -> Option<serde_json::Value> {
 }
 
 /// The first geometry bbox on a resource (used for its cluster geo cell), as
-/// `(min_lng, min_lat, max_lng, max_lat)`.
+/// `(min_lng, min_lat, max_lng, max_lat)`. A tile in `exclude_nodegroups` (the tier's
+/// field cut) is not read: a geometry the tier excludes gives the resource no cell, no
+/// grid row and no representative point.
 fn first_geo_bbox(
     resource: &StaticResource,
     graph: &StaticGraph,
     registry: &ExtensionTypeRegistry,
+    exclude_nodegroups: &std::collections::HashSet<String>,
 ) -> Option<(f64, f64, f64, f64)> {
     let tiles = resource.tiles.as_ref()?;
     for tile in tiles {
+        if exclude_nodegroups.contains(tile.nodegroup_id.as_str()) {
+            continue;
+        }
         // Sorted view: HashMap iteration is per-run randomized, and this picks
         // the FIRST bbox as the row's cluster geo cell — which decides row order.
         let mut sorted: Vec<(&String, &serde_json::Value)> = tile.data.iter().collect();
@@ -726,13 +775,22 @@ fn push_related(e: &serde_json::Value, acc: &mut Vec<serde_json::Value>) {
 /// of buried per-tile. `None` when there is no cache (render cache off, or the
 /// resource has no links). This is the Q1 fix: the render header lives with the
 /// resource, not scattered across its ~10 nodegroup-partition tile rows.
-fn build_render_summary(cache: Option<&serde_json::Value>) -> Option<String> {
+/// `excluded_tiles` are the ids of this resource's tiles in a nodegroup the tier
+/// excludes: their cache slices are not read, so a title reached only through an
+/// excluded link field is not in the summary.
+fn build_render_summary(
+    cache: Option<&serde_json::Value>,
+    excluded_tiles: &std::collections::HashSet<&str>,
+) -> Option<String> {
     let serde_json::Value::Object(tiles) = cache? else {
         return None;
     };
     let mut by_node: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
         std::collections::BTreeMap::new();
-    for slice in tiles.values() {
+    for (tile_id, slice) in tiles {
+        if excluded_tiles.contains(tile_id.as_str()) {
+            continue;
+        }
         let serde_json::Value::Object(nodes) = slice else {
             continue;
         };
@@ -817,7 +875,7 @@ fn append_resource_rows(
         )?;
     }
     let name = r.resourceinstance.descriptors.name.clone();
-    let geo_bbox = first_geo_bbox(r, graph, registry);
+    let geo_bbox = first_geo_bbox(r, graph, registry, exclude_nodegroups);
     let centroid = geo_bbox.map(|(mnx, mny, mxx, mxy)| ((mnx + mxx) / 2.0, (mny + mxy) / 2.0));
     let key = cluster_key(&cfg.dimensions, centroid, name.as_deref().unwrap_or(""));
 
@@ -848,11 +906,23 @@ fn append_resource_rows(
     // The gloss (description) — carried on the entry table alongside the name, so an install-time
     // reader (a dictionary's FTS) can index English/definition without geometry (handoff 1.3).
     let description = r.resourceinstance.descriptors.description.clone();
-    let summary = build_render_summary(r.cache.as_ref());
+    // The tier's field cut applies to these per-resource columns as it does to the
+    // per-tile stores below: nothing is read from a tile in an excluded nodegroup.
+    let excluded_tiles: std::collections::HashSet<&str> = if exclude_nodegroups.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        r.tiles
+            .iter()
+            .flatten()
+            .filter(|t| exclude_nodegroups.contains(t.nodegroup_id.as_str()))
+            .filter_map(|t| t.tileid.as_deref())
+            .collect()
+    };
+    let summary = build_render_summary(r.cache.as_ref(), &excluded_tiles);
     let fields = r
         .tiles
         .as_ref()
-        .and_then(|t| build_render_fields(t, graph, &cfg.render_fields));
+        .and_then(|t| build_render_fields(t, graph, &cfg.render_fields, exclude_nodegroups));
     let geo_descriptor: Option<String> = r.resourceinstance.descriptors.point.clone().or_else(|| {
         centroid.map(|(lng, lat)| format!(r#"{{"type":"Point","coordinates":[{lng},{lat}]}}"#))
     });
@@ -1558,6 +1628,20 @@ impl TileStage {
         })
     }
 
+    /// The distinct `concept_id`s of the staged concept store, over every model:
+    /// what the head's `concepts_*` files will hold. For a tiered head this is
+    /// after the row and field cuts, which is what makes it the tier's OWN use of
+    /// the vocabulary (`crate::tiervocab`). Call after the appenders are finished.
+    pub(crate) fn observed_concepts(
+        &self,
+    ) -> Result<std::collections::HashSet<String>, EmitError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT concept_id FROM concepts_stage")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Write `summary.parquet` — the ontology-keyed relationship summary: one row
     /// per (link field, observed target model) over EVERY model's staged edges,
     /// plus one MODEL row (`src_node` NULL) per model this head declares — every
@@ -1773,9 +1857,18 @@ ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 /// - **field cut** (`exclude_nodegroups`): a tile whose nodegroup is listed is
 ///   dropped across every per-node store (tiles row, melted concept/ordered, edge
 ///   table) — e.g. drop `contacts`/`keyholders`, keep the building profile + geo.
+///   The per-resource columns (`render_fields`, `render_summary`, the
+///   representative point, grid cells, cluster key) read no such tile either.
 /// - **row cut** (`include_resources` / `exclude_models`): only the named
 ///   resources (the insurer's covered book) are emitted; a model listed in
-///   `exclude_models` is skipped wholesale.
+///   `exclude_models` is skipped wholesale. A record that is cut is not a title
+///   source for a kept record's link cache.
+///
+/// Both reach the VOCABULARY: `concept_catalog.parquet` and
+/// `concept_labels.parquet` hold only the collections the remaining fields
+/// declare and the concepts (with ancestors) the tier's own concept store holds
+/// — see [`crate::tiervocab`] for the rule. The match on a nodegroup is by exact
+/// id: a child nodegroup of an excluded one is excluded only if listed.
 ///
 /// `None` tier = a normal full head. The filter is recorded verbatim into
 /// [`ros_madair_format::TierManifest`] so the head self-declares its scope.
@@ -1789,6 +1882,20 @@ pub struct TierFilter {
     pub exclude_models: std::collections::HashSet<String>,
     /// If `Some`, ONLY these resource ids are emitted (the row cut); `None` = all.
     pub include_resources: Option<std::collections::HashSet<String>>,
+}
+
+impl TierFilter {
+    /// The ROW cut: whether this tier carries `r` — its model is not excluded,
+    /// and it is one of the included resources when those are listed.
+    fn carries(&self, r: &StaticResource) -> bool {
+        !self
+            .exclude_models
+            .contains(r.resourceinstance.graph_id.as_str())
+            && self
+                .include_resources
+                .as_ref()
+                .is_none_or(|inc| inc.contains(&r.resourceinstance.resourceinstanceid))
+    }
 }
 
 /// Emit tile-row Parquet for every model in `data_dir` into `out_dir`, one
@@ -1862,31 +1969,22 @@ pub fn emit_parquet_with_progress(
         cache.add_collection(coll);
     }
     let (catalog_rows, value_to_concept) = build_concept_catalog(&cache);
-    if !catalog_rows.is_empty() {
-        // The vocabulary detail beside the catalogue (`concept_labels.parquet`):
-        // on by default, derived from the catalogue rows so it names no concept
-        // the catalogue does not carry. A `*.parquet` in `out`, so the manifest
-        // lists it and the snapshot id covers it.
-        if crate::labels::enabled() {
-            let started = std::time::Instant::now();
-            let label_rows = crate::labels::build_concept_labels(
-                &cache,
-                &catalog_rows,
-                &crate::closure::collection_labels(&collections),
-            );
-            let n = crate::labels::write_concept_labels(
-                &label_rows,
-                &out.join(ros_madair_format::CONCEPT_LABELS_FILE),
-            )?;
-            if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
-                eprintln!(
-                    "ros-madair-emit: {}: {n} rows in {:.3}s",
-                    ros_madair_format::CONCEPT_LABELS_FILE,
-                    started.elapsed().as_secs_f64()
-                );
-            }
+    let collection_labels = crate::closure::collection_labels(&collections);
+    // The vocabulary files. An untiered head carries the whole catalogue and it
+    // is written here, as it always was. A TIERED head carries only the
+    // vocabulary its remaining fields use (`crate::tiervocab`), which is known
+    // once the tier's own concept store is staged — so its rows are held until
+    // after the ingest below.
+    let mut tier_catalog: Option<Vec<ConceptCatalogRow>> = None;
+    if tier.is_some() {
+        // A catalogue left in `out` by an earlier emit must not survive into a
+        // tiered head whose own cut keeps nothing.
+        for stale in ["concept_catalog.parquet", ros_madair_format::CONCEPT_LABELS_FILE] {
+            let _ = fs::remove_file(out.join(stale));
         }
-        write_concept_catalog(catalog_rows, &out.join("concept_catalog.parquet"))?;
+        tier_catalog = Some(catalog_rows);
+    } else {
+        write_vocabulary(&cache, catalog_rows, &collection_labels, out)?;
     }
 
     let models = crate::input::load_graphs(data_dir)?;
@@ -1986,6 +2084,13 @@ pub fn emit_parquet_with_progress(
             let file = fs::File::open(&path)?;
             let _ = alizarin_core::stream_business_data_resources(file, |_offset, bytes| {
                 if let Ok(r) = alizarin_core::parse_business_data_resource_bytes(bytes) {
+                    // The tier's ROW cut applies here too: a record the tier does
+                    // not carry is not a title source, so a kept link to it
+                    // resolves to nothing in `__cache` / `render_summary` (the
+                    // link's target id stays — it is the kept field's value).
+                    if tier.is_some_and(|t| !t.carries(&r)) {
+                        return Ok(());
+                    }
                     summary_registry.insert_summary(r.to_summary());
                 }
                 Ok(())
@@ -2014,17 +2119,8 @@ pub fn emit_parquet_with_progress(
             // Tier ROW CUT: a resource the insurer book does not cover, or a model the
             // tier excludes wholesale, is skipped here — its rows never reach any store,
             // so the scoped head cannot name it (default-deny by absence, not by filter).
-            if let Some(t) = tier {
-                if t.exclude_models
-                    .contains(r.resourceinstance.graph_id.as_str())
-                {
-                    return Ok(());
-                }
-                if let Some(inc) = &t.include_resources {
-                    if !inc.contains(&r.resourceinstance.resourceinstanceid) {
-                        return Ok(());
-                    }
-                }
+            if tier.is_some_and(|t| !t.carries(&r)) {
+                return Ok(());
             }
             if let Some(&gi) = by_graph.get(r.resourceinstance.graph_id.as_str()) {
                 // PASS 2: fill `r.cache` (__cache) with each linked target's title +
@@ -2085,6 +2181,15 @@ pub fn emit_parquet_with_progress(
     }
     // Commit the last partial batch before the stage is read by `write_model`.
     appenders.finish()?;
+    // The tier's vocabulary cut: declared collections of the remaining fields,
+    // plus what the staged concept store (already past the row and field cuts)
+    // actually holds. DFS numbers are not reassigned.
+    if let (Some(t), Some(rows)) = (tier, tier_catalog.take()) {
+        let declared = crate::tiervocab::declared_collections(&models, t);
+        let observed = stage.observed_concepts()?;
+        let rows = crate::tiervocab::cut_catalog(rows, &cache, &declared, &observed);
+        write_vocabulary(&cache, rows, &collection_labels, out)?;
+    }
     // Land the ingest bar on the true resource count before the write phase.
     let _ = on_progress(crate::EmitProgress::Streaming { done, total: 0 });
 

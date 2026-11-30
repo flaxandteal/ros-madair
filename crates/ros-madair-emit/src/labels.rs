@@ -6,8 +6,11 @@
 //! The rows are DERIVED FROM THE CATALOGUE ROWS, one catalogue row (a concept as
 //! reached in one collection) at a time. That is what makes the file follow the
 //! catalogue exactly: a concept the catalogue does not carry has no row here,
-//! whatever the reason it is absent (unreachable from a top concept, or — should
-//! the catalogue ever be cut by tier — cut).
+//! whatever the reason it is absent — unreachable from a top concept, or cut
+//! from a TIERED head's catalogue because no remaining field uses it (the rows
+//! handed to this module are then the tier's kept set; see [`crate::tiervocab`]).
+//! A collection's own label row is written only when the collection has a row
+//! in that catalogue.
 //!
 //! What it can carry is what reaches the emitter. Preferred labels come from the
 //! `RdmCache` in every language. Alternative labels and scope notes are read
