@@ -2009,19 +2009,32 @@ pub enum LayerSpec {
     Local(std::path::PathBuf),
 }
 
-/// Compose the chosen layers into one reader for closure resolution (cross-layer hops).
-fn compose_specs(layers: &[LayerSpec]) -> Result<DuckReader, DuckError> {
+/// The chosen layers, opened for an export: the COMPOSED reader that resolves the
+/// closure (cross-layer hops), plus one RAW reader per layer to excise from. Every
+/// source is judged against `policy` exactly once per reader it backs — a remote
+/// head's manifest and attestations are fetched once and both the composed and
+/// the per-layer reader are built from that one judged copy.
+fn open_specs(
+    layers: &[LayerSpec],
+    policy: &TrustPolicy,
+) -> Result<(DuckReader, Vec<DuckReader>), DuckError> {
     let all_http = layers.iter().all(|l| matches!(l, LayerSpec::Http(_)));
     let all_local = layers.iter().all(|l| matches!(l, LayerSpec::Local(_)));
     if all_http {
-        let urls: Vec<&str> = layers
-            .iter()
-            .filter_map(|l| match l {
-                LayerSpec::Http(u) => Some(u.as_str()),
-                _ => None,
-            })
-            .collect();
-        DuckReader::open_http_layers(&urls)
+        let (conn, spatial) = http_connection()?;
+        let mut heads = Vec::with_capacity(layers.len());
+        for l in layers {
+            if let LayerSpec::Http(u) = l {
+                heads.push(fetch_remote_head(&conn, u, policy)?);
+            }
+        }
+        let composed = DuckReader::from_remote_heads(conn, spatial, &heads)?;
+        let mut each = Vec::with_capacity(heads.len());
+        for head in &heads {
+            let (conn, spatial) = http_connection()?;
+            each.push(DuckReader::from_remote_head(conn, spatial, head)?);
+        }
+        Ok((composed, each))
     } else if all_local {
         let dirs: Vec<&Path> = layers
             .iter()
@@ -2030,7 +2043,15 @@ fn compose_specs(layers: &[LayerSpec]) -> Result<DuckReader, DuckError> {
                 _ => None,
             })
             .collect();
-        DuckReader::open_layers(&dirs)
+        let composed = DuckReader::open_layers_with_policy(&dirs, policy)?;
+        let mut each = Vec::with_capacity(dirs.len());
+        for dir in &dirs {
+            each.push(DuckReader::open_layers_with_policy(
+                std::slice::from_ref(dir),
+                policy,
+            )?);
+        }
+        Ok((composed, each))
     } else {
         Err(DuckError::Compile(
             "export: layers must be all-remote or all-local (mixed not supported)".into(),
@@ -2038,33 +2059,72 @@ fn compose_specs(layers: &[LayerSpec]) -> Result<DuckReader, DuckError> {
     }
 }
 
-/// The `snapshot_id` of a LOCAL snapshot dir (its `manifest.json`), for provenance.
-fn local_snapshot_id(dir: &Path) -> Option<String> {
-    let bytes = std::fs::read(dir.join("manifest.json")).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    v.get("snapshot_id")
-        .and_then(|x| x.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-}
-
-/// Open ONE layer's raw reader for excision, plus its provenance label + `snapshot_id`.
-fn open_spec(
-    composed: &DuckReader,
-    spec: &LayerSpec,
-) -> Result<(DuckReader, String, String), DuckError> {
-    match spec {
-        LayerSpec::Http(u) => {
-            let r = DuckReader::open_http(u)?;
-            let snap = composed.read_remote_snapshot_id(u).unwrap_or_default();
-            Ok((r, u.clone(), snap))
+/// Turn what a layer's reader established at open into the slice's record of that
+/// source, plus the evidence files to carry: `(file name, bytes)`.
+fn source_record<'a>(
+    trust: &'a LayerTrust,
+    layer_dir: &str,
+) -> Result<(ros_madair_format::SourceSnapshot, Vec<(&'static str, &'a [u8])>), DuckError> {
+    use ros_madair_format as fmt;
+    let state = match (&trust.manifest, &trust.trust) {
+        (_, HeadTrust::Failed { reason }) => {
+            // Unreachable through the openers (every policy refuses `Failed`), but a
+            // slice must never be cut from one whatever happens upstream.
+            return Err(DuckError::Compile(format!(
+                "export: source {} failed verification — {reason}",
+                trust.source
+            )));
         }
-        LayerSpec::Local(p) => {
-            let r = DuckReader::open_layers(std::slice::from_ref(&p.as_path()))?;
-            let snap = local_snapshot_id(p).unwrap_or_default();
-            Ok((r, p.to_string_lossy().into_owned(), snap))
+        (ManifestStatus::Present, HeadTrust::Verified { .. }) => fmt::SOURCE_TRUST_VERIFIED,
+        (ManifestStatus::Present, HeadTrust::Unsigned) => fmt::SOURCE_TRUST_UNSIGNED,
+        (_, _) => fmt::SOURCE_TRUST_NO_MANIFEST,
+    };
+    let mut evidence = Vec::new();
+    let mut manifest_file = None;
+    let mut attestations_file = None;
+    if let Some(bytes) = trust.manifest_bytes() {
+        evidence.push((fmt::SOURCE_MANIFEST_FILE, bytes));
+        manifest_file = Some(format!("{layer_dir}/{}", fmt::SOURCE_MANIFEST_FILE));
+        if let Some(bytes) = trust.attestations_bytes() {
+            evidence.push((fmt::SOURCE_ATTESTATIONS_FILE, bytes));
+            attestations_file = Some(format!("{layer_dir}/{}", fmt::SOURCE_ATTESTATIONS_FILE));
         }
     }
+    Ok((
+        fmt::SourceSnapshot {
+            url: trust.source.clone(),
+            snapshot_id: trust.snapshot_id.clone(),
+            trust: state.to_string(),
+            signer_key_ids: trust.signer_key_ids(),
+            signers: trust.signers.iter().map(|k| k.multibase()).collect(),
+            manifest_file,
+            attestations_file,
+        },
+        evidence,
+    ))
+}
+
+/// Remove what a PREVIOUS export left in a slice layer dir — its `*.parquet`
+/// stores and carried source evidence — so the directory holds exactly what this
+/// export lists. (A store the new slice does not carry would otherwise linger,
+/// unlisted, where the reader's globs still find it.)
+fn clear_slice_layer_dir(dir: &Path) -> Result<(), DuckError> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(()); // not there yet
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let ours = ros_madair_format::verify::is_data_file(name)
+            || name == ros_madair_format::SOURCE_MANIFEST_FILE
+            || name == ros_madair_format::SOURCE_ATTESTATIONS_FILE;
+        if ours && path.is_file() {
+            std::fs::remove_file(&path).map_err(|e| {
+                DuckError::Compile(format!("export: clear stale {}: {e}", path.display()))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// Export a self-contained OFFLINE slice from the chosen alizarin [`LayerSpec`]s — REMOTE
@@ -2074,6 +2134,11 @@ fn open_spec(
 /// layers), then each layer's RAW rows are excised into its own `layer-<i>/` sub-dir — so
 /// [`DuckReader::open_layers`] re-composes the slice DYNAMICALLY offline rather than
 /// flattening it (keeping the open/closed boundary). Writes a derived-provenance manifest.
+///
+/// Sources are judged under the default (permissive) [`TrustPolicy`] — a source that
+/// FAILS verification is refused, an unsigned one is cut and recorded as unsigned; see
+/// [`export_offline_layers_with_policy`] to require signed/pinned sources, and
+/// [`ros_madair_format::DerivedManifest`] for what the slice records and proves.
 ///
 /// `hop2_ref_cap` DEFAULT `0` (recommended): the 2-hop rides free as DISPLAY in the
 /// full-grade 1-hop tiles' `__cache` (cache-ON heads) — no edge expansion, no fan-out.
@@ -2087,11 +2152,43 @@ pub fn export_offline_layers(
     hop2_ref_cap: usize,
     out_dir: &Path,
 ) -> Result<ExportSummary, DuckError> {
+    export_offline_layers_with_policy(
+        layers,
+        bbox,
+        seed_limit,
+        hop2_ref_cap,
+        out_dir,
+        &TrustPolicy::default(),
+    )
+}
+
+/// [`export_offline_layers`] under an explicit [`TrustPolicy`], applied to every
+/// source BEFORE anything is cut: a source the policy does not accept (always:
+/// one that fails verification) refuses the whole export and nothing is written.
+///
+/// For each source the slice then records what was verified — trust state, signer
+/// keys, and the `snapshot_id` of the manifest that was judged — and carries that
+/// manifest and its attestations as `layer-<i>/source-manifest.json` /
+/// `source-attestations.json`, listed and hashed with the layer's other files. A
+/// remote source's manifest and attestations are fetched once; the reader the rows
+/// are excised from is built from that same judged copy. Files a previous export
+/// left in a `layer-<i>/` dir (`*.parquet`, the evidence files) are removed first.
+///
+/// The slice manifest itself is NOT signed; see [`ros_madair_format::DerivedManifest`]
+/// for exactly what a slice does and does not prove.
+pub fn export_offline_layers_with_policy(
+    layers: &[LayerSpec],
+    bbox: [f64; 4],
+    seed_limit: usize,
+    hop2_ref_cap: usize,
+    out_dir: &Path,
+    policy: &TrustPolicy,
+) -> Result<ExportSummary, DuckError> {
     if layers.is_empty() {
         return Err(DuckError::Compile("export_offline: no layers".into()));
     }
-    // 1. compose the chosen layers and resolve the closure (cross-layer hops).
-    let composed = compose_specs(layers)?;
+    // 1. judge + open the chosen layers, and resolve the closure (cross-layer hops).
+    let (composed, each) = open_specs(layers, policy)?;
     let seed = composed.ids_in_bbox(bbox, seed_limit)?;
     let hop1 = composed.neighbours(&seed)?;
     let mut closure: Vec<String> = seed.iter().chain(hop1.iter()).cloned().collect();
@@ -2116,10 +2213,21 @@ pub fn export_offline_layers(
     let mut layer_dirs = Vec::new();
     let mut slice_layers = Vec::new();
     let mut derived_from = Vec::new();
-    for (i, spec) in layers.iter().enumerate() {
-        let (layer, label, snapshot_id) = open_spec(&composed, spec)?;
-        let dir = out_dir.join(format!("layer-{i}"));
-        let written = layer.excise(&closure, &refs, Some(bbox), &dir, "slice")?;
+    for (i, layer) in each.iter().enumerate() {
+        let dir_name = format!("layer-{i}");
+        let dir = out_dir.join(&dir_name);
+        let trust = layer.layer_trust().first().ok_or_else(|| {
+            DuckError::Compile("export: a source layer was opened without a trust record".into())
+        })?;
+        let (source, evidence) = source_record(trust, &dir_name)?;
+        clear_slice_layer_dir(&dir)?;
+        let mut written = layer.excise(&closure, &refs, Some(bbox), &dir, "slice")?;
+        for (name, bytes) in evidence {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes)
+                .map_err(|e| DuckError::Compile(format!("write {}: {e}", path.display())))?;
+            written.push(path);
+        }
         let mut artifacts = Vec::new();
         for p in &written {
             let bytes = std::fs::read(p)
@@ -2132,19 +2240,16 @@ pub fn export_offline_layers(
             artifacts.push(ros_madair_format::ArtifactEntry::hashed(name, &bytes));
         }
         slice_layers.push(ros_madair_format::SliceLayer {
-            dir: format!("layer-{i}"),
+            dir: dir_name,
             artifacts,
         });
-        derived_from.push(ros_madair_format::SourceSnapshot {
-            url: label,
-            snapshot_id,
-        });
+        derived_from.push(source);
         layer_dirs.push(dir);
     }
-    // 3. the derived-provenance manifest at the slice root (claim-only).
+    // 3. the derived-provenance manifest at the slice root (unsigned).
     let manifest = ros_madair_format::DerivedManifest {
         format_version: ros_madair_format::FORMAT_VERSION,
-        kind: "offline-slice".to_string(),
+        kind: ros_madair_format::SLICE_KIND.to_string(),
         derived_from,
         region: Some(bbox),
         seed_limit: seed_limit as u64,
