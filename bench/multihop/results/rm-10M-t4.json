@@ -9,8 +9,8 @@
       8
     ],
     "notes": "Variable-length path unrolled to depth 4 as Any(chain_1..chain_4). Each chain_k is compiled independently (no shared sub-plan), so chain_4 re-evaluates chain_1..3. The seed is excluded (SPEC resolved semantics) via All(.., Not(seed)), lowering to `tiles EXCEPT (seed)`. Prefix k is the k-step walk set; the harness BFS-dedupes it against the seed and shallower depths for hop_frontier. [seed identity spliced into compiled SQL: gap G1]",
-    "p50_ms": 189.512,
-    "p95_ms": 206.448,
+    "p50_ms": 117.854,
+    "p95_ms": 136.185,
     "query": "Q1",
     "rows_out_p50": 22,
     "scale_edges": 9983448,
@@ -18,7 +18,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -37,8 +37,8 @@
       0
     ],
     "notes": "Unrolled to depth 10: ancestors = Any(anc_1..anc_10); root = ancestor with no derived_from link (Not(HasLink), exact so negatable; lowers to `tiles EXCEPT ...`, a scan over every model's tiles). [seed identity spliced into compiled SQL: gap G1]",
-    "p50_ms": 183.352,
-    "p95_ms": 206.001,
+    "p50_ms": 128.284,
+    "p95_ms": 143.96,
     "query": "Q2",
     "rows_out_p50": 1,
     "scale_edges": 9983448,
@@ -46,7 +46,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -59,8 +59,8 @@
       3
     ],
     "notes": "Fixed 4-hop forward chain; every hop is OnBacklink (forward from a bound source set). [seed identity spliced into compiled SQL: gap G1]",
-    "p50_ms": 118.981,
-    "p95_ms": 131.038,
+    "p50_ms": 114.043,
+    "p95_ms": 125.295,
     "query": "Q3",
     "rows_out_p50": 3,
     "scale_edges": 9983448,
@@ -68,7 +68,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -80,8 +80,8 @@
       5
     ],
     "notes": "'Other buildings' = All(hop3, Not(seed)); Not lowers to `tiles EXCEPT (seed)`. [seed identity spliced into compiled SQL: gap G1]",
-    "p50_ms": 199.414,
-    "p95_ms": 203.724,
+    "p50_ms": 69.623,
+    "p95_ms": 77.553,
     "query": "Q4",
     "rows_out_p50": 5,
     "scale_edges": 9983448,
@@ -89,7 +89,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -106,8 +106,8 @@
       0
     ],
     "notes": "Unrolled to depth 8 (generator forest depth <= 8 levels, i.e. <= 7 parent hops); root = ancestor with no parent link. [seed identity spliced into compiled SQL: gap G1]",
-    "p50_ms": 119.961,
-    "p95_ms": 127.555,
+    "p50_ms": 98.961,
+    "p95_ms": 107.69,
     "query": "Q5",
     "rows_out_p50": 1,
     "scale_edges": 9983448,
@@ -115,7 +115,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -128,8 +128,8 @@
       1
     ],
     "notes": "Hop 3 is the only true OnLink (reverse over insurer: target-bound). Shelter filter is a Concept semijoin over the melted concept store, intersected at the last hop. [seed identity spliced into compiled SQL: gap G1]",
-    "p50_ms": 77.613,
-    "p95_ms": 86.453,
+    "p50_ms": 76.49,
+    "p95_ms": 84.704,
     "query": "Q6",
     "rows_out_p50": 1,
     "scale_edges": 9983448,
@@ -137,7 +137,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -148,9 +148,9 @@
       1,
       1
     ],
-    "notes": "Fully expressible without the identity placeholder: hop 1 is HasLink(lives_at, target=seed). [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=58.20 ms p95=64.50 ms]",
-    "p50_ms": 57.304,
-    "p95_ms": 66.515,
+    "notes": "Fully expressible without the identity placeholder: hop 1 is HasLink(lives_at, target=seed). [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=56.74 ms p95=66.73 ms]",
+    "p50_ms": 58.001,
+    "p95_ms": 66.129,
     "query": "Q7",
     "rows_out_p50": 1,
     "scale_edges": 9983448,
@@ -158,16 +158,16 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
     "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
     "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
     "hop_frontier_p50": [],
-    "notes": "Bbox corners come from the corpus params.json (C1.bbox). open_layers loads no spatial extension, so Bbox lowers to the coarse geo_* overlap — exact here because footprints are points. [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=49.74 ms p95=49.74 ms]",
-    "p50_ms": 51.183,
-    "p95_ms": 57.419,
+    "notes": "Bbox corners come from the corpus params.json (C1.bbox). open_layers loads no spatial extension, so Bbox lowers to the coarse geo_* overlap — exact here because footprints are points. [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=47.72 ms p95=47.72 ms]",
+    "p50_ms": 48.946,
+    "p95_ms": 52.29,
     "query": "C1",
     "rows_out_p50": 7967,
     "scale_edges": 9983448,
@@ -175,16 +175,16 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
     "corpus_fingerprint": "ca496ccefa2727771d6141e042e2ae3d3b2699a03376c6c9393a5c764817c806",
     "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
     "hop_frontier_p50": [],
-    "notes": "Untyped Backlink over edges_rev. Query.model is irrelevant to the lowering (edges_rev spans every model). [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=10.49 ms p95=11.86 ms]",
-    "p50_ms": 11.298,
-    "p95_ms": 13.127,
+    "notes": "Untyped Backlink over edges_rev. Query.model is irrelevant to the lowering (edges_rev spans every model). [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=10.11 ms p95=10.82 ms]",
+    "p50_ms": 10.827,
+    "p95_ms": 12.557,
     "query": "C2",
     "rows_out_p50": 2,
     "scale_edges": 9983448,
@@ -192,7 +192,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -202,9 +202,9 @@
       570768,
       76637
     ],
-    "notes": "GAP G3: no GROUP BY / per-group count measure in the IR. This IR selects the organisations (>=1 keyholder member; the 2 dense hops); it is paired with counting SQL (`pair_sql` below, run by the harness over the same views) and the result row C3 is that aggregate. The IR-only selection is reported separately as C3-ir. All([]) lowers to every tile of every model; the keyholder src_node restricts it. [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=293.38 ms p95=293.38 ms] [RM measurement for C3: the IR selection alone. The SPEC aggregate row C3 is hand SQL wrapping this IR (G3)]",
-    "p50_ms": 284.394,
-    "p95_ms": 293.133,
+    "notes": "GAP G3: no GROUP BY / per-group count measure in the IR. This IR selects the organisations (>=1 keyholder member; the 2 dense hops); it is paired with counting SQL (`pair_sql` below, run by the harness over the same views) and the result row C3 is that aggregate. The IR-only selection is reported separately as C3-ir. All([]) lowers to every tile of every model; the keyholder src_node restricts it. [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=281.43 ms p95=281.43 ms] [RM measurement for C3: the IR selection alone. The SPEC aggregate row C3 is hand SQL wrapping this IR (G3)]",
+    "p50_ms": 282.654,
+    "p95_ms": 291.304,
     "query": "C3-ir",
     "rows_out_p50": 76637,
     "scale_edges": 9983448,
@@ -212,7 +212,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -223,9 +223,9 @@
       1,
       0
     ],
-    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 1 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=61.60 ms p95=63.72 ms]",
-    "p50_ms": 62.514,
-    "p95_ms": 64.077,
+    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 1 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=60.01 ms p95=61.41 ms]",
+    "p50_ms": 61.817,
+    "p95_ms": 63.838,
     "query": "F1@1",
     "rows_out_p50": 0,
     "scale_edges": 9983448,
@@ -233,7 +233,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -244,9 +244,9 @@
       9,
       15
     ],
-    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 10 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=84.06 ms p95=87.70 ms]",
-    "p50_ms": 85.105,
-    "p95_ms": 91.95,
+    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 10 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=84.15 ms p95=90.69 ms]",
+    "p50_ms": 84.314,
+    "p95_ms": 90.266,
     "query": "F1@10",
     "rows_out_p50": 15,
     "scale_edges": 9983448,
@@ -254,7 +254,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -265,9 +265,9 @@
       95,
       150
     ],
-    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 100 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=93.65 ms p95=96.07 ms]",
-    "p50_ms": 94.018,
-    "p95_ms": 96.845,
+    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 100 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=91.74 ms p95=95.85 ms]",
+    "p50_ms": 92.272,
+    "p95_ms": 94.237,
     "query": "F1@100",
     "rows_out_p50": 150,
     "scale_edges": 9983448,
@@ -275,7 +275,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -286,9 +286,9 @@
       881,
       1325
     ],
-    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 1000 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=95.14 ms p95=96.61 ms]",
-    "p50_ms": 94.942,
-    "p95_ms": 95.542,
+    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 1000 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=91.21 ms p95=92.71 ms]",
+    "p50_ms": 93.994,
+    "p95_ms": 94.889,
     "query": "F1@1000",
     "rows_out_p50": 1325,
     "scale_edges": 9983448,
@@ -296,7 +296,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -307,9 +307,9 @@
       10899,
       15522
     ],
-    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 10000 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=96.75 ms p95=96.75 ms]",
-    "p50_ms": 100.88,
-    "p95_ms": 100.88,
+    "notes": "Fully expressible in the IR (no $SELF): hop 1 is the reverse hop HasLink(member_of, target = seed), as in Q7; hops 2-3 are OnBacklink (forward from a bound source set). hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [members, buildings, keyholders]; NOT deduplicated across depths (members and keyholders are both Persons and may overlap)), not deduplicated across depths. Bucket params: target 10000 [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=97.58 ms p95=97.58 ms]",
+    "p50_ms": 100.944,
+    "p95_ms": 100.944,
     "query": "F1@10000",
     "rows_out_p50": 15522,
     "scale_edges": 9983448,
@@ -317,7 +317,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 5,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -328,9 +328,9 @@
       12,
       12
     ],
-    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.080228,\"max_lng\":80.270228,\"min_lat\":13.079772,\"min_lng\":80.26977199999999} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=107.06 ms p95=107.06 ms]",
-    "p50_ms": 108.362,
-    "p95_ms": 112.407,
+    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.080228,\"max_lng\":80.270228,\"min_lat\":13.079772,\"min_lng\":80.26977199999999} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=106.91 ms p95=106.91 ms]",
+    "p50_ms": 109.759,
+    "p95_ms": 114.84,
     "query": "F2@10",
     "rows_out_p50": 12,
     "scale_edges": 9983448,
@@ -338,7 +338,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -349,9 +349,9 @@
       155,
       152
     ],
-    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.080646499999997,\"max_lng\":80.2706465,\"min_lat\":13.079353500000003,\"min_lng\":80.2693535} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=114.34 ms p95=114.34 ms]",
-    "p50_ms": 116.466,
-    "p95_ms": 120.065,
+    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.080646499999997,\"max_lng\":80.2706465,\"min_lat\":13.079353500000003,\"min_lng\":80.2693535} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=111.72 ms p95=111.72 ms]",
+    "p50_ms": 113.617,
+    "p95_ms": 118.451,
     "query": "F2@100",
     "rows_out_p50": 152,
     "scale_edges": 9983448,
@@ -359,7 +359,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -370,9 +370,9 @@
       1503,
       1447
     ],
-    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.0820525,\"max_lng\":80.2720525,\"min_lat\":13.0779475,\"min_lng\":80.26794749999999} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=115.04 ms p95=115.04 ms]",
-    "p50_ms": 116.748,
-    "p95_ms": 119.84,
+    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.0820525,\"max_lng\":80.2720525,\"min_lat\":13.0779475,\"min_lng\":80.26794749999999} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=111.09 ms p95=111.09 ms]",
+    "p50_ms": 114.574,
+    "p95_ms": 117.169,
     "query": "F2@1000",
     "rows_out_p50": 1447,
     "scale_edges": 9983448,
@@ -380,7 +380,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -391,9 +391,9 @@
       14550,
       12509
     ],
-    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.086600999999996,\"max_lng\":80.27660099999999,\"min_lat\":13.073399000000006,\"min_lng\":80.263399} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=114.57 ms p95=114.57 ms]",
-    "p50_ms": 122.691,
-    "p95_ms": 128.081,
+    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.086600999999996,\"max_lng\":80.27660099999999,\"min_lat\":13.073399000000006,\"min_lng\":80.263399} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=118.48 ms p95=118.48 ms]",
+    "p50_ms": 121.888,
+    "p95_ms": 125.542,
     "query": "F2@10000",
     "rows_out_p50": 12509,
     "scale_edges": 9983448,
@@ -401,7 +401,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -412,9 +412,9 @@
       129403,
       60062
     ],
-    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.1028225,\"max_lng\":80.2928225,\"min_lat\":13.0571775,\"min_lng\":80.24717749999999} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=156.10 ms p95=156.10 ms]",
-    "p50_ms": 158.802,
-    "p95_ms": 164.269,
+    "notes": "Fully expressible in the IR. Bbox lowers to the coarse geo_* overlap over the tiles view (open_layers loads no spatial extension); exact here because footprints are points, and inclusive like C1. hop_frontier = plain distinct set size per hop (plain distinct set size at each hop [buildings, keyholders, organisations]), not deduplicated across depths. Bucket params: {\"max_lat\":13.1028225,\"max_lng\":80.2928225,\"min_lat\":13.0571775,\"min_lng\":80.24717749999999} [cross-checked: DuckReader::open_layers resolve_ids_linked returns identical ids; one run per seed after one warm-up, compile included (reader connection thread-limited likewise): p50=162.22 ms p95=162.22 ms]",
+    "p50_ms": 158.646,
+    "p95_ms": 165.678,
     "query": "F2@100000",
     "rows_out_p50": 60062,
     "scale_edges": 9983448,
@@ -422,7 +422,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   },
   {
@@ -430,8 +430,8 @@
     "corpus_fingerprint_sha1": "7bcd1e02759e6bccdf634b0cc9fbb2359ad80fc9",
     "hop_frontier_p50": [],
     "notes": "hand SQL (IR not expressive enough, G3). The SPEC C3 aggregate: the compiled C3 IR (organisations with >=1 keyholder member) inside hand-written counting SQL, because the IR has no group-by/count-per-group measure. The RM measurement is row C3-ir (the IR alone). Compile outside the timed region. Rows = organisations. SQL: SELECT m.target_resource AS org, count(DISTINCT k.target_resource) AS n FROM edges k JOIN edges m ON m.src_resource = k.target_resource WHERE k.src_node = '01b00003-0000-4000-8000-000000000000' AND m.src_node = '02b00002-0000-4000-8000-000000000000' AND m.target_resource IN (SELECT resource_id FROM (SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '02b00002-0000-4000-8000-000000000000' AND src_nodegroup = '02c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT DISTINCT target_resource AS resource_id FROM edges WHERE src_node = '01b00003-0000-4000-8000-000000000000' AND src_nodegroup = '01c00000-0000-4000-8000-000000000000' AND src_resource IN (SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '01c00000-0000-4000-8000-000000000000'))) t ORDER BY resource_id) GROUP BY 1 ORDER BY 1",
-    "p50_ms": 517.794,
-    "p95_ms": 531.048,
+    "p50_ms": 517.458,
+    "p95_ms": 534.898,
     "query": "C3",
     "rm_measurement": "C3-ir",
     "rows_out_p50": 76637,
@@ -440,7 +440,7 @@
     "system": "ros-madair",
     "threads": 4,
     "timed_runs_per_seed": 20,
-    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.5",
+    "version": "ros-madair-duck 0.1.0-alpha.34 / duckdb v1.5.6",
     "warm": true
   }
 ]
