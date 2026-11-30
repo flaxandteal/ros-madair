@@ -78,21 +78,31 @@ pub mod verify;
 // entry-table reconcile remain pending and will share the next bump — not four.)
 // v7 adds `summary.parquet` to every head: the ontology-keyed relationship summary
 // (one row per link field x observed target model, with edge/endpoint counts and
-// degree maxima — see [`SUMMARY_FILE`]). It is an ordinary artifact: listed in the
-// manifest and covered by the `snapshot_id`, so a tampered summary fails verify. No
-// existing file changes, but a v7 reader answers existence/count questions from
-// it; the version gates it so "no row" from a v7 head means "no such
-// relationship", not "an older emitter that never wrote the file".
+// degree maxima, plus one row per model the head declares — see [`SUMMARY_FILE`]).
+// It is an ordinary artifact: listed in the manifest and covered by the
+// `snapshot_id`, so a tampered summary fails verify. No existing file changes, but
+// a v7 reader answers existence/count questions from it; the version gates it so
+// "no row" from a v7 head means "no such relationship", not "an older emitter that
+// never wrote the file".
 pub const FORMAT_VERSION: u32 = 7;
 
 /// The relationship summary's file name inside a head (and inside each layer dir
-/// of an offline slice). Schema, one row per (link field, observed target model):
+/// of an offline slice). One file, two kinds of row, told apart by `src_node`:
+///
+/// - a **relationship row** (`src_node` NOT NULL): one per (link field, observed
+///   target model) with at least one edge in the head;
+/// - a **model row** (`src_node` NULL): one per model the head DECLARES — every
+///   graph it was emitted with (minus tier-excluded models), including a model
+///   with no resources and no edges here. It carries only `src_graph`,
+///   `src_model_class` and `resource_count`; every other column is NULL. It exists
+///   so a model's classes can be unioned across layers even from a layer that
+///   merely extends the model.
 ///
 /// | column | type | meaning |
 /// |---|---|---|
-/// | `src_graph` | VARCHAR | graph id of the model the linking resources belong to |
+/// | `src_graph` | VARCHAR | graph id of the model (of the linking resources, on a relationship row) |
 /// | `src_model_class` | VARCHAR[] | that model's root class(es); `[]` if unannotated |
-/// | `src_node`, `src_nodegroup` | VARCHAR | the link field — the edge files' band key |
+/// | `src_node`, `src_nodegroup` | VARCHAR | the link field — the edge files' band key; NULL on a model row |
 /// | `domain_class` | VARCHAR[] | class(es) of the field's parent node; `[]` if none |
 /// | `property` | VARCHAR | the field's first ontology property; NULL if none |
 /// | `properties` | VARCHAR[] | every property the field carries; `[]` if none |
@@ -101,6 +111,7 @@ pub const FORMAT_VERSION: u32 = 7;
 /// | `tgt_model_class` | VARCHAR[] | its root class(es); `[]` = in this layer but unannotated; NULL iff `tgt_graph` is NULL |
 /// | `edge_count`, `src_count`, `tgt_count` | BIGINT | edge rows, distinct sources, distinct targets |
 /// | `max_out`, `max_in` | BIGINT | largest out-degree of a source / in-degree of a target within the row |
+/// | `resource_count` | BIGINT | model rows only: distinct resources of the model in this head (0 allowed); NULL on a relationship row |
 pub const SUMMARY_FILE: &str = "summary.parquet";
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,11 @@
 //!
 //! A head carries one row per (link field, observed target model): the field's
 //! ontology triple as the model declares it, the model actually reached, and
-//! counts (schema on [`ros_madair_format::SUMMARY_FILE`]). The calls built on it
+//! counts; plus one MODEL row per model the head declares, with its root classes
+//! and resource count, whether or not the model has any edge there (schema on
+//! [`ros_madair_format::SUMMARY_FILE`]). The relationship calls never see model
+//! rows; [`DuckReader::models`](crate::DuckReader::models) returns them, and they
+//! feed the per-model class union every class match uses. The calls built on it
 //! ([`DuckReader::relationships`](crate::DuckReader::relationships),
 //! [`can_reach`](crate::DuckReader::can_reach),
 //! [`fan_out`](crate::DuckReader::fan_out) / [`fan_in`](crate::DuckReader::fan_in),
@@ -28,8 +32,9 @@
 //!    target that is *external* to its layer (`tgt_graph` NULL — it may be any
 //!    model, in another layer) satisfies any class and continues from any model;
 //!    a model or field with NO annotation satisfies any class / property asked of
-//!    it (unannotated is "not stated", not "known to differ" — another layer's
-//!    copy of the model may state it).
+//!    it (unannotated is "not stated", not "known to differ"). A model's classes
+//!    are the UNION over every layer's model row for it, so a class only one
+//!    layer declares — even a layer with no edge touching the model — counts.
 //! 4. **A layer without `summary.parquet` is "unknown", never "none".** Every call
 //!    returns [`SummaryAnswer::Unknown`] (or [`Reach::Unknown`]) when any layer in
 //!    the stack has no readable summary, carrying what the other layers say.
@@ -60,7 +65,7 @@ pub(crate) const SUMMARY_TABLE: &str = "rm_summary";
 /// The stored columns, in file order.
 const COLUMNS: &str = "src_graph, src_model_class, src_node, src_nodegroup, domain_class, \
                        property, properties, range_class, tgt_graph, tgt_model_class, \
-                       edge_count, src_count, tgt_count, max_out, max_in";
+                       edge_count, src_count, tgt_count, max_out, max_in, resource_count";
 
 /// One row of the relationship summary: a link field of one model, and one model
 /// its links were observed to reach, in one layer.
@@ -108,6 +113,28 @@ impl SummaryRow {
     /// The target is not in this row's layer (see [`tgt_graph`](Self::tgt_graph)).
     pub fn is_external(&self) -> bool {
         self.tgt_graph.is_none()
+    }
+}
+
+/// One model, as the layers' summaries declare it — see
+/// [`DuckReader::models`](crate::DuckReader::models).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSummary {
+    pub graph_id: String,
+    /// The model's root class(es): the union over every layer that declares it.
+    pub classes: Vec<String>,
+    /// `(layer, resources of this model in that layer)` for each layer that
+    /// declares the model, base first. A layer may declare a model and hold none
+    /// of its resources (`0`).
+    pub resource_counts: Vec<(usize, u64)>,
+}
+
+impl ModelSummary {
+    /// The per-layer counts added up. Exact for one layer; an UPPER BOUND for a
+    /// stack — a resource present in two layers (an overlay extending it) is
+    /// counted in both.
+    pub fn resource_count(&self) -> u64 {
+        self.resource_counts.iter().map(|(_, n)| n).sum()
     }
 }
 
@@ -235,7 +262,10 @@ pub struct FieldBand {
 /// Every layer's summary rows, loaded at open.
 #[derive(Debug, Default)]
 pub(crate) struct LayerSummaries {
+    /// Relationship rows only (model rows are folded into `models`).
     rows: Vec<SummaryRow>,
+    /// Every declared model, classes unioned across layers, ordered by graph id.
+    models: Vec<ModelSummary>,
     /// Layers (by index) with no readable summary — the source of "unknown".
     unknown_layers: Vec<usize>,
 }
@@ -254,7 +284,7 @@ impl LayerSummaries {
                property VARCHAR, properties VARCHAR[], range_class VARCHAR[],
                tgt_graph VARCHAR, tgt_model_class VARCHAR[],
                edge_count BIGINT, src_count BIGINT, tgt_count BIGINT,
-               max_out BIGINT, max_in BIGINT);"
+               max_out BIGINT, max_in BIGINT, resource_count BIGINT);"
         ))?;
         let mut unknown_layers = Vec::new();
         for (i, source) in sources.iter().enumerate() {
@@ -277,9 +307,10 @@ impl LayerSummaries {
                     src_nodegroup, to_json(domain_class)::VARCHAR, property, \
                     to_json(properties)::VARCHAR, to_json(range_class)::VARCHAR, tgt_graph, \
                     to_json(tgt_model_class)::VARCHAR, edge_count, src_count, tgt_count, \
-                    max_out, max_in \
+                    max_out, max_in, src_node IS NULL, resource_count \
              FROM {SUMMARY_TABLE} \
-             ORDER BY layer, src_graph, src_node, src_nodegroup, tgt_graph NULLS LAST"
+             ORDER BY layer, src_graph, src_node NULLS FIRST, src_nodegroup, \
+                      tgt_graph NULLS LAST"
         ))?;
         let list = |json: Option<String>| -> Vec<String> {
             json.and_then(|j| serde_json::from_str::<Option<Vec<String>>>(&j).ok())
@@ -287,9 +318,10 @@ impl LayerSummaries {
                 .unwrap_or_default()
         };
         let count = |n: Option<i64>| -> u64 { n.unwrap_or(0).max(0) as u64 };
-        let mut rows: Vec<SummaryRow> = stmt
+        // (row, is a model row, resource_count)
+        let loaded: Vec<(SummaryRow, bool, u64)> = stmt
             .query_map([], |r| {
-                Ok(SummaryRow {
+                let row = SummaryRow {
                     layer: r.get::<_, i64>(0)? as usize,
                     src_graph: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                     src_model_class: list(r.get(2)?),
@@ -306,38 +338,58 @@ impl LayerSummaries {
                     tgt_count: count(r.get(13)?),
                     max_out: count(r.get(14)?),
                     max_in: count(r.get(15)?),
-                })
+                };
+                Ok((row, r.get::<_, bool>(16)?, count(r.get(17)?)))
             })?
             .collect::<Result<_, _>>()?;
         drop(stmt);
 
         // A layered model's classes are unioned at open, not at emit: each layer
-        // recorded the classes ITS copy of the model declares.
-        let mut classes: HashMap<String, Vec<String>> = HashMap::new();
-        let mut note = |graph: &str, stored: &[String]| {
-            let all = classes.entry(graph.to_string()).or_default();
+        // recorded the classes ITS copy of the model declares. The model rows state
+        // them for every model a layer declares (edges or not); the relationship
+        // rows' copies are folded in too, which changes nothing for a v7 head.
+        let mut models: std::collections::BTreeMap<String, ModelSummary> = Default::default();
+        fn note(
+            models: &mut std::collections::BTreeMap<String, ModelSummary>,
+            graph: &str,
+            stored: &[String],
+        ) {
+            let model = models.entry(graph.to_string()).or_insert_with(|| ModelSummary {
+                graph_id: graph.to_string(),
+                classes: Vec::new(),
+                resource_counts: Vec::new(),
+            });
             for class in stored {
-                if !all.contains(class) {
-                    all.push(class.clone());
+                if !model.classes.contains(class) {
+                    model.classes.push(class.clone());
                 }
             }
-        };
-        for row in &rows {
-            note(&row.src_graph, &row.src_model_class);
-            if let Some(tgt) = &row.tgt_graph {
-                note(tgt, &row.tgt_model_class);
+        }
+        let mut rows: Vec<SummaryRow> = Vec::new();
+        for (row, is_model, resources) in loaded {
+            note(&mut models, &row.src_graph, &row.src_model_class);
+            if is_model {
+                if let Some(model) = models.get_mut(&row.src_graph) {
+                    model.resource_counts.push((row.layer, resources));
+                }
+                continue;
             }
+            if let Some(tgt) = &row.tgt_graph {
+                note(&mut models, tgt, &row.tgt_model_class);
+            }
+            rows.push(row);
         }
         for row in &mut rows {
-            if let Some(all) = classes.get(&row.src_graph) {
-                row.src_model_class = all.clone();
+            if let Some(model) = models.get(&row.src_graph) {
+                row.src_model_class = model.classes.clone();
             }
-            if let Some(all) = row.tgt_graph.as_ref().and_then(|g| classes.get(g)) {
-                row.tgt_model_class = all.clone();
+            if let Some(model) = row.tgt_graph.as_ref().and_then(|g| models.get(g)) {
+                row.tgt_model_class = model.classes.clone();
             }
         }
         Ok(Self {
             rows,
+            models: models.into_values().collect(),
             unknown_layers,
         })
     }
@@ -357,6 +409,23 @@ impl LayerSummaries {
         } else {
             SummaryAnswer::Unknown { partial: value }
         }
+    }
+
+    /// The models the layers declare — with or without link edges — of `class` if
+    /// given (matched on the unioned classes; `None` = every model). A model no
+    /// layer's summary declares is not listed.
+    pub(crate) fn models(
+        &self,
+        class: Option<&str>,
+        expansion: &OntologyExpansion,
+    ) -> SummaryAnswer<Vec<ModelSummary>> {
+        let models = self
+            .models
+            .iter()
+            .filter(|m| class.is_none_or(|c| has_class(&m.classes, c, expansion)))
+            .cloned()
+            .collect();
+        self.answer(models)
     }
 
     /// Rows whose STORED annotations match every filter given. A filter on a
@@ -562,7 +631,11 @@ pub(crate) fn in_dir(dir: &std::path::Path) -> Option<String> {
 /// files; `resources_src` `None` = the slice names no resources, so every target is
 /// external); the annotations — which the slice's files do not carry — come from
 /// the source reader's stored rows in [`SUMMARY_TABLE`], keyed by field and by
-/// model. Same shape as the emitter's statement.
+/// model. Same shape as the emitter's statement, model rows included: one for
+/// EVERY model the source declares (not only those with resources in the slice —
+/// the class declaration is what a layered reader unions, so dropping it could
+/// turn a "yes" into a false "no"), with `resource_count` recounted from the
+/// slice's resource file (0 when the slice holds none of that model).
 pub(crate) fn recompute_sql(edges_src: Option<&str>, resources_src: Option<&str>) -> String {
     let edges = match edges_src {
         Some(src) => format!(
@@ -601,20 +674,23 @@ pub(crate) fn recompute_sql(edges_src: Option<&str>, resources_src: Option<&str>
          ), field AS (
            SELECT src_node, src_graph, src_model_class, domain_class, property, properties,
                   range_class
-           FROM {SUMMARY_TABLE}
+           FROM {SUMMARY_TABLE} WHERE src_node IS NOT NULL
            QUALIFY row_number() OVER (PARTITION BY src_node
                                       ORDER BY layer DESC, tgt_graph NULLS LAST) = 1
          ), model AS (
-           SELECT graph_id, classes FROM (
-             SELECT layer, src_graph AS graph_id, src_model_class AS classes FROM {SUMMARY_TABLE}
+           -- Every model the source declares; classes unioned over its rows (all
+           -- layers), sorted so the slice's bytes do not depend on row order.
+           SELECT graph_id, list_sort(list_distinct(flatten(list(classes)))) AS classes FROM (
+             SELECT src_graph AS graph_id, src_model_class AS classes FROM {SUMMARY_TABLE}
              UNION ALL
-             SELECT layer, tgt_graph, tgt_model_class FROM {SUMMARY_TABLE}
+             SELECT tgt_graph, tgt_model_class FROM {SUMMARY_TABLE}
              WHERE tgt_graph IS NOT NULL)
-           QUALIFY row_number() OVER (PARTITION BY graph_id ORDER BY layer DESC, classes) = 1
+           GROUP BY graph_id
          )
+         SELECT * FROM (
          SELECT
            coalesce(f.src_graph, '') AS src_graph,
-           coalesce(f.src_model_class, []::VARCHAR[]) AS src_model_class,
+           coalesce(sm.classes, f.src_model_class, []::VARCHAR[]) AS src_model_class,
            o.src_node AS src_node,
            o.src_nodegroup AS src_nodegroup,
            coalesce(f.domain_class, []::VARCHAR[]) AS domain_class,
@@ -628,13 +704,25 @@ pub(crate) fn recompute_sql(edges_src: Option<&str>, resources_src: Option<&str>
            o.src_count AS src_count,
            i.tgt_count AS tgt_count,
            o.max_out AS max_out,
-           i.max_in AS max_in
+           i.max_in AS max_in,
+           NULL::BIGINT AS resource_count
          FROM o
          JOIN i ON i.src_node = o.src_node
                AND i.src_nodegroup IS NOT DISTINCT FROM o.src_nodegroup
                AND i.tgt_graph IS NOT DISTINCT FROM o.tgt_graph
          LEFT JOIN field f ON f.src_node = o.src_node
+         LEFT JOIN model sm ON sm.graph_id = f.src_graph
          LEFT JOIN model m ON m.graph_id = o.tgt_graph
-         ORDER BY src_graph, o.src_node, o.src_nodegroup, o.tgt_graph NULLS LAST"
+         UNION ALL
+         SELECT
+           m.graph_id, m.classes, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR[],
+           NULL::VARCHAR, NULL::VARCHAR[], NULL::VARCHAR[], NULL::VARCHAR, NULL::VARCHAR[],
+           NULL::BIGINT, NULL::BIGINT, NULL::BIGINT, NULL::BIGINT, NULL::BIGINT,
+           coalesce(rc.n, 0)::BIGINT
+         FROM model m
+         LEFT JOIN (SELECT graph_id, count(*) AS n FROM tgt GROUP BY graph_id) rc
+                ON rc.graph_id = m.graph_id
+         )
+         ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST"
     )
 }

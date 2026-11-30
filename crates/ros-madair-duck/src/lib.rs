@@ -48,7 +48,22 @@ mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
 mod summary;
-pub use summary::{FanStats, FieldBand, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow};
+pub use summary::{
+    FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
+};
+
+/// The ONE place a reader's DuckDB connection is created and configured — every
+/// opener (local glob, layered, HTTP) goes through it, so the settings below hold
+/// for every [`DuckReader`].
+fn new_connection() -> Result<Connection, DuckError> {
+    let conn = Connection::open_in_memory()?;
+    conn.execute_batch(&format!(
+        "SET parquet_metadata_cache = {DEFAULT_PARQUET_METADATA_CACHE}; \
+         SET threads = {};",
+        default_threads()
+    ))?;
+    Ok(conn)
+}
 
 /// Apply the spatial-extension source to a fresh connection. Best-effort for the
 /// online path (a non-spatial query still works if it fails); for the offline
@@ -166,6 +181,25 @@ struct LayerStores {
     catalog: Vec<String>,
     /// The relationship summary (`summary.parquet`), if the manifest lists one.
     summary: Option<String>,
+}
+
+/// The FORMAT_VERSION gate, shared by every opener that reads a manifest
+/// ([`DuckReader::open_layers`], [`DuckReader::open_http`],
+/// [`DuckReader::open_http_layers`]): a layer is read only if its manifest's
+/// `format_version` is EXACTLY the one this reader implements. `layer` names it in
+/// the error (a directory or a base URL). A manifest with no `format_version`
+/// parses as `0`, which no reader implements, so it is refused like any other
+/// mismatch — a loud, actionable error (re-emit) instead of a silently wrong or
+/// empty answer from a since-changed layout.
+fn check_format_version(layer: &str, found: u32) -> Result<(), DuckError> {
+    if found != ros_madair_format::FORMAT_VERSION {
+        return Err(DuckError::Compile(format!(
+            "layer {layer}: snapshot FORMAT_VERSION {found} is not supported by this \
+             reader (expected {}); re-emit the snapshot",
+            ros_madair_format::FORMAT_VERSION
+        )));
+    }
+    Ok(())
 }
 
 /// Group a manifest's artifact paths into per-store URL lists under `base_url`.
@@ -306,7 +340,7 @@ fn fetch_remote_head(
 /// A fresh in-memory connection set up for remote reads: httpfs loaded (loudly),
 /// spatial best-effort. Returns the connection and whether spatial loaded.
 fn http_connection() -> Result<(Connection, bool), DuckError> {
-    let conn = Connection::open_in_memory()?;
+    let conn = new_connection()?;
     configure_httpfs(&conn, &SpatialSource::Auto)?;
     // GridBox (the spatial seed) prunes on the grid's `cell` zone-map and needs
     // no spatial extension; only a Bbox fine-step would. Load it best-effort so
@@ -328,6 +362,64 @@ fn tier_exclusions<'a>(
         }
     }
     out
+}
+
+/// Whether a new [`DuckReader`] turns on DuckDB's Parquet metadata cache
+/// (`SET parquet_metadata_cache`); switch it per reader with
+/// [`DuckReader::set_parquet_metadata_cache`].
+///
+/// **What it buys.** DuckDB keeps each Parquet file's footer (schema, row-group
+/// offsets, min/max statistics) per reader and stops re-parsing it on every
+/// query. Benchmarks on local Parquet at 10M edges show multi-hop walks roughly
+/// halve.
+///
+/// **What it validates on** (DuckDB 1.5.6: `ParquetFileMetadataCache::IsValid` →
+/// `ExternalFileCache::IsValid`, `src/storage/external_file_cache.cpp`). Each time
+/// a file is opened for a query its *version tag* is compared with the cached
+/// one. For a local file the tag is `(st_dev, st_ino, st_size, st_mtime in whole
+/// seconds)` (`GetPosixVersionTag`, `src/common/local_file_system.cpp`); for a
+/// remote file it is whatever the file system reports (httpfs: the ETag), and
+/// only when neither side has a tag does it fall back to the last-modified time,
+/// trusted only once it is more than 10 s old. File CONTENT is never consulted.
+///
+/// **Why it is off by default.** A head rewritten under a live reader with the
+/// same inode, the same size and the same mtime second has an unchanged tag, and
+/// the reader then prunes on the OLD statistics — a lookup can miss rows that are
+/// there (`tests/metadata_cache.rs`). An ordinary re-emit (remove the directory,
+/// write new files) is seen correctly, since the files are new inodes; the unsafe
+/// case needs an in-place overwrite, or a filesystem that reuses the inode
+/// number, AND an equal size AND the same second. Over HTTP there is nothing here
+/// that shows a head replaced under the same URL is always detected (it depends
+/// on the server sending a changing ETag), so the HTTP openers leave it off too.
+///
+/// Two things to know before turning it on: (1) the same corner already affects
+/// a reader with this cache OFF, through DuckDB's external file cache (on by
+/// default, same tag) — so the exposure is not new, only not widened here; and
+/// (2) both caches live in one reader's DuckDB instance, so a reader opened after
+/// a rewrite is always correct: an app that re-opens its reader whenever it
+/// re-emits a head can enable this safely, and re-opening is the only
+/// invalidation there is (DuckDB exposes none per file).
+pub const DEFAULT_PARQUET_METADATA_CACHE: bool = false;
+
+/// The most worker threads a new [`DuckReader`] uses by default: every opener sets
+/// DuckDB to `min(available cores, DEFAULT_MAX_THREADS)` (see [`default_threads`]).
+///
+/// DuckDB's own default is one thread per core. On a 20-thread laptop CPU the
+/// multi-hop benchmarks show intermittent stalls of about 400 ms at 20 threads
+/// that never occur at 4, and medians about 25% better with the count capped; the
+/// reader's queries are selective and gain little from more. Results never depend
+/// on the thread count. [`DuckReader::set_threads`] overrides it in either
+/// direction (including above this cap).
+pub const DEFAULT_MAX_THREADS: usize = 8;
+
+/// The thread count a new [`DuckReader`] starts with:
+/// `min(available cores, DEFAULT_MAX_THREADS)`, at least 1.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(DEFAULT_MAX_THREADS)
+        .max(1)
 }
 
 /// Why a DuckDB read failed.
@@ -428,21 +520,6 @@ impl LayerTrust {
     }
 }
 
-/// The exact FORMAT_VERSION rule, in ONE place for every gated opener: a layer
-/// emitted at a version this reader does not implement is refused — a loud,
-/// actionable error (re-emit) instead of a cryptic failure on a since-renamed or
-/// dropped column downstream. A `format_version` of 0 (a pre-versioning manifest)
-/// is refused too, since no reader is v0.
-fn check_format_version(label: &str, format_version: u32) -> Result<(), DuckError> {
-    if format_version != ros_madair_format::FORMAT_VERSION {
-        return Err(DuckError::Compile(format!(
-            "layer {label}: snapshot FORMAT_VERSION {format_version} is not supported by this              reader (expected {}); re-emit the snapshot",
-            ros_madair_format::FORMAT_VERSION
-        )));
-    }
-    Ok(())
-}
-
 /// Both read gates for one judged head, in order: the format version (when there
 /// is a manifest to read it from), then the caller's [`TrustPolicy`] over the
 /// trust state. Shared by the local and the HTTP openers.
@@ -531,30 +608,31 @@ impl DuckReader {
     /// or a Hive-partitioned glob), installing spatial over the network if
     /// needed. For offline/on-device use [`open_offline`](Self::open_offline).
     ///
-    /// **No gate.** This opener reads whatever the glob matches: it reads no
-    /// manifest, so it applies NO format-version check, NO integrity or signature
-    /// check and NO tier exclusions, and [`layer_trust`](Self::layer_trust) is
-    /// empty. Use [`open_layers`](Self::open_layers) for a head directory.
+    /// **No gate.** This takes a bare file glob and reads no manifest, so it
+    /// applies NEITHER the FORMAT_VERSION check NOR any integrity/signature check
+    /// (the same holds for [`open_with`](Self::open_with) and
+    /// [`open_offline`](Self::open_offline)). It is for fixtures and single-file
+    /// use; open a real head with [`open_layers`](Self::open_layers), which gates
+    /// both.
+    /// No tier exclusions are applied either, and [`layer_trust`](Self::layer_trust)
+    /// is empty.
     pub fn open(parquet_glob: &str) -> Result<Self, DuckError> {
         Self::open_with(parquet_glob, SpatialSource::Auto)
     }
 
     /// Open for **offline** use: json is bundled (compiled in), and spatial loads
     /// from `extension_dir` with no network. Parquet reading is core. This is the
-    /// deployment path for a bundled app.
-    ///
-    /// **No gate**, exactly like [`open`](Self::open): no format-version check, no
-    /// integrity or signature check, no tier exclusions.
+    /// deployment path for a bundled app. Like [`open`](Self::open), it reads no
+    /// manifest: no FORMAT_VERSION gate, no integrity check.
     pub fn open_offline(parquet_glob: &str, extension_dir: &Path) -> Result<Self, DuckError> {
         Self::open_with(parquet_glob, SpatialSource::OfflineDir(extension_dir))
     }
 
-    /// Open with an explicit spatial source.
-    ///
-    /// **No gate**, exactly like [`open`](Self::open): no format-version check, no
-    /// integrity or signature check, no tier exclusions.
+    /// Open with an explicit spatial source. Like [`open`](Self::open), it reads
+    /// no manifest: no FORMAT_VERSION gate, no integrity check — fixtures and
+    /// single-file use.
     pub fn open_with(parquet_glob: &str, spatial: SpatialSource) -> Result<Self, DuckError> {
-        let conn = Connection::open_in_memory()?;
+        let conn = new_connection()?;
         // json_extract* are available with NO INSTALL — the `json` cargo feature
         // statically links the JSON extension into libduckdb. parquet is core.
         configure_spatial(&conn, &spatial);
@@ -1124,6 +1202,26 @@ impl DuckReader {
         self.summary.fields_for(property, class, expansion)
     }
 
+    /// The models the layers DECLARE — every model a layer was emitted with,
+    /// whether or not it has resources or link edges there — of `class` if given
+    /// (`None` = all), ordered by graph id. Each carries its root classes UNIONED
+    /// across layers (the same union every class match in the summary calls uses)
+    /// and its per-layer resource counts; their sum
+    /// ([`ModelSummary::resource_count`]) is exact for one layer and an upper bound
+    /// under overlays, like the other counts. Same Known / Unknown convention.
+    pub fn models(&self, class: Option<&str>) -> SummaryAnswer<Vec<ModelSummary>> {
+        self.models_expanding(class, &OntologyExpansion::default())
+    }
+
+    /// [`models`](Self::models) with sub-class expansion.
+    pub fn models_expanding(
+        &self,
+        class: Option<&str>,
+        expansion: &OntologyExpansion,
+    ) -> SummaryAnswer<Vec<ModelSummary>> {
+        self.summary.models(class, expansion)
+    }
+
     /// The layers (by index, base = 0) that carry no readable `summary.parquet` —
     /// empty when every summary answer is complete.
     pub fn summary_unknown_layers(&self) -> &[usize] {
@@ -1184,19 +1282,42 @@ impl DuckReader {
         }
     }
 
+    /// Turn DuckDB's Parquet metadata cache on or off for this reader
+    /// (`SET parquet_metadata_cache`). See [`DEFAULT_PARQUET_METADATA_CACHE`] for
+    /// what it buys, what it validates on, and why it is off by default. Applies to
+    /// subsequent queries; turning it off stops the cache being consulted (entries
+    /// already cached are not freed until the reader is dropped).
+    pub fn set_parquet_metadata_cache(&self, on: bool) -> Result<(), DuckError> {
+        self.conn
+            .execute_batch(&format!("SET parquet_metadata_cache = {on};"))?;
+        Ok(())
+    }
+
+    /// Whether this reader's Parquet metadata cache is on.
+    pub fn parquet_metadata_cache(&self) -> Result<bool, DuckError> {
+        Ok(self.conn.query_row(
+            "SELECT current_setting('parquet_metadata_cache')::BOOLEAN",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Limit this reader's DuckDB instance to `n` worker threads (`SET threads`).
     ///
-    /// Every `open*` leaves DuckDB at its default (one thread per core). Small, selective
-    /// queries are often no faster — and over `open_http*` fetch more bytes — at a high
-    /// thread count, so a caller on a constrained device, or one that wants reproducible
-    /// range-read counts, can lower it. A tuning knob only: results never depend on it.
-    /// `n == 0` is rejected by DuckDB. Applies to subsequent queries on this reader.
+    /// Every `open*` starts at [`default_threads`] — `min(available cores,`
+    /// [`DEFAULT_MAX_THREADS`]`)`, not DuckDB's one-per-core. This overrides it in
+    /// either direction: lower on a constrained device or for reproducible range-read
+    /// counts (small, selective queries are often no faster — and over `open_http*`
+    /// fetch more bytes — at a high count), or higher than the cap for a scan-heavy
+    /// workload. A tuning knob only: results never depend on it. `n == 0` is rejected
+    /// by DuckDB. Applies to subsequent queries on this reader.
     pub fn set_threads(&self, n: usize) -> Result<(), DuckError> {
         self.conn.execute_batch(&format!("SET threads = {n};"))?;
         Ok(())
     }
 
-    /// The worker-thread count this reader's DuckDB instance is currently using.
+    /// The worker-thread count this reader's DuckDB instance is currently using:
+    /// [`default_threads`] until [`set_threads`](Self::set_threads) changes it.
     pub fn threads(&self) -> Result<usize, DuckError> {
         let n: i64 = self.conn.query_row(
             "SELECT current_setting('threads')::BIGINT",
@@ -1397,7 +1518,7 @@ impl DuckReader {
             }
             layer_trust.push(LayerTrust::of(label, &check));
         }
-        let conn = Connection::open_in_memory()?;
+        let conn = new_connection()?;
         // Match the hydration layer path: no network. A Bbox then compiles coarse.
         configure_spatial(&conn, &SpatialSource::None);
         let spatial: bool = conn
@@ -2698,6 +2819,22 @@ pub fn resolve_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one FORMAT_VERSION rule every manifest-reading opener applies: exact
+    /// match; older, newer, and absent (0) are all refused, naming the layer.
+    #[test]
+    fn format_version_gate_is_exact_match() {
+        let current = ros_madair_format::FORMAT_VERSION;
+        assert!(check_format_version("somewhere", current).is_ok());
+        for other in [0, current - 1, current + 1] {
+            let err = check_format_version("https://example.org/head", other)
+                .expect_err("a different version is refused")
+                .to_string();
+            assert!(err.contains("layer https://example.org/head"), "{err}");
+            assert!(err.contains(&format!("FORMAT_VERSION {other} is not supported")), "{err}");
+            assert!(err.contains(&format!("(expected {current})")), "{err}");
+        }
+    }
 
     #[test]
     fn duckdb_links_and_runs() {

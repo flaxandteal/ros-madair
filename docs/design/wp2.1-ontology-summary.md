@@ -18,36 +18,77 @@ The drafted WP2.1 kept the page statistics and dropped the ontology key: it was 
 `src_node`, a field of one model. This note restores the key, and splits the summary into two
 levels because a measurement (below) says the page level does not pay for itself yet.
 
-## Level A — schema-level summary (propose building)
+## Level A — schema-level summary (built)
 
-One row per (field, target model) that has at least one edge in the layer:
+*As built on `feat/multihop-summary` (FORMAT_VERSION 7). The authoritative column
+documentation is on `ros_madair_format::SUMMARY_FILE`; the reader rules are in the
+module docs of `crates/ros-madair-duck/src/summary.rs`.*
 
-| Column | Meaning |
-|---|---|
-| `src_graph`, `src_model_class` | Model of the source resources and the class(es) of its root node |
-| `src_node`, `src_nodegroup` | The link field (today's edge key), so a row maps to one band of one edge file |
-| `domain_class`, `property`, `range_class` | The field's ontology triple, as the model declares it (see below) |
-| `tgt_graph`, `tgt_model_class` | Model actually reached and its root class(es); `NULL` graph = target not in this layer ("external") |
-| `edge_count`, `src_count`, `tgt_count` | Edges, distinct sources, distinct targets |
-| `max_out`, `max_in` | Largest out-degree and in-degree, for fan-out bounds |
+One file, `summary.parquet`, with two kinds of row told apart by `src_node`:
 
-- **Size.** Tens to a few hundred rows per layer (the 10M benchmark corpus: 15). Loaded at open.
-- **Emit.** One `GROUP BY` over the edge stage joined to the resources stage for the target's
-  model; classes and properties are read from the models already in the prebuild. No change to
-  existing files.
+- a **relationship row** (`src_node` not NULL): one per (field, target model) that has at
+  least one edge in the layer;
+- a **model row** (`src_node` NULL): one per model the layer *declares* (every graph it was
+  emitted with, minus tier-excluded models), including a model with no resources and no
+  edges in the layer. It carries `src_graph`, `src_model_class` and `resource_count`; every
+  other column is NULL.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `src_graph` | VARCHAR | Model of the source resources (relationship row) / the model (model row) |
+| `src_model_class` | VARCHAR[] | The class(es) of that model's root node; `[]` if unannotated |
+| `src_node`, `src_nodegroup` | VARCHAR | The link field (today's edge key), so a row maps to one band of one edge file; NULL on a model row |
+| `domain_class` | VARCHAR[] | Class(es) of the field's parent node; `[]` if none |
+| `property` | VARCHAR | The field's first ontology property; NULL if none |
+| `properties` | VARCHAR[] | Every property the field carries (see below); `[]` if none. This is what a property reference is matched against |
+| `range_class` | VARCHAR[] | Class(es) declared on the field's own node; `[]` if none |
+| `tgt_graph` | VARCHAR | Model actually reached; NULL = target not in this layer ("external") |
+| `tgt_model_class` | VARCHAR[] | Its root class(es); `[]` = in this layer but its model has no root class; NULL exactly when `tgt_graph` is NULL |
+| `edge_count`, `src_count`, `tgt_count` | BIGINT | Edges, distinct sources, distinct targets |
+| `max_out`, `max_in` | BIGINT | Largest out-degree and in-degree, for fan-out bounds |
+| `resource_count` | BIGINT | Model rows only: distinct resources of the model in the layer (0 allowed); NULL on a relationship row |
+
+- **Why `properties` as well as `property`.** The compiler matches a property-addressed
+  path against a *list* per field (`parentproperty`, the schema edge's `ontologyproperty`,
+  each non-empty `config.graphs[].ontologyProperty`). The summary stores that same list,
+  read by the same function (`ros_madair_handlers::ontology::link_properties`), so the two
+  agree by construction; `property` is its first element.
+- **Why model rows.** A layered model's classes are unioned at open. Relationship rows only
+  mention a model that has an edge in the layer, so a layer that merely extends a model
+  (adds a class, holds none of its links) would contribute nothing and `can_reach` could
+  answer a false "no" for a shape needing that class. Model rows state every declared
+  model's classes regardless of edges.
+- **Size.** Tens to a few hundred rows per layer (the 10M benchmark corpus: 15 relationship
+  rows plus one per model). Loaded at open.
+- **Emit.** One statement over the edge stage joined to the resources stage for the target's
+  model, unioned with one row per declared model; classes and properties are read from the
+  models already in the prebuild. Computed after any tier cut. No change to existing files.
+  A head with no link edges still gets the file (model rows only).
 - **Stored as** `summary.parquet` in the head, listed in the manifest and covered by the
   signature like every other artifact.
 
-Reader API (all answered with zero edge reads):
+Reader API on `DuckReader` (all answered with zero edge reads; each class/property-taking
+call has an `_expanding` variant taking the compiler's `OntologyExpansion`):
 
-- `relationships(src_class?, property?, tgt_class?)` → matching rows with counts: the
-  aggregation unit for "how are people related to places here".
-- `can_reach(shape)` → false when some step of a path shape has no row.
-- `fan_out(src_node)` / `fan_in(src_node)` → `edge_count / src_count`, `max_out`, for hop ordering.
-- `fields_for(property, class?)` → the `(src_node, src_nodegroup)` bands realising a property,
-  which is what a class/property-addressed query expands to. The compiler can already derive
-  this from the models (in progress, no format change); the summary adds *which of them have
-  data, and to which target models*, so empty branches are dropped before any read.
+- `relationships(src_class?, property?, tgt_class?)` → matching relationship rows with
+  counts: the aggregation unit for "how are people related to places here". Filters match
+  what a row *states*; a row that states nothing in a filtered column (unannotated, or an
+  external target) is left out.
+- `can_reach(shape)` → `Yes` / `No` / `Unknown` for a `PathShape` (optional start class,
+  then forward steps of optional property and optional target class). Steps chain through
+  the models actually reached. `No` is exact; anything the summary cannot rule out
+  (external target, unannotated model or field) counts as reachable.
+- `fan_out(src_node)` / `fan_in(src_node)` → `FanStats { edge_count, endpoint_count, max }`
+  with `mean()`, for hop ordering.
+- `fields_for(property, class?)` → the `(src_graph, src_node, src_nodegroup)` bands
+  realising a property that *have data*, which is what a class/property-addressed query
+  expands to once empty branches are dropped.
+- `models(class?)` → the declared models: graph id, classes unioned across layers, and
+  per-layer resource counts (their sum is an upper bound under overlays).
+- `summary_unknown_layers()` → the layers with no readable summary.
+
+Answers are `SummaryAnswer::Known(v)` or `SummaryAnswer::Unknown { partial }` (some layer
+has no summary; `partial` is what the others say).
 
 ### The ontology key comes from alizarin's structure
 
@@ -100,6 +141,12 @@ question of whether a link-aware clustering key could create the locality.
   target is "external" in some layer.
 - A head without `summary.parquet` (older format, or a slice that drops it) makes every
   summary call return "unknown", never "none".
+- Model classes are the union over every layer's model row for the model. `resource_count`
+  adds across layers and is an upper bound (a resource an overlay extends is in both).
+- An offline slice's summary is recomputed from the slice's own edge and resource files;
+  the annotations come from the source reader's summary. It keeps a model row for every
+  model the source declares (resource count recounted, 0 allowed), so slicing never loses a
+  class declaration. A source with no summary yields a slice with none ("unknown").
 
 ## What it does not do
 
