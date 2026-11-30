@@ -441,13 +441,46 @@ impl ArtifactEntry {
 // Derived-slice provenance (an OFFLINE slice carved from signed snapshots)
 // ---------------------------------------------------------------------------
 
-/// Provenance of a DERIVED offline slice: which signed snapshots it was carved from,
-/// how (the seed region + hop policy), and the slice's OWN artifact hashes. This is
-/// **claim-only** provenance — it NAMES its sources and self-attests its own files; it
-/// is NOT a cryptographic subset proof (that would need per-row-group commitments in the
-/// source manifests). A verifier can confirm the slice is internally consistent and see
-/// which snapshots it claims descent from; it cannot (yet) prove every row is a faithful
-/// subset of those snapshots.
+/// Provenance of a DERIVED offline slice: which snapshots it was carved from, how
+/// (the seed region + hop policy), what the cutter VERIFIED about each source at
+/// cut time, and the slice's OWN artifact hashes.
+///
+/// # What a slice records, and what that is worth
+///
+/// For each source ([`SourceSnapshot`]) the cutter records the trust state it
+/// established under its [`attest::TrustPolicy`] at cut time (it refuses to cut
+/// from a source the policy rejects), the keys that signed the source, and the
+/// source's `snapshot_id`; and it copies the source's `manifest.json` and
+/// `attestations.json` — the exact bytes it judged — into the slice as
+/// `layer-<i>/source-manifest.json` / `source-attestations.json`, listed and
+/// hashed in [`SliceLayer::artifacts`] like every other slice file.
+///
+/// So from a slice ALONE a reader can:
+///  * re-hash the slice's files against this manifest (internal consistency);
+///  * re-check the carried source manifest + attestations
+///    ([`attest::check_head_bytes`]): that the publisher's key really signed a
+///    manifest with that `snapshot_id`, and that the recorded signer is the one
+///    in the evidence.
+///
+/// What a slice does NOT prove:
+///  * **that its rows come from that source.** The slice's files are new Parquet
+///    written by the cutter; nothing ties their bytes to the source's hashes.
+///    The publisher's signature covers the source manifest, never the slice. (A
+///    cryptographic subset proof needs per-row-group commitments in the source
+///    manifest — not built.)
+///  * **who cut it, or that the record is honest.** This manifest is NOT signed:
+///    anyone who can write the directory can rewrite the files, their hashes and
+///    the recorded trust together. The carried evidence stops one specific lie —
+///    naming a signer who never signed such a manifest — and no other.
+///  * for a source read over HTTP, that the source's DATA FILES matched its
+///    manifest (range reads never compare file bytes with the manifest's hashes).
+///
+/// # Compatibility
+///
+/// The verification fields are additive and `#[serde(default)]`: a slice written
+/// before they existed still parses (its sources then record no trust — `trust`
+/// is empty), and an older reader ignores the new keys. `FORMAT_VERSION` is
+/// unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DerivedManifest {
     pub format_version: u32,
@@ -465,14 +498,57 @@ pub struct DerivedManifest {
     pub layers: Vec<SliceLayer>,
 }
 
-/// One source snapshot a slice descends from: its public base URL and `snapshot_id`.
+/// The `kind` discriminator of a [`DerivedManifest`].
+pub const SLICE_KIND: &str = "offline-slice";
+/// The name a source's `manifest.json` is copied under inside its slice layer dir.
+/// (Not `manifest.json`: a layer dir must not look like a head to a reader.)
+pub const SOURCE_MANIFEST_FILE: &str = "source-manifest.json";
+/// The name a source's `attestations.json` is copied under inside its slice layer dir.
+pub const SOURCE_ATTESTATIONS_FILE: &str = "source-attestations.json";
+
+/// [`SourceSnapshot::trust`]: the source verified — manifest self-consistent (and,
+/// for a local source, every file re-hashed) and signed by [`SourceSnapshot::signers`].
+pub const SOURCE_TRUST_VERIFIED: &str = "verified";
+/// [`SourceSnapshot::trust`]: the source had a manifest but no attestations.
+pub const SOURCE_TRUST_UNSIGNED: &str = "unsigned";
+/// [`SourceSnapshot::trust`]: the (local) source had no readable manifest; nothing was checked.
+pub const SOURCE_TRUST_NO_MANIFEST: &str = "no-manifest";
+
+/// One source snapshot a slice descends from, with what the cutter verified about
+/// it AT CUT TIME (see [`DerivedManifest`] for what that does and does not prove).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceSnapshot {
+    /// The source as the cutter named it: a public base URL or a local directory.
     pub url: String,
+    /// The source manifest's `snapshot_id`, taken from the manifest that was
+    /// JUDGED (not re-read separately). When `trust` is `"verified"` it is the id
+    /// the publisher's signature binds; otherwise it is only the manifest's claim.
     pub snapshot_id: String,
+    /// What the cutter established: [`SOURCE_TRUST_VERIFIED`],
+    /// [`SOURCE_TRUST_UNSIGNED`] or [`SOURCE_TRUST_NO_MANIFEST`]. Empty in a slice
+    /// written before this field existed (nothing recorded). Never "failed": a
+    /// failing source is refused, not cut.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub trust: String,
+    /// The source signers' advisory key ids (16 hex) — for display.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signer_key_ids: Vec<String>,
+    /// The source signers' full public keys, `sec:publicKeyMultibase` (`z6Mk…`) —
+    /// what a pin is compared against.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signers: Vec<String>,
+    /// The copied source `manifest.json`, as a path relative to the slice root
+    /// (`layer-<i>/source-manifest.json`); `None` if the source had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_file: Option<String>,
+    /// The copied source `attestations.json` (`layer-<i>/source-attestations.json`);
+    /// `None` if the source was unsigned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestations_file: Option<String>,
 }
 
-/// One layer of a slice on disk: the sub-dir and the hashes of its excised artifacts.
+/// One layer of a slice on disk: the sub-dir and the hashes of the files written
+/// there — the excised stores and the carried source evidence files.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SliceLayer {
     pub dir: String,

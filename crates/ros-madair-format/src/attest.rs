@@ -849,4 +849,207 @@ mod tests {
         assert!(multibase_to_ed25519("Qm-no-z-prefix").is_err());
         assert!(multibase_to_ed25519("z1111").is_err()); // wrong multicodec/length
     }
+
+    // ---- head judgement over bytes + policy --------------------------------
+
+    use ed25519_dalek::{Signer as _, SigningKey};
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+    fn signer_key(seed: u8) -> SignerKey {
+        SignerKey(key(seed).verifying_key().to_bytes())
+    }
+
+    /// An anonymous `authored` bundle over `snapshot_id`, signed by `seed`'s key.
+    fn bundle_for(seed: u8, snapshot_id: &str) -> Vec<u8> {
+        let k = key(seed);
+        let stmt = Statement {
+            type_: STATEMENT_TYPE.to_string(),
+            subject: vec![Subject {
+                name: "test".to_string(),
+                digest: BTreeMap::from([(DIGEST_KEY.to_string(), snapshot_id.to_string())]),
+            }],
+            predicate_type: PREDICATE_AUTHORED.to_string(),
+            predicate: serde_json::json!({ "snapshot_id": snapshot_id }),
+        };
+        let payload = serde_json::to_vec(&stmt).unwrap();
+        let sig = k.sign(&pae(PAYLOAD_TYPE, &payload));
+        serde_json::to_vec(&AttestationBundle {
+            attestations: vec![Attestation {
+                payload_type: PAYLOAD_TYPE.to_string(),
+                payload: STANDARD.encode(&payload),
+                signatures: vec![Signature {
+                    keyid: None,
+                    public_key: STANDARD.encode(k.verifying_key().to_bytes()),
+                    sig: STANDARD.encode(sig.to_bytes()),
+                }],
+            }],
+        })
+        .unwrap()
+    }
+
+    /// A sealed manifest (id derived exactly as the emitter does) with a tier cut.
+    fn sealed_manifest() -> Manifest {
+        let mut m = Manifest {
+            snapshot_id: String::new(),
+            format_version: crate::FORMAT_VERSION,
+            base_uri: "https://example.org/".to_string(),
+            tier: Some(crate::TierManifest {
+                name: "insurer".to_string(),
+                exclude_nodegroups: vec!["ng-contact".to_string()],
+                exclude_models: vec![],
+            }),
+            provenance: None,
+            layer: None,
+            handlers: vec![],
+            models: vec![],
+            artifacts: vec![ArtifactEntry::hashed("tiles_a.parquet".to_string(), b"tiles")],
+            budgets: crate::Budgets {
+                max_result_rows: 1,
+                max_group_count: 1,
+            },
+        };
+        m.snapshot_id = derive_snapshot_id(&m.artifacts, &manifest_digest_bytes(&m).unwrap());
+        m
+    }
+    fn bytes(m: &Manifest) -> Vec<u8> {
+        serde_json::to_vec_pretty(m).unwrap()
+    }
+    fn reason(c: &HeadCheck) -> String {
+        match &c.trust {
+            HeadTrust::Failed { reason } => reason.clone(),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_signed_consistent_manifest_verifies_from_bytes_alone() {
+        let m = sealed_manifest();
+        let c = check_head_bytes(&bytes(&m), Some(&bundle_for(1, &m.snapshot_id)));
+        assert!(matches!(c.trust, HeadTrust::Verified { authored: 1, .. }));
+        assert_eq!(c.signers, vec![signer_key(1)]);
+        assert_eq!(c.snapshot_id, m.snapshot_id);
+        assert_eq!(c.manifest_status, ManifestStatus::Present);
+        assert!(c.admit(&TrustPolicy::permissive()).is_ok());
+        assert!(c.admit(&TrustPolicy::strict([signer_key(1)])).is_ok());
+        assert!(c.admit(&TrustPolicy::strict_any_signer()).is_ok());
+    }
+
+    /// Every field a reader acts on is covered by the id: change one and the
+    /// signed id no longer re-derives. Above all the tier cut and the file list.
+    #[test]
+    fn any_change_to_a_signed_manifest_is_failed() {
+        let m = sealed_manifest();
+        let att = bundle_for(1, &m.snapshot_id);
+        let mut edits: Vec<(&str, Manifest)> = Vec::new();
+        let mut e = m.clone();
+        e.tier = None;
+        edits.push(("tier dropped", e));
+        let mut e = m.clone();
+        e.tier.as_mut().unwrap().exclude_nodegroups.clear();
+        edits.push(("exclusions emptied", e));
+        let mut e = m.clone();
+        e.artifacts[0].sha256 = hex64('0');
+        edits.push(("artifact hash swapped", e));
+        let mut e = m.clone();
+        e.artifacts.push(ArtifactEntry::hashed("tiles_evil.parquet".to_string(), b"evil"));
+        edits.push(("artifact added", e));
+        let mut e = m.clone();
+        e.artifacts[0].path = "tiles_other.parquet".to_string();
+        edits.push(("artifact renamed", e));
+        let mut e = m.clone();
+        e.format_version += 1;
+        edits.push(("version changed", e));
+        let mut e = m.clone();
+        e.base_uri = "https://evil.example/".to_string();
+        edits.push(("base uri changed", e));
+        for (what, edited) in edits {
+            let c = check_head_bytes(&bytes(&edited), Some(&att));
+            assert!(reason(&c).contains("altered"), "{what}: {:?}", c.trust);
+            assert!(c.signers.is_empty(), "{what}");
+            assert!(c.admit(&TrustPolicy::permissive()).is_err(), "{what}");
+        }
+        // Re-deriving the id for the edited manifest does not help: the signature
+        // binds the ORIGINAL id.
+        let mut e = m.clone();
+        e.tier = None;
+        e.snapshot_id = String::new();
+        e.snapshot_id = derive_snapshot_id(&e.artifacts, &manifest_digest_bytes(&e).unwrap());
+        let c = check_head_bytes(&bytes(&e), Some(&att));
+        assert!(reason(&c).contains("different head"), "{:?}", c.trust);
+    }
+
+    fn hex64(c: char) -> String {
+        std::iter::repeat(c).take(64).collect()
+    }
+
+    #[test]
+    fn an_attestation_for_another_head_is_failed() {
+        let m = sealed_manifest();
+        let c = check_head_bytes(&bytes(&m), Some(&bundle_for(1, "0000000000000000")));
+        assert!(reason(&c).contains("different head"));
+        let c = check_head_bytes(&bytes(&m), Some(b"{ not json"));
+        assert!(reason(&c).contains("attestations.json did not parse"));
+        let c = check_head_bytes(&bytes(&m), Some(br#"{"attestations":[]}"#));
+        assert!(reason(&c).contains("no attestations present"));
+    }
+
+    #[test]
+    fn no_attestations_is_unsigned_and_the_policy_decides() {
+        let m = sealed_manifest();
+        let c = check_head_bytes(&bytes(&m), None);
+        assert_eq!(c.trust, HeadTrust::Unsigned);
+        assert!(c.admit(&TrustPolicy::default()).is_ok());
+        assert!(c.admit(&TrustPolicy::strict_any_signer()).is_err());
+        assert!(c.admit(&TrustPolicy::strict([signer_key(1)])).is_err());
+        // Unsigned comes before any consistency check (stub manifests).
+        let mut stub = m.clone();
+        stub.artifacts.clear();
+        assert_eq!(check_head_bytes(&bytes(&stub), None).trust, HeadTrust::Unsigned);
+    }
+
+    #[test]
+    fn pins_are_matched_on_the_key_that_signed() {
+        let m = sealed_manifest();
+        let c = check_head_bytes(&bytes(&m), Some(&bundle_for(2, &m.snapshot_id)));
+        assert!(matches!(c.trust, HeadTrust::Verified { .. }));
+        let err = c.admit(&TrustPolicy::strict([signer_key(1)])).unwrap_err();
+        assert!(err.contains(&signer_key(2).key_id()), "{err}");
+        assert!(c.admit(&TrustPolicy::strict([signer_key(1), signer_key(2)])).is_ok());
+        assert!(c.admit(&TrustPolicy::strict([])).is_err(), "empty pin set: fail closed");
+        assert!(c.admit(&TrustPolicy::permissive()).is_ok(), "trust on first use");
+    }
+
+    #[test]
+    fn a_manifest_that_is_not_a_manifest_is_reported_not_trusted() {
+        let c = check_head_bytes(b"{ truncated", None);
+        assert!(matches!(c.manifest_status, ManifestStatus::Unreadable(_)));
+        assert!(c.manifest.is_none());
+        assert!(c.admit(&TrustPolicy::permissive()).is_ok());
+        assert!(c.admit(&TrustPolicy::strict_any_signer()).is_err());
+        let missing = HeadCheck::without_manifest(ManifestStatus::Missing);
+        assert!(missing.admit(&TrustPolicy::permissive()).is_ok());
+        assert!(missing.admit(&TrustPolicy::strict([signer_key(1)])).is_err());
+    }
+
+    #[test]
+    fn failed_is_refused_by_every_policy() {
+        let failed = HeadTrust::Failed { reason: "x".to_string() };
+        for p in [
+            TrustPolicy::permissive(),
+            TrustPolicy::strict_any_signer(),
+            TrustPolicy::strict([signer_key(1)]),
+        ] {
+            assert!(p.admit(&ManifestStatus::Present, &failed, &[signer_key(1)]).is_err());
+        }
+    }
+
+    #[test]
+    fn signer_key_forms_roundtrip() {
+        let k = signer_key(3);
+        assert_eq!(SignerKey::from_multibase(&k.multibase()).unwrap(), k);
+        assert_eq!(SignerKey::from_base64(&STANDARD.encode(k.0)).unwrap(), k);
+        assert_eq!(k.key_id().len(), 16);
+    }
 }
