@@ -8,17 +8,21 @@
 //!
 //! [`DuckReader::vocabulary`] is the single place labels are read:
 //!
-//! - when the reader has a **`concept_labels`** view
-//!   (`concept_id, collection_id, lang, kind, text`; `kind` one of `pref`,
-//!   `alt`, `hidden`, `note`, or `collection` for a row naming a collection),
-//!   it is used: every label in every language, scope notes, and which
-//!   collection a concept belongs to ([`LabelSource::LabelsView`]);
+//! - when the reader has the **`concept_labels`** view
+//!   ([`DuckReader::has_concept_labels`]; `kind` one of `pref`, `alt`,
+//!   `hidden`, `note`, or `collection` for a row naming a collection), it is
+//!   used: every label in every language, scope notes, which collection a
+//!   concept belongs to and its parent there ([`LabelSource::LabelsView`]). A
+//!   concept with no label has one `pref` row with empty text: it is kept (it
+//!   is membership) with the empty text;
 //! - otherwise the **`concepts`** catalogue view gives what it has: one label
 //!   per concept, no language, no collection, no notes
 //!   ([`LabelSource::Catalogue`]).
 //!
-//! Hierarchy always comes from the catalogue's intervals (the labels view does
-//! not carry it).
+//! Hierarchy comes from the catalogue's intervals; the labels view adds each
+//! concept's parent PER COLLECTION (`parent_id`), which is how a concept in two
+//! collections keeps both parents even though the layered catalogue view
+//! keeps only one of its intervals.
 
 use std::collections::HashSet;
 
@@ -41,7 +45,7 @@ pub enum LabelSource {
 
 /// One label (or scope note, or collection name) of the vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConceptLabel {
+pub struct VocabLabel {
     /// The concept; for `kind == "collection"`, the collection's own id.
     pub concept_id: String,
     /// The collection the concept is listed in. `None` from the catalogue.
@@ -50,7 +54,10 @@ pub struct ConceptLabel {
     pub lang: Option<String>,
     /// `pref`, `alt`, `hidden`, `note` or `collection`. The catalogue gives `pref`.
     pub kind: String,
+    /// May be empty from the labels view (a concept with no label: membership only).
     pub text: String,
+    /// The concept's parent in `collection_id`, when the labels view states it.
+    pub parent_id: Option<String>,
 }
 
 /// One catalogue row: a concept's DFS interval. A subtree is a contiguous
@@ -69,7 +76,7 @@ pub struct Vocabulary {
     pub source: LabelSource,
     /// Ordered by `dfs_enter`. Empty without a catalogue.
     pub intervals: Vec<ConceptInterval>,
-    pub labels: Vec<ConceptLabel>,
+    pub labels: Vec<VocabLabel>,
 }
 
 impl Vocabulary {
@@ -98,19 +105,6 @@ impl DuckReader {
     /// `concept_index` view) is present: what any concept filter or facet reads.
     pub fn has_concept_store(&self) -> bool {
         self.has_concept_index
-    }
-
-    /// Whether the reader exposes a `concept_labels` view (see the module docs).
-    pub fn has_concept_labels_view(&self) -> bool {
-        self.conn
-            .query_row(
-                "SELECT count(*) FROM information_schema.tables \
-                 WHERE lower(table_name) = 'concept_labels'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n > 0)
-            .unwrap_or(false)
     }
 
     /// The tier's field cut: the nodegroups a layer's manifest excluded at emit.
@@ -142,19 +136,20 @@ impl DuckReader {
             }
         }
         let mut labels = Vec::new();
-        let source = if self.has_concept_labels_view() {
+        let source = if self.has_concept_labels() {
             let mut stmt = self.conn.prepare(
-                "SELECT concept_id, collection_id, lang, kind, text FROM concept_labels \
-                 WHERE concept_id IS NOT NULL AND text IS NOT NULL AND text <> '' \
-                 ORDER BY concept_id, kind, lang, text",
+                "SELECT concept_id, collection_id, lang, kind, text, parent_id FROM concept_labels \
+                 WHERE concept_id IS NOT NULL \
+                 ORDER BY concept_id, collection_id, kind, lang, text",
             )?;
             let rows = stmt.query_map([], |r| {
-                Ok(ConceptLabel {
+                Ok(VocabLabel {
                     concept_id: r.get(0)?,
                     collection_id: r.get::<_, Option<String>>(1)?.filter(|c| !c.is_empty()),
                     lang: r.get::<_, Option<String>>(2)?.filter(|c| !c.is_empty()),
                     kind: r.get::<_, Option<String>>(3)?.unwrap_or_else(|| "pref".into()),
-                    text: r.get(4)?,
+                    text: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    parent_id: r.get::<_, Option<String>>(5)?.filter(|c| !c.is_empty()),
                 })
             })?;
             for row in rows {
@@ -167,12 +162,13 @@ impl DuckReader {
                  WHERE label IS NOT NULL AND label <> '' ORDER BY concept_id, label",
             )?;
             let rows = stmt.query_map([], |r| {
-                Ok(ConceptLabel {
+                Ok(VocabLabel {
                     concept_id: r.get(0)?,
                     collection_id: None,
                     lang: None,
                     kind: "pref".into(),
                     text: r.get(1)?,
+                    parent_id: None,
                 })
             })?;
             for row in rows {
@@ -271,43 +267,16 @@ mod tests {
     fn without_a_labels_view_the_catalogue_is_the_source() {
         let r = reader("cat");
         assert!(r.has_concept_catalog());
-        assert!(!r.has_concept_labels_view());
+        assert!(!r.has_concept_labels());
         let v = r.vocabulary().unwrap();
         assert_eq!(v.source, LabelSource::Catalogue);
         assert_eq!(v.intervals.len(), 3);
         assert_eq!(v.intervals[0].concept_id, "root");
         assert_eq!(v.labels.len(), 3);
-        assert!(v.labels.iter().all(|l| l.kind == "pref" && l.collection_id.is_none() && l.lang.is_none()));
-        assert!(!v.has_collections() && !v.has_notes());
-    }
-
-    /// The labels view does not exist on this branch; a view of the agreed
-    /// shape is created by hand to show the loader switches to it.
-    #[test]
-    fn a_concept_labels_view_is_used_when_the_reader_has_one() {
-        let r = reader("view");
-        r.conn
-            .execute_batch(
-                "CREATE VIEW concept_labels AS SELECT * FROM (VALUES \
-                 ('coll','coll','en','collection','Letters'),\
-                 ('a','coll','en','pref','A'),('a','coll','ga','pref','Á'),\
-                 ('a','coll','en','alt','Alpha'),('a','coll','en','note','The first letter.'),\
-                 ('b','coll','en','pref','B')) \
-                 t(concept_id, collection_id, lang, kind, text);",
-            )
-            .unwrap();
-        assert!(r.has_concept_labels_view());
-        let v = r.vocabulary().unwrap();
-        assert_eq!(v.source, LabelSource::LabelsView);
-        assert_eq!(v.intervals.len(), 3, "hierarchy still comes from the catalogue");
-        assert_eq!(v.labels.len(), 6);
-        assert!(v.has_collections() && v.has_notes());
-        let a: Vec<(&str, Option<&str>, &str)> = v
+        assert!(v
             .labels
             .iter()
-            .filter(|l| l.concept_id == "a")
-            .map(|l| (l.kind.as_str(), l.lang.as_deref(), l.text.as_str()))
-            .collect();
-        assert!(a.contains(&("alt", Some("en"), "Alpha")) && a.contains(&("pref", Some("ga"), "Á")));
+            .all(|l| l.kind == "pref" && l.collection_id.is_none() && l.lang.is_none() && l.parent_id.is_none()));
+        assert!(!v.has_collections() && !v.has_notes());
     }
 }

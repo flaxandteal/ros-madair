@@ -39,6 +39,7 @@ pub mod bm25;
 pub mod index;
 pub mod lex;
 pub mod matcher;
+pub mod onto;
 pub mod text;
 
 pub use index::{Ancestor, Index, IndexOptions, Item, Label, LabelKind};

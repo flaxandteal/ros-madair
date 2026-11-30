@@ -52,7 +52,7 @@ mod text;
 pub use text::{SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextGap, BM25_B, BM25_K1};
 
 mod vocab;
-pub use vocab::{ConceptInterval, ConceptLabel, LabelSource, Vocabulary};
+pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
 
 mod summary;
 pub use summary::{
