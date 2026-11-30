@@ -9,6 +9,9 @@
 //!   edges_<slug>.parquet   — one row per link target (the columnar edge table
 //!                            the path/`OnLink` compiler semijoins)
 //!   concept_catalog.parquet — concept DFS intervals (hierarchy = a range join)
+//!   summary.parquet        — the ontology-keyed relationship summary: one row
+//!                            per (link field, observed target model) with
+//!                            counts, read at open (FORMAT_VERSION 7)
 //!   manifest.json          — the layout / FORMAT_VERSION contract; its
 //!                            `snapshot_id` is the digest signing attests over
 //!

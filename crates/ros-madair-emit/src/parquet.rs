@@ -1478,7 +1478,187 @@ impl TileStage {
             grid,
         })
     }
+
+    /// Write `summary.parquet` — the ontology-keyed relationship summary: one row
+    /// per (link field, observed target model) over EVERY model's staged edges.
+    /// The schema is documented on [`ros_madair_format::SUMMARY_FILE`].
+    ///
+    /// Two inputs, joined in one statement:
+    /// - the **counts**, from the stage: the edge table left-joined to the staged
+    ///   resources for each target's model. They are taken from the same stage the
+    ///   edge files are copied from, so the summary describes exactly the edges
+    ///   this head carries (after any tier cut) — a field or resource the tier
+    ///   withheld contributes nothing. A target that is not a resource of this
+    ///   head has no staged row, so its `tgt_graph` is NULL ("not in this layer").
+    /// - the **annotations**, from the models: each model's root class(es) and each
+    ///   observed link field's `(domain_class, property, range_class)` — read with
+    ///   the same functions the query compiler matches property/class references
+    ///   against (`ros_madair_handlers::ontology`), so the two agree.
+    ///
+    /// Representations the reader relies on: a class list is never NULL for a
+    /// model/field this head knows (`[]` = unannotated); `tgt_model_class` is NULL
+    /// exactly when `tgt_graph` is NULL (external target), and `[]` when the target
+    /// IS in this head but its model has no root class. A head with no link edges
+    /// gets a valid zero-row file with the same schema.
+    ///
+    /// Deterministic: the row key `(src_graph, src_node, src_nodegroup, tgt_graph)`
+    /// is unique and is the sort key. Returns the number of rows written.
+    fn write_summary(
+        &self,
+        models: &[crate::input::LoadedModel],
+        path: &Path,
+    ) -> Result<usize, EmitError> {
+        use ros_madair_handlers::ontology;
+        let list = |xs: &[String]| -> String {
+            let items = xs
+                .iter()
+                .map(|x| format!("'{}'", sql_lit(x)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{items}]::VARCHAR[]")
+        };
+        self.conn
+            .execute_batch(
+                "CREATE OR REPLACE TEMP TABLE summary_models (
+                   model_slug VARCHAR, graph_id VARCHAR, classes VARCHAR[],
+                   slug_owner BOOLEAN);
+                 CREATE OR REPLACE TEMP TABLE summary_fields (
+                   model_slug VARCHAR, node_id VARCHAR, domain_class VARCHAR[],
+                   property VARCHAR, properties VARCHAR[], range_class VARCHAR[]);",
+            )
+            .map_err(|e| format!("duckdb summary schema: {e}"))?;
+        // The stage routes rows by slug, so the model of an edge row is the first
+        // loaded model with that slug (`slug_owner`) — the same model whose files the
+        // rows land in. Every model is listed (by graph id) for the target side.
+        let mut seen_slugs = std::collections::HashSet::new();
+        let mut seen_graphs = std::collections::HashSet::new();
+        let mut inserts = String::new();
+        let mut by_slug: HashMap<&str, &StaticGraph> = HashMap::new();
+        for m in models {
+            if !seen_graphs.insert(m.graph.graphid.as_str()) {
+                continue;
+            }
+            let slug_owner = seen_slugs.insert(m.slug.as_str());
+            if slug_owner {
+                by_slug.insert(m.slug.as_str(), &m.graph);
+            }
+            inserts.push_str(&format!(
+                "INSERT INTO summary_models VALUES ('{}', '{}', {}, {slug_owner});\n",
+                sql_lit(&m.slug),
+                sql_lit(&m.graph.graphid),
+                list(&ontology::model_classes(&m.graph))
+            ));
+        }
+        // Only the fields that actually carry edges need their annotations read.
+        let observed: Vec<(String, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT DISTINCT model_slug, src_node FROM edges ORDER BY 1, 2")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (slug, node_id) in &observed {
+            let Some(graph) = by_slug.get(slug.as_str()) else {
+                continue;
+            };
+            let Some(node) = graph.nodes_slice().iter().find(|n| &n.nodeid == node_id) else {
+                continue;
+            };
+            let properties = ontology::link_properties(graph, node);
+            inserts.push_str(&format!(
+                "INSERT INTO summary_fields VALUES ('{}', '{}', {}, {}, {}, {});\n",
+                sql_lit(slug),
+                sql_lit(node_id),
+                list(&ontology::link_domain_classes(graph, node)),
+                match properties.first() {
+                    Some(p) => format!("'{}'", sql_lit(p)),
+                    None => "NULL".to_string(),
+                },
+                list(&properties),
+                list(&ontology::node_classes(node)),
+            ));
+        }
+        self.conn
+            .execute_batch(&inserts)
+            .map_err(|e| format!("duckdb summary annotations: {e}"))?;
+        self.conn
+            .execute_batch(&format!(
+                "COPY ({SUMMARY_SELECT}) TO '{}' (FORMAT PARQUET);",
+                sql_lit(&path.display().to_string())
+            ))
+            .map_err(|e| format!("duckdb COPY (summary): {e}"))?;
+        let rows: i64 = self.conn.query_row(
+            &format!(
+                "SELECT count(*) FROM read_parquet('{}')",
+                sql_lit(&path.display().to_string())
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(rows as usize)
+    }
 }
+
+/// The statement behind `summary.parquet` (see [`TileStage::write_summary`]), over
+/// the stage's `edges` / `resources_stage` and the two small annotation tables.
+///
+/// Cost shape: two hash aggregations over the edge stage — per (field, target
+/// model, SOURCE) and per (field, target model, TARGET) — each fed by one hash
+/// join of the edges against the per-resource model lookup (`tgt`, one row per
+/// staged resource). The outer level then folds those to one row per (field,
+/// target model): `edge_count = sum(n)`, `src_count` / `tgt_count` = the number of
+/// per-endpoint groups, `max_out` / `max_in` = the largest group. `e` is NOT
+/// materialized, so neither pass holds the joined edge list; both aggregations
+/// spill under the stage's memory limit like the edge-file sorts do.
+const SUMMARY_SELECT: &str = "
+WITH tgt AS (
+  SELECT resource_id, min(graph_id) AS graph_id
+  FROM resources_stage GROUP BY resource_id
+), e AS NOT MATERIALIZED (
+  SELECT e.model_slug, e.src_node, e.src_nodegroup, e.src_resource,
+         e.target_resource, t.graph_id AS tgt_graph
+  FROM edges e LEFT JOIN tgt t ON t.resource_id = e.target_resource
+), by_src AS (
+  SELECT model_slug, src_node, src_nodegroup, tgt_graph, src_resource, count(*) AS n
+  FROM e GROUP BY ALL
+), by_tgt AS (
+  SELECT model_slug, src_node, src_nodegroup, tgt_graph, target_resource, count(*) AS n
+  FROM e GROUP BY ALL
+), o AS (
+  SELECT model_slug, src_node, src_nodegroup, tgt_graph,
+         sum(n)::BIGINT AS edge_count, count(*)::BIGINT AS src_count,
+         max(n)::BIGINT AS max_out
+  FROM by_src GROUP BY ALL
+), i AS (
+  SELECT model_slug, src_node, src_nodegroup, tgt_graph,
+         count(*)::BIGINT AS tgt_count, max(n)::BIGINT AS max_in
+  FROM by_tgt GROUP BY ALL
+)
+SELECT
+  coalesce(sm.graph_id, '') AS src_graph,
+  coalesce(sm.classes, []::VARCHAR[]) AS src_model_class,
+  o.src_node AS src_node,
+  o.src_nodegroup AS src_nodegroup,
+  coalesce(f.domain_class, []::VARCHAR[]) AS domain_class,
+  f.property AS property,
+  coalesce(f.properties, []::VARCHAR[]) AS properties,
+  coalesce(f.range_class, []::VARCHAR[]) AS range_class,
+  o.tgt_graph AS tgt_graph,
+  CASE WHEN o.tgt_graph IS NULL THEN NULL
+       ELSE coalesce(tm.classes, []::VARCHAR[]) END AS tgt_model_class,
+  o.edge_count AS edge_count,
+  o.src_count AS src_count,
+  i.tgt_count AS tgt_count,
+  o.max_out AS max_out,
+  i.max_in AS max_in
+FROM o
+JOIN i ON i.model_slug = o.model_slug AND i.src_node = o.src_node
+      AND i.src_nodegroup IS NOT DISTINCT FROM o.src_nodegroup
+      AND i.tgt_graph IS NOT DISTINCT FROM o.tgt_graph
+LEFT JOIN summary_models sm ON sm.model_slug = o.model_slug AND sm.slug_owner
+LEFT JOIN summary_fields f ON f.model_slug = o.model_slug AND f.node_id = o.src_node
+LEFT JOIN summary_models tm ON tm.graph_id = o.tgt_graph
+ORDER BY src_graph, o.src_node, o.src_nodegroup, o.tgt_graph NULLS LAST";
 
 /// A **tier** — the egress-by-emit cut that makes a default-deny scoped head (the
 /// insurer window). The withheld data is physically ABSENT from the emitted
@@ -1780,6 +1960,19 @@ pub fn emit_parquet_with_progress(
         let path = out.join(format!("tiles_{}.parquet", m.graph.graphid));
         write_ng_sidecar(&ng_intervals[i], &cfgs[i], &path)?;
         summaries.push(stage.write_model(&m.slug, &m.graph.graphid, &cfgs[i], &path)?);
+    }
+    // The relationship summary (FORMAT_VERSION 7): one small file per head, over
+    // every model's staged edges — written even when there are none (zero rows), so
+    // a reader can tell "no relationships" from "no summary". It is a `*.parquet` in
+    // `out`, so `hash_parquet_artifacts` below lists it in the manifest and the
+    // snapshot id (and therefore the signature) covers it like every other file.
+    let summary_started = std::time::Instant::now();
+    let summary_rows = stage.write_summary(&models, &out.join(ros_madair_format::SUMMARY_FILE))?;
+    if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
+        eprintln!(
+            "ros-madair-emit: summary.parquet: {summary_rows} rows in {:.3}s",
+            summary_started.elapsed().as_secs_f64()
+        );
     }
     drop(stage);
     let _ = fs::remove_dir_all(&scratch);

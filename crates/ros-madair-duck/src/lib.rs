@@ -47,6 +47,9 @@ use ros_madair_query::Query;
 mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
+mod summary;
+pub use summary::{FanStats, FieldBand, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow};
+
 /// Apply the spatial-extension source to a fresh connection. Best-effort for the
 /// online path (a non-spatial query still works if it fails); for the offline
 /// path it disables autoinstall so a missing local binary is a loud error, not a
@@ -161,6 +164,8 @@ struct LayerStores {
     grid: Vec<String>,
     resources: Vec<String>,
     catalog: Vec<String>,
+    /// The relationship summary (`summary.parquet`), if the manifest lists one.
+    summary: Option<String>,
 }
 
 /// Read a remote snapshot's `manifest.json` THROUGH duckdb (httpfs json reader — no
@@ -188,6 +193,7 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
         grid: vec![],
         resources: vec![],
         catalog: vec![],
+        summary: None,
     };
     // Order matters: `redges_`/`concept_catalog` before the `edges_`/`concepts_`
     // prefixes they could be confused with.
@@ -209,6 +215,8 @@ fn http_layer_stores(conn: &Connection, base_url: &str) -> Result<LayerStores, D
             s.grid.push(url);
         } else if f.starts_with("resources_") {
             s.resources.push(url);
+        } else if f == ros_madair_format::SUMMARY_FILE {
+            s.summary = Some(url);
         }
     }
     Ok(s)
@@ -292,6 +300,12 @@ pub struct DuckReader {
     /// REFUSED at compile time with a typed "denied — out of scope" error instead of a
     /// silent-empty scan. Empty for a single-head/untiered reader (no manifest read).
     excluded_nodegroups: std::collections::HashSet<String>,
+    /// Every layer's relationship summary (`summary.parquet`), loaded at open — what
+    /// [`relationships`](Self::relationships), [`can_reach`](Self::can_reach),
+    /// [`fan_out`](Self::fan_out) / [`fan_in`](Self::fan_in) and
+    /// [`fields_for`](Self::fields_for) answer from, with no edge reads. A layer
+    /// without the file makes those answers "unknown", never "none".
+    summary: summary::LayerSummaries,
 }
 
 /// Where DuckDB's spatial extension comes from. `json` is statically bundled
@@ -421,6 +435,11 @@ impl DuckReader {
                     sql_lit(&resources_glob)
                 ))
                 .is_ok();
+        // Relationship summary: `summary.parquet` in the head dir the tiles glob
+        // names. It describes the WHOLE head (every model), even when the glob picks
+        // one model's tiles. Absent (a pre-v7 head, a hand-built fixture) = unknown.
+        let summary =
+            summary::LayerSummaries::load(&conn, &[summary::beside_tiles_glob(parquet_glob)])?;
         Ok(Self {
             conn,
             has_catalog: false,
@@ -433,6 +452,7 @@ impl DuckReader {
             // Single-head reader: no manifest, so no tier (L1 is a layered/signed-head
             // feature). An untiered reader never refuses on scope.
             excluded_nodegroups: std::collections::HashSet::new(),
+            summary,
         })
     }
 
@@ -469,6 +489,10 @@ impl DuckReader {
         let has_grid = create_url_view(&conn, "grid", &s.grid, false)?;
         let has_resources = create_url_view(&conn, "resources", &s.resources, false)?;
         let has_catalog = create_url_view(&conn, "concepts", &s.catalog, false)?;
+        // Relationship summary: ONE small file, fetched here at open (httpfs reads
+        // its footer and its single row group), so existence / count / planning
+        // questions cost no further requests. Only if the manifest lists it.
+        let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
 
         Ok(Self {
             conn,
@@ -480,6 +504,7 @@ impl DuckReader {
             has_resources,
             spatial,
             excluded_nodegroups: std::collections::HashSet::new(),
+            summary,
         })
     }
 
@@ -505,8 +530,11 @@ impl DuckReader {
         let (mut tiles, mut edges, mut redges) = (Vec::new(), Vec::new(), Vec::new());
         let (mut concepts, mut ordered, mut grid) = (Vec::new(), Vec::new(), Vec::new());
         let (mut resources, mut catalog) = (Vec::new(), Vec::new());
+        // Per layer (ALL of them, in order), its summary file — `None` = unknown.
+        let mut summaries: Vec<Option<String>> = Vec::new();
         for (i, base) in base_urls.iter().enumerate() {
             let s = http_layer_stores(&conn, base)?;
+            summaries.push(s.summary.clone());
             if !s.tiles.is_empty() {
                 tiles.push((i, url_src(&s.tiles, true)));
             }
@@ -598,6 +626,7 @@ impl DuckReader {
             ))?;
         }
 
+        let summary = summary::LayerSummaries::load(&conn, &summaries)?;
         Ok(Self {
             conn,
             has_catalog,
@@ -608,6 +637,7 @@ impl DuckReader {
             has_resources,
             spatial,
             excluded_nodegroups: std::collections::HashSet::new(),
+            summary,
         })
     }
 
@@ -629,6 +659,11 @@ impl DuckReader {
     /// are always kept — so excising the spatial seed touches a few row groups, not the
     /// whole backdrop. Returns the written file paths. (The derived-provenance manifest
     /// is layered on by [`export_offline`].)
+    ///
+    /// The slice also gets its own `summary.parquet`, RECOMPUTED from the slice's edge
+    /// and resource files (never the source head's summary copied) — provided this
+    /// reader has a summary for every layer to take the ontology annotations from;
+    /// otherwise none is written and the slice's summary reads as "unknown".
     pub fn excise(
         &self,
         closure: &[String],
@@ -693,7 +728,135 @@ impl DuckReader {
             ))?;
             written.push(path);
         }
+        // The slice's OWN relationship summary, recomputed from the edge and resource
+        // files just written (it must describe the slice, not the head it was carved
+        // from: a slice keeps a fraction of the edges, and a target outside it is no
+        // longer "in this layer"). The counts come from those files; the ontology
+        // annotations, which the slice's files do not carry, come from this reader's
+        // loaded summary. So it is written only when this reader HAS a summary for
+        // every layer — otherwise the slice gets none and reads as "unknown", which
+        // is the truth, rather than a summary with invented (empty) annotations.
+        if self.summary.complete() {
+            let slice_src = |fname: String| -> Option<String> {
+                let path = out_dir.join(fname);
+                written
+                    .contains(&path)
+                    .then(|| format!("read_parquet('{}')", sql_lit(&path.display().to_string())))
+            };
+            let edges_src = slice_src(format!("edges_{stem}.parquet"));
+            let resources_src = slice_src(format!("resources_{stem}.parquet"));
+            let path = out_dir.join(ros_madair_format::SUMMARY_FILE);
+            self.conn.execute_batch(&format!(
+                "COPY ({}) TO '{}' (FORMAT PARQUET);",
+                summary::recompute_sql(edges_src.as_deref(), resources_src.as_deref()),
+                sql_lit(&path.display().to_string())
+            ))?;
+            written.push(path);
+        }
         Ok(written)
+    }
+
+    // -----------------------------------------------------------------------
+    // The relationship summary (`summary.parquet`, FORMAT_VERSION 7). Everything
+    // below answers from the rows loaded at open: NO edge file is read.
+    //
+    // Layered readers: rows are the per-layer summaries concatenated, each tagged
+    // with its layer index. Counts add across layers and are UPPER BOUNDS once an
+    // overlay overrides a field group of a lower layer's resource (the lower
+    // layer's row still counts the shadowed edges). If any layer has no summary,
+    // every call says so (`SummaryAnswer::Unknown` / `Reach::Unknown`) instead of
+    // answering "none". See the `summary` module docs for the full rules.
+    // -----------------------------------------------------------------------
+
+    /// The summary rows — (link field, observed target model) with counts — whose
+    /// annotations match every filter given: `src_class` against the source
+    /// model's root class(es), `property` against the field's properties,
+    /// `tgt_class` against the reached model's root class(es). `None` = no filter.
+    /// Exact string match; see [`relationships_expanding`](Self::relationships_expanding)
+    /// for sub-classes / sub-properties.
+    ///
+    /// This is the aggregation unit ("how are people related to places here, and
+    /// how many"): sum `edge_count` over the rows. A filter matches what a model
+    /// STATES, so a row that states nothing in that column — an unannotated model
+    /// or field, or an external target (`tgt_graph == None`), whose class is not
+    /// known to this layer — is left out by it; ask with that filter `None` to see
+    /// such rows. For "could this exist at all", use [`can_reach`](Self::can_reach).
+    pub fn relationships(
+        &self,
+        src_class: Option<&str>,
+        property: Option<&str>,
+        tgt_class: Option<&str>,
+    ) -> SummaryAnswer<Vec<SummaryRow>> {
+        self.relationships_expanding(src_class, property, tgt_class, &OntologyExpansion::default())
+    }
+
+    /// [`relationships`](Self::relationships), also matching what `expansion` lists
+    /// as sub-classes / sub-properties of the references given (the compiler's
+    /// convention: exact match plus the caller's map; nothing inferred).
+    pub fn relationships_expanding(
+        &self,
+        src_class: Option<&str>,
+        property: Option<&str>,
+        tgt_class: Option<&str>,
+        expansion: &OntologyExpansion,
+    ) -> SummaryAnswer<Vec<SummaryRow>> {
+        self.summary
+            .relationships(src_class, property, tgt_class, expansion)
+    }
+
+    /// Whether a path of forward link hops shaped like `shape` can have any
+    /// instance in this reader's layers. [`Reach::No`] is exact — some step has no
+    /// row in any layer — and is never returned falsely: every layer is consulted,
+    /// a step whose target is external to its layer counts as reachable (and as
+    /// possibly continuing from any model), an unannotated model or field cannot
+    /// rule a class / property out, and a layer without a summary turns a would-be
+    /// "no" into [`Reach::Unknown`]. [`Reach::Yes`] means "not ruled out".
+    pub fn can_reach(&self, shape: &PathShape) -> Reach {
+        self.can_reach_expanding(shape, &OntologyExpansion::default())
+    }
+
+    /// [`can_reach`](Self::can_reach) with sub-class / sub-property expansion.
+    pub fn can_reach_expanding(&self, shape: &PathShape, expansion: &OntologyExpansion) -> Reach {
+        self.summary.can_reach(shape, expansion)
+    }
+
+    /// Out-degree statistics of the link field `src_node` (a node id): edges,
+    /// sources, and a bound on the edges leaving any one source — for hop
+    /// ordering. `Known(None)` = no layer has a row for the field (it has no
+    /// edges). Counts are upper bounds under overlays; see [`FanStats`].
+    pub fn fan_out(&self, src_node: &str) -> SummaryAnswer<Option<FanStats>> {
+        self.summary.fan_out(src_node)
+    }
+
+    /// In-degree statistics of the link field `src_node`: edges, targets, and a
+    /// bound on the edges entering any one target through it (the fan-out of a
+    /// BACKLINK hop over the field).
+    pub fn fan_in(&self, src_node: &str) -> SummaryAnswer<Option<FanStats>> {
+        self.summary.fan_in(src_node)
+    }
+
+    /// The link fields — `(src_graph, src_node, src_nodegroup)` bands — that carry
+    /// `property` (on a model of `class`, if given) AND have data in some layer:
+    /// what a property/class-addressed hop expands to, minus the empty branches.
+    /// Matches stored annotations, like [`relationships`](Self::relationships).
+    pub fn fields_for(&self, property: &str, class: Option<&str>) -> SummaryAnswer<Vec<FieldBand>> {
+        self.fields_for_expanding(property, class, &OntologyExpansion::default())
+    }
+
+    /// [`fields_for`](Self::fields_for) with sub-class / sub-property expansion.
+    pub fn fields_for_expanding(
+        &self,
+        property: &str,
+        class: Option<&str>,
+        expansion: &OntologyExpansion,
+    ) -> SummaryAnswer<Vec<FieldBand>> {
+        self.summary.fields_for(property, class, expansion)
+    }
+
+    /// The layers (by index, base = 0) that carry no readable `summary.parquet` —
+    /// empty when every summary answer is complete.
+    pub fn summary_unknown_layers(&self) -> &[usize] {
+        self.summary.unknown_layers()
     }
 
     /// Seed helper: distinct resource ids whose tile geometry overlaps `bbox`
@@ -1080,6 +1243,14 @@ impl DuckReader {
             ))?;
         }
 
+        // Relationship summaries: one per layer, concatenated with the layer index
+        // (never merged). Loaded AFTER the verify gate above, so a signed layer's
+        // summary is only ever read once its bytes have been checked against the
+        // manifest. A layer dir without the file is "unknown" for every summary call.
+        let summary = summary::LayerSummaries::load(
+            &conn,
+            &dirs.iter().map(|d| summary::in_dir(d)).collect::<Vec<_>>(),
+        )?;
         Ok(Self {
             conn,
             has_catalog,
@@ -1090,6 +1261,7 @@ impl DuckReader {
             has_resources,
             spatial,
             excluded_nodegroups,
+            summary,
         })
     }
 

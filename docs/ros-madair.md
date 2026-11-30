@@ -151,9 +151,9 @@ id, by slug, its backlinks, a model listed by name, a count — flat as N grows.
 
 ## Format version
 
-The on-disk layout is stamped with `FORMAT_VERSION` (currently **4**) in the
+The on-disk layout is stamped with `FORMAT_VERSION` (currently **7**) in the
 manifest. A reader refuses a layer whose version it does not implement
 (`open_layers` checks `format_version != FORMAT_VERSION` before it touches a
 column) — a dropped or renamed Parquet column surfaces as a loud "re-emit" at open
-time, never as a cryptic failure deep in a query. Pre-v4 snapshots are not read;
+time, never as a cryptic failure deep in a query. Pre-v7 snapshots are not read;
 re-emit.
