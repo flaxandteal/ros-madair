@@ -109,6 +109,16 @@ impl Compiler {
     /// grouped-count statement. Run `plan.sql` in duckdb-wasm and hand the rows to
     /// [`FacetPlan::assemble`]. Same refusals as the native reader: an unknown or
     /// unindexed field, a missing store, rollup without the catalog.
+    ///
+    /// `entry_universe` (optional, default `false`): for a query with no `where`,
+    /// take "every resource of the model" from the `resources` view (the entry
+    /// table, one row per resource) instead of from `tiles`. Over HTTP that is
+    /// the difference between reading one small column and reading two columns
+    /// of every tile row group. Pass `true` only when every row of the entry
+    /// table is a resource with tiles: `total` and `missing` otherwise count
+    /// rows that `Compiler.compile` would not return (an offline slice's
+    /// reference-grade resources; a resource with no tiles). Needs
+    /// `has_resources`.
     #[wasm_bindgen(js_name = compileFacets)]
     #[allow(clippy::too_many_arguments)]
     pub fn compile_facets(
@@ -122,6 +132,7 @@ impl Compiler {
         has_grid: bool,
         has_resources: bool,
         spatial: bool,
+        entry_universe: Option<bool>,
     ) -> Result<FacetPlan, JsError> {
         self.lower_facets(
             query_json,
@@ -134,6 +145,7 @@ impl Compiler {
                 has_grid,
                 has_resources,
                 spatial,
+                entry_universe: entry_universe.unwrap_or(false),
             },
         )
         .map_err(|e| JsError::new(&e))
@@ -884,6 +896,7 @@ mod tests {
         has_grid: false,
         has_resources: false,
         spatial: false,
+        entry_universe: false,
     };
 
     #[test]
