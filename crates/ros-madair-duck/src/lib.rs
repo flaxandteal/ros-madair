@@ -61,6 +61,8 @@ pub use term_vectors::{LayerVectorStatus, LayerVectors, TermVectorLoad, TermVect
 
 mod summary;
 // The stack beyond the composed views: excluded models, per-layer tile keys.
+mod around;
+pub use around::{IncomingLink, IncomingLinks};
 mod layers;
 pub use layers::MultiWriter;
 pub use summary::{

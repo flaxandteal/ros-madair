@@ -6,18 +6,25 @@
 //! typed query IR with a guess allowed wherever a model, field or concept
 //! appears; [`resolve`] turns it into the IR (models, then fields, then
 //! concepts within each field's vocabulary scope) or reports the slots that
-//! need a choice; [`tools`] are the four MCP tools over that; [`protocol`] is
+//! need a choice; [`tools`] are the MCP tools over that; [`protocol`] is
 //! the stdio loop. The matching itself is `ros-madair-resolve`.
+//!
+//! Two tools start from a record's NAME instead of a model and a filter, for
+//! a caller that uses the head as a memory: [`entity`] (`find`: the records a
+//! name may mean, across models, as candidates) and [`scene`] (`scene`: a
+//! bounded bundle of fields, links and dated entries about a few records).
 //!
 //! See `docs/design/llm-query-resolution.md`.
 
 pub mod config;
 pub mod describe;
+pub mod entity;
 pub mod explain;
 pub mod fields;
 pub mod protocol;
 pub mod request;
 pub mod resolve;
+pub mod scene;
 pub mod semantic;
 pub mod session;
 pub mod slots;

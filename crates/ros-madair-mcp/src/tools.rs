@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The four tools: `overview`, `query`, `browse`, `get`. Each returns one
-//! compact JSON object and always carries a `source` block.
+//! The tools: `overview`, `query`, `browse`, `get`, and the two that work
+//! from a record's NAME rather than a model and a filter, `find`
+//! ([`crate::entity`]) and `scene` ([`crate::scene`]). Each returns one compact
+//! JSON object and always carries a `source` block.
 
 use std::collections::{HashMap, HashSet};
 
@@ -51,7 +53,14 @@ name it was and what became of the others.\n\
 \"needs_choice\", pick by path and record count, and call again with the ids.\n\
 5. If a result is empty, read the per-condition counts in \"empty\" before rephrasing.\n\
 Never invent ids. Use `browse` to walk a field's vocabulary or a model's fields, or with \"describe\" to list \
-the terms or fields nearest a description. Every answer has a \
+the terms or fields nearest a description.\n\
+When you have a NAME rather than a kind of record (a person, a place, \"the innkeeper\"), call `find`: it \
+lists the records the name may mean, across all kinds, and says what found each. It answers \"unique\" only \
+when exactly one record has that name word for word; otherwise choose from the candidates, never assume the first. To read up on \
+one or a few records in one call, use `scene` (their fields, what they link to and what links to them, and \
+the dated entries around them in order); check \"complete\" and \"truncated\" before concluding that \
+something is absent.\n\
+Every answer has a \
 \"source\" block saying which layers it came from and whether they are signed; report it if asked.",
         if ontology { ONTOLOGY_YES } else { ONTOLOGY_NO }
     )
@@ -154,6 +163,29 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
                 "id": {"type": "string", "description": "The record id (the bare id, or a URL ending in it)."},
                 "fields": {"type": "array", "description": "Field aliases (or guess objects) to return.", "items": slot_schema("A field")}
             }, "required": ["id"], "additionalProperties": false}
+        },
+        {
+            "name": "find",
+            "description": format!("Find records by NAME, across every kind of record, when you do not know the kind or have no filter: a name, a fragment, or a way of referring to something (\"Brannoc\", \"the innkeeper\", \"that ruined tower\"). Returns \"status\" and \"candidates\" (id, name, model), best first, each saying what found it in \"match\": \"name\" (the record's name; \"exact\" when it is the name word for word), \"name-part\" (its name only shares a word with what you said), \"alias\" (another name it has, given in \"matched\"), \"concept\" (it carries a vocabulary term the words name: \"matched\" is the term, \"field\" where), \"description\" or \"text\" (the words occur in its description / its text), \"concept-vector\" (a term reached by meaning, not spelling: a suggestion only). \"status\" is \"unique\" only when exactly one record's name or alias is what you said, word for word (a near spelling is a candidate, never the answer); \"candidates\" means choose (nothing was chosen for you); \"unmatched\" means nothing was found, which is not proof that nothing exists. Lists at most {MAX_FOUND}; \"more\" counts the rest.", MAX_FOUND = crate::entity::MAX_FOUND),
+            "inputSchema": {"type": "object", "properties": {
+                "name": {"description": "The name or fragment as you would say it; a list gives alternative names for the ONE thing meant.",
+                         "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "model": slot_schema("Only records of this model"),
+                "limit": {"type": "integer", "minimum": 1, "maximum": crate::entity::MAX_FOUND, "description": format!("Candidates to list (default {}).", crate::entity::DEFAULT_FOUND)}
+            }, "required": ["name"], "additionalProperties": false}
+        },
+        {
+            "name": "scene",
+            "description": format!("Everything worth knowing about a few records, in ONE bounded answer (use it instead of a `get` and several `query` calls per record). \"about\": record ids, or names (a name is used only if `find` would call it \"unique\", and the record then says so in \"found_by\"; otherwise it comes back under \"unresolved\" with its candidates and NOTHING is packed for it: choose an id and call again). Per record: \"fields\" (its own values), \"links\" (what it points at, by field, each target with id, name and model; a target marked \"unreadable\" is a record these layers do not let you read, known by id only; \"unreadable_links\" counts them) and \"linked_from\" (what points at it, by the other model's field). Across them \"timeline\": every dated value of those records and of the EVENTS one link away (linked records of other kinds keep their dates to themselves: \"timeline_skipped_non_events\" counts them, and `scene` on one shows its own), oldest first, each saying how it is tied to the record in \"link\" (\"A —field→ this\" or \"this —field→ A\"; being on the timeline of a record does not mean the record took part). \"before\" / \"after\" / \"in\" (YYYY, YYYY-MM or YYYY-MM-DD) keep only the entries wholly before / wholly after / overlapping that date, exactly as `query` reads dates; \"window.outside\" counts the entries left out, and \"window.straddling\" names those of them that reach across the boundary (began before a \"before\" date but did not end before it, as a date with an open end never does): they are NOT in the timeline, so read them before saying nothing else happened. \"undated\" lists values that could not be read as dates: they are in no order and match no window. \"hops\": 2 adds \"nearby\": the linked records with their own links. The answer is cut to \"budget\" characters (default {DEFAULT}, at most {MAX}; \"source\" not counted): \"complete\" is false when ANYTHING was left out, a shortened list says \"more\", and \"truncated\" counts what went: \"nearby\" records, \"timeline_oldest\" entries (the oldest go first), \"candidates\", \"link_targets\", \"text_cut\" (values ending \"… (cut)\"), \"fields\" (each record says \"fields_omitted\"), whole \"entities\"; and what was never read: \"text_clipped\" (long values), \"dated_records_not_read\", \"nearby_not_listed\", \"about_not_packed\". Raise the budget, ask about fewer records, or `get` one record for all it holds. At most {N} records per call.", DEFAULT = crate::scene::DEFAULT_BUDGET, MAX = crate::scene::MAX_BUDGET, N = crate::scene::MAX_ENTITIES),
+            "inputSchema": {"type": "object", "properties": {
+                "about": {"description": "Record ids or names; one or a list.",
+                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "budget": {"type": "integer", "minimum": crate::scene::MIN_BUDGET, "maximum": crate::scene::MAX_BUDGET, "description": "Most characters the answer may have (about four per token)."},
+                "hops": {"type": "integer", "minimum": 1, "maximum": 2, "description": "1 (default): the records and their links. 2: also the linked records' own links."},
+                "before": {"type": "string", "description": "Timeline: only entries whose whole date lies before this date begins."},
+                "after": {"type": "string", "description": "Timeline: only entries whose whole date lies after this date ends."},
+                "in": {"type": "string", "description": "Timeline: only entries whose date overlaps this date."}
+            }, "required": ["about"], "additionalProperties": false}
         }
     ]})
 }
@@ -186,7 +218,26 @@ pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String>
             let req: GetRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `get`: {e}"))?;
             get(session, &req)
         }
-        other => Err(format!("unknown tool '{other}'; the tools are overview, query, browse, get")),
+        "find" => {
+            // A bare name in place of {"name": …}.
+            let args = match args {
+                Value::String(name) => json!({"name": name}),
+                other => other,
+            };
+            let req: crate::entity::FindRequest =
+                serde_json::from_value(args).map_err(|e| format!("bad arguments for `find`: {e}"))?;
+            crate::entity::find(session, &req)
+        }
+        "scene" => {
+            let args = match args {
+                Value::String(about) => json!({"about": about}),
+                other => other,
+            };
+            let req: crate::scene::SceneRequest =
+                serde_json::from_value(args).map_err(|e| format!("bad arguments for `scene`: {e}"))?;
+            crate::scene::scene(session, &req)
+        }
+        other => Err(format!("unknown tool '{other}'; the tools are overview, query, browse, get, find, scene")),
     }
 }
 
@@ -313,7 +364,7 @@ fn log_json(log: &Log, out: &mut Map<String, Value>) {
     }
 }
 
-fn choices(s: &Session, log: &Log) -> Value {
+pub(crate) fn choices(s: &Session, log: &Log) -> Value {
     let mut out = Map::new();
     out.insert("status".into(), json!("needs_choice"));
     out.insert(
@@ -479,11 +530,12 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
                 _ => None,
             })
             .collect();
-        let names = if link_ids.is_empty() {
+        let mut names = if link_ids.is_empty() {
             HashMap::new()
         } else {
             s.reader.descriptors(&link_ids).map_err(|e| e.to_string())?
         };
+        s.withhold_excluded_names(&mut names)?;
         let raw_bounds: Vec<String> = match asked {
             GFacet::Ordered { boundaries, .. } => boundaries.iter().map(Scalar::raw).collect(),
             _ => Vec::new(),
@@ -963,7 +1015,7 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
 
 // ---------------------------------------------------------------- get
 
-fn drop_nulls(v: &mut Value) {
+pub(crate) fn drop_nulls(v: &mut Value) {
     match v {
         Value::Object(o) => {
             o.retain(|_, x| !x.is_null());
@@ -992,7 +1044,7 @@ fn keep_fields(v: &mut Value, wanted: &HashSet<&str>) -> bool {
 
 /// What a record's link fields point at: alias → the linked ids, and id → name
 /// for every one the tiles' title cache names.
-fn links_of(model: &crate::session::Model, tiles: &[alizarin_core::StaticTile]) -> (HashMap<String, Vec<String>>, HashMap<String, String>) {
+pub(crate) fn links_of(model: &crate::session::Model, tiles: &[alizarin_core::StaticTile]) -> (HashMap<String, Vec<String>>, HashMap<String, String>) {
     fn ids_in(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(o) => {
@@ -1159,6 +1211,7 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     if !unnamed.is_empty() {
         link_names.extend(s.reader.descriptors(&unnamed).map_err(|e| e.to_string())?);
     }
+    s.withhold_excluded_names(&mut link_names)?;
     name_links(&mut tree, &links, &link_names);
     let mut out = Map::new();
     out.insert("id".into(), json!(req.id));
