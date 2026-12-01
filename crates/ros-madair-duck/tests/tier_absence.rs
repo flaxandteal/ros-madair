@@ -657,6 +657,21 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         )
         .expect_err("denied");
     assert!(format!("{denied:?}").contains("out of scope"), "{denied:?}");
+    // …and a field of the nodegroup BELOW it, which the tier did not list: the
+    // manifest records the applied cut. (`Not` so that an empty answer could
+    // not pass for a refusal.)
+    let below = duck
+        .resolve_ids(
+            &query(Expr::Not(Box::new(Expr::Text {
+                query: "zqchildvalue".into(),
+                fields: vec![ros_madair_query::TextField::Path("zqchildalias_value".into())],
+                mode: ros_madair_query::TextMode::Terms,
+            }))),
+            &full_graph,
+            &default_registry(),
+        )
+        .expect_err("denied");
+    assert!(format!("{below:?}").contains("out of scope"), "{below:?}");
     // Hydration over the cut graph renders the kept fields and nothing else.
     let tree = duck.hydrate(HALL, &graph, &["en"]).expect("hydrate on the cut graph");
     let dump = tree.to_string();
