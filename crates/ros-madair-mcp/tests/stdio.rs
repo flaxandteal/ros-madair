@@ -124,7 +124,7 @@ fn a_whole_session_over_stdio() {
     let list = s.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["overview", "query", "browse", "get"]);
+    assert_eq!(names, ["overview", "query", "browse", "get", "find", "scene"]);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].as_str().unwrap().len() > 80, "{t}");

@@ -108,11 +108,11 @@ pub fn nid(graph: &str, n: u8) -> String {
 /// One field: alias, display name, datatype, class, property, config.
 pub struct F(pub &'static str, pub &'static str, pub &'static str, pub Option<String>, pub Option<String>, pub Value);
 
-fn crm(local: &str) -> Option<String> {
+pub fn crm(local: &str) -> Option<String> {
     Some(format!("{CRM}{local}"))
 }
 
-fn model(graph: &str, name: &str, class: &str, fields: &[F]) -> Value {
+pub fn model(graph: &str, name: &str, class: &str, fields: &[F]) -> Value {
     let root_id = format!("{}f00000-0000-4000-8000-0000000000a1", &graph[..2]);
     let root = json!({"nodeid": root_id, "name": name, "alias": name.to_lowercase(),
                       "datatype": "semantic", "graph_id": graph, "istopnode": true,
@@ -215,7 +215,7 @@ fn resource(graph: &str, id: &str, name: &str, fields: &[(u8, Value)]) -> Value 
            "tiles": tiles})
 }
 
-fn link(ids: &[String]) -> Value {
+pub fn link(ids: &[String]) -> Value {
     Value::Array(ids.iter().map(|t| json!({"resourceId": t})).collect())
 }
 
