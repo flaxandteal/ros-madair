@@ -323,11 +323,14 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 /// b3b2ba5, the last before the cuts above reached the per-resource columns.
 /// They must not change an untiered head by a byte.
 ///
-/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
-/// format 7 emitter the same input differs only in `manifest.format_version` and
-/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
-/// `"112bf65c4b459cd3"`.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "654226be028a45c0";
+/// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
+/// snapshot id: against the format 7 emitter (alizarin 152) the same input
+/// differs in the manifest (`format_version`, the clm handler version), in the
+/// `ordered_*.parquet` files (their
+/// new columns) and, where SKOS XML states alternative labels or scope notes,
+/// in `concept_labels.parquet` (alizarin 153 delivers them). The format 7 value
+/// was `"112bf65c4b459cd3"`.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "c8a566cbe254cd4e";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

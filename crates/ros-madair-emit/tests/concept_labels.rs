@@ -82,11 +82,14 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 /// [`the_off_switch_restores_the_head_from_before_the_file_existed`] fails, an
 /// emit with the labels off no longer writes the bytes it used to.
 ///
-/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
-/// format 7 emitter the same input differs only in `manifest.format_version` and
-/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
-/// `"bc751d63b70677b1"`.
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "c1c8ff3b34340dc3";
+/// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
+/// snapshot id: against the format 7 emitter (alizarin 152) the same input
+/// differs in the manifest (`format_version`, the clm handler version), in the
+/// `ordered_*.parquet` files (their
+/// new columns) and, where SKOS XML states alternative labels or scope notes,
+/// in `concept_labels.parquet` (alizarin 153 delivers them). The format 7 value
+/// was `"bc751d63b70677b1"`.
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "ade894f166c33731";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -169,8 +172,15 @@ fn materials_xml() -> String {
 /// (the SAME concept as in the scheme), red → crimson, and a concept with no
 /// label at all. Every label has its own value id, as a real export does: two
 /// labels sharing one (an empty one, say) make the CATALOGUE's `value_ids`
-/// depend on HashMap order upstream — nothing to do with this file. The `altLabels` / `scopeNotes` / `hiddenLabels` keys on the
-/// concepts are not part of that type; they are here to pin that they are dropped.
+/// depend on HashMap order upstream — nothing to do with this file.
+///
+/// Up to alizarin 2.0.0-alpha.152 the concepts here also carried `altLabels` /
+/// `hiddenLabels` / `scopeNotes` keys in made-up shapes (`{"en": ["golden"]}`,
+/// `{"en": "…"}`), to pin that an unknown key was dropped. From alpha.153 those
+/// are real fields of `SkosConcept` (`{lang: [{id, value}]}`), and a file
+/// carrying them in another shape is REJECTED WHOLE ("not a valid
+/// SkosCollection"), taking the collection with it. They were removed so the
+/// file is the valid `SkosCollection` it claims to be.
 fn colours_json() -> serde_json::Value {
     json!({
         "id": C_COLOURS,
@@ -181,9 +191,6 @@ fn colours_json() -> serde_json::Value {
             GOLD: {"id": GOLD,
                    "prefLabels": {"en": {"id": V_GOLD_EN, "value": "gold"},
                                   "ga": {"id": "c4000000-0000-4000-8000-000000000105", "value": "ór"}},
-                   "altLabels": {"en": ["golden"]},
-                   "hiddenLabels": {"en": ["gld"]},
-                   "scopeNotes": {"en": "The colour of the metal."},
                    "source": null, "sortOrder": null, "children": null},
             RED: {"id": RED,
                   "prefLabels": {"en": {"id": "c4000000-0000-4000-8000-000000000106", "value": "red"},
@@ -560,18 +567,19 @@ fn pairs(xs: &[(&str, &str)]) -> Vec<(String, String)> {
 ///
 /// | form | pref (all languages) | alt | hidden | scope note | collection label |
 /// |---|---|---|---|---|---|
-/// | SKOS XML `ConceptScheme` | yes | LOST | LOST | LOST | `dcterms:title` as `en` only; its `prefLabel`s LOST |
-/// | SKOS XML `Collection` | yes | LOST | LOST | LOST | every language |
-/// | `SkosCollection` JSON | yes | LOST | LOST | LOST | every language |
+/// | SKOS XML `ConceptScheme` | yes | yes (153) | LOST | yes (153) | `dcterms:title` as `en` only; its `prefLabel`s LOST |
+/// | SKOS XML `Collection` | yes | yes (153) | LOST | yes (153) | every language |
+/// | `SkosCollection` JSON | yes | not in this fixture | LOST | not in this fixture | every language |
 /// | `RdmCollection` JSON | yes | yes | no field | yes | `name` only, no language |
 ///
-/// The losses are upstream of this crate, in alizarin-core 2.0.0-alpha.152:
-/// `skos::SkosConcept` has `pref_labels` and nothing else, so neither
-/// `parse_skos_to_collections` (which does read the `altLabel` and `scopeNote`
-/// triples of a concept into `ParsedData`) nor serde over the JSON can keep
-/// them, and `rdm_cache::skos_to_rdm_collection` sets `alt_labels` and
-/// `scope_note` to empty maps. No alizarin type has hidden labels, and
-/// `skos:hiddenLabel` is not a predicate its parser matches.
+/// Up to alizarin-core 2.0.0-alpha.152 the three SKOS forms delivered preferred
+/// labels only: `skos::SkosConcept` had `pref_labels` and nothing else. From
+/// alpha.153 it carries `alt_labels`, `hidden_labels` and `scope_notes`, the XML
+/// parser fills them, and `rdm_cache::skos_to_rdm_collection` passes the
+/// alternative labels and the first scope note per language on to `RdmConcept`
+/// — which is what this crate's labels emitter already wrote out. So with NO
+/// change in this crate a head built from SKOS XML now has `alt` and `note`
+/// rows. Hidden labels still stop at `RdmConcept`, which has no field for them.
 #[test]
 fn what_each_input_form_delivers() {
     let input = scratch("forms-in");
@@ -590,11 +598,15 @@ fn what_each_input_form_delivers() {
     );
     let mut cache = RdmCache::new();
     cache.add_from_skos_collections(&skos);
-    for (coll, concept) in [(C_MATERIALS, METAL), (C_MATERIALS, GOLD), (C_COLOURS, GOLD)] {
-        let c = cache.lookup_concept(coll, concept).expect("concept loaded");
-        assert!(c.alt_labels.is_empty(), "{coll}/{concept}: alt labels do not arrive");
-        assert!(c.scope_note.is_empty(), "{coll}/{concept}: scope notes do not arrive");
-    }
+    // From alizarin 153 a SKOS XML concept's alternative labels and scope note arrive.
+    let gold = cache.lookup_concept(C_MATERIALS, GOLD).expect("concept loaded");
+    assert_eq!(gold.alt_labels["en"], vec!["aurum".to_string()]);
+    assert_eq!(gold.scope_note["en"], "The yellow precious metal.");
+    let metal = cache.lookup_concept(C_MATERIALS, METAL).expect("concept loaded");
+    assert_eq!(metal.alt_labels["en"], vec!["metallic material".to_string()]);
+    // The JSON fixture states none.
+    let c = cache.lookup_concept(C_COLOURS, GOLD).expect("concept loaded");
+    assert!(c.alt_labels.is_empty() && c.scope_note.is_empty());
     // Collection-level alt labels and scope notes DO arrive (and are not emitted:
     // the file has no kind for them).
     let materials = skos.iter().find(|c| c.id == C_MATERIALS).unwrap();
@@ -638,7 +650,8 @@ fn what_each_input_form_delivers() {
         pairs(&[("en", "polished"), ("ga", "snasta")])
     );
 
-    // Alternative labels and scope notes: the RdmCollection form only.
+    // Alternative labels and scope notes: the RdmCollection form, and (from
+    // alizarin 153) the SKOS XML forms.
     assert_eq!(
         of(&rows, C_FINISHES, POLISHED, "alt"),
         pairs(&[("en", "buffed"), ("en", "burnished"), ("ga", "líofa")])
@@ -649,12 +662,17 @@ fn what_each_input_form_delivers() {
     );
     assert_eq!(of(&rows, C_FINISHES, GOLD, "alt"), pairs(&[("en", "gilded"), ("en", "gilt")]));
     assert_eq!(of(&rows, C_FINISHES, GOLD, "note"), pairs(&[("en", "A gold-coloured finish.")]));
-    for coll in [C_MATERIALS, C_COLOURS, C_PRECIOUS] {
-        assert!(
-            !rows.iter().any(|r| r.collection == coll && r.kind != "pref" && r.kind != "collection"),
-            "{coll}: a SKOS form delivers preferred labels only"
-        );
-    }
+    assert_eq!(of(&rows, C_MATERIALS, GOLD, "alt"), pairs(&[("en", "aurum")]));
+    assert_eq!(of(&rows, C_MATERIALS, GOLD, "note"), pairs(&[("en", "The yellow precious metal.")]));
+    assert_eq!(of(&rows, C_MATERIALS, METAL, "alt"), pairs(&[("en", "metallic material")]));
+    assert_eq!(of(&rows, C_MATERIALS, METAL, "note"), pairs(&[("en", "Any metallic substance.")]));
+    // The same concept reached through the XML Collection carries them too.
+    assert_eq!(of(&rows, C_PRECIOUS, GOLD, "alt"), pairs(&[("en", "aurum")]));
+    assert_eq!(of(&rows, C_PRECIOUS, GOLD, "note"), pairs(&[("en", "The yellow precious metal.")]));
+    assert!(
+        !rows.iter().any(|r| r.collection == C_COLOURS && r.kind != "pref" && r.kind != "collection"),
+        "the SkosCollection JSON fixture states preferred labels only"
+    );
     assert!(!rows.iter().any(|r| r.kind == "hidden"), "no form delivers hidden labels");
 
     // A concept in several collections has rows under each: membership is a
@@ -839,11 +857,14 @@ fn no_catalogue_no_labels_file() {
 /// labels on) by the emitter at commit b3b2ba5 — the last commit before a tier
 /// cut the vocabulary. The cut must not change an untiered head by a byte.
 ///
-/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
-/// format 7 emitter the same input differs only in `manifest.format_version` and
-/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
-/// `"34f45c5955daf097"`.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "405821a7c5fc0a36";
+/// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
+/// snapshot id: against the format 7 emitter (alizarin 152) the same input
+/// differs in the manifest (`format_version`, the clm handler version), in the
+/// `ordered_*.parquet` files (their
+/// new columns) and, where SKOS XML states alternative labels or scope notes,
+/// in `concept_labels.parquet` (alizarin 153 delivers them). The format 7 value
+/// was `"34f45c5955daf097"`.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "f25d42fc1fd4b80b";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {
