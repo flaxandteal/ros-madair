@@ -1,0 +1,519 @@
+{
+ "label": "chromium-duckdb-1.5.4-default-http",
+ "when": "2026-12-01T03:04:47.949Z",
+ "versions": {
+  "duckdb_wasm": "1.33.1-dev57.0",
+  "ros_madair_pkg": "0.1.0-alpha.34",
+  "ros_madair_wasm_bytes": 1906878,
+  "duckdb_eh_wasm_bytes": 35913747,
+  "playwright": "1.64.0",
+  "browser": "chromium",
+  "files": "register",
+  "http": "default",
+  "browser_version": "156.0.8078.4",
+  "page": {
+   "tokenizer": "rm-fold-1",
+   "tokens": [
+    "ogseth",
+    "fodi",
+    "rath",
+    "mor"
+   ]
+  },
+  "duckdb": "v1.5.4"
+ },
+ "extensionsFetched": [],
+ "engineBytesOnce": {
+  "/duckdb/": 36686970,
+  "/pkg/": 1906878,
+  "/ext/": 3218307
+ },
+ "layers": {
+  "zipf": [
+   {
+    "path": "concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 2677148
+   },
+   {
+    "path": "edges_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 191
+   },
+   {
+    "path": "redges_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 7082549
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 1940
+   },
+   {
+    "path": "text_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 69536732
+   },
+   {
+    "path": "tiles_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 68734026
+   }
+  ],
+  "aat": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 510834
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 686128
+   },
+   {
+    "path": "concepts_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 72485
+   },
+   {
+    "path": "edges_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 191
+   },
+   {
+    "path": "redges_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 41816
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 1940
+   },
+   {
+    "path": "tiles_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 268204
+   }
+  ],
+  "aat-synonyms": [
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 11002
+   }
+  ],
+  "mixed-base": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 753360
+   },
+   {
+    "path": "concepts_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 192
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709
+   },
+   {
+    "path": "edges_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "grid_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 730303
+   },
+   {
+    "path": "ordered_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 191
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709
+   },
+   {
+    "path": "redges_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 118455
+   },
+   {
+    "path": "resources_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1995
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2856
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 443826
+   },
+   {
+    "path": "text_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1939
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3830223
+   },
+   {
+    "path": "tiles_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4955
+   }
+  ],
+  "mixed-overlay": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11136
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 5860
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 53456
+   }
+  ],
+  "mixed-overlay-notext": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11136
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 53456
+   }
+  ]
+ },
+ "results": [
+  {
+   "id": "zipf/search 2 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000037a40 @ 13.490399",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033211,
+   "openMs": 1342.2999999523163,
+   "coldMs": 135.29999995231628,
+   "warmMs": 54.5,
+   "warmRuns": [
+    57.700000047683716,
+    57.200000047683716,
+    54.5
+   ],
+   "open": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 148031271,
+    "errors": 0,
+    "whole": [
+     "zipf/tiles_9d000000-0000-4000-8000-000000000000.parquet",
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet",
+     "zipf/resources_9d000000-0000-4000-8000-000000000000.parquet",
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet"
+    ]
+   },
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   },
+   "flags": []
+  },
+  {
+   "id": "mixed/search 2 terms",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 10.007579",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 7321683,
+   "openMs": 1236.7999999523163,
+   "coldMs": 62.60000002384186,
+   "warmMs": 14,
+   "warmRuns": [
+    23.700000047683716,
+    34.699999928474426,
+    14
+   ],
+   "open": {
+    "requests": 18,
+    "head": 0,
+    "bytes": 7318827,
+    "errors": 0,
+    "whole": [
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   },
+   "flags": []
+  },
+  {
+   "id": "mixed+overlay/search 2 terms",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000004e @ 10.067043",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 7425596,
+   "openMs": 1636.5999999046326,
+   "coldMs": 80.69999992847443,
+   "warmMs": 21.699999928474426,
+   "warmRuns": [
+    45.39999997615814,
+    29.600000023841858,
+    21.699999928474426
+   ],
+   "open": {
+    "requests": 27,
+    "head": 0,
+    "bytes": 7416914,
+    "errors": 0,
+    "whole": [
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   },
+   "flags": []
+  },
+  {
+   "id": "mixed+unindexed overlay/search 2 terms (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000004e @ 10.054975; gaps [{\"layer\":1,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 7419736,
+   "openMs": 1608.2999999523163,
+   "coldMs": 72.10000002384186,
+   "warmMs": 18.299999952316284,
+   "warmRuns": [
+    40.300000071525574,
+    21.5,
+    18.299999952316284
+   ],
+   "open": {
+    "requests": 26,
+    "head": 0,
+    "bytes": 7411054,
+    "errors": 0,
+    "whole": [
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   },
+   "flags": []
+  }
+ ]
+}
