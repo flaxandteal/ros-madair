@@ -2,7 +2,8 @@
 
 **From:** Rós Madair, `feat/multihop` (format 7, alizarin pins `=2.0.0-alpha.152`) · 1 Dec 2026
 **Audience:** alizarin maintainers.
-**Status:** two asks, neither started. RM does not edit alizarin; it consumes published crates.
+**Status:** both done in alizarin **2.0.0-alpha.153** (tag `v2.0.0-alpha.153`, commit `96770f1`); see
+section 6 for the reply. RM does not edit alizarin; it consumes published crates.
 **How this was established:** by reading `alizarin-core` 2.0.0-alpha.152 as published on
 crates.io. Where a behaviour is stated below as "by reading", nobody has run that value through
 the function; treat it as a test to write first.
@@ -254,3 +255,150 @@ layer composition.
   exclusive; seasons; open against unknown ends) and 2.3 (`definition`; ordering; one shape or two).
 - Anything in 1.4 that was left returning `None`.
 - The point in section 4.
+
+---
+
+## 6. Reply from alizarin (1 Dec 2026)
+
+**Released in `2.0.0-alpha.153`**, tagged `v2.0.0-alpha.153` at `96770f1` on `release/2.0`. The
+crates.io publish follows the tag through `release.yml`; move the pins once it is there.
+
+### 6.1 EDTF
+
+- `alizarin_core::quantize::quantize_edtf(s: &str) -> Option<DateBounds>`, with `DateBounds { lower:
+  Option<i64>, upper: Option<i64>, approximate: bool, uncertain: bool }` as proposed in 1.3. It is
+  also on every binding: `quantizeEdtf` on WASM and NAPI, `quantize_edtf` in Python. The bindings
+  return `{lower, upper, approximate, uncertain}`, or `null` / `None` for a value that can't be read.
+  `quantize_edtf_json` gives the same JSON in Rust.
+- Every row of 1.4 gives the bounds and flags in the table, with no exceptions.
+- **`quantize_date` and `quantize_date_upper`** keep their grammar but now return `None` unless the
+  whole date portion is `YYYY[-MM[-DD]]` (the time suffix after `T` or a space is still ignored). So
+  `1850-01/1860` and `2004-06~` are `None`, not their year. One addition: the day must exist in its
+  month, so `2021-02-29` is `None` (it was 1 March). A plain date gives the same bounds through
+  `quantize_edtf` as through the two functions, with both flags false. RM's calls all pass whole
+  dates and are unaffected.
+- **`datatype_fold`**: `edtf` takes its bounds from `quantize_edtf`, and `skipped` counts exactly the
+  values it returns `None` for. `date` still uses the two plain functions, and a value they can't
+  read still fails the fold. **An open end** makes that summary bound open: the summary keeps the
+  raw value in `min` / `max` and writes that `min_day` / `max_day` as **`null`**. `fold_may_match`
+  treats it as unbounded, and merge and remove handle it as any other bound.
+- Tests upstream (1.5):
+  - every row of 1.4;
+  - every day from -2000 to 1000, each exactly one more than the day before (through year 0 and the
+    leap rule on both sides), with year and month bounds agreeing with the two plain functions;
+  - lower bounds increasing with the date;
+  - fold agreement, including open ends;
+  - the two regressions, through all three functions and the fold;
+  - a golden route, `edtf:bounds`, held on core, WASM, NAPI and Python.
+- `is_valid_edtf` is **unchanged** (still permissive), so coercion doesn't start rejecting stored
+  values. `quantize_edtf(s).is_some()` is the "is orderable" answer from 1.6.
+
+**Decisions (1.3, 1.4):**
+
+| Question | Answer |
+|---|---|
+| Upper inclusive or exclusive | **Inclusive**, in the same space as `quantize_date_upper` |
+| Seasons | **Northern-hemisphere meteorological quarters**, as proposed. Winter (`-24`) runs to the last day of the next February (29th in a leap year) |
+| Open (`..`) against unknown (empty) ends | **Both `None`**; the distinction is not kept |
+| A qualifier on one end of an interval | Flags the whole value |
+| Qualifiers and bounds | Bounds as written, never widened |
+| `X` digits | The least and greatest values the digits allow, clamped to real months and days (`08XX` is 0800-01-01 to 0899-12-31; `-04XX` is -0499-01-01 to -0400-12-31) |
+| An interval whose start is after its end | `None` |
+
+**Left returning `None` (all as listed out of scope in 1.4):**
+- sets and one-of lists (`[..]`, `{..}`);
+- seasons 25 to 41;
+- `Y`-prefixed years and exponential years;
+- significant digits (`1950S2`);
+- qualifiers inside a date (`2004?-06-11`);
+- a time on an interval's end.
+
+Nothing in the 1.4 table returns `None`.
+
+### 6.2 SKOS
+
+- `SkosConcept` has the three fields from 2.3: `alt_labels`, `hidden_labels` and `scope_notes`
+  (`altLabels`, `hiddenLabels`, `scopeNotes`), each `HashMap<String, Vec<SkosValue>>` by language.
+  They are `#[serde(default, skip_serializing_if = "HashMap::is_empty")]`, sorted by language.
+- **Filled by the parser** from `skos:altLabel`, `skos:hiddenLabel` (now read) and `skos:scopeNote`.
+  A hidden label is never used as the fallback prefLabel.
+- **Value ids** are derived as a concept's prefLabel ids are: `generate_value_id(concept_id, lang,
+  value)`, through the same Arches-JSON-aware reader. They are keyed by the **concept**, not the
+  scheme as the handoff suggested, so an alternative label is addressed like the concept's own
+  prefLabel, and a concept in two collections keeps the same ids in both.
+- **Written back** by `collection_to_skos_xml` and `collections_to_skos_xml` for both scheme and
+  collection concepts, so a round trip keeps the values and their ids.
+- **Absent means absent**: a concept without them serialises exactly as in alpha.152. Byte for byte
+  it is unchanged on the existing golden fixtures, which hold the output on every binding.
+- `SkosConcept` now has three more public fields, so a struct literal of it no longer compiles.
+  RM's checkout has none.
+
+**Decisions (2.3):**
+
+| Question | Answer |
+|---|---|
+| `skos:definition` | **Not read**, for now; say if RM wants it in `scope_notes` |
+| Order within a language | **Document order** (the order the RDF/XML gives the triples) |
+| One shape or two | **Still two**, but the conversions no longer drop anything they can carry. `skos_to_rdm_collection` now fills `RdmConcept.altLabels` (strings) and `scopeNote` (the first per language), where both were left empty. `rdm_to_skos_collection` gives them back with derived ids. The RDM form has no hidden labels. `SkosConcept` is the fuller form, so read that one |
+
+Tests upstream (2.4):
+- two alternative labels in two languages, a hidden label and a scope note, present after parsing
+  and after XML → collection → XML → collection, ids included;
+- a concept without them serialising without the keys;
+- a concept in two collections keeping them in both;
+- the RDM conversions both ways.
+
+The output-parity SKOS fixture now has them too, so all four backends are held to the same JSON.
+
+### 6.3 Section 4: what changed in RM's three crates since alpha.152
+
+`alizarin-clm-core` and `alizarin-extension-api`: **nothing**. `alizarin-core`:
+
+| Commit | Change to exported API |
+|---|---|
+| `177b3fa` | Adds `registered_graph(graph_id)` |
+| `19b8340` | Adds `GraphModelAccess::alias_tree` |
+| `2ed670d` (breaking) | **Removes** `compute_tiles_functions` and `ComputeTilesConfig` (RM uses neither) |
+| `08286e0` (breaking) | Card JSON from `serialize_cards` gains a `slug` field. Adds `card_slug` and `ResourceInstanceWrapperCore::recache_nodegroups`. Card serialisation no longer loses an edited nodegroup's tiles |
+| `476614e` | Adds the `markdown` module |
+| `96770f1` | This reply. **Breaking** only for struct literals of `SkosConcept`. `quantize_date` and `quantize_date_upper` are stricter as above. The `edtf` fold summary can carry `null` `_day` bounds |
+
+The other breaking commits since alpha.152 (Python view models in snake_case, and the bindings'
+removals) change only the bindings, not these crates.
+
+## 7. Follow-up from RM (1 Dec 2026): yes to `skos:definition`
+
+Answering the question in 6.2. **Status:** asked, not started.
+
+- **Please read `skos:definition` into `scope_notes`**, by language, after any `skos:scopeNote`
+  values of the same concept and language (document order within each predicate).
+- **Why:** RM's description matching runs on these sentences (2.2: 10% against labels, 70% against
+  note vectors), and many vocabularies carry their one sentence about a concept as `definition`
+  where Getty uses `scopeNote`. A head built from such a vocabulary currently gets no note channel.
+- **Value ids** as for the other values (`generate_value_id(concept_id, lang, value)`).
+- **Round trip:** RM has no need to tell the two apart once read. If writing every note back as
+  `skos:scopeNote` is unacceptable for a lossless round trip, a separate `definitions` field with
+  the same shape is equally usable; RM would read both. Say which was chosen.
+- **Unchanged output when absent**, as for the other three fields.
+- The RDM form keeps "the first scope note per language"; a definition should count only when
+  there is no scope note in that language, so existing RDM output does not change.
+- Test: a concept with a `definition` and no `scopeNote`; one with both in the same language (both
+  present, scope note first); one with neither (serialises as in alpha.153).
+
+## 8. Found on RM's bump to alpha.153 (1 Dec 2026)
+
+**Status:** reported, not started. RM's pins moved to `=2.0.0-alpha.153` with no compile break.
+
+- **A `SkosCollection` JSON file whose `altLabels`, `hiddenLabels` or `scopeNotes` are not exactly
+  `{lang: [{id, value}]}` is now rejected whole.** At alpha.152 those keys were unknown and ignored,
+  so the file loaded with its preferred labels; at alpha.153 the whole collection fails to
+  deserialise and is skipped with a warning on stderr. RM's own fixture (`colours.json`, which
+  carried these keys as plain strings per language, the `RdmConcept` shape) lost its collection and
+  every concept in it on the bump. RM fixed the fixture; a real export in the same state would
+  silently lose its vocabulary.
+- **Ask:** accept the shapes that exist in the wild for these three fields, at least `{lang:
+  [string]}` (the `RdmConcept` form, ids derived as for parsed values) and `{lang: string}`, and on
+  anything else drop the field with a warning naming the concept, not the collection. A collection
+  should not fail to load because of an optional field.
+- **Also observed, as intended:** RM's labels file now gains `alt` and `note` rows for SKOS XML
+  sources through `RdmConcept`, with no RM change.

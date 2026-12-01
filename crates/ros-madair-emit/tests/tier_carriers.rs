@@ -16,8 +16,11 @@
 //! positive control.
 //!
 //! Also pinned: what a tiered head DOES still say about an excluded field (its
-//! nodegroup id, in the manifest's own declaration and in the nodegroup-interval
-//! sidecar) and about an excluded record (its id, as the target of a kept link).
+//! nodegroup id, in the manifest's own declaration and nowhere else) and about
+//! an excluded record (its id, as the target of a kept link).
+//!
+//! The whole-head version of this — every name, label and id a tier excludes,
+//! with the model graphs copied in — is `ros-madair-duck/tests/tier_absence.rs`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -291,9 +294,10 @@ fn per_resource_columns_carry_nothing_of_an_excluded_field_or_model() {
 /// change is a decision:
 ///
 /// - the excluded NODEGROUP id: in `manifest.tier` (the head's declaration of
-///   its own scope) and, when `nodegroup_hierarchical_order` is on, in the
-///   `tiles_<graph>.nodegroup_intervals.json` sidecar, which lists every
-///   nodegroup of the model;
+///   its own scope) only. The `tiles_<graph>.nodegroup_intervals.json` sidecar
+///   (written when `nodegroup_hierarchical_order` is on) lists and numbers the
+///   REMAINING nodegroups, so it gives neither the id nor the count of the
+///   excluded ones;
 /// - the excluded MODEL id: in `manifest.tier`;
 /// - the id of an excluded model's record that a KEPT link field points at: in
 ///   the kept tile's `data` and in the edge stores. The link is the kept
@@ -304,8 +308,13 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
     let sidecar = format!("tiles_{G_BUILDING}.nodegroup_intervals.json");
     assert_eq!(
         files_containing(&tiered, NG_CLOSED),
-        BTreeSet::from(["manifest.json".to_string(), sidecar])
+        BTreeSet::from(["manifest.json".to_string()])
     );
+    let intervals = |head: &Path| -> Value {
+        serde_json::from_slice(&std::fs::read(head.join(&sidecar)).unwrap()).unwrap()
+    };
+    assert_eq!(intervals(&tiered), json!({NG_OPEN: [0, 0]}));
+    assert_eq!(intervals(&_full), json!({NG_OPEN: [0, 0], NG_CLOSED: [1, 1]}));
     assert_eq!(
         files_containing(&tiered, G_PERSON),
         BTreeSet::from(["manifest.json".to_string()])
@@ -324,12 +333,15 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 /// They must not change an untiered head by a byte.
 ///
 /// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
-/// snapshot id: against the format 7 emitter (alizarin 152) the same input
+/// snapshot id, so this is NO LONGER the id of that older emitter's head and
+/// the pin no longer proves byte-identity with it (its last such value was
+/// `"112bf65c4b459cd3"`, format 7). Against the format 7 emitter the same input
 /// differs in the manifest (`format_version`, the clm handler version), in the
-/// `ordered_*.parquet` files (their
-/// new columns) and, where SKOS XML states alternative labels or scope notes,
-/// in `concept_labels.parquet` (alizarin 153 delivers them). The format 7 value
-/// was `"112bf65c4b459cd3"`.
+/// `ordered_*.parquet` files (interval columns) and, where SKOS XML states
+/// alternative labels or scope notes, in `concept_labels.parquet` (alizarin 153
+/// delivers them): checked file by file on the concept-labels corpus when this
+/// was taken. What the pin protects now: with the feature off, a later change
+/// that moves this output has to be noticed and explained here.
 const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "c8a566cbe254cd4e";
 
 #[test]

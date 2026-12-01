@@ -196,7 +196,10 @@ fn overview(s: &Session) -> Result<Value, String> {
     let models: Vec<Value> = s
         .models
         .iter()
-        .map(|m| {
+        .enumerate()
+        // A model a layer's tier excludes is not described (`source.excluded_models`).
+        .filter(|(i, _)| s.denied_model(*i).is_none())
+        .map(|(_, m)| {
             let mut o = Map::new();
             o.insert("name".into(), json!(m.name));
             o.insert("id".into(), json!(m.graph_id));
@@ -293,6 +296,12 @@ fn overview(s: &Session) -> Result<Value, String> {
     }
     out["semantic"] = s.semantic.status_json();
     out["source"] = s.source(s.reader.has_text_index());
+    // Only here, and only when there is something to say: where two layers
+    // write one field group of the same record.
+    if let Some(report) = s.multi_writer_report()? {
+        out["source"]["multi_writer_nodegroups"] = report;
+        out["source"]["multi_writer_note"] = json!("for the records counted, more than one layer holds this field group; the upper layer's values are the ones seen (it replaces the lower layer's whole group, it does not add to it)");
+    }
     Ok(out)
 }
 
@@ -623,7 +632,30 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
         );
     }
     log_json(&log, &mut out);
-    out.insert("source".into(), s.source(log.text_used));
+    let mut source = s.source(log.text_used);
+    if log.text_used {
+        // A text condition restricted to fields: where a layer's text index
+        // does not cover one, the matches are not exhaustive for that layer.
+        let gaps = s
+            .reader
+            .text_field_gaps(&plan.query, graph, &linked, &s.expansion)
+            .map_err(|e| e.to_string())?;
+        if !gaps.is_empty() {
+            source["text_unindexed_fields"] = Value::Array(
+                gaps.iter()
+                    .map(|g| {
+                        let model = s
+                            .model_index(&g.store)
+                            .map(|m| s.models[m].name.clone())
+                            .unwrap_or_else(|| g.store.clone());
+                        json!({"layer": g.layer, "model": model, "field": g.field})
+                    })
+                    .collect(),
+            );
+            source["text_fields_note"] = json!("text matches are not exhaustive: in the layers listed the text index does not cover the field named, so what those layers hold for it was not searched. `browse` a model to see which fields take a text filter.");
+        }
+    }
+    out.insert("source".into(), source);
     Ok(Value::Object(out))
 }
 
@@ -736,7 +768,8 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
         return Ok(out);
     };
 
-    let picked = crate::fields::resolve_model(&s.models, model_slot, "model", &s.params, &s.expansion, &mut resolver.log)?;
+    let picked = crate::fields::resolve_model(&s.models, model_slot, "model", &s.params, &s.expansion, &mut resolver.log)
+        .and_then(|p| s.refuse_excluded(p))?;
     let Pick::Done(model) = picked else {
         return Ok(choices(s, &resolver.log));
     };

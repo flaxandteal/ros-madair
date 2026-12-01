@@ -89,7 +89,8 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
                 &s.expansion,
                 Some(&s.semantic),
                 &mut resolver.log,
-            )?;
+            )
+            .and_then(|p| s.refuse_excluded(p))?;
             let Pick::Done(model) = picked else {
                 return Ok(needs_choice(s, &resolver));
             };
@@ -139,7 +140,8 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
                 &s.expansion,
                 Some(&s.semantic),
                 &mut resolver.log,
-            )?;
+            )
+            .and_then(|p| s.refuse_excluded(p))?;
             let Pick::Done(model) = picked else {
                 return Ok(needs_choice(s, &resolver));
             };

@@ -267,11 +267,28 @@ excluded record or model is not emitted. The cut also reaches
   representative point and grid cells take nothing from an excluded nodegroup,
   and a kept link to a dropped record carries its id but not its title.
 
-Not cut: the `descriptors` supplied with the business data (a name template may
-draw on an excluded field), and any `graph.json` copied into a head, which
-describes every node of the model. `manifest.tier` names the excluded nodegroup
-and model ids. Layering a tiered head with a full one exposes the full head's
-vocabulary. See `docs/design/llm-query-resolution.md` (the labels section).
+- the **descriptors** — a name, description, map popup or slug whose template
+  draws on an excluded nodegroup is dropped (not re-rendered) wherever it would
+  be stored, including as another record's link title;
+- **nodegroups below an excluded one** — excluded with it;
+- the **model file** — the emitter writes none; `ros-madair-emit tier-graph`
+  (`ros_madair_emit::tier_graph`) writes the graph a tiered head may carry.
+  Copying the source `graph.json` into a tiered head puts every excluded
+  node's name, card and collection back.
+
+A reader refuses what is addressed to an excluded model as it does an excluded
+field (`denied: model '<graph id>' is out of scope for this tier (excluded
+model)`), taking the union of the exclusions over the stack, so a full head
+under a tiered one does not answer for it. In a tiered emit a linked record
+whose model has no graph in the input contributes no title.
+
+What a tiered head still says: `manifest.tier` names the excluded nodegroup and
+model ids (ids only); a kept link field holds the id of a record the tier
+dropped; and a descriptor the graph has no template for is kept as supplied.
+Layering a tiered head with a full one exposes the full head's vocabulary. See
+`docs/design/llm-query-resolution.md` ("Tier") and
+`crates/ros-madair-duck/tests/tier_absence.rs`, which searches every byte of a
+tiered head for what it excludes.
 
 ### Roadmap
 
@@ -341,7 +358,13 @@ this before building on either.
   replaces the other entirely. This is a modelling constraint to settle when the
   models are cut, not something the reader can resolve later. (Models and
   resources themselves do compose across layers: each is the union of the
-  nodegroups and tiles the stacked layers hold.)
+  nodegroups and tiles the stacked layers hold.) This is not alizarin's
+  `composeResourceLayers`: there an upper layer's tile under a new tile id is
+  *added* to a cardinality-n nodegroup, where a stack replaces the lower tiles;
+  `docs/design/layer-composition.md` lists the cases that differ and what a
+  publisher does about them. A stack can say where two layers write the same
+  nodegroup of a resource (`DuckReader::multi_writer_nodegroups`), and refuse
+  to open if any do (`require_single_writer`).
 - **Spatial ownership is UNDECIDED — and the shipped code conflicts with the
   recorded decision.** An earlier decision (memory `spatial-via-flatbush-not-
   geoclustering`) said spatial is *not* RM's job: a standalone R-tree (flatbush)

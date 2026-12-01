@@ -13,8 +13,9 @@
 //! # The kept set
 //!
 //! A field REMAINS in the tier when its model is not in `exclude_models` and
-//! its nodegroup is not in `exclude_nodegroups` (the same exact-id test the
-//! tile cut applies). A catalogue row — one concept as reached in one
+//! its nodegroup is not in the applied `exclude_nodegroups` (the listed
+//! nodegroups with every nodegroup below them — the same test the tile cut
+//! applies). A catalogue row — one concept as reached in one
 //! collection — is kept when either holds:
 //!
 //! - **(a) declared**: its collection is declared by a remaining field, as

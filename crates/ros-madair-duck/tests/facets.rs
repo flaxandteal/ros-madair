@@ -471,6 +471,18 @@ fn emit(
     tier: Option<ros_madair_emit::TierFilter>,
     catalog: bool,
 ) -> PathBuf {
+    emit_with(tag, recs, tier, catalog, &[])
+}
+
+/// [`emit`], plus `extra_sites`: Site resources written as given (so one can
+/// have no tiles at all, which a [`Rec`] cannot say).
+fn emit_with(
+    tag: &str,
+    recs: &[Rec],
+    tier: Option<ros_madair_emit::TierFilter>,
+    catalog: bool,
+    extra_sites: &[Value],
+) -> PathBuf {
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (g, v) in graph_docs() {
@@ -481,11 +493,14 @@ fn emit(
         .unwrap();
     }
     for (slug, graph) in [("site", G_SITE), ("wreck", G_WRECK), ("parish", G_PARISH)] {
-        let rs: Vec<Value> = recs
+        let mut rs: Vec<Value> = recs
             .iter()
             .filter(|r| r.graph == graph)
             .map(resource_json)
             .collect();
+        if graph == G_SITE {
+            rs.extend(extra_sites.iter().cloned());
+        }
         if rs.is_empty() {
             continue;
         }
@@ -1447,4 +1462,357 @@ fn a_head_without_the_store_is_an_error_not_empty_counts() {
     // What it does carry still answers.
     let r = run.facet(&q, FacetSpec::Model);
     assert_eq!(got(&r), (vec![(G_SITE.to_string(), 3)], 1, 0));
+}
+
+// ---------------------------------------------------------------------------
+// A query with no `where`: the shorter plans against the reference plan
+// ---------------------------------------------------------------------------
+
+/// Every facet kind, for the Site model.
+fn every_spec() -> Vec<FacetSpec> {
+    let (site_graph, _) = (Models::load().all.remove(0), ());
+    let registry = default_registry();
+    let day = |raw: &str| quantize_ordered(&site_graph, "built", &registry, raw).unwrap();
+    vec![
+        concept("period"),
+        FacetSpec::Concept {
+            field: "period".into(),
+            limit: Some(3),
+            rollup: true,
+            under: None,
+        },
+        FacetSpec::Concept {
+            field: "period".into(),
+            limit: None,
+            rollup: true,
+            under: Some(MED.into()),
+        },
+        FacetSpec::Ordered {
+            field: "built".into(),
+            boundaries: vec![day("1200"), day("1500"), day("1800")],
+        },
+        FacetSpec::Ordered {
+            field: "height".into(),
+            boundaries: vec![quantize_number(10.0, 6).unwrap()],
+        },
+        link("parish", None),
+        link("parish", Some(1)),
+        // Forward (Site.parish) and inverse (Parish.sites read from the site's
+        // end, with the inverse declared in `assert_plans_agree`).
+        link(by_property(P_WITHIN), None),
+        concept(by_property(P_TYPE)),
+        FacetSpec::Model,
+    ]
+}
+
+/// The three plans for `q`, which must agree: the default one (semijoin dropped
+/// when there is no `where`), the entry-table one, and the reference plan (the
+/// statement as it was: base set from the query lowering, always semijoined).
+fn assert_plans_agree(
+    duck: &DuckReader,
+    q: &Query,
+    specs: &[FacetSpec],
+    what: &str,
+) -> FacetResults {
+    let models = Models::load();
+    let (root, linked) = models.around(G_SITE);
+    let registry = default_registry();
+    let mut expansion = OntologyExpansion::default();
+    expansion
+        .inverse_properties
+        .insert(P_WITHIN.into(), P_CONTAINS.into());
+    let reference = duck
+        .facet_counts_reference_plan(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: reference plan: {e}"));
+    let default = duck
+        .facet_counts_linked_expanding(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: default plan: {e}"));
+    let entry = duck
+        .facet_counts_from_entry_table(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: entry-table plan: {e}"));
+    assert_eq!(default, reference, "{what}: default plan vs reference plan");
+    assert_eq!(
+        entry, reference,
+        "{what}: entry-table plan vs reference plan"
+    );
+    reference
+}
+
+/// The queries the plans are compared on: no `where` (the special case), an
+/// empty `all` (the same), a class-addressed model, and two with a `where`
+/// (which every plan lowers alike, so they must trivially agree).
+fn plan_queries() -> Vec<(&'static str, Query)> {
+    vec![
+        ("no where", query(G_SITE, None)),
+        ("empty all", query(G_SITE, Some(Expr::All(vec![])))),
+        ("class, no where", query(by_class(E_SITE), None)),
+        (
+            "concept filter",
+            query(
+                G_SITE,
+                Some(Expr::Concept {
+                    path: "period".into(),
+                    op: ConceptOp::DescendantOrSelfOf,
+                    value: MED.into(),
+                }),
+            ),
+        ),
+        (
+            "not",
+            query(
+                G_SITE,
+                Some(Expr::Not(Box::new(Expr::HasLink {
+                    path: "parish".into(),
+                    target: None,
+                }))),
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn the_shorter_plans_answer_as_the_reference_plan_on_one_layer() {
+    let head = base_head();
+    let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    let specs = every_spec();
+    for (name, q) in plan_queries() {
+        let r = assert_plans_agree(&duck, &q, &specs, name);
+        if name == "no where" {
+            assert_eq!(r.total, 8);
+        }
+    }
+}
+
+/// A layered head whose overlay REMOVES a value (site 2's period, site 4's date
+/// and parish), CHANGES one (site 1's period) and ADDS a resource (site 9, with
+/// a period, a date and a parish; and wreck 4, for the class-addressed query).
+/// The shorter plans read the composed stores without the base semijoin, so
+/// this is where a row of a hidden tile, or a resource missing from the base
+/// set, would show.
+#[test]
+fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
+    let overlay = vec![
+        rec(G_SITE, site(1), &[(PERIOD, vec![refs(&[POST])])]),
+        rec(G_SITE, site(2), &[(PERIOD, vec![refs(&[])])]),
+        rec(
+            G_SITE,
+            site(4),
+            &[(BUILT, vec![Value::Null]), (PARISH, vec![links(&[])])],
+        ),
+        rec(
+            G_SITE,
+            site(9),
+            &[
+                (PERIOD, vec![refs(&[BRONZE])]),
+                (BUILT, vec![json!("1300-01-01")]),
+                (PARISH, vec![links(&[parish(3)])]),
+            ],
+        ),
+        rec(G_WRECK, wreck(4), &[(PERIOD, vec![refs(&[LATE])])]),
+        // Parish 2 no longer contains site 5; parish 1 now contains site 9.
+        rec(G_PARISH, parish(2), &[(SITES, vec![links(&[])])]),
+        rec(G_PARISH, parish(1), &[(SITES, vec![links(&[site(9)])])]),
+    ];
+    let base = base_head();
+    let over = emit("plans-over", &overlay, None, false);
+    let duck = DuckReader::open_layers(&[base.as_path(), over.as_path()]).unwrap();
+    let specs = every_spec();
+    let mut unfiltered = None;
+    for (name, q) in plan_queries() {
+        let r = assert_plans_agree(&duck, &q, &specs, name);
+        if name == "no where" {
+            unfiltered = Some(r);
+        }
+    }
+    // And the answer itself, against the fixture table (not only plan vs plan).
+    let r = unfiltered.unwrap();
+    let base_recs = base_recs();
+    let state = compose(&[&base_recs, &overlay]);
+    let run = Run::new(&duck);
+    let ids = run.ids(&query(G_SITE, None));
+    assert_eq!(ids.len(), 9, "the overlay adds site 9");
+    assert_eq!(r.total, 9);
+    assert_eq!(
+        got(&r.facets[0]),
+        expected(&ids, |id| id_values(&state, id, PERIOD), |_| true, None),
+        "own-value periods"
+    );
+    assert_eq!(
+        got(&r.facets[5]),
+        expected(&ids, |id| id_values(&state, id, PARISH), |_| true, None),
+        "parishes"
+    );
+    let period = got(&r.facets[0]).0;
+    assert!(
+        period.contains(&(BRONZE.to_string(), 2)),
+        "site 9 is counted: {period:?}"
+    );
+    assert!(
+        !period.iter().any(|(k, _)| k == EARLY),
+        "site 1 changed and site 2 cleared: no early medieval left: {period:?}"
+    );
+}
+
+/// The one way the entry-table plan differs: a resource the entry table lists
+/// but that has NO TILE. The tiles-based plans (and `resolve_ids` /
+/// `count_records`) do not see it; the entry-table plan counts it in `total`
+/// and as `missing` a value. That is why it is the caller's choice.
+#[test]
+fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
+    let bare = site(10);
+    let head = emit_with(
+        "tileless",
+        &base_recs(),
+        None,
+        true,
+        &[
+            json!({"resourceinstance": {"resourceinstanceid": bare, "graph_id": G_SITE,
+                 "name": "bare", "legacyid": null,
+                 "descriptors": {"en": {"name": "bare", "description": "", "map_popup": ""}}},
+                "tiles": []}),
+        ],
+    );
+    let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    let models = Models::load();
+    let (root, linked) = models.around(G_SITE);
+    let registry = default_registry();
+    let expansion = OntologyExpansion::default();
+    let q = query(G_SITE, None);
+    let specs = [concept("period"), FacetSpec::Model];
+    let ids = duck
+        .resolve_ids_linked_expanding(&q, root, &linked, &registry, &expansion)
+        .unwrap();
+    assert!(
+        !ids.contains(&bare),
+        "a resource with no tiles is not in the matching set"
+    );
+    assert_eq!(ids.len(), 8);
+
+    let default = duck
+        .facet_counts_linked_expanding(&q, root, &linked, &registry, &expansion, &specs)
+        .unwrap();
+    let reference = duck
+        .facet_counts_reference_plan(&q, root, &linked, &registry, &expansion, &specs)
+        .unwrap();
+    assert_eq!(default, reference);
+    assert_eq!(
+        default.total, 8,
+        "the default plan's total is the matching set"
+    );
+
+    let entry = duck
+        .facet_counts_from_entry_table(&q, root, &linked, &registry, &expansion, &specs)
+        .unwrap();
+    assert_eq!(entry.total, 9, "the entry table has a row for it");
+    assert_eq!(
+        entry.facets[0].buckets, default.facets[0].buckets,
+        "it has no value"
+    );
+    assert_eq!(entry.facets[0].missing, default.facets[0].missing + 1);
+    assert_eq!(got(&entry.facets[1]), (vec![(G_SITE.to_string(), 9)], 1, 0));
+
+    // With a `where`, the entry-table plan IS the default plan.
+    let q = query(
+        G_SITE,
+        Some(Expr::Not(Box::new(Expr::HasLink {
+            path: "parish".into(),
+            target: None,
+        }))),
+    );
+    assert_eq!(
+        duck.facet_counts_from_entry_table(&q, root, &linked, &registry, &expansion, &specs)
+            .unwrap(),
+        duck.facet_counts_reference_plan(&q, root, &linked, &registry, &expansion, &specs)
+            .unwrap()
+    );
+}
+
+/// A FULL head under a TIERED one (the tier cuts the `secret` field and the
+/// Wreck model). The shorter plans read the composed facet stores with no base
+/// set to filter them, so this is where a row the stack excludes would be
+/// counted if only the base join had been hiding it. It was not: the facet
+/// stores are read by field, a facet over an excluded field is refused before
+/// any store is read, and a query addressed to an excluded model is refused.
+#[test]
+fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
+    let full = base_head();
+    let tiered = emit(
+        "plans-tiered",
+        &base_recs(),
+        Some(ros_madair_emit::TierFilter {
+            name: "public".into(),
+            exclude_nodegroups: HashSet::from([ng(G_SITE, SECRET)]),
+            exclude_models: HashSet::from([G_WRECK.to_string()]),
+            ..Default::default()
+        }),
+        false,
+    );
+    let duck = DuckReader::open_layers(&[full.as_path(), tiered.as_path()]).unwrap();
+    assert!(duck.excluded_nodegroups().contains(&ng(G_SITE, SECRET)));
+    let models = Models::load();
+    let (root, linked) = models.around(G_SITE);
+    let registry = default_registry();
+    let expansion = OntologyExpansion::default();
+    // Concept (own values, roll-up, under), ordered (date, number), link.
+    let specs: Vec<FacetSpec> = every_spec()
+        .into_iter()
+        .filter(|s| !matches!(s, FacetSpec::Model))
+        .collect();
+    let state = compose(&[&base_recs()]);
+    for (name, q) in plan_queries() {
+        if name == "class, no where" {
+            continue; // the class spans the excluded Wreck model: refused, below
+        }
+        let r = assert_plans_agree(&duck, &q, &specs, name);
+        if name == "no where" {
+            // The answer is the untiered one for the fields the tier keeps.
+            let ids: Vec<String> = (1..=8).map(site).collect();
+            assert_eq!(r.total, 8);
+            assert_eq!(
+                got(&r.facets[0]),
+                expected(&ids, |id| id_values(&state, id, PERIOD), |_| true, None)
+            );
+            assert_eq!(
+                got(&r.facets[5]),
+                expected(&ids, |id| id_values(&state, id, PARISH), |_| true, None)
+            );
+        }
+    }
+    // Every plan refuses the excluded field, an excluded model, and a class
+    // that ranges over one — the full layer below still holds all three.
+    type Plan = fn(
+        &DuckReader,
+        &Query,
+        &StaticGraph,
+        &[&StaticGraph],
+        &alizarin_core::extension_type_registry::ExtensionTypeRegistry,
+        &OntologyExpansion,
+        &[FacetSpec],
+    ) -> Result<FacetResults, ros_madair_duck::DuckError>;
+    let plans: [(&str, Plan); 3] = [
+        ("default", DuckReader::facet_counts_linked_expanding),
+        ("entry table", DuckReader::facet_counts_from_entry_table),
+        ("reference", DuckReader::facet_counts_reference_plan),
+    ];
+    let (wreck_graph, wreck_linked) = models.around(G_WRECK);
+    for (plan, run) in plans {
+        let e = run(&duck, &query(G_SITE, None), root, &linked, &registry, &expansion, &[concept("secret")])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("denied") && e.contains("out of scope"), "{plan}: {e}");
+        let e = run(&duck, &query(G_WRECK, None), wreck_graph, &wreck_linked, &registry, &expansion, &[concept("era")])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("denied") && e.contains("excluded model"), "{plan}: {e}");
+        let e = run(&duck, &query(by_class(E_SITE), None), root, &linked, &registry, &expansion, &[FacetSpec::Model])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("denied") && e.contains("excluded model"), "{plan}: {e}");
+    }
+    // The model facet of the kept model, under every plan.
+    for (plan, run) in plans {
+        let r = run(&duck, &query(G_SITE, None), root, &linked, &registry, &expansion, &[FacetSpec::Model])
+            .unwrap_or_else(|e| panic!("{plan}: {e}"));
+        assert_eq!(got(&r.facets[0]), (vec![(G_SITE.to_string(), 8)], 1, 0), "{plan}");
+    }
 }

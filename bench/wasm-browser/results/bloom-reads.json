@@ -1,0 +1,372 @@
+{
+ "chromium-duckdb-1.5.4": {
+  "files": [
+   {
+    "file": "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 2677148,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 31,
+    "bloom_filters": 93,
+    "bloom_bytes": 4371,
+    "columns": [
+     "nodegroup_id",
+     "node_id",
+     "concept_id"
+    ]
+   },
+   {
+    "file": "zipf/resources_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 7082549,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 31,
+    "bloom_filters": 92,
+    "bloom_bytes": 64834,
+    "columns": [
+     "graph_id",
+     "cluster_key",
+     "descriptor_description"
+    ]
+   },
+   {
+    "file": "zipf/tiles_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 68734026,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 92,
+    "bloom_filters": 368,
+    "bloom_bytes": 19568,
+    "columns": [
+     "nodegroup_id",
+     "sortorder",
+     "cluster_key",
+     "ng_order"
+    ]
+   },
+   {
+    "file": "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 72485,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "nodegroup_id",
+     "node_id"
+    ]
+   },
+   {
+    "file": "aat/resources_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 41816,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "graph_id",
+     "cluster_key",
+     "descriptor_description"
+    ]
+   },
+   {
+    "file": "aat/tiles_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 268204,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 4,
+    "bloom_bytes": 188,
+    "columns": [
+     "nodegroup_id",
+     "sortorder",
+     "cluster_key",
+     "ng_order"
+    ]
+   },
+   {
+    "file": "aat-synonyms/concept_labels.parquet",
+    "bytes": 11002,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "collection_id",
+     "lang",
+     "kind"
+    ]
+   },
+   {
+    "file": "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 753360,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 3,
+    "bloom_filters": 9,
+    "bloom_bytes": 423,
+    "columns": [
+     "nodegroup_id",
+     "node_id",
+     "concept_id"
+    ]
+   },
+   {
+    "file": "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 3,
+    "bloom_filters": 9,
+    "bloom_bytes": 423,
+    "columns": [
+     "src_node",
+     "src_nodegroup",
+     "target_resource"
+    ]
+   },
+   {
+    "file": "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 730303,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 3,
+    "bloom_filters": 9,
+    "bloom_bytes": 1385,
+    "columns": [
+     "nodegroup_id",
+     "node_id",
+     "q_ordered"
+    ]
+   },
+   {
+    "file": "mixed-base/redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 3,
+    "bloom_filters": 9,
+    "bloom_bytes": 423,
+    "columns": [
+     "src_node",
+     "src_nodegroup",
+     "target_resource"
+    ]
+   },
+   {
+    "file": "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 118455,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 3,
+    "bloom_filters": 15,
+    "bloom_bytes": 1095,
+    "columns": [
+     "graph_id",
+     "descriptor",
+     "cluster_key",
+     "render_summary",
+     "descriptor_description"
+    ]
+   },
+   {
+    "file": "mixed-base/resources_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1995,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "graph_id",
+     "cluster_key",
+     "descriptor_description"
+    ]
+   },
+   {
+    "file": "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3830223,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 12,
+    "bloom_filters": 71,
+    "bloom_bytes": 14260,
+    "columns": [
+     "descriptor_name",
+     "nodegroup_id",
+     "sortorder",
+     "cluster_key",
+     "ng_order",
+     "data"
+    ]
+   },
+   {
+    "file": "mixed-base/tiles_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4955,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 4,
+    "bloom_bytes": 188,
+    "columns": [
+     "nodegroup_id",
+     "sortorder",
+     "cluster_key",
+     "ng_order"
+    ]
+   },
+   {
+    "file": "mixed-overlay/concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "nodegroup_id",
+     "node_id",
+     "concept_id"
+    ]
+   },
+   {
+    "file": "mixed-overlay/edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "src_node",
+     "src_nodegroup"
+    ]
+   },
+   {
+    "file": "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11136,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "nodegroup_id",
+     "node_id"
+    ]
+   },
+   {
+    "file": "mixed-overlay/redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "src_node",
+     "src_nodegroup"
+    ]
+   },
+   {
+    "file": "mixed-overlay/resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "graph_id",
+     "cluster_key",
+     "descriptor_description"
+    ]
+   },
+   {
+    "file": "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 53456,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 5,
+    "bloom_bytes": 332,
+    "columns": [
+     "descriptor_name",
+     "nodegroup_id",
+     "sortorder",
+     "cluster_key",
+     "ng_order"
+    ]
+   },
+   {
+    "file": "mixed-overlay-notext/concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "nodegroup_id",
+     "node_id",
+     "concept_id"
+    ]
+   },
+   {
+    "file": "mixed-overlay-notext/edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "src_node",
+     "src_nodegroup"
+    ]
+   },
+   {
+    "file": "mixed-overlay-notext/ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11136,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "nodegroup_id",
+     "node_id"
+    ]
+   },
+   {
+    "file": "mixed-overlay-notext/redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 2,
+    "bloom_bytes": 94,
+    "columns": [
+     "src_node",
+     "src_nodegroup"
+    ]
+   },
+   {
+    "file": "mixed-overlay-notext/resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 3,
+    "bloom_bytes": 141,
+    "columns": [
+     "graph_id",
+     "cluster_key",
+     "descriptor_description"
+    ]
+   },
+   {
+    "file": "mixed-overlay-notext/tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 53456,
+    "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+    "row_groups": 1,
+    "bloom_filters": 5,
+    "bloom_bytes": 332,
+    "columns": [
+     "descriptor_name",
+     "nodegroup_id",
+     "sortorder",
+     "cluster_key",
+     "ng_order"
+    ]
+   }
+  ],
+  "open_requests_overlapping_a_bloom_filter_max": 14,
+  "cold_requests_overlapping_a_bloom_filter_max": 1,
+  "cold_requests_overlapping_a_bloom_filter_total_over_cases": 10,
+  "cases": 53
+ },
+ "chromium-duckdb-1.4.3": {
+  "open_requests_overlapping_a_bloom_filter_max": 14,
+  "cold_requests_overlapping_a_bloom_filter_max": 2,
+  "cold_requests_overlapping_a_bloom_filter_total_over_cases": 14,
+  "cases": 53
+ }
+}

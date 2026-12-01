@@ -15,12 +15,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use alizarin_core::graph::StaticGraph;
 use ros_madair_handlers::text::{
     is_text_datatype, tokenize, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION, FIELD_NAME,
-    KV_STATS, KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
+    KV_FIELDS, KV_STATS, KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
 };
-use ros_madair_query::{Descriptor, TextField};
+use ros_madair_query::{Descriptor, Expr, ModelRef, OntologyExpansion, Query, TextField};
 
 use crate::text::term_cond;
-use crate::{sql_lit, CompileError};
+use crate::{graphs_of_class, sql_lit, CompileError};
 
 /// The columns of a postings row, in store order.
 pub const TEXT_COLS: &str = "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl";
@@ -161,7 +161,7 @@ pub fn footer_sql(files: &[String]) -> String {
     format!(
         "SELECT file_name, decode(key) AS key, decode(value) AS value \
          FROM parquet_kv_metadata({}) \
-         WHERE decode(key) IN ('{KV_TOKENIZER}', '{KV_STATS}')",
+         WHERE decode(key) IN ('{KV_TOKENIZER}', '{KV_STATS}', '{KV_FIELDS}')",
         file_list(files)
     )
 }
@@ -171,24 +171,35 @@ pub fn footer_sql(files: &[String]) -> String {
 /// text queries must be refused, if any: a file with no tokeniser id, a
 /// tokeniser this build does not implement, or unreadable statistics. Readable
 /// files are still added up when another file is refused.
+///
+/// `coverage` records which fields each readable file INDEXES
+/// ([`KV_FIELDS`]; for a file written before that key, the descriptors and the
+/// fields its statistics list), under layer `layer` and the file's store.
 pub fn read_footers(
     layer: usize,
     files: &[String],
     rows: impl IntoIterator<Item = (String, String, String)>,
     stats: &mut TextStats,
+    coverage: &mut TextCoverage,
 ) -> Option<String> {
     let mut refusal: Option<String> = None;
     let mut refuse = |why: String| {
         refusal.get_or_insert(why);
     };
-    let mut seen: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    let mut seen: BTreeMap<String, (Option<String>, Option<String>, Option<String>)> =
+        BTreeMap::new();
     for (file, key, value) in rows {
         let entry = seen.entry(file).or_default();
         if key == KV_TOKENIZER {
             entry.0 = Some(value);
+        } else if key == KV_FIELDS {
+            entry.2 = Some(value);
         } else {
             entry.1 = Some(value);
         }
+    }
+    if coverage.layers.len() <= layer {
+        coverage.layers.resize_with(layer + 1, BTreeMap::new);
     }
     if seen.len() != files.len() {
         refuse(format!(
@@ -196,7 +207,7 @@ pub fn read_footers(
              written by a Rós Madair emitter; re-emit the head"
         ));
     }
-    for (file, (tokenizer, file_stats)) in seen {
+    for (file, (tokenizer, file_stats, file_fields)) in seen {
         match tokenizer.as_deref() {
             Some(TOKENIZER_ID) => {}
             found => {
@@ -211,6 +222,26 @@ pub fn read_footers(
         }
         match file_stats.as_deref().map(serde_json::from_str::<TextStats>) {
             Some(Ok(s)) => {
+                // What the file indexes: as it says, or — a file from before it
+                // said — the descriptors (always indexed) and whatever has a
+                // posting.
+                let indexed: BTreeSet<String> = file_fields
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+                    .map(|listed| listed.into_iter().collect())
+                    .unwrap_or_else(|| {
+                        s.fields
+                            .keys()
+                            .cloned()
+                            .chain([FIELD_NAME.to_string(), FIELD_DESCRIPTION.to_string()])
+                            .collect()
+                    });
+                if let Some(store) = store_stem(&file, TEXT_FILE_PREFIX) {
+                    coverage.layers[layer]
+                        .entry(store)
+                        .or_default()
+                        .extend(indexed);
+                }
                 stats.docs += s.docs;
                 for (node, f) in s.fields {
                     let sum = stats.fields.entry(node).or_default();
@@ -225,6 +256,335 @@ pub fn read_footers(
         }
     }
     refusal
+}
+
+// ---------------------------------------------------------------------------
+// Which fields the index covers
+// ---------------------------------------------------------------------------
+
+/// Which fields each layer's text stores index: `layers[i]` (stack order, base
+/// first) maps a store (`<X>` of `text_<X>.parquet`: a graph id for a head) to
+/// the `node_id`s it indexes. Filled by [`read_footers`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextCoverage {
+    pub layers: Vec<BTreeMap<String, BTreeSet<String>>>,
+}
+
+/// A field a text request names, resolved to what the postings call it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedField {
+    /// The model the field belongs to. `None`: a descriptor named by a search
+    /// that is not restricted to one model (it then stands for every model's).
+    pub graph_id: Option<String>,
+    /// The postings' `node_id`.
+    pub node_id: String,
+    /// As the request wrote it: an alias, or `{"descriptor": "name"}`.
+    pub name: String,
+}
+
+/// A named field that ONE layer's text store does not index although the layer
+/// has a text store for the field's model: what that layer holds for the field
+/// was not searched (and what it re-emits hides the lower layers' postings).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFieldGap {
+    pub layer: usize,
+    /// The store: a graph id for a head.
+    pub store: String,
+    /// The field as the request named it.
+    pub field: String,
+}
+
+fn descriptor_name(d: &Descriptor) -> &'static str {
+    match d {
+        Descriptor::Name => "{\"descriptor\": \"name\"}",
+        Descriptor::Description => "{\"descriptor\": \"description\"}",
+    }
+}
+
+/// The fields a `fields` restriction names, for [`check_fields`]. A path is
+/// looked up in `path_graph`; one that does not resolve to a string node is left
+/// out (the statement's own lowering reports it, as "unknown" or "not a string
+/// field"), and so is one in a nodegroup the tier excluded (the lowering
+/// refuses it as `denied`, which must not be pre-empted by "not indexed").
+/// `scope` is the model a descriptor is restricted to, if any.
+pub fn named_fields(
+    fields: &[TextField],
+    path_graph: Option<&StaticGraph>,
+    scope: Option<&StaticGraph>,
+    excluded_nodegroups: &HashSet<String>,
+) -> Vec<NamedField> {
+    let mut out: Vec<NamedField> = Vec::new();
+    for field in fields {
+        let named = match field {
+            TextField::Descriptor(d) => NamedField {
+                graph_id: scope.map(|g| g.graphid.clone()),
+                node_id: match d {
+                    Descriptor::Name => FIELD_NAME.to_string(),
+                    Descriptor::Description => FIELD_DESCRIPTION.to_string(),
+                },
+                name: descriptor_name(d).to_string(),
+            },
+            TextField::Path(path) => {
+                let Some(graph) = path_graph else { continue };
+                let Some(node) = graph.find_node_by_alias(path) else {
+                    continue;
+                };
+                if !is_text_datatype(&node.datatype) {
+                    continue;
+                }
+                if node
+                    .nodegroup_id
+                    .as_ref()
+                    .is_some_and(|ng| excluded_nodegroups.contains(ng))
+                {
+                    continue;
+                }
+                NamedField {
+                    graph_id: Some(graph.graphid.clone()),
+                    node_id: node.nodeid.clone(),
+                    name: path.clone(),
+                }
+            }
+        };
+        if !out.contains(&named) {
+            out.push(named);
+        }
+    }
+    out
+}
+
+/// The `fields` of every [`Expr::Text`] leaf of `query` that names any, each
+/// resolved against the model in scope at that leaf (`Query.model` at the top,
+/// a hop's `model` inside its `where`). One entry per leaf (per model, for a
+/// class-addressed scope).
+pub fn query_text_fields(
+    query: &Query,
+    graph: &StaticGraph,
+    graphs: &[&StaticGraph],
+    expansion: &OntologyExpansion,
+    excluded_nodegroups: &HashSet<String>,
+) -> Vec<Vec<NamedField>> {
+    fn scope<'g>(
+        model: &ModelRef,
+        primary: Option<&'g StaticGraph>,
+        graphs: &[&'g StaticGraph],
+        expansion: &OntologyExpansion,
+    ) -> Vec<&'g StaticGraph> {
+        match model {
+            ModelRef::Id(id) => primary
+                .filter(|g| g.graphid == *id)
+                .or_else(|| graphs.iter().copied().find(|g| g.graphid == *id))
+                .into_iter()
+                .collect(),
+            ModelRef::Class(class) => graphs_of_class(graphs, class, expansion).unwrap_or_default(),
+        }
+    }
+    fn walk<'g>(
+        expr: &Expr,
+        scopes: &[&'g StaticGraph],
+        graphs: &[&'g StaticGraph],
+        expansion: &OntologyExpansion,
+        excluded: &HashSet<String>,
+        out: &mut Vec<Vec<NamedField>>,
+    ) {
+        match expr {
+            Expr::Text { fields, .. } if !fields.is_empty() => {
+                for g in scopes {
+                    let named = named_fields(fields, Some(g), Some(g), excluded);
+                    if !named.is_empty() {
+                        out.push(named);
+                    }
+                }
+            }
+            Expr::All(cs) | Expr::Any(cs) | Expr::OnTile(cs) => {
+                for c in cs {
+                    walk(c, scopes, graphs, expansion, excluded, out);
+                }
+            }
+            Expr::Not(inner) => walk(inner, scopes, graphs, expansion, excluded, out),
+            Expr::OnLink { model, r#where, .. } | Expr::OnBacklink { model, r#where, .. } => {
+                let inner = scope(model, None, graphs, expansion);
+                walk(r#where, &inner, graphs, expansion, excluded, out);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(expr) = &query.r#where {
+        let scopes = scope(&query.model, Some(graph), graphs, expansion);
+        walk(expr, &scopes, graphs, expansion, excluded_nodegroups, &mut out);
+    }
+    out
+}
+
+/// Whether the index covers the fields ONE request names (`named`: one search's
+/// `fields`, or one `Text` leaf's).
+///
+/// - `Ok(gaps)`: the request can be answered. `gaps` lists every (layer, field)
+///   where the layer has a text store for the field's model that does not index
+///   the field — the answer is then not exhaustive for that layer, as for a
+///   layer with no text store at all ([`text_gaps`]).
+/// - `Err(why)`: EVERY named field is indexed by no layer, so the request could
+///   only ever answer "nothing". `why` names the fields and lists what the
+///   index does cover.
+///
+/// A layer "has a text store for the field's model" when it has `text_<graph
+/// id>.parquet`. Where NO layer has a store named after the model, a store that
+/// is not named after one of `graphs` either (an offline slice's, which merges
+/// its layer's models) is taken to hold it. A
+/// model with no text store in a layer is that layer's [`TextGap`], not a field
+/// gap; a field whose model has no text store anywhere is neither refused nor
+/// listed here.
+pub fn check_fields(
+    layers: &[TextLayer],
+    coverage: &TextCoverage,
+    named: &[NamedField],
+    graphs: &[&StaticGraph],
+) -> Result<Vec<TextFieldGap>, String> {
+    let is_model = |store: &str| graphs.iter().any(|g| g.graphid == store);
+    // Whether any layer has a store (of any kind) named after the model.
+    let has_own_store = |g: &str| {
+        layers.iter().any(|l| l.stores.contains(g))
+            || coverage.layers.iter().any(|stores| stores.contains_key(g))
+    };
+    let mut gaps: Vec<TextFieldGap> = Vec::new();
+    // Per named field: (some store could hold it, some store indexes it).
+    let mut seen: Vec<(bool, bool)> = Vec::with_capacity(named.len());
+    let mut indexed: BTreeSet<(Option<String>, String)> = BTreeSet::new();
+    for field in named {
+        let (mut held, mut covered) = (false, false);
+        for (i, _) in layers.iter().enumerate() {
+            let Some(stores) = coverage.layers.get(i) else {
+                continue;
+            };
+            for (store, nodes) in stores {
+                let holds = match &field.graph_id {
+                    Some(g) => store == g || (!is_model(store) && !has_own_store(g)),
+                    None => true,
+                };
+                if !holds {
+                    continue;
+                }
+                held = true;
+                for node in nodes {
+                    indexed.insert((Some(store.clone()), node.clone()));
+                }
+                if nodes.contains(&field.node_id) {
+                    covered = true;
+                } else {
+                    let gap = TextFieldGap {
+                        layer: i,
+                        store: store.clone(),
+                        field: field.name.clone(),
+                    };
+                    if !gaps.contains(&gap) {
+                        gaps.push(gap);
+                    }
+                }
+            }
+        }
+        seen.push((held, covered));
+    }
+    let unindexed: Vec<&NamedField> = named
+        .iter()
+        .zip(&seen)
+        .filter(|(_, (held, covered))| *held && !*covered)
+        .map(|(f, _)| f)
+        .collect();
+    let refused = !unindexed.is_empty() && seen.iter().all(|(held, covered)| !*covered && *held);
+    if !refused {
+        return Ok(gaps);
+    }
+    // What IS indexed, in the request's own terms: an alias where a supplied
+    // model has the node, the descriptor form for the descriptors.
+    let mut listed: Vec<String> = Vec::new();
+    for (store, node) in &indexed {
+        let text = match node.as_str() {
+            FIELD_NAME => descriptor_name(&Descriptor::Name).to_string(),
+            FIELD_DESCRIPTION => descriptor_name(&Descriptor::Description).to_string(),
+            id => graphs
+                .iter()
+                .filter(|g| store.as_deref().is_none_or(|s| g.graphid == s || !is_model(s)))
+                .find_map(|g| g.get_node_by_id(id))
+                .and_then(|n| n.alias.clone())
+                .map(|alias| format!("'{alias}'"))
+                .unwrap_or_else(|| format!("node {id}")),
+        };
+        if !listed.contains(&text) {
+            listed.push(text);
+        }
+    }
+    let names: Vec<String> = unindexed.iter().map(|f| format!("'{}'", f.name)).collect();
+    let (it, is) = if names.len() == 1 {
+        ("it", "is")
+    } else {
+        ("them", "are")
+    };
+    let aliases: Vec<&str> = unindexed
+        .iter()
+        .filter(|f| !f.name.starts_with('{'))
+        .map(|f| f.name.as_str())
+        .collect();
+    let how = if aliases.is_empty() {
+        "re-emit the head with --text-index".to_string()
+    } else {
+        format!(
+            "re-emit the head with --text-fields {} (or --text-all-strings)",
+            aliases.join(",")
+        )
+    };
+    Err(format!(
+        "text search refused: {} {is} not in the text index of any layer, so restricting \
+         the search to {it} could match nothing. Indexed: {}. To search {it}, {how}.",
+        names.join(", "),
+        if listed.is_empty() {
+            "nothing".to_string()
+        } else {
+            listed.join(", ")
+        }
+    ))
+}
+
+/// [`check_fields`] for a ranked search's `fields` ([`SearchSpec::fields`], with
+/// the same `path_graph` / `model`).
+pub fn check_search_fields(
+    layers: &[TextLayer],
+    coverage: &TextCoverage,
+    fields: &[TextField],
+    path_graph: Option<&StaticGraph>,
+    model: Option<&StaticGraph>,
+    graphs: &[&StaticGraph],
+    excluded_nodegroups: &HashSet<String>,
+) -> Result<Vec<TextFieldGap>, String> {
+    let named = named_fields(fields, path_graph, model, excluded_nodegroups);
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    check_fields(layers, coverage, &named, graphs)
+}
+
+/// [`check_fields`] for every `Text` leaf of `query` that names fields: the
+/// first refusal, or the gaps of all of them. A leaf whose fields are all
+/// unindexed is refused wherever it sits (under a `not` it would otherwise
+/// silently exclude nothing).
+pub fn check_query_fields(
+    layers: &[TextLayer],
+    coverage: &TextCoverage,
+    query: &Query,
+    graph: &StaticGraph,
+    graphs: &[&StaticGraph],
+    expansion: &OntologyExpansion,
+    excluded_nodegroups: &HashSet<String>,
+) -> Result<Vec<TextFieldGap>, String> {
+    let mut gaps: Vec<TextFieldGap> = Vec::new();
+    for named in query_text_fields(query, graph, graphs, expansion, excluded_nodegroups) {
+        for gap in check_fields(layers, coverage, &named, graphs)? {
+            if !gaps.contains(&gap) {
+                gaps.push(gap);
+            }
+        }
+    }
+    Ok(gaps)
 }
 
 /// A ranked search request, already resolved to what the SQL needs.
@@ -460,6 +820,7 @@ mod tests {
                 ("b".into(), KV_STATS.into(), stats_json.into()),
             ],
             &mut stats,
+            &mut TextCoverage::default(),
         );
         assert_eq!(ok, None);
         assert_eq!(stats.docs, 6);
@@ -471,12 +832,258 @@ mod tests {
             &files[..1],
             vec![("a".into(), KV_TOKENIZER.into(), "other-9".into())],
             &mut stats,
+            &mut TextCoverage::default(),
         )
         .expect("refused");
         assert!(why.contains("'other-9'") && why.contains(TOKENIZER_ID), "{why}");
 
-        let why = read_footers(0, &files, Vec::new(), &mut TextStats::default()).expect("refused");
+        let why = read_footers(
+            0,
+            &files,
+            Vec::new(),
+            &mut TextStats::default(),
+            &mut TextCoverage::default(),
+        )
+        .expect("refused");
         assert!(why.contains("no tokeniser id"), "{why}");
+    }
+
+    /// A model with two string fields (`title`, `notes`) and a concept (`kind`).
+    fn doc_model(id: &str) -> StaticGraph {
+        let node = |alias: &str, datatype: &str| {
+            serde_json::json!({"nodeid": format!("{id}-{alias}"), "nodegroup_id": format!("{id}-ng-{alias}"),
+                "name": alias, "alias": alias, "datatype": datatype, "graph_id": id,
+                "istopnode": false, "is_collector": true, "isrequired": false,
+                "issearchable": true, "exportable": false, "sortorder": 0})
+        };
+        let root = serde_json::json!({"nodeid": format!("{id}-root"), "name": id, "alias": "root",
+            "datatype": "semantic", "graph_id": id, "istopnode": true});
+        let aliases = ["title", "notes", "kind"];
+        let mut g: StaticGraph = serde_json::from_value(serde_json::json!({
+            "graphid": id, "name": id, "root": root,
+            "nodes": [root, node("title", "string"), node("notes", "string"), node("kind", "concept")],
+            "nodegroups": aliases.iter().map(|a| serde_json::json!({
+                "nodegroupid": format!("{id}-ng-{a}"), "cardinality": "1",
+                "parentnodegroup_id": null})).collect::<Vec<_>>(),
+            "edges": aliases.iter().map(|a| serde_json::json!({
+                "edgeid": format!("{id}-e-{a}"), "domainnode_id": format!("{id}-root"),
+                "rangenode_id": format!("{id}-{a}"), "graph_id": id})).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        g.build_indices();
+        g
+    }
+
+    /// Coverage of one layer per entry: `(store, indexed node ids)`.
+    fn covering(layers: &[&[(&str, &[&str])]]) -> TextCoverage {
+        TextCoverage {
+            layers: layers
+                .iter()
+                .map(|stores| {
+                    stores
+                        .iter()
+                        .map(|(store, nodes)| {
+                            (store.to_string(), nodes.iter().map(|n| n.to_string()).collect())
+                        })
+                        .collect()
+                })
+                .collect(),
+        }
+    }
+
+    fn text_layer(store: &str) -> TextLayer {
+        let file = format!("text_{store}.parquet");
+        layer(&[file.as_str()], &[store], None, None)
+    }
+
+    #[test]
+    fn a_footer_says_what_it_indexes_and_an_old_one_is_read_from_its_statistics() {
+        let files = vec!["h/text_g.parquet".to_string(), "h/text_old.parquet".to_string()];
+        let mut coverage = TextCoverage::default();
+        let refusal = read_footers(
+            1,
+            &files,
+            vec![
+                (files[0].clone(), KV_TOKENIZER.into(), TOKENIZER_ID.into()),
+                (files[0].clone(), KV_STATS.into(), r#"{"docs":1,"fields":{"n-title":{"docs":1,"len":2}}}"#.into()),
+                // `n-notes` is indexed although no resource has a value for it.
+                (files[0].clone(), KV_FIELDS.into(), r#"["__description","__name","n-notes","n-title"]"#.into()),
+                (files[1].clone(), KV_TOKENIZER.into(), TOKENIZER_ID.into()),
+                (files[1].clone(), KV_STATS.into(), r#"{"docs":1,"fields":{"n-title":{"docs":1,"len":2}}}"#.into()),
+            ],
+            &mut TextStats::default(),
+            &mut coverage,
+        );
+        assert_eq!(refusal, None);
+        assert_eq!(
+            coverage,
+            covering(&[
+                &[],
+                &[
+                    ("g", &["__description", "__name", "n-notes", "n-title"]),
+                    // No list: the descriptors, and what has a posting.
+                    ("old", &["__description", "__name", "n-title"]),
+                ]
+            ])
+        );
+    }
+
+    #[test]
+    fn a_field_no_layer_indexes_is_refused_naming_it_and_what_is_indexed() {
+        let g = doc_model("g");
+        let layers = [text_layer("g")];
+        let coverage = covering(&[&[("g", &["__name", "__description", "g-title"])]]);
+        let check = |fields: &[TextField]| {
+            check_search_fields(&layers, &coverage, fields, Some(&g), Some(&g), &[&g], &HashSet::new())
+        };
+        // Indexed: nothing to report.
+        assert_eq!(check(&["title".into()]), Ok(vec![]));
+        assert_eq!(check(&[TextField::name()]), Ok(vec![]));
+        assert_eq!(check(&[]), Ok(vec![]));
+        // Not indexed: refused, never "no hits".
+        let why = check(&["notes".into()]).unwrap_err();
+        assert!(why.starts_with("text search refused: 'notes' is not in the text index"), "{why}");
+        assert!(
+            why.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'."#),
+            "{why}"
+        );
+        assert!(why.contains("--text-fields notes"), "{why}");
+        // One indexed field among those named: answered, and the gap reported.
+        assert_eq!(
+            check(&["title".into(), "notes".into()]),
+            Ok(vec![TextFieldGap {
+                layer: 0,
+                store: "g".into(),
+                field: "notes".into()
+            }])
+        );
+        // A field the model does not have, or one that is not a string, is not
+        // this check's to report: the statement's lowering says so.
+        assert_eq!(check(&["nonesuch".into()]), Ok(vec![]));
+        assert_eq!(check(&["kind".into()]), Ok(vec![]));
+        // Nor is a field the tier cut: the lowering refuses it as `denied`.
+        let cut: HashSet<String> = ["g-ng-notes".to_string()].into();
+        assert_eq!(
+            check_search_fields(&layers, &coverage, &["notes".into()], Some(&g), Some(&g), &[&g], &cut),
+            Ok(vec![])
+        );
+        // Another model's store beside it says nothing about this model's field,
+        // even when the caller did not supply that model's graph.
+        let two = [layer(&["text_g.parquet", "text_h.parquet"], &["g", "h"], None, None)];
+        let coverage = covering(&[&[("g", &["g-title"]), ("h", &["h-notes"])]]);
+        assert_eq!(
+            check_search_fields(&two, &coverage, &["title".into()], Some(&g), Some(&g), &[&g], &HashSet::new()),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn a_field_only_some_layers_index_is_a_gap_per_layer_not_a_refusal() {
+        let g = doc_model("g");
+        let other = doc_model("h");
+        let graphs = [&g, &other];
+        // Base indexes notes; the overlay has a text store for the model without
+        // it; a third layer has no text store for the model at all (that is its
+        // layer-level gap, not a field gap); a fourth holds another model only.
+        let layers = [
+            text_layer("g"),
+            text_layer("g"),
+            layer(&[], &["g"], None, None),
+            text_layer("h"),
+        ];
+        let coverage = covering(&[
+            &[("g", &["__name", "g-title", "g-notes"])],
+            &[("g", &["__name", "g-title"])],
+            &[],
+            &[("h", &["__name"])],
+        ]);
+        let gaps = check_search_fields(&layers, &coverage, &["notes".into()], Some(&g), Some(&g), &graphs, &HashSet::new());
+        assert_eq!(
+            gaps,
+            Ok(vec![TextFieldGap {
+                layer: 1,
+                store: "g".into(),
+                field: "notes".into()
+            }])
+        );
+        assert_eq!(text_gaps(&layers), vec![TextGap { layer: 2, store: "g".into() }]);
+        // A descriptor with no model restriction stands for every model's.
+        let coverage = covering(&[&[("g", &["g-title"])], &[], &[], &[("h", &["__name"])]]);
+        assert_eq!(
+            check_search_fields(&layers, &coverage, &[TextField::name()], None, None, &graphs, &HashSet::new()),
+            Ok(vec![TextFieldGap {
+                layer: 0,
+                store: "g".into(),
+                field: r#"{"descriptor": "name"}"#.into()
+            }])
+        );
+        // A model with no text store anywhere: nothing to refuse (its layers
+        // are layer-level gaps).
+        let bare = [layer(&[], &["g"], None, None)];
+        assert_eq!(
+            check_search_fields(&bare, &covering(&[&[]]), &["notes".into()], Some(&g), Some(&g), &graphs, &HashSet::new()),
+            Ok(vec![])
+        );
+        // An offline slice's store is named after the slice, not a model: it is
+        // taken to hold every model.
+        let slice = [text_layer("slice")];
+        let coverage = covering(&[&[("slice", &["__name", "g-title"])]]);
+        assert_eq!(
+            check_search_fields(&slice, &coverage, &["title".into()], Some(&g), Some(&g), &graphs, &HashSet::new()),
+            Ok(vec![])
+        );
+        let why = check_search_fields(&slice, &coverage, &["notes".into()], Some(&g), Some(&g), &graphs, &HashSet::new())
+            .unwrap_err();
+        assert!(why.contains("'notes' is not in the text index"), "{why}");
+        assert!(why.contains("'title'"), "{why}");
+    }
+
+    #[test]
+    fn a_text_filter_is_checked_at_every_leaf_in_its_own_model() {
+        let g = doc_model("g");
+        let h = doc_model("h");
+        let graphs = [&g, &h];
+        let layers = [text_layer("g"), text_layer("h")];
+        // g indexes title; h indexes notes.
+        let coverage = covering(&[
+            &[("g", &["__name", "g-title"])],
+            &[("h", &["__name", "h-notes"])],
+        ]);
+        let text = |fields: &[&str]| Expr::Text {
+            query: "x".into(),
+            fields: fields.iter().map(|f| (*f).into()).collect(),
+            mode: ros_madair_query::TextMode::Terms,
+        };
+        let query = |w: Expr| Query {
+            model: "g".into(),
+            r#where: Some(w),
+            measures: vec![ros_madair_query::Measure::SelectIds],
+            limit: None,
+        };
+        let check = |w: Expr| {
+            check_query_fields(&layers, &coverage, &query(w), &g, &graphs, &OntologyExpansion::default(), &HashSet::new())
+        };
+        assert_eq!(check(text(&[])), Ok(vec![]));
+        assert_eq!(check(text(&["title"])), Ok(vec![]));
+        // Refused wherever the leaf sits: under `not` it would exclude nothing.
+        for w in [
+            text(&["notes"]),
+            Expr::Not(Box::new(text(&["notes"]))),
+            Expr::All(vec![text(&["title"]), text(&["notes"])]),
+        ] {
+            let why = check(w).unwrap_err();
+            assert!(why.contains("'notes' is not in the text index"), "{why}");
+        }
+        // Inside a hop the model in scope is the hop's: h indexes notes, not title.
+        let hop = |inner: Expr| Expr::OnLink {
+            path: "kind".into(),
+            model: "h".into(),
+            r#where: Box::new(inner),
+        };
+        assert_eq!(check(hop(text(&["notes"]))), Ok(vec![]));
+        let why = check(hop(text(&["title"]))).unwrap_err();
+        assert!(why.contains("'title' is not in the text index"), "{why}");
+        assert!(why.contains("Indexed: {\"descriptor\": \"name\"}, 'notes'."), "{why}");
     }
 
     #[test]

@@ -49,7 +49,9 @@ mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
 mod text;
-pub use text::{SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextGap, BM25_B, BM25_K1};
+pub use text::{
+    SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextFieldGap, TextGap, BM25_B, BM25_K1,
+};
 
 mod vocab;
 pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
@@ -58,6 +60,9 @@ mod term_vectors;
 pub use term_vectors::{LayerVectorStatus, LayerVectors, TermVectorLoad, TermVectors};
 
 mod summary;
+// The stack beyond the composed views: excluded models, per-layer tile keys.
+mod layers;
+pub use layers::MultiWriter;
 pub use summary::{
     FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
 };
@@ -264,6 +269,11 @@ fn layer_stores(base_url: &str, manifest: &ros_madair_format::Manifest) -> Layer
     // Order matters: `redges_`/`concept_catalog` before the `edges_`/`concepts_`
     // prefixes they could be confused with.
     for f in manifest.artifacts.iter().map(|a| a.path.as_str()) {
+        // A head lists JSON beside its stores (`tiles_<g>.nodegroup_intervals.json`,
+        // a sealed-in graph): only Parquet is a store.
+        if !f.ends_with(".parquet") {
+            continue;
+        }
         let url = format!("{base}/{f}");
         if f.starts_with("tiles_") {
             s.tiles.push(url);
@@ -422,15 +432,19 @@ fn tier_exclusions<'a>(
 /// The layers' `manifest.date_coverage` as one list: per `(graph, node)` the
 /// counts are SUMMED over the layers and the examples merged (the smallest
 /// [`ros_madair_format::DATE_COVERAGE_EXAMPLES`] kept). A field in a nodegroup
-/// any layer's tier excludes is left out, like every other answer about it.
+/// any layer's tier excludes, or of a model any layer's tier excludes, is left
+/// out, like every other answer about it: a full head under a tiered one must
+/// not report (with example values) what the stack refuses to be asked about.
 fn merged_date_coverage<'a>(
     manifests: impl IntoIterator<Item = &'a ros_madair_format::Manifest>,
     excluded_nodegroups: &std::collections::HashSet<String>,
 ) -> Vec<ros_madair_format::DateCoverage> {
+    let manifests: Vec<&ros_madair_format::Manifest> = manifests.into_iter().collect();
+    let excluded_models = layers::excluded_models_of(manifests.iter().copied());
     let mut by_field: std::collections::BTreeMap<(String, String), ros_madair_format::DateCoverage> =
         std::collections::BTreeMap::new();
-    for c in manifests.into_iter().flat_map(|m| m.date_coverage.iter()) {
-        if excluded_nodegroups.contains(&c.nodegroup_id) {
+    for c in manifests.iter().flat_map(|m| m.date_coverage.iter()) {
+        if excluded_nodegroups.contains(&c.nodegroup_id) || excluded_models.contains(&c.graph_id) {
             continue;
         }
         match by_field.entry((c.graph_id.clone(), c.node_id.clone())) {
@@ -1013,9 +1027,10 @@ impl DuckReader {
         // Relationship summary: ONE small file, fetched here at open (httpfs reads
         // its footer and its single row group), so existence / count / planning
         // questions cost no further requests. Only if the manifest lists it.
-        let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
         let excluded_nodegroups = tier_exclusions([&head.manifest]);
         let date_coverage = merged_date_coverage([&head.manifest], &excluded_nodegroups);
+        layers::register_tier(&conn, &layers::excluded_models_of([&head.manifest]), &excluded_nodegroups)?;
+        let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
         let text = text::TextState::register(
             &conn,
             &[text::LayerText::remote(&head.base, &head.manifest)],
@@ -1182,8 +1197,14 @@ impl DuckReader {
             ))?;
         }
 
-        let summary = summary::LayerSummaries::load(&conn, &summaries)?;
         let excluded_nodegroups = tier_exclusions(heads.iter().map(|h| &h.manifest));
+        layers::register_tier(
+            &conn,
+            &layers::excluded_models_of(heads.iter().map(|h| &h.manifest)),
+            &excluded_nodegroups,
+        )?;
+        layers::register_layers(&conn, &tiles, &resources)?;
+        let summary = summary::LayerSummaries::load(&conn, &summaries)?;
         let text = text::TextState::register(
             &conn,
             &heads
@@ -1984,6 +2005,14 @@ impl DuckReader {
             ))?;
         }
 
+        // The stack's own bookkeeping (`layers`): the models its tiers exclude, each
+        // layer's tile keys, every layer's entry rows. Before the summaries load.
+        layers::register_tier(
+            &conn,
+            &layers::local_excluded_models(&layer_trust, slices.values()),
+            &excluded_nodegroups,
+        )?;
+        layers::register_layers(&conn, &tile_layers, &resource_layers)?;
         // Relationship summaries: one per layer, concatenated with the layer index
         // (never merged). Loaded AFTER the verify gate above, so a signed layer's
         // summary is only ever read once its bytes have been checked against the
@@ -2047,8 +2076,9 @@ impl DuckReader {
     ///   upper bounds, exact on a single head;
     /// - an offline slice reports its SOURCE head's counts (the slice holds a
     ///   subset of those records);
-    /// - a field in a nodegroup the tier excludes has no entry, and the emitter
-    ///   never counted it in the first place;
+    /// - a field in a nodegroup, or of a model, that any layer's tier excludes
+    ///   has no entry (also when a full layer of the stack counted it); a tiered
+    ///   emit never counted it in the first place;
     /// - empty for the glob openers ([`open`](Self::open) and friends), which
     ///   read no manifest: empty there means "unknown", not "everything indexed".
     pub fn date_coverage(&self) -> &[ros_madair_format::DateCoverage] {
@@ -2061,6 +2091,10 @@ impl DuckReader {
     /// the field is marked if ANY of them is. One small read of the ordered
     /// store; consult [`date_coverage_of`](Self::date_coverage_of) first to skip
     /// it for a field with no qualified value.
+    ///
+    /// Tier: a field in a nodegroup some layer's tier excludes answers nothing,
+    /// and neither does a record of an excluded model — also when a full layer
+    /// of the stack still holds the rows (the composed `ordered_index` does).
     pub fn date_qualifiers(
         &self,
         node_id: &str,
@@ -2070,9 +2104,38 @@ impl DuckReader {
             return Ok(HashMap::new());
         }
         let list: Vec<String> = ids.iter().map(|i| format!("'{}'", sql_lit(i))).collect();
+        let mut tier_cut = String::new();
+        if !self.excluded_nodegroups.is_empty() {
+            let ngs: Vec<String> = self
+                .excluded_nodegroups
+                .iter()
+                .map(|n| format!("'{}'", sql_lit(n)))
+                .collect();
+            tier_cut.push_str(&format!(" AND nodegroup_id NOT IN ({})", ngs.join(", ")));
+        }
+        let excluded_models = self.excluded_models();
+        if !excluded_models.is_empty() {
+            // Which model a record is of is only in the entry table.
+            if !self.has_resources {
+                return Ok(HashMap::new());
+            }
+            let models: Vec<String> =
+                excluded_models.iter().map(|m| format!("'{}'", sql_lit(m))).collect();
+            // Every layer's entry rows where the reader is layered (the composed
+            // view keeps the topmost row only), else the one entry table.
+            let entries = if view_exists(&self.conn, layers::RESOURCES_ALL)? {
+                layers::RESOURCES_ALL
+            } else {
+                "resources"
+            };
+            tier_cut.push_str(&format!(
+                " AND resource_id NOT IN (SELECT resource_id FROM {entries} WHERE graph_id IN ({}))",
+                models.join(", ")
+            ));
+        }
         let sql = format!(
             "SELECT resource_id, bool_or(approximate), bool_or(uncertain) FROM ordered_index \
-             WHERE node_id = '{}' AND resource_id IN ({}) AND (approximate OR uncertain) \
+             WHERE node_id = '{}' AND resource_id IN ({}) AND (approximate OR uncertain){tier_cut} \
              GROUP BY resource_id",
             sql_lit(node_id),
             list.join(", ")
@@ -2414,21 +2477,43 @@ impl DuckReader {
         //           correct but still O(N) — the silent regression the scale harness exists
         //           to catch. `resource_id = ?` is then the exact within-cell filter.
         // Empty if the resource is absent from the entry table (not an error).
-        let mut key_stmt = self
-            .conn
-            .prepare("SELECT cluster_key FROM resources WHERE resource_id = ?")?;
-        let mut keys = key_stmt.query_map([uuid], |r| r.get::<_, u64>(0))?;
-        let cluster_key: u64 = match keys.next() {
-            Some(k) => k?,
-            None => return Ok(Vec::new()),
+        //
+        // LAYERED: each layer wrote its tiles under the key IT computed, so the
+        // locator is one key per layer holding the resource (`tile_locator`) and
+        // step 2 reads `cluster_key IN (…)` — constants again, so each key prunes
+        // as the one did. A single head, and a stack whose layers agree on the
+        // key, take the one-key statement below unchanged.
+        let keys = self.tile_locator(uuid)?;
+        let (cluster_key, key_filter) = match keys.as_slice() {
+            [] => return Ok(Vec::new()),
+            [one] => (*one, "cluster_key = ?".to_string()),
+            [first, rest @ ..] => (
+                *first,
+                format!(
+                    "cluster_key IN (?, {})",
+                    rest.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+                ),
+            ),
         };
-        drop(keys);
-        drop(key_stmt);
-        let mut stmt = self.conn.prepare(
+        // A nodegroup some layer's tier excludes is not read out of a layer that
+        // still holds it (a full head under a tiered one): the same union of
+        // exclusions a query on the field is refused by.
+        let field_cut = match self.excluded_nodegroups.is_empty() {
+            true => String::new(),
+            false => format!(
+                " AND nodegroup_id NOT IN ({})",
+                self.excluded_nodegroups
+                    .iter()
+                    .map(|ng| format!("'{}'", sql_lit(ng)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT nodegroup_id, tileid, parenttile_id, sortorder, data \
              FROM tiles \
-             WHERE cluster_key = ? AND resource_id = ?",
-        )?;
+             WHERE {key_filter} AND resource_id = ?{field_cut}"
+        ))?;
         let rows = stmt.query_map(duckdb::params![cluster_key, uuid], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -2466,6 +2551,7 @@ impl DuckReader {
         graph: &StaticGraph,
         languages: &[&str],
     ) -> Result<serde_json::Value, DuckError> {
+        self.deny_model(&graph.graphid)?;
         let tiles = self.resource_tiles(uuid)?;
         let labels = self.concept_labels()?;
         hydrate_tiles_with_labels(&tiles, uuid, graph, &labels, languages)
@@ -2583,8 +2669,10 @@ impl DuckReader {
         registry: &ExtensionTypeRegistry,
         expansion: &OntologyExpansion,
     ) -> Result<String, DuckError> {
+        // A model some layer's tier excludes is refused, as an excluded field is.
+        self.deny_excluded_models(query, graph, graphs, expansion)?;
         // An `Expr::Text` needs the text index (and one built with this tokeniser).
-        self.require_text_for(query)?;
+        self.require_text_for(query, graph, graphs, expansion)?;
         Ok(compile_query_expanding(
             query,
             graph,

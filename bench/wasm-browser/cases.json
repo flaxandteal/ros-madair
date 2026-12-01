@@ -1,0 +1,1102 @@
+{
+ "about": "Cases the page (page/harness.js) and the native reader (crates/ros-madair-duck/examples/wasm_browser_native.rs) both answer. `expect` is checked on top of agreement: refused (an error; a string = the error must contain it), indexRefused (TextIndex.refusal is set), fieldGaps (how many fields a layer's text store lacks), gaps (text gaps reported), langs (label languages), text (a label with exactly this text), hits / minHits.",
+ "datasets": {
+  "zipf": {
+   "layers": [
+    "zipf"
+   ],
+   "graphs": "zipf"
+  },
+  "aat": {
+   "layers": [
+    "aat"
+   ],
+   "graphs": "aat"
+  },
+  "aat2": {
+   "layers": [
+    "aat",
+    "aat-synonyms"
+   ],
+   "graphs": "aat"
+  },
+  "mixed": {
+   "layers": [
+    "mixed-base"
+   ],
+   "graphs": "mixed"
+  },
+  "mixed2": {
+   "layers": [
+    "mixed-base",
+    "mixed-overlay"
+   ],
+   "graphs": "mixed"
+  },
+  "mixed-gap": {
+   "layers": [
+    "mixed-base",
+    "mixed-overlay-notext"
+   ],
+   "graphs": "mixed"
+  },
+  "mixed-notes": {
+   "layers": [
+    "mixed-base",
+    "mixed-overlay-notes"
+   ],
+   "graphs": "mixed"
+  }
+ },
+ "cases": [
+  {
+   "id": "zipf/text-stats",
+   "dataset": "zipf",
+   "kind": "text_stats"
+  },
+  {
+   "id": "zipf/search rare (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "anananledi",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search medium (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ógseth",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search common (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "fodi",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search 2 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "fodi ógseth",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search 3 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ba fodi ógseth",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search prefix (as-you-type)",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "fodi ogs",
+   "options": {
+    "limit": 20,
+    "prefix": true
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search field=title",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "fodi",
+   "options": {
+    "limit": 20,
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "fields": [
+     "title"
+    ]
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor name",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "fodi ógseth",
+   "options": {
+    "limit": 20,
+    "fields": [
+     {
+      "descriptor": "name"
+     }
+    ]
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/search with concept filter",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ógseth",
+   "options": {
+    "limit": 20,
+    "filter": {
+     "model": "9d000000-0000-4000-8000-000000000000",
+     "measures": [
+      "select_ids"
+     ],
+     "where": {
+      "concept": {
+       "path": "kind",
+       "op": "is",
+       "value": "report"
+      }
+     }
+    }
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "zipf/ids text filter",
+   "dataset": "zipf",
+   "kind": "ids",
+   "query": {
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "ógseth"
+     }
+    }
+   }
+  },
+  {
+   "id": "zipf/ids text AND concept",
+   "dataset": "zipf",
+   "kind": "ids",
+   "query": {
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "all": [
+      {
+       "text": {
+        "query": "ógseth"
+       }
+      },
+      {
+       "concept": {
+        "path": "kind",
+        "op": "is",
+        "value": "report"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "zipf/facet concept own-values, all docs",
+   "dataset": "zipf",
+   "kind": "facets",
+   "query": {
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "kind"
+     }
+    }
+   ]
+  },
+  {
+   "id": "zipf/facet concept + text filter",
+   "dataset": "zipf",
+   "kind": "facets",
+   "query": {
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "ógseth"
+     }
+    }
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "kind"
+     }
+    }
+   ]
+  },
+  {
+   "id": "zipf/facet model + text filter",
+   "dataset": "zipf",
+   "kind": "facets",
+   "query": {
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "fodi"
+     }
+    }
+   },
+   "facets": [
+    "model"
+   ]
+  },
+  {
+   "id": "aat/facet concept roll-up (material)",
+   "dataset": "aat",
+   "kind": "facets",
+   "query": {
+    "model": "aa700000-0000-4000-8000-000000000001",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "material",
+      "rollup": true,
+      "limit": 20
+     }
+    }
+   ]
+  },
+  {
+   "id": "aat/facet concept own-values (material)",
+   "dataset": "aat",
+   "kind": "facets",
+   "query": {
+    "model": "aa700000-0000-4000-8000-000000000001",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "material",
+      "limit": 20
+     }
+    }
+   ]
+  },
+  {
+   "id": "aat/facet concept roll-up (colour)",
+   "dataset": "aat",
+   "kind": "facets",
+   "query": {
+    "model": "aa700000-0000-4000-8000-000000000001",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "colour",
+      "rollup": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "aat/labels of one concept",
+   "dataset": "aat",
+   "kind": "labels",
+   "concept": "300056130"
+  },
+  {
+   "id": "aat/search refused (no text index)",
+   "dataset": "aat",
+   "kind": "search",
+   "text": "gold",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "refused": true,
+    "indexRefused": true
+   }
+  },
+  {
+   "id": "aat/text-stats (no index)",
+   "dataset": "aat",
+   "kind": "text_stats"
+  },
+  {
+   "id": "aat+synonyms/labels, preferred label replaced by the overlay",
+   "dataset": "aat2",
+   "kind": "labels",
+   "concept": "300056130",
+   "expect": {
+    "text": "color (corrected)"
+   }
+  },
+  {
+   "id": "aat+synonyms/labels, hidden label added by the overlay",
+   "dataset": "aat2",
+   "kind": "labels",
+   "concept": "300056142",
+   "expect": {
+    "text": "roloc emulov"
+   }
+  },
+  {
+   "id": "aat+synonyms/facet concept roll-up (2 layers)",
+   "dataset": "aat2",
+   "kind": "facets",
+   "query": {
+    "model": "aa700000-0000-4000-8000-000000000001",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "material",
+      "rollup": true,
+      "limit": 20
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed/text-stats",
+   "dataset": "mixed",
+   "kind": "text_stats"
+  },
+  {
+   "id": "mixed/search 2 terms",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "cairn well",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "mixed/search field=title, model",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "ráth",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "title"
+    ]
+   }
+  },
+  {
+   "id": "mixed/search overlay-only term",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "resurveyed",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "hits": 0
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed/facet concept own-values",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period"
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed/facet concept roll-up under Medieval",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true,
+      "under": "d431713b-dba2-5ed4-97d5-ae87f20cfc68"
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed/facet ordered (date boundaries)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "built",
+      "boundaries": []
+     }
+    }
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "built",
+    "raw": [
+     "0900-01-01",
+     "1200-01-01",
+     "1500-01-01",
+     "1800-01-01"
+    ]
+   }
+  },
+  {
+   "id": "mixed/facet link (parish, top 10)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "link": {
+      "field": "parish",
+      "limit": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed/facet model",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    "model"
+   ]
+  },
+  {
+   "id": "mixed/facet concept roll-up + text filter",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "cairn"
+     }
+    }
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed/4 facets + text AND concept filter, one request",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "all": [
+      {
+       "text": {
+        "query": "tower"
+       }
+      },
+      {
+       "concept": {
+        "path": "period",
+        "op": "descendant_or_self_of",
+        "value": "e2d711da-b879-5d93-baac-22de4ded97e4"
+       }
+      }
+     ]
+    }
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "built",
+      "boundaries": []
+     }
+    },
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true
+     }
+    },
+    {
+     "link": {
+      "field": "parish",
+      "limit": 5
+     }
+    },
+    "model"
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "built",
+    "raw": [
+     "0900-01-01",
+     "1200-01-01",
+     "1500-01-01",
+     "1800-01-01"
+    ]
+   }
+  },
+  {
+   "id": "mixed/labels in two languages",
+   "dataset": "mixed",
+   "kind": "labels",
+   "concept": "d431713b-dba2-5ed4-97d5-ae87f20cfc68",
+   "expect": {
+    "langs": [
+     "en",
+     "ga"
+    ]
+   }
+  },
+  {
+   "id": "mixed+overlay/text-stats",
+   "dataset": "mixed2",
+   "kind": "text_stats"
+  },
+  {
+   "id": "mixed+overlay/search 2 terms",
+   "dataset": "mixed2",
+   "kind": "search",
+   "text": "cairn well",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/search field=title, model",
+   "dataset": "mixed2",
+   "kind": "search",
+   "text": "ráth",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "title"
+    ]
+   }
+  },
+  {
+   "id": "mixed+overlay/search overlay-only term",
+   "dataset": "mixed2",
+   "kind": "search",
+   "text": "resurveyed",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "minHits": 20
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed+overlay/facet concept own-values",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period"
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up under Medieval",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true,
+      "under": "d431713b-dba2-5ed4-97d5-ae87f20cfc68"
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed+overlay/facet ordered (date boundaries)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "built",
+      "boundaries": []
+     }
+    }
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "built",
+    "raw": [
+     "0900-01-01",
+     "1200-01-01",
+     "1500-01-01",
+     "1800-01-01"
+    ]
+   }
+  },
+  {
+   "id": "mixed+overlay/facet link (parish, top 10)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "link": {
+      "field": "parish",
+      "limit": 10
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed+overlay/facet model",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    "model"
+   ]
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up + text filter",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "cairn"
+     }
+    }
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "mixed+overlay/4 facets + text AND concept filter, one request",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "all": [
+      {
+       "text": {
+        "query": "tower"
+       }
+      },
+      {
+       "concept": {
+        "path": "period",
+        "op": "descendant_or_self_of",
+        "value": "e2d711da-b879-5d93-baac-22de4ded97e4"
+       }
+      }
+     ]
+    }
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "built",
+      "boundaries": []
+     }
+    },
+    {
+     "concept": {
+      "field": "period",
+      "rollup": true
+     }
+    },
+    {
+     "link": {
+      "field": "parish",
+      "limit": 5
+     }
+    },
+    "model"
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "built",
+    "raw": [
+     "0900-01-01",
+     "1200-01-01",
+     "1500-01-01",
+     "1800-01-01"
+    ]
+   }
+  },
+  {
+   "id": "mixed+overlay/labels in two languages",
+   "dataset": "mixed2",
+   "kind": "labels",
+   "concept": "d431713b-dba2-5ed4-97d5-ae87f20cfc68",
+   "expect": {
+    "langs": [
+     "en",
+     "ga"
+    ]
+   }
+  },
+  {
+   "id": "mixed/search field=notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "notes"
+    ]
+   },
+   "expect": {
+    "refused": "'notes' is not in the text index of any layer"
+   }
+  },
+  {
+   "id": "mixed/search fields=title+notes (notes not indexed): answered, gap reported",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "title",
+     "notes"
+    ]
+   },
+   "expect": {
+    "minHits": 1,
+    "fieldGaps": 1
+   }
+  },
+  {
+   "id": "mixed/ids text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "cairn",
+      "fields": [
+       "notes"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "refused": "'notes' is not in the text index of any layer"
+   }
+  },
+  {
+   "id": "mixed/facet + NOT text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "not": {
+      "text": {
+       "query": "cairn",
+       "fields": [
+        "notes"
+       ]
+      }
+     }
+    }
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period"
+     }
+    }
+   ],
+   "expect": {
+    "refused": "Indexed: "
+   }
+  },
+  {
+   "id": "mixed/search field=nonesuch (no such field): its own error",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "nonesuch"
+    ]
+   },
+   "expect": {
+    "refused": "unknown field alias"
+   }
+  },
+  {
+   "id": "mixed+notes overlay/search field=notes: overlay answers, base is a gap",
+   "dataset": "mixed-notes",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "notes"
+    ]
+   },
+   "expect": {
+    "minHits": 1,
+    "fieldGaps": 1
+   }
+  },
+  {
+   "id": "zipf/search field=body (store written before rm.text.fields)",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ógseth",
+   "options": {
+    "limit": 20,
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "fields": [
+     "body"
+    ]
+   },
+   "expect": {
+    "minHits": 1,
+    "fieldGaps": 0
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor description (no value anywhere; old store): no hits, not refused",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ógseth",
+   "options": {
+    "limit": 20,
+    "fields": [
+     {
+      "descriptor": "description"
+     }
+    ]
+   },
+   "expect": {
+    "hits": 0,
+    "fieldGaps": 0
+   }
+  },
+  {
+   "id": "mixed+unindexed overlay/text-stats (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "text_stats",
+   "expect": {
+    "gaps": true
+   }
+  },
+  {
+   "id": "mixed+unindexed overlay/search 2 terms (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "search",
+   "text": "cairn well",
+   "options": {
+    "limit": 20
+   },
+   "expect": {
+    "gaps": true,
+    "minHits": 1
+   }
+  }
+ ]
+}

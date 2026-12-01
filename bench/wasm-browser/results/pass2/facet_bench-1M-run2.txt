@@ -1,0 +1,13 @@
+corpus <rm-bench-data>/1M | layers 1 | threads 8 | 20 warm runs
+case                                                           total  count p50  count p95  facet p50  facet p95    ref p50  entry p50     buckets
+role / all Buildings                                           76760       4.74       4.92      14.09      15.87      27.09      11.29  =  5 of 5 (top 45924, missing 0)
+role / Buildings in bbox F2@10                                    10       4.08       4.35       9.82      10.67      10.76      10.15  =  3 of 3 (top 7, missing 0)
+role / Buildings in bbox F2@100                                  100       4.31       4.71      10.91      13.18      10.25      80.82  =  5 of 5 (top 57, missing 0)
+role / Buildings in bbox F2@1000                                1000      35.06      37.51      83.44      86.38      78.68      80.31  =  5 of 5 (top 607, missing 0)
+role / Buildings in bbox F2@10000                              10001      35.88      37.24      91.82     106.84      91.08      90.50  =  5 of 5 (top 5958, missing 0)
+role / Buildings -keyholder-> Person -member_of-> seed Org      2986      83.13      91.05     129.44     135.70     130.39     127.80  =  5 of 5 (top 1806, missing 0)
+keyholder top 10 / all Buildings                               76760      38.19      50.84      35.76     264.48      46.91      30.54  =  10 of 57138 (top 1640, missing 19234)
+member_of top 10 / all Persons                                 76760       4.48       4.69      15.74      16.53      20.46      13.72  =  10 of 7675 (top 2112, missing 25671)
+role + keyholder top 10 / all Buildings (one request)          76760       4.32       4.70      37.17      39.02      46.39      34.89  =  5 of 5 (top 45924, missing 0); 10 of 57138 (top 1640, missing 19234)
+role / C1 (role = Shelter in the C1 bbox)                        805       6.46       7.32      11.54      13.16      11.37      11.23  =  1 of 1 (top 805, missing 0)
+wrote <rm-bench-data>/wasm-browser/p2/facet_bench-1M-b.json

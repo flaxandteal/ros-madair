@@ -30,7 +30,9 @@ const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI
                      [--closed-distribution {on_phone|needs_signal}] \
                      [--closed-window-secs N] [--closed-grant ROLE]... \
                      [--closed-approver LABEL] [--closed-reason TEXT]... \
-                     [--closed-friction-reason] [--closed-friction-hold]]";
+                     [--closed-friction-reason] [--closed-friction-hold]]\n\
+                     \x20      ros-madair-emit tier-graph <graph.json> <out.json> \
+                     [--exclude-nodegroup NG]... [--exclude-model GRAPHID]...";
 
 fn usage() -> ExitCode {
     eprintln!("{USAGE}");
@@ -179,6 +181,70 @@ fn pubkey_command(_args: &[String]) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// `ros-madair-emit tier-graph <graph.json> <out.json> [--exclude-nodegroup NG]...
+/// [--exclude-model GRAPHID]...` — write the model file a head tiered with the
+/// same exclusions may carry (`ros_madair_emit::tier_graph`). When the tier
+/// excludes the model nothing is written, an existing `<out.json>` is removed,
+/// and `excluded` is printed; otherwise `written`. A graph that cannot be cut
+/// cleanly is an error (exit 1) and nothing is written.
+fn tier_graph_command(args: &[String]) -> ExitCode {
+    let mut positional: Vec<&String> = Vec::new();
+    let mut tier = ros_madair_emit::TierFilter::default();
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--exclude-nodegroup" | "--exclude-model" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("{} needs an id", args[i]);
+                    return ExitCode::from(2);
+                };
+                if args[i] == "--exclude-nodegroup" {
+                    tier.exclude_nodegroups.insert(v.clone());
+                } else {
+                    tier.exclude_models.insert(v.clone());
+                }
+                i += 1;
+            }
+            // Accepted so the emit's own tier flags can be passed through as they are.
+            "--tier" => i += 1,
+            _ => positional.push(&args[i]),
+        }
+        i += 1;
+    }
+    let [src, dst] = positional.as_slice() else {
+        eprintln!(
+            "usage: ros-madair-emit tier-graph <graph.json> <out.json> \
+             [--exclude-nodegroup NG]... [--exclude-model GRAPHID]..."
+        );
+        return ExitCode::from(2);
+    };
+    let run = || -> Result<bool, ros_madair_emit::EmitError> {
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(src)?)?;
+        match ros_madair_emit::tier_graph(&doc, &tier)? {
+            Some(cut) => {
+                std::fs::write(dst, serde_json::to_vec_pretty(&cut)?)?;
+                Ok(true)
+            }
+            None => {
+                if Path::new(dst.as_str()).exists() {
+                    std::fs::remove_file(dst)?;
+                }
+                Ok(false)
+            }
+        }
+    };
+    match run() {
+        Ok(written) => {
+            println!("{}", if written { "written" } else { "excluded" });
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("tier-graph failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `ros-madair-emit vectors <head_dir> --model <model_dir> [--data <data_dir>]`
 /// — add (or replace) `terms_vectors.parquet` in an already emitted head and
 /// rebuild its manifest. `--data` is the emit input directory, for the schema
@@ -266,6 +332,7 @@ fn main() -> ExitCode {
         Some("sign") => return sign_command(&args),
         Some("verify") => return verify_command(&args),
         Some("pubkey") => return pubkey_command(&args),
+        Some("tier-graph") => return tier_graph_command(&args),
         Some("vectors") => return vectors_command(&args),
         _ => {}
     }

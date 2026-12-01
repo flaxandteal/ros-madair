@@ -1,0 +1,23 @@
+DIFFERENT no where
+  old: SELECT DISTINCT resource_id FROM tiles
+  new: SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id IN ('b1000000-0000-4000-8000-00000000000a', 'b1100000-0000-4000-8000-00000000000a', 'b1200000-0000-4000-8000-00000000000a', 'b1300000-0000-4000-8000-00000000000a', 'b1400000-0000-4000-8000-00000000000a')
+same      concept is
+DIFFERENT concept descendant_or_self_of
+  old: SELECT DISTINCT ci.resource_id FROM concept_index ci JOIN concepts c ON c.concept_id = ci.concept_id WHERE ci.node_id = 'b1200000-0000-4000-8000-00000000000b' AND c.dfs_enter BETWEEN (SELECT dfs_enter FROM concepts WHERE concept_id = 'd431713b-dba2-5ed4-97d5-ae87f20cfc68') AND (SELECT dfs_leave FROM concepts WHERE concept_id = 'd431713b-dba2-5ed4-97d5-ae87f20cfc68')
+  new: SELECT DISTINCT ci.resource_id FROM concept_index ci WHERE ci.node_id = 'b1200000-0000-4000-8000-00000000000b' AND ci.concept_id IN (SELECT c.concept_id FROM concepts x JOIN concepts c ON c.dfs_enter BETWEEN x.dfs_enter AND x.dfs_leave WHERE x.concept_id = 'd431713b-dba2-5ed4-97d5-ae87f20cfc68')
+DIFFERENT not concept
+  old: SELECT DISTINCT resource_id FROM tiles EXCEPT (SELECT DISTINCT resource_id FROM concept_index WHERE node_id = 'b1200000-0000-4000-8000-00000000000b' AND concept_id = 'd431713b-dba2-5ed4-97d5-ae87f20cfc68')
+  new: SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id IN ('b1000000-0000-4000-8000-00000000000a', 'b1100000-0000-4000-8000-00000000000a', 'b1200000-0000-4000-8000-00000000000a', 'b1300000-0000-4000-8000-00000000000a', 'b1400000-0000-4000-8000-00000000000a') EXCEPT (SELECT DISTINCT resource_id FROM concept_index WHERE node_id = 'b1200000-0000-4000-8000-00000000000b' AND concept_id = 'd431713b-dba2-5ed4-97d5-ae87f20cfc68')
+same      range
+same      has_link to one
+same      has_link any
+DIFFERENT not has_link
+  old: SELECT DISTINCT resource_id FROM tiles EXCEPT (SELECT DISTINCT src_resource AS resource_id FROM edges WHERE src_node = 'b1400000-0000-4000-8000-00000000000b')
+  new: SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id IN ('b1000000-0000-4000-8000-00000000000a', 'b1100000-0000-4000-8000-00000000000a', 'b1200000-0000-4000-8000-00000000000a', 'b1300000-0000-4000-8000-00000000000a', 'b1400000-0000-4000-8000-00000000000a') EXCEPT (SELECT DISTINCT src_resource AS resource_id FROM edges WHERE src_node = 'b1400000-0000-4000-8000-00000000000b')
+same      all
+same      any
+same      grid_box
+same      cells_in_box
+old exports: Compiler cells_in_box compile default initSync
+new exports: Compiler FacetPlan TextIndex cells_in_box compile conceptLabelsViewSql default initSync textTokenizerId tokenize
+removed: none

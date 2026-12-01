@@ -1,0 +1,193 @@
+{
+ "concept_catalog.parquet": {
+  "bytes": 3174,
+  "columns": [
+   "concept_id VARCHAR",
+   "dfs_enter BIGINT",
+   "dfs_leave BIGINT",
+   "label VARCHAR",
+   "value_ids VARCHAR[]"
+  ],
+  "writer": "parquet-rs version 58.4.0",
+  "rows": 8,
+  "row_groups": 1,
+  "bloom_filters": 0,
+  "bloom_bytes": 0,
+  "footer_keys": [
+   "ARROW:schema"
+  ]
+ },
+ "concept_labels.parquet": {
+  "bytes": 3948,
+  "columns": [
+   "concept_id VARCHAR",
+   "collection_id VARCHAR",
+   "lang VARCHAR",
+   "kind VARCHAR",
+   "text VARCHAR",
+   "value_id VARCHAR",
+   "parent_id VARCHAR",
+   "depth INTEGER"
+  ],
+  "writer": "parquet-rs version 58.4.0",
+  "rows": 20,
+  "row_groups": 1,
+  "bloom_filters": 0,
+  "bloom_bytes": 0,
+  "footer_keys": [
+   "ARROW:schema"
+  ]
+ },
+ "concepts_<gid>.parquet": {
+  "bytes": 753360,
+  "columns": [
+   "resource_id VARCHAR",
+   "tile_id VARCHAR",
+   "nodegroup_id VARCHAR",
+   "node_id VARCHAR",
+   "concept_id VARCHAR"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 18181,
+  "row_groups": 3,
+  "bloom_filters": 9,
+  "bloom_bytes": 423,
+  "footer_keys": []
+ },
+ "edges_<gid>.parquet": {
+  "bytes": 712709,
+  "columns": [
+   "src_resource VARCHAR",
+   "src_node VARCHAR",
+   "src_nodegroup VARCHAR",
+   "src_tile VARCHAR",
+   "target_resource VARCHAR"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 17231,
+  "row_groups": 3,
+  "bloom_filters": 9,
+  "bloom_bytes": 423,
+  "footer_keys": []
+ },
+ "grid_<gid>.parquet": {
+  "bytes": 223,
+  "columns": [
+   "cell BIGINT",
+   "resource_id VARCHAR",
+   "descriptor VARCHAR",
+   "geo_descriptor VARCHAR",
+   "render_summary VARCHAR",
+   "render_fields VARCHAR"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 0,
+  "row_groups": 0,
+  "bloom_filters": 0,
+  "bloom_bytes": 0,
+  "footer_keys": []
+ },
+ "ordered_<gid>.parquet": {
+  "bytes": 730303,
+  "columns": [
+   "resource_id VARCHAR",
+   "tile_id VARCHAR",
+   "nodegroup_id VARCHAR",
+   "node_id VARCHAR",
+   "q_ordered BIGINT"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 17142,
+  "row_groups": 3,
+  "bloom_filters": 9,
+  "bloom_bytes": 1385,
+  "footer_keys": []
+ },
+ "redges_<gid>.parquet": {
+  "bytes": 712709,
+  "columns": [
+   "src_resource VARCHAR",
+   "src_node VARCHAR",
+   "src_nodegroup VARCHAR",
+   "src_tile VARCHAR",
+   "target_resource VARCHAR"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 17231,
+  "row_groups": 3,
+  "bloom_filters": 9,
+  "bloom_bytes": 423,
+  "footer_keys": []
+ },
+ "resources_<gid>.parquet": {
+  "bytes": 112565,
+  "columns": [
+   "resource_id VARCHAR",
+   "graph_id VARCHAR",
+   "legacyid VARCHAR",
+   "descriptor VARCHAR",
+   "cluster_key UBIGINT",
+   "geo_descriptor VARCHAR",
+   "render_summary VARCHAR",
+   "render_fields VARCHAR",
+   "descriptor_description VARCHAR"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 20000,
+  "row_groups": 3,
+  "bloom_filters": 12,
+  "bloom_bytes": 855,
+  "footer_keys": []
+ },
+ "summary.parquet": {
+  "bytes": 2856,
+  "columns": [
+   "src_graph VARCHAR",
+   "src_model_class VARCHAR[]",
+   "src_node VARCHAR",
+   "src_nodegroup VARCHAR",
+   "domain_class VARCHAR[]",
+   "property VARCHAR",
+   "properties VARCHAR[]",
+   "range_class VARCHAR[]",
+   "tgt_graph VARCHAR",
+   "tgt_model_class VARCHAR[]",
+   "edge_count BIGINT",
+   "src_count BIGINT",
+   "tgt_count BIGINT",
+   "max_out BIGINT",
+   "max_in BIGINT",
+   "resource_count BIGINT"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 3,
+  "row_groups": 1,
+  "bloom_filters": 0,
+  "bloom_bytes": 0,
+  "footer_keys": []
+ },
+ "tiles_<gid>.parquet": {
+  "bytes": 3817912,
+  "columns": [
+   "resource_id VARCHAR",
+   "descriptor_name VARCHAR",
+   "nodegroup_id VARCHAR",
+   "tileid VARCHAR",
+   "parenttile_id VARCHAR",
+   "sortorder INTEGER",
+   "cluster_key UBIGINT",
+   "ng_order BIGINT",
+   "geo_min_lng DOUBLE",
+   "geo_min_lat DOUBLE",
+   "geo_max_lng DOUBLE",
+   "geo_max_lat DOUBLE",
+   "data VARCHAR"
+  ],
+  "writer": "DuckDB version v1.5.6 (build 069cc9f9b5)",
+  "rows": 91323,
+  "row_groups": 12,
+  "bloom_filters": 71,
+  "bloom_bytes": 14260,
+  "footer_keys": []
+ }
+}

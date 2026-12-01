@@ -50,8 +50,9 @@
 //!
 //! A tier ([`TierFilter`]) is absence: what it excludes is not written. The row
 //! cut (`include_resources`, `exclude_models`) drops whole records; the field
-//! cut (`exclude_nodegroups`) drops a nodegroup's tiles from every per-tile
-//! store, and from the text index. The same cuts apply to:
+//! cut (`exclude_nodegroups`) drops a nodegroup's tiles — and those of every
+//! nodegroup below it — from every per-tile store, and from the text index.
+//! The same cuts apply to:
 //!
 //! - **the vocabulary** (`concept_catalog.parquet`, `concept_labels.parquet`):
 //!   kept are (a) every collection a remaining field declares
@@ -65,15 +66,35 @@
 //! - **the per-resource columns**: `render_fields`, `render_summary`, the
 //!   representative point, the grid cells and the cluster key read no tile of an
 //!   excluded nodegroup; a linked record the row cut drops contributes no title
-//!   to `__cache` or `render_summary`.
+//!   to `__cache` or `render_summary`;
+//! - **the descriptors**: a name, description, map popup or slug whose template
+//!   (in the model's descriptor function) draws on an excluded nodegroup is
+//!   dropped for every resource of the model — from the entry table, the tile
+//!   rows, the grid, the text index, and wherever it would be another record's
+//!   link title. Dropped, not re-rendered. See the `tiercut` module;
+//! - **the nodegroup-interval sidecar** and `ng_order`: they list and number
+//!   the remaining nodegroups only;
+//! - **the model file**: the emitter writes none, and a publisher copies one
+//!   into a head. [`tier_graph`] (CLI: `tier-graph`) gives the graph a tiered
+//!   head may carry: no graph for an excluded model; for a kept one, without
+//!   the excluded nodes, nodegroups, edges, cards, widgets, descriptor
+//!   templates and functions, and without excluded models as link targets.
+//!   Copying the SOURCE graph into a tiered head undoes the tier's cut of
+//!   names. See the `tiergraph` module.
 //!
-//! Not cut, because the emitter is handed them ready-made: a record's
-//! `descriptors` (a name or description template may draw on an excluded
-//! field), and the id of a dropped record that a KEPT link field points at. The
-//! excluded nodegroup and model ids are stated in `manifest.tier`, and every
-//! nodegroup id of a model is in its `nodegroup_intervals` sidecar when that is
-//! written. The emitter writes no graph file; one copied into a head afterwards
-//! describes every node of the model.
+//! What a tiered head still says about what it excludes:
+//!
+//! - `manifest.tier`: the tier's name, the excluded nodegroup ids (with their
+//!   descendants) and the excluded model ids. Ids only. The reader needs the
+//!   nodegroup ids to refuse a query on an excluded field when it is given the
+//!   full graph, or when the head is stacked with a full one; it does not read
+//!   the model ids (a consumer may, to say what is withheld);
+//! - the id of a dropped record where a KEPT link field points at it (in that
+//!   tile's `data` and as `target_resource` in the edge stores): it is the kept
+//!   field's value;
+//! - a descriptor the graph has no template for (hand-written in the business
+//!   data), and a resource's `metadata`: kept as given, since nothing says
+//!   which fields they came from.
 //!
 //! Vocabulary input forms, and what each delivers: SKOS XML and `SkosCollection`
 //! JSON (under `reference_data/{concepts,collections,controlled_lists,staging}`
@@ -92,6 +113,8 @@ mod labels;
 mod manifest;
 mod parquet;
 mod text;
+mod tiercut;
+mod tiergraph;
 mod tiervocab;
 pub mod vectors;
 
@@ -146,4 +169,5 @@ pub use crate::parquet::{
     ParquetModelSummary, TierFilter,
 };
 pub use crate::text::TextIndexConfig;
+pub use crate::tiergraph::tier_graph;
 pub use ros_madair_format::TERM_VECTORS_FILE;

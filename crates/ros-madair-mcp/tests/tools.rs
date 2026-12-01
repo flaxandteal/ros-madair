@@ -420,6 +420,51 @@ fn without_a_vocabulary_scope_is_observed_only_and_terms_are_ids() {
     assert!(sl["candidates"].as_array().unwrap().iter().all(|c| c["in_scope"] == "observed" && c["records"] == 1));
 }
 
+/// A text condition restricted to a field the text index does not cover is
+/// refused, saying which fields are searchable; and `browse` does not offer a
+/// text filter on such a field in the first place.
+#[test]
+fn a_text_condition_on_an_unindexed_field_is_refused_naming_the_searchable_fields() {
+    // The full head indexes every string field: `label` takes a text filter.
+    let s = open(base());
+    let v = ok(&s, "query", json!({"model": "site", "where": {"text": {"query": "hall", "fields": ["label"]}}}));
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    assert!(v["source"].get("text_unindexed_fields").is_none(), "{v}");
+
+    // This head's index covers the record names only.
+    let s = open(names_only());
+    let v = ok(&s, "browse", json!({"model": "site"}));
+    let label = v["fields"].as_array().unwrap().iter().find(|f| f["id"] == "label").unwrap().clone();
+    assert_eq!(label["filter"], "none", "an unindexed string field takes no text filter: {label}");
+    // Unrestricted text and the name descriptor still answer.
+    let v = ok(&s, "query", json!({"model": "site", "text": "hall"}));
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    let v = ok(&s, "query", json!({"model": "site", "where": {"text": {"query": "hall", "fields": [{"descriptor": "name"}]}}}));
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    // Restricted to the unindexed field: an error, not "0 records".
+    for w in [
+        json!({"text": {"query": "hall", "fields": ["label"]}}),
+        json!({"not": {"text": {"query": "hall", "fields": ["label"]}}}),
+    ] {
+        let e = call(&s, "query", json!({"model": "site", "where": w})).unwrap_err();
+        assert!(e.contains("'label' is not in the text index of any layer"), "{e}");
+        assert!(e.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}."#), "{e}");
+    }
+    // With an indexed field beside it: answered, the gap named in `source`.
+    let v = ok(
+        &s,
+        "query",
+        json!({"model": "site", "where": {"text": {"query": "hall", "fields": [{"descriptor": "name"}, "label"]}}}),
+    );
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    assert_eq!(
+        v["source"]["text_unindexed_fields"],
+        json!([{"layer": 0, "model": "Site", "field": "label"}]),
+        "{v}"
+    );
+    assert!(v["source"]["text_fields_note"].as_str().unwrap().contains("not exhaustive"), "{v}");
+}
+
 /// Every answer that used text says which layers could not be searched. Here
 /// the second layer (the tiered head) was emitted without a text index.
 #[test]
@@ -936,4 +981,83 @@ fn edtf_dates_match_as_intervals_and_say_when_they_are_qualified() {
     let counts: Vec<u64> = f["buckets"].as_array().unwrap().iter().map(|b| b["count"].as_u64().unwrap()).collect();
     assert_eq!(counts, [1, 1, 4, 1]);
     assert_eq!(f["missing"], 1);
+}
+
+/// A model some layer's tier excludes is refused by name wherever it is
+/// addressed, also when a full head under the tiered one holds its records.
+#[test]
+fn a_tier_excluded_model_is_refused_by_name_in_a_stack() {
+    let (base, graphs) = base().clone();
+    let cut = emit(
+        "xmodel",
+        Some(ros_madair_emit::TierFilter {
+            name: "no-people".into(),
+            exclude_models: std::collections::HashSet::from([G_PERSON.to_string()]),
+            ..Default::default()
+        }),
+        true,
+        false,
+    );
+    let s = Session::open(&Config {
+        layers: vec![base, cut.0.clone()],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    let want = format!("denied: model '{G_PERSON}' is out of scope for this tier (excluded model)");
+    for (tool, args) in [
+        ("query", json!({"model": "person"})),
+        ("query", json!({"model": "person", "count_only": true})),
+        ("query", json!({"model": {"guess": "person"}})),
+        ("query", json!({"model": "person", "text": "anyone"})),
+        ("browse", json!({"model": "person"})),
+        ("get", json!({"id": person(1)})),
+    ] {
+        let e = match call(&s, tool, args.clone()) {
+            Err(e) => e,
+            Ok(v) => panic!("{tool} {args}: answered {v}"),
+        };
+        assert!(e.contains(&want), "{tool} {args}: {e}");
+    }
+    // The overview does not describe it, and what is kept still answers.
+    let v = ok(&s, "overview", json!({}));
+    let names: Vec<&str> = v["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Site", "Parish"], "{v}");
+    assert!(!v["relationships"].to_string().contains("Person"), "{v}");
+    assert_eq!(v["source"]["excluded_models"], json!([G_PERSON]));
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true}));
+    assert_eq!(v["count"], 5, "{v}");
+}
+
+/// The overview's `source` says which nodegroups more than one layer writes
+/// for the same resource, when any does (here both layers hold every record).
+#[test]
+fn the_overview_reports_nodegroups_with_more_than_one_writer() {
+    let (base, graphs) = base().clone();
+    let s = Session::open(&Config {
+        layers: vec![base, tiered().0.clone()],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    let v = ok(&s, "overview", json!({}));
+    let report = v["source"]["multi_writer_nodegroups"].as_array().expect("reported");
+    assert!(!report.is_empty());
+    let material = report
+        .iter()
+        .find(|r| r["nodegroup"] == ng(G_SITE, MATERIAL))
+        .unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(material["layers"], json!([0, 1]));
+    assert_eq!(material["field_group"], "Site: material");
+    assert!(material["resources"].as_u64().unwrap() >= 1);
+    assert!(v["source"]["multi_writer_note"].as_str().unwrap().contains("replaces"));
+    // A single head has nothing to report, and other answers do not carry it.
+    let one = open(fixture::base());
+    assert!(ok(&one, "overview", json!({}))["source"].get("multi_writer_nodegroups").is_none());
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true}));
+    assert!(v["source"].get("multi_writer_nodegroups").is_none());
 }
