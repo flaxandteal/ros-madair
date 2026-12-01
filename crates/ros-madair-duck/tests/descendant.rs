@@ -154,70 +154,50 @@ fn shared_concept_head() -> std::path::PathBuf {
     dir
 }
 
-/// **A concept in two collections: what the readers do today.** Both are wrong,
-/// differently. Pinned as found, not fixed here (the fix is in the compiled SQL
-/// and the layered `concepts` view together; `concept_catalog.parquet` is right).
+/// **A concept in two collections is below both of its parents**, on either
+/// opener. Its position is the set of its catalogue rows (see
+/// `tests/shared_concepts.rs` for the facets, `on_tile` and the layered cases).
 ///
-/// The correct answers: `root` → r1..r4, `a` → r1 r4, `a1` → r1, `b` → r2,
-/// `other` → r1 r5.
+/// `root` → r1..r4, `a` → r1 r4, `a1` → r1, `b` → r2, `other` → r1 r5.
 ///
-/// * **Single-layer** (`open_with_catalog`: the view is the file, both `a1` rows):
-///   every ANCESTOR query is right, in either collection — the join reaches
-///   `a1` through whichever of its rows falls in the interval. But a query
-///   whose value IS the shared concept fails: the compiler reads the value's
-///   interval with a scalar subquery, which now returns two rows, and DuckDB
-///   refuses it. Loud, not wrong.
-/// * **Layered** (`open_layers`, even over one directory: the view keeps ONE row
-///   per `concept_id`): the query on the shared concept itself works, but one of
-///   its two intervals is gone, so the descendants of its ancestors in ONE of
-///   the collections silently lose the records tagged with it. Which collection
-///   loses is not defined (`row_number()` over tied rows).
+/// Both openers used to get this wrong, differently:
+///
+/// * **Single-layer** (`open_with_catalog`: the view is the file, both `a1`
+///   rows): a query whose value IS the shared concept failed — the compiler
+///   read the value's interval with a scalar subquery, which returned two rows
+///   ("More than one row returned by a subquery"). It now joins the value's
+///   rows.
+/// * **Layered** (`open_layers`, even over one directory): the view kept ONE
+///   row per `concept_id`, so the descendants of the shared concept's ancestors
+///   in one of the two collections silently lost its records. It now keeps
+///   every row of the topmost layer that lists the concept.
 #[test]
 fn a_concept_in_two_collections_single_layer_and_layered() {
     let dir = shared_concept_head();
     let registry = default_registry();
     let g = graph();
     let set = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| s.to_string()).collect() };
-
+    let ids = |reader: &DuckReader, v: &str| {
+        let mut r = reader.resolve_ids(&descendant_of(v), &g, &registry).unwrap();
+        r.sort();
+        r
+    };
     let single = DuckReader::open_with_catalog(
         dir.join("tiles_g.parquet").to_str().unwrap(),
         dir.join("concept_catalog.parquet").to_str().unwrap(),
     )
     .unwrap();
-    let ids = |reader: &DuckReader, v: &str| {
-        reader.resolve_ids(&descendant_of(v), &g, &registry).map(|mut r| {
-            r.sort();
-            r
-        })
-    };
-    assert_eq!(ids(&single, "root").unwrap(), set(&["r1", "r2", "r3", "r4"]));
-    assert_eq!(ids(&single, "a").unwrap(), set(&["r1", "r4"]));
-    assert_eq!(ids(&single, "b").unwrap(), set(&["r2"]));
-    assert_eq!(
-        ids(&single, "other").unwrap(),
-        set(&["r1", "r5"]),
-        "single-layer: the second collection's ancestor reaches the shared concept"
-    );
-    let err = ids(&single, "a1").expect_err("KNOWN FAULT: the shared concept as the value");
-    assert!(
-        err.to_string().contains("More than one row returned by a subquery"),
-        "{err}"
-    );
-
     let layered = DuckReader::open_layers(&[dir.as_path()]).unwrap();
-    assert_eq!(ids(&layered, "a1").unwrap(), set(&["r1"]));
-    assert_eq!(ids(&layered, "b").unwrap(), set(&["r2"]));
-    let under_root = ids(&layered, "root").unwrap().contains(&"r1".to_string());
-    let under_other = ids(&layered, "other").unwrap().contains(&"r1".to_string());
-    assert!(
-        under_root != under_other,
-        "KNOWN FAULT: the layered view keeps one of a1's two intervals, so r1 is found \
-         under exactly one of its two ancestors (root: {under_root}, other: {under_other})"
-    );
-    // Whichever interval survived, the records NOT tagged with the shared
-    // concept are unaffected.
-    for id in ["r2", "r3", "r4"] {
-        assert!(ids(&layered, "root").unwrap().contains(&id.to_string()));
+    for (what, reader) in [("single-layer", &single), ("layered", &layered)] {
+        assert_eq!(ids(reader, "root"), set(&["r1", "r2", "r3", "r4"]), "{what}");
+        assert_eq!(ids(reader, "a"), set(&["r1", "r4"]), "{what}");
+        assert_eq!(ids(reader, "b"), set(&["r2"]), "{what}");
+        assert_eq!(
+            ids(reader, "other"),
+            set(&["r1", "r5"]),
+            "{what}: the second collection's ancestor reaches the shared concept"
+        );
+        assert_eq!(ids(reader, "a1"), set(&["r1"]), "{what}: the shared concept as the value");
+        assert_eq!(reader.concept_label("a1").unwrap().as_deref(), Some("A1"), "{what}");
     }
-    assert!(ids(&layered, "other").unwrap().contains(&"r5".to_string()));
 }

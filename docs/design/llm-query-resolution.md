@@ -179,8 +179,9 @@ alone is absent for most fields. A candidate outside both is not offered.
 Two side findings (both since verified; see "Step 3 as built"):
 
 - A concept that belongs to two collections gets a catalogue row in each (the
-  de-duplication is per collection). The layered `concepts` view keeps one row
-  per `concept_id`, so one interval is dropped.
+  de-duplication is per collection). The layered `concepts` view kept one row
+  per `concept_id`, so one interval was dropped. (Fixed since: see "A concept in
+  two collections, fixed" below.)
 - The catalogue's single label is English, or the lowest language key. Alizarin's
   SKOS XML reader keeps preferred labels only; its JSON collection form has
   `altLabels` and `scopeNote`. Carrying all labels therefore needs the JSON
@@ -581,23 +582,130 @@ method or an unknown tool is a JSON-RPC error. Logs go to stderr.
 - **A concept of the wrong vocabulary compiles and returns nothing.** True for
   both operators. Nothing distinguishes it from "no record has that value".
 - **A concept in two collections gets two catalogue rows; the layered view
-  keeps one.** True, and it changes answers: the concept is then a descendant
-  of only one of its two parents, so a record carrying it is missing from the
+  kept one.** It was true, and it changed answers: the concept was a descendant
+  of only one of its two parents, so a record carrying it was missing from the
   other parent's `descendant_or_self_of`. The unlayered opener
-  (`open_with_catalog`) keeps both rows and instead fails
-  `descendant_or_self_of` on the concept itself (a scalar subquery returns two
-  rows). Not fixed.
+  (`open_with_catalog`) kept both rows and instead failed
+  `descendant_or_self_of` on the concept itself (a scalar subquery returned two
+  rows). Both are fixed (next section); the test now asserts both rows are kept
+  and both parents find the record.
+
+### A concept in two collections, fixed
+
+The catalogue is unchanged: one row, one DFS interval, per (collection,
+concept). What changed is every reader that assumed one row per concept. A
+concept's position is now the SET of its intervals:
+
+- `descendant_or_self_of(X)` matches a record's concept C when any interval of
+  C lies within any interval of X. The compiler lowers it (in both places: the
+  record form and the `on_tile` form) to a semijoin of the melted store on
+  `SELECT c.concept_id FROM concepts x JOIN concepts c ON c.dfs_enter BETWEEN
+  x.dfs_enter AND x.dfs_leave WHERE x.concept_id = …` — a join on X's rows, not
+  two scalar subqueries. One statement, no window; for a one-row concept the
+  same range read, and DuckDB still pushes the subtree's ids down into the scan
+  of the melted store when that is the larger side.
+- A roll-up counts a resource once per ancestor, the ancestors of C being the
+  concepts with an interval containing any interval of C. The roll-up SQL
+  already joined on rows; it was wrong only through the layered view. `under:
+  X` took `min`/`max` over X's rows and so, for a shared X, let in everything
+  numbered between its two positions; it now uses the same subtree set.
+- The layered `concepts` view (`open_layers`, `open_http_layers`) keeps ALL
+  rows of the topmost layer that lists the concept, not one row.
+- The resolver needed no change of its own: observed scope, roll-up counts,
+  `browse` counts and the "nearest broader" term come from the facet code and
+  the catalogue rows, and are right once those are. A consequence worth
+  knowing: hierarchy belongs to the vocabulary, not the field, so a record
+  whose `material` is gold now also counts under `yellow` on `material` when
+  gold is listed under yellow in Colours — exactly the records
+  `descendant_or_self_of yellow` on that field returns.
+
+**Layers, and the limit that remains.** Each catalogue numbers its intervals
+from zero, so an interval means something only beside others of the same
+NUMBERING. Compared raw across numberings, an overlay catalogue that merely
+ADDED a collection (numbered from zero) made its concepts descendants of
+whatever base concepts carried the same numbers. But layers cut from one
+vocabulary share a numbering, and must compose as one: a tiered head's
+catalogue is a row-subset of the full vocabulary's with the original intervals
+(see "Tier" below), and a stack of such heads — each keeping a different
+part of a collection — is the normal deployment.
+
+The file does not say which numbering it uses, so the reader decides at open,
+by comparing the catalogues (`catalog_bands`): two layers AGREE when they list
+at least one concept in common and, for every concept in common, one layer's
+set of interval rows is a subset of the other's; they CONFLICT when a concept
+in common fails that. Bottom-up, a layer joins the most recent **band** in
+which it agrees with a layer and conflicts with none, else it starts one.
+Then:
+
+- within a band a concept's rows are the UNION of the band's layers' rows
+  (each interval once; a tier may hold fewer of a shared concept's rows than
+  the full head), and its label is the topmost layer's that lists it;
+- between bands the topmost wins per concept, with its whole row set, and each
+  band's intervals are shifted into a range of its own (lowest layer of the
+  band × 2^40; a band holding the base layer is unshifted), so rows of
+  different numberings never contain one another.
+
+So: tiered heads of one vocabulary, in any order and with or without the full
+head, compose exactly (`tests/tier_stack.rs`); an overlay catalogue that
+restates the whole vocabulary under another numbering, or lists only concepts
+the base lacks, is right (`tests/shared_concepts.rs`). What remains:
+
+- hierarchy is not composed ACROSS bands. A renumbering overlay that restates
+  a concept without its ancestors, or a shared concept in only one of its
+  collections, loses the position only the base stated: the concept's records
+  go missing from the base ancestors' descendants and roll-ups (a miss, never
+  a false match; pinned as it behaves). Such a catalogue must be self-contained
+  for what it restates;
+- agreement is observed, not declared. Two unrelated numberings that give
+  every concept they share identical intervals are taken for one. That needs
+  them to share very few concepts (one top-level concept numbered `[0,0]` in
+  both, say); a numbering fingerprint written by the emitter would settle it,
+  at the price of changing every head's catalogue bytes, and was not built;
+- two layers of one vocabulary that share NO concept stay in separate bands.
+  Nothing is lost by that: a catalogue the emitter writes carries every kept
+  concept's ancestors itself.
+
+**What deciding costs.** One catalogue layer (a single head, or a stack where
+one layer carries a catalogue): nothing — `concepts` stays a view of the file
+and nothing is read at open. Two or more: every catalogue is read once, in
+full, at open, compared, and the composed rows kept as a temporary table that
+queries then read instead of the files. On the AAT head stacked on itself
+(5,563 concepts, 511 KB catalogue, twice): `open_layers` 40 → 71 ms locally;
+over HTTP one more GET per distinct catalogue, of the whole file (16 KB footer
+read → that plus 494 KB), ~+25 ms on loopback. After it `descendant_or_self_of`
+is faster than composing per query (8–9 → 4.5–5 ms), a 594-bucket roll-up the
+same (22 → 21 ms), and a 4,015-bucket roll-up slower (69 → 119 ms: the same
+figure the single-layer reader gets — the ancestor range join is planned as a
+piecewise merge join and its speed follows how its input happens to be
+scanned; an open performance item, not specific to layers).
+
+Also not addressed: a concept with two parents inside ONE collection still gets
+one row there (the emitter's `seen` set is per collection), so only its first
+parent chain is in the catalogue. That is the catalogue's content, which this
+fix does not change.
+
+**Cost** (`examples/shared_concepts_bench.rs`; the 5,563-concept AAT head,
+whose used concepts all have one interval; p50 of 20 warm runs, before → after):
+`descendant_or_self_of` 3.6–4.8 → 3.3–5.4 ms single-layer and 5.4–6.5 →
+5.5–6.3 ms layered; a roll-up facet on `material` (4,015 buckets) 238–259 →
+105–109 ms single-layer and 82 → 69 ms layered, on `colour` (594 buckets)
+20 → 15 ms and 16–17 → 16–17 ms. The roll-up gain is not from this fix's
+semantics: the ancestor join now runs over the catalogue's intervals
+materialized once, where before its cost depended on how the `concepts` view
+happened to be defined. On a synthetic 8M-row melted store the semijoin and the
+old scalar form time the same (9 ms for a 4-concept subtree, 60 ms for one
+covering a third of the rows) and both prune the store's scan by the subtree's
+ids. `facet_bench` on the 1M multihop corpus (no catalogue) is unchanged.
+
+Tests: `ros-madair-duck/tests/shared_concepts.rs` (single-layer and layered:
+`is`, descendants of the shared concept, each parent and a grandparent,
+`on_tile`, facets with roll-up and `under`, a re-tagging overlay, and the three
+overlay-catalogue cases including the limit, pinned as it is),
+`tests/descendant.rs`, `tests/vocabulary_claims.rs` (the real emitter; HTTP
+behind `--ignored`), `ros-madair-mcp/tests/tools.rs`.
 
 ### Known faults and weaknesses
 
-- **A concept in two collections.** The resolver shows both of its parent
-  chains (the labels view states a parent per collection) and its own record
-  count is right, but roll-up counts, `browse` counts and the "nearest broader
-  concept" go through the facet code and the layered catalogue view, so its
-  records are rolled up to one parent only. Pinned in
-  `ros-madair-mcp/tests/tools.rs`; in that fixture the surviving interval was
-  the right one for the field tested, and the other outcome is accepted by the
-  test rather than observed.
 - **A weak hint can break a tie.** Context is scored with trigram overlap too,
   so `"under": "heritage"` gives a sliver of context to concepts under
   `Materials` (shared trigram `eri`) and an otherwise exact tie is resolved on
@@ -686,8 +794,9 @@ preferred label it touches and drop the languages it did not restate.
 
 A labels-only overlay does not change the catalogue: the `label` a hydrated
 record shows stays the base's. An overlay that ships a catalogue of its own
-renumbers the DFS intervals of the concepts it restates (existing behaviour of
-the `concepts` view), so a synonym or correction layer should carry no catalogue.
+replaces every row of the concepts it restates, and its intervals are its own
+numbering, never compared with the base's (see "A concept in two collections,
+fixed"), so a synonym or correction layer should carry no catalogue.
 
 **What reaches the file.** Less than the sources hold:
 
@@ -785,17 +894,17 @@ build and write. Through the view: all 19,736 rows of the larger collection in
 20 ms, the smaller (2,163 rows) in 5 ms; with a 557-row synonym overlay
 composed on top, 40 ms and 12 ms.
 
-**The duplicate-row finding, verified.** A concept in two collections has one
-catalogue row in each. The single-layer reader answers every ancestor query
-correctly, but a `descendant-or-self` whose value is the shared concept itself
-fails (the compiler reads the value's interval with a scalar subquery, which
-returns two rows). The layered `concepts` view keeps one row per `concept_id`,
-so that query works but the descendants of the concept's ancestors in one of
-the two collections silently miss it; which one is undefined. Both are pinned
-in `ros-madair-duck/tests/descendant.rs` and neither is fixed: the repair is
-the layered view (keep every row of the winning layer) together with the
-compiled SQL (join the value's intervals instead of a scalar subquery), and the
-facet code's `min`/`max` over a concept's rows. An Arches export that lists a
+**The duplicate-row finding, verified, then fixed.** A concept in two
+collections has one catalogue row in each. The single-layer reader answered
+every ancestor query correctly, but a `descendant-or-self` whose value is the
+shared concept itself failed (the compiler read the value's interval with a
+scalar subquery, which returned two rows). The layered `concepts` view kept one
+row per `concept_id`, so that query worked but the descendants of the concept's
+ancestors in one of the two collections silently missed it; which one was
+undefined. The repair is as predicted — the layered view keeps every row of the
+winning layer, the compiled SQL joins the value's rows, and the facet code's
+`under` no longer takes `min`/`max` over a concept's rows — and is described
+under "A concept in two collections, fixed". An Arches export that lists a
 scheme's concepts again in its collections makes shared concepts the norm.
 
 ## Not covered
@@ -805,9 +914,11 @@ scheme's concepts again in its collections makes shared concepts the norm.
 - **Other languages.** Irish initial mutations will hurt label matching; the
   tokeniser folds accents, not mutations.
 - **Concepts with several parents.** The spike followed one parent per concept.
-  The matcher now uses every parent and the labels view gives a parent per
-  collection, but record roll-ups for a concept in two collections still go
-  through the catalogue's single surviving interval (see "Known faults").
+  The matcher now uses every parent, the labels view gives a parent per
+  collection, and record roll-ups follow every catalogue row of a concept in
+  two collections. Two parents inside ONE collection are still one catalogue
+  row (the emitter numbers a concept once per collection), so roll-ups there
+  follow the first parent only.
 - **Writes**, and **per-user access**. Tier exclusions apply as they do to any reader.
 - **Cost of observed scope** on a large head: it is a facet over the field, so
   the whole-model figure above applies until roll-ups are precomputed or cached

@@ -19,10 +19,11 @@
 //!   per concept, no language, no collection, no notes
 //!   ([`LabelSource::Catalogue`]).
 //!
-//! Hierarchy comes from the catalogue's intervals; the labels view adds each
-//! concept's parent PER COLLECTION (`parent_id`), which is how a concept in two
-//! collections keeps both parents even though the layered catalogue view
-//! keeps only one of its intervals.
+//! Hierarchy comes from the catalogue's intervals. A concept in two
+//! collections has a catalogue row, and an interval, in each: every row is
+//! returned ([`Vocabulary::intervals`] is rows, not concepts), from the layered
+//! view as from a single file. The labels view states the same thing its own
+//! way, as each concept's parent PER COLLECTION (`parent_id`).
 
 use std::collections::HashSet;
 
@@ -60,9 +61,14 @@ pub struct VocabLabel {
     pub parent_id: Option<String>,
 }
 
-/// One catalogue row: a concept's DFS interval. A subtree is a contiguous
-/// `dfs_enter` range, so `a` is an ancestor-or-self of `c` exactly when
-/// `a.dfs_enter <= c.dfs_enter <= a.dfs_leave`.
+/// One catalogue row: ONE DFS interval of a concept. A subtree is a contiguous
+/// `dfs_enter` range, so row `a` is an ancestor-or-self of row `c` exactly when
+/// `a.dfs_enter <= c.dfs_enter <= a.dfs_leave`. A concept that several
+/// collections share has a row in each, so a concept's position is the SET of
+/// its rows: `a` is an ancestor-or-self of `c` when that holds for ANY row of
+/// each. In a layered reader each layer's intervals lie in a band of their own
+/// (the base's are as written), so rows of different layers never contain each
+/// other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConceptInterval {
     pub concept_id: String,
@@ -74,7 +80,8 @@ pub struct ConceptInterval {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vocabulary {
     pub source: LabelSource,
-    /// Ordered by `dfs_enter`. Empty without a catalogue.
+    /// Every catalogue row, ordered by `dfs_enter`: several per concept when
+    /// collections share it. Empty without a catalogue.
     pub intervals: Vec<ConceptInterval>,
     pub labels: Vec<VocabLabel>,
 }

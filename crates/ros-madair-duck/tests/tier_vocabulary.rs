@@ -33,8 +33,9 @@
 //! has it), and Tags keeps what the kept records hold plus ancestors — not
 //! `mineral` / `quartz`.
 //!
-//! No concept here is in two collections: what a reader does with one is a
-//! known fault pinned in `descendant.rs`, and is not this file's subject.
+//! No concept here is in two collections, and each stack here has one head
+//! holding a whole collection: `tier_stack.rs` covers a concept in two
+//! collections and heads that each keep PART of one.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};

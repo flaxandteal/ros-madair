@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Two claims of `docs/design/llm-query-resolution.md` about vocabularies,
 //! checked against the real emitter and reader. The tests pin what the code
-//! DOES today; where that is a defect the test says so and is the thing to
-//! change when it is fixed.
+//! DOES today. Claim (b) described a defect (a concept in two collections lost
+//! one of its two positions); it is fixed and the tests now assert the correct
+//! behaviour.
 //!
 //! The vocabulary (SKOS, two collections sharing one concept):
 //!
@@ -29,6 +30,9 @@ use ros_madair_duck::{DuckReader, LabelSource};
 use ros_madair_handlers::default_registry;
 use ros_madair_query::{ConceptOp, Expr, Measure, Query};
 use serde_json::{json, Value};
+
+#[path = "support/trust_fixture.rs"]
+mod trust_fixture;
 
 const BASE: &str = "https://example.org/";
 const G: &str = "a1000000-0000-4000-8000-0000000000a0";
@@ -209,16 +213,17 @@ fn a_concept_from_the_wrong_vocabulary_compiles_and_returns_nothing() {
     assert_eq!(run(&duck, "colour", ConceptOp::Is, YELLOW), Ok(vec![rid(3)]));
 }
 
-/// Claim (b): "A concept that belongs to two collections gets a catalogue row
-/// in each. The layered `concepts` view keeps one row per `concept_id`, so one
-/// interval is dropped."
+/// Claim (b), as it stood: "A concept that belongs to two collections gets a
+/// catalogue row in each. The layered `concepts` view keeps one row per
+/// `concept_id`, so one interval is dropped."
 ///
-/// TRUE, and it changes answers. `Gold` is written twice (once under Metals,
-/// once under Yellow). A layered reader keeps one row, so `Gold` is a
-/// descendant of only ONE of its two parents: a record tagged Gold is missing
-/// from the other parent's `descendant_or_self_of`.
+/// The first sentence is TRUE and stays so (the catalogue is right): `Gold` is
+/// written twice, once under Metals and once under Yellow. The second WAS true
+/// and changed answers — Gold was a descendant of only one of its two parents.
+/// FIXED: the layered view keeps every row of the topmost layer that lists the
+/// concept, so a record tagged Gold is found under each parent.
 #[test]
-fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_drops_one() {
+fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_keeps_both() {
     let head = emit();
     let raw = raw_catalogue(&head);
     let gold: Vec<(i64, i64)> = raw.iter().filter(|r| r.0 == GOLD).map(|r| (r.1, r.2)).collect();
@@ -230,9 +235,8 @@ fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_drop
 
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
     let vocabulary = duck.vocabulary().unwrap();
-    // The labels view (emitted beside the catalogue) is unaffected: it states
-    // Gold's parent in EACH collection, which is how a resolver can still show
-    // both chains.
+    // The labels view (emitted beside the catalogue) states Gold's parent in
+    // EACH collection.
     assert_eq!(vocabulary.source, LabelSource::LabelsView);
     let mut parents: Vec<&str> = vocabulary
         .labels
@@ -243,41 +247,21 @@ fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_drop
     parents.sort_unstable();
     parents.dedup();
     assert_eq!(parents, [METALS, YELLOW]);
-    let kept: Vec<_> = vocabulary.intervals.iter().filter(|i| i.concept_id == GOLD).collect();
-    assert_eq!(kept.len(), 1, "the layered view keeps ONE row per concept_id");
-    assert_eq!(vocabulary.intervals.len(), raw.len() - 1);
+    // And the layered catalogue view agrees: both rows, as written.
+    let mut kept: Vec<(i64, i64)> = vocabulary
+        .intervals
+        .iter()
+        .filter(|i| i.concept_id == GOLD)
+        .map(|i| (i.dfs_enter, i.dfs_leave))
+        .collect();
+    kept.sort_unstable();
+    let mut written = gold.clone();
+    written.sort_unstable();
+    assert_eq!(kept, written, "the layered view keeps EVERY row of the concept");
+    assert_eq!(vocabulary.intervals.len(), raw.len());
 
     // The consequence. r1 is Gold on `material`, r4 is Gold on `colour`; each
-    // should be found under its field's parent. Exactly one is: whichever
-    // parent's interval the surviving row lies in. (Which row survives is not
-    // specified by the view, so the test does not say which.)
-    let under_metals = run(&duck, "material", ConceptOp::DescendantOrSelfOf, METALS).unwrap();
-    let under_yellow = run(&duck, "colour", ConceptOp::DescendantOrSelfOf, YELLOW).unwrap();
-    assert!(under_metals.contains(&rid(2)) && under_yellow.contains(&rid(3)));
-    let found = [under_metals.contains(&rid(1)), under_yellow.contains(&rid(4))];
-    assert_eq!(
-        found.iter().filter(|f| **f).count(),
-        1,
-        "one of the two Gold records is lost from its parent: metals={under_metals:?} yellow={under_yellow:?}"
-    );
-    // Gold itself still resolves on both fields (one row, one interval).
-    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(1)]));
-    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(4)]));
-}
-
-/// The same head through the NON-layered opener (`open_with_catalog`), whose
-/// `concepts` view is the file as written, both rows kept: each parent finds
-/// its Gold record, but `descendant_or_self_of Gold` itself fails, because the
-/// compiled statement reads the concept's interval with a scalar subquery and
-/// gets two rows. The two openers therefore disagree on this head.
-#[test]
-fn the_unlayered_view_keeps_both_rows_and_the_concept_itself_then_errors() {
-    let head = emit();
-    let tiles = format!("{}/tiles_*.parquet", head.display());
-    let cat = format!("{}/concept_catalog.parquet", head.display());
-    let duck = DuckReader::open_with_catalog(&tiles, &cat).unwrap();
-    let vocabulary = duck.vocabulary().unwrap();
-    assert_eq!(vocabulary.intervals.iter().filter(|i| i.concept_id == GOLD).count(), 2);
+    // is found under its field's parent.
     assert_eq!(
         run(&duck, "material", ConceptOp::DescendantOrSelfOf, METALS),
         Ok(vec![rid(1), rid(2)])
@@ -286,6 +270,82 @@ fn the_unlayered_view_keeps_both_rows_and_the_concept_itself_then_errors() {
         run(&duck, "colour", ConceptOp::DescendantOrSelfOf, YELLOW),
         Ok(vec![rid(3), rid(4)])
     );
-    let err = run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD).unwrap_err();
-    assert!(err.contains("More than one row returned by a subquery"), "{err}");
+    // Hierarchy belongs to the vocabulary, not the field: Gold is below Yellow
+    // on `material` too, and below Metals on `colour`.
+    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, YELLOW), Ok(vec![rid(1)]));
+    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, METALS), Ok(vec![rid(4)]));
+    // Gold itself resolves on both fields.
+    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(1)]));
+    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(4)]));
+}
+
+/// The same head through the NON-layered opener (`open_with_catalog`), whose
+/// `concepts` view is the file as written. Each parent finds its Gold record,
+/// and so does `descendant_or_self_of Gold` itself — which used to fail here
+/// ("More than one row returned by a subquery": the compiled statement read
+/// the concept's interval with a scalar subquery and got two rows). FIXED: the
+/// statement joins the concept's rows. The two openers now agree on this head.
+#[test]
+fn the_unlayered_view_keeps_both_rows_and_agrees_with_the_layered_one() {
+    let head = emit();
+    let tiles = format!("{}/tiles_*.parquet", head.display());
+    let cat = format!("{}/concept_catalog.parquet", head.display());
+    let duck = DuckReader::open_with_catalog(&tiles, &cat).unwrap();
+    let layered = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    let vocabulary = duck.vocabulary().unwrap();
+    assert_eq!(vocabulary.intervals.iter().filter(|i| i.concept_id == GOLD).count(), 2);
+    assert_eq!(vocabulary.intervals, layered.vocabulary().unwrap().intervals);
+    assert_eq!(
+        run(&duck, "material", ConceptOp::DescendantOrSelfOf, METALS),
+        Ok(vec![rid(1), rid(2)])
+    );
+    assert_eq!(
+        run(&duck, "colour", ConceptOp::DescendantOrSelfOf, YELLOW),
+        Ok(vec![rid(3), rid(4)])
+    );
+    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(4)]));
+    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(1)]));
+    for (field, value) in [
+        ("material", METALS),
+        ("material", YELLOW),
+        ("material", GOLD),
+        ("colour", METALS),
+        ("colour", YELLOW),
+        ("colour", GOLD),
+        ("colour", BLUE),
+    ] {
+        assert_eq!(
+            run(&duck, field, ConceptOp::DescendantOrSelfOf, value),
+            run(&layered, field, ConceptOp::DescendantOrSelfOf, value),
+            "{field} / {value}"
+        );
+    }
+}
+
+/// The same head read over HTTP as a layered reader (`open_http_layers`
+/// composes its `concepts` view from the same rule as `open_layers`): both
+/// Gold rows are kept and each parent finds its Gold record.
+/// Needs `python3` and DuckDB's `httpfs` extension:
+/// `cargo test --release -p ros-madair-duck --test vocabulary_claims -- --ignored`.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn http_the_layered_view_keeps_both_rows() {
+    let head = emit();
+    let server = trust_fixture::Server::start(&head);
+    let duck = DuckReader::open_http_layers(&[server.url.as_str()]).unwrap();
+    let local = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    assert_eq!(duck.vocabulary().unwrap().intervals, local.vocabulary().unwrap().intervals);
+    assert_eq!(
+        duck.vocabulary().unwrap().intervals.iter().filter(|i| i.concept_id == GOLD).count(),
+        2
+    );
+    for (field, value, want) in [
+        ("material", METALS, vec![rid(1), rid(2)]),
+        ("colour", YELLOW, vec![rid(3), rid(4)]),
+        ("material", GOLD, vec![rid(1)]),
+        ("colour", GOLD, vec![rid(4)]),
+        ("material", YELLOW, vec![rid(1)]),
+    ] {
+        assert_eq!(run(&duck, field, ConceptOp::DescendantOrSelfOf, value), Ok(want), "{field} / {value}");
+    }
 }
