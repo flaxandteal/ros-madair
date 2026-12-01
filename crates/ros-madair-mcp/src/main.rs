@@ -89,6 +89,7 @@ fn main() {
         config.layers.len(),
         session.models.len()
     );
+    session.wire.full.set(config::full_source(&args, &|k| std::env::var(k).ok()));
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     if let Err(e) = protocol::serve(&mut session, stdin.lock(), stdout.lock()) {

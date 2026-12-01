@@ -181,6 +181,10 @@ pub enum GExpr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
     },
+    /// The record holds a value on the field `path`, whatever its type.
+    HasValue { path: FieldSlot },
+    /// The record holds NO value on the field `path`: `not has_value`.
+    Missing { path: FieldSlot },
     Range {
         path: FieldSlot,
         #[serde(default, skip_serializing_if = "Option::is_none")]

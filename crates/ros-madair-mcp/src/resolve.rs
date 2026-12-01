@@ -270,6 +270,42 @@ impl<'a> Resolver<'a> {
                     matched: format!("{} ({})", matched_text(&scope, c, &names), scope.origin(c.item)),
                     records: Some(scope.records[c.item]),
                 });
+                // The family the term sits in. An exact match on a leaf ("red")
+                // says nothing of the group it belongs to ("red colors"), which
+                // is often what was meant: give the immediate broader term with
+                // ITS rolled-up count, and say when the term has narrower terms
+                // or no records.
+                let mut family = serde_json::Map::new();
+                if scope.rollup {
+                    let broader = scope
+                        .index
+                        .parents(c.item)
+                        .iter()
+                        .map(|p| *p as usize)
+                        .find(|p| !scope.index.item(*p).id.starts_with("collection:"));
+                    if let Some(p) = broader {
+                        let mut b = serde_json::Map::new();
+                        b.insert("id".into(), json!(scope.index.item(p).id));
+                        if scope.index.label(p) != scope.index.item(p).id {
+                            b.insert("label".into(), json!(scope.index.label(p)));
+                        }
+                        b.insert("records".into(), json!(scope.records[p]));
+                        family.insert("broader".into(), serde_json::Value::Object(b));
+                    }
+                    let narrower = scope.index.children(c.item).iter().filter(|k| scope.in_scope(**k as usize)).count();
+                    if narrower > 0 {
+                        family.insert("narrower".into(), json!(narrower));
+                    }
+                }
+                if scope.records[c.item] == 0 {
+                    family.insert(
+                        "no_records".into(),
+                        json!(if scope.rollup { "no record carries this term or a narrower one" } else { "no record carries this term" }),
+                    );
+                }
+                if !family.is_empty() {
+                    self.log.extras.insert(path.to_string(), serde_json::Value::Object(family));
+                }
                 crate::explain::alternatives(
                     &mut self.log, path, &names, &hints, c, &scope.index, &self.session.params,
                     Some(semantic), vectors.as_deref(), &in_scope,
@@ -595,6 +631,24 @@ impl<'a> Resolver<'a> {
                     path: pick.reference,
                     target: target.clone(),
                 })
+            }
+            GExpr::HasValue { path: field } | GExpr::Missing { path: field } => {
+                let missing = matches!(e, GExpr::Missing { .. });
+                let tag = if missing { "missing" } else { "has_value" };
+                // Any field: a field the tier excludes is refused here, in the
+                // compiler's words, never reported as having no value.
+                let Pick::Done(pick) = self.field(scope, field, Want::Any, &format!("{path}.{tag}.path"))? else {
+                    return Ok(None);
+                };
+                if let Some((m, f)) = pick.fields.iter().find(|(m, f)| self.session.models[*m].fields[*f].datatype == "semantic") {
+                    let group = &self.session.models[*m].fields[*f];
+                    return Err(format!(
+                        "{path}.{tag}.path: '{}' is a grouping node and holds no value itself; name one of the fields beneath it",
+                        group.reference
+                    ));
+                }
+                let has = Expr::HasValue { path: Self::alias(&pick) };
+                Some(if missing { Expr::Not(Box::new(has)) } else { has })
             }
             GExpr::Range { path: field, lo, hi, from, to, within } => {
                 let p = format!("{path}.range");

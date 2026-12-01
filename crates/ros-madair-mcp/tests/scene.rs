@@ -630,6 +630,132 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
 }
 
 /// More than eight records are not packed, and the ones left out are named.
+/// A world with a repeated two-field group: an NPC's `ties`, each a kind and
+/// whom it is with (the shape of the cairn-world head the blind test ran on).
+///
+/// | npc | name   | ties                                   | haunt  |
+/// |-----|--------|----------------------------------------|--------|
+/// | 1   | Marta  | Enemy of Hroth; Friend of Alder        | Alder  |
+/// | 2   | Hroth  | Rival of Marta                         |        |
+/// | 3   | Alder  |                                        |        |
+/// | 4   | Crowd  | Kin of npc 5..=14 (ten ties)           |        |
+fn ties_world() -> &'static (std::path::PathBuf, std::path::PathBuf) {
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let g = "c7000000-0000-4000-8000-0000000000a0";
+        let id = |n: u8| format!("c7{n:02}0000-0000-4000-8000-00000000000b");
+        let root_id = id(99);
+        let node = |nid: String, group: String, name: &str, alias: &str, dt: &str, config: Value| {
+            json!({"nodeid": nid, "nodegroup_id": group, "name": name, "alias": alias, "datatype": dt, "graph_id": g,
+                   "istopnode": false, "is_collector": dt == "semantic", "isrequired": false, "issearchable": true,
+                   "exportable": false, "sortorder": 0, "config": config})
+        };
+        let root = json!({"nodeid": root_id, "name": "NPC", "alias": "npc", "datatype": "semantic", "graph_id": g, "istopnode": true});
+        let (ties, kind, with, haunt_g, haunt) = (id(1), id(2), id(3), id(4), id(5));
+        let to_npc = json!({"graphs": [{"graphid": g}]});
+        let nodes = vec![
+            root.clone(),
+            node(ties.clone(), ties.clone(), "Ties", "ties", "semantic", json!({})),
+            node(kind.clone(), ties.clone(), "Tie Kind", "tie_kind", "string", json!({})),
+            node(with.clone(), ties.clone(), "Tie With", "tie_with", "resource-instance-list", to_npc.clone()),
+            node(haunt_g.clone(), haunt_g.clone(), "Haunt group", "haunt_group", "semantic", json!({})),
+            node(haunt.clone(), haunt_g.clone(), "Haunts", "haunts", "resource-instance-list", to_npc),
+        ];
+        let edge = |n: usize, from: &str, to: &str| json!({"edgeid": format!("e{n}"), "domainnode_id": from, "rangenode_id": to, "graph_id": g});
+        let edges = vec![edge(0, &root_id, &ties), edge(1, &ties, &kind), edge(2, &ties, &with), edge(3, &root_id, &haunt_g), edge(4, &haunt_g, &haunt)];
+        let nodegroups = vec![
+            json!({"nodegroupid": ties, "cardinality": "n", "parentnodegroup_id": null}),
+            json!({"nodegroupid": haunt_g, "cardinality": "n", "parentnodegroup_id": null}),
+        ];
+        let graph = json!({"graph": [{"graphid": g, "name": "NPC", "root": root, "nodes": nodes, "nodegroups": nodegroups, "edges": edges}]});
+        let text = |t: &str| json!({"en": {"value": t, "direction": "ltr"}});
+        let npc = |n: u8, name: &str, tied: &[(&str, u8)], haunts: &[u8]| {
+            let rid = tie_npc(n);
+            let mut tiles: Vec<Value> = tied
+                .iter()
+                .enumerate()
+                .map(|(i, (k, other))| {
+                    json!({"tileid": format!("c8{n:02}{i:04}-0000-4000-8000-00000000000c"), "nodegroup_id": ties, "parenttile_id": null,
+                           "resourceinstance_id": rid, "sortorder": i, "provisionaledits": null,
+                           "data": {kind.clone(): text(k), with.clone(): fixture::link(&[tie_npc(*other)])}})
+                })
+                .collect();
+            if !haunts.is_empty() {
+                tiles.push(json!({"tileid": format!("c9{n:02}0000-0000-4000-8000-00000000000c"), "nodegroup_id": haunt_g, "parenttile_id": null,
+                    "resourceinstance_id": rid, "sortorder": 0, "provisionaledits": null,
+                    "data": {haunt.clone(): fixture::link(&haunts.iter().map(|h| tie_npc(*h)).collect::<Vec<_>>())}}));
+            }
+            json!({"resourceinstance": {"resourceinstanceid": rid, "graph_id": g, "name": name, "legacyid": null,
+                    "descriptors": {"en": {"name": name, "description": "", "map_popup": ""}}},
+                   "tiles": tiles})
+        };
+        let crowd: Vec<(&str, u8)> = (5..=14).map(|n| ("Kin", n)).collect();
+        let mut rs = vec![
+            npc(1, "Marta", &[("Enemy", 2), ("Friend", 3)], &[3]),
+            npc(2, "Hroth", &[("Rival", 1)], &[]),
+            npc(3, "Alder", &[], &[]),
+            npc(4, "Crowd", &crowd, &[]),
+        ];
+        rs.extend((5..=14).map(|n| npc(n, &format!("Cousin {n}"), &[], &[])));
+        fixture::emit_docs("ties", vec![(g, graph)], vec![("npc", rs)], None, None, false, true)
+    })
+}
+
+fn tie_npc(n: u8) -> String {
+    format!("c6000000-0000-4000-8000-0000000000{n:02}")
+}
+
+/// Blind cairn-world finding: `scene` returned a tie's kinds and its targets
+/// as two separate lists, so which kind went with whom was a guess, and the
+/// caller needed a `get` to find out. The values of one entry stay together.
+#[test]
+fn a_scene_keeps_the_values_of_one_entry_together() {
+    let (head, graphs) = ties_world().clone();
+    let s = open(&[&head], &graphs);
+    let v = ok(&s, "scene", json!({"about": [tie_npc(1)]}));
+    let e = &v["entities"][0];
+    assert_eq!(
+        e["groups"]["ties"],
+        json!([
+            {"tie_kind": "Enemy", "tie_with": {"id": tie_npc(2), "name": "Hroth", "model": "NPC"}},
+            {"tie_kind": "Friend", "tie_with": {"id": tie_npc(3), "name": "Alder", "model": "NPC"}},
+        ]),
+        "{v}"
+    );
+    // Not also flattened: neither list is repeated apart from the other.
+    assert!(e.get("fields").is_none_or(|f| f.get("tie_kind").is_none()), "{v}");
+    assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "tie_with"), "{v}");
+    // A one-field group is a plain link group as before, and what links TO
+    // the record is unchanged (Hroth's tie points at Marta).
+    assert_eq!(names(&group(e, "links", "haunts")["to"]), ["Alder"], "{v}");
+    assert_eq!(names(&group(e, "linked_from", "tie_with")["from"]), ["Hroth"], "{v}");
+    assert_eq!(v["complete"], true, "{v}");
+    // It agrees with what `get` says, entry for entry.
+    let g = ok(&s, "get", json!({"id": tie_npc(1)}));
+    let got: Vec<(Value, Value)> = g["record"]["ties"].as_array().unwrap().iter().map(|t| (t["tie_kind"].clone(), t["tie_with"]["id"].clone())).collect();
+    let seen: Vec<(Value, Value)> = e["groups"]["ties"].as_array().unwrap().iter().map(|t| (t["tie_kind"].clone(), t["tie_with"]["id"].clone())).collect();
+    assert_eq!(seen, got, "{g}");
+    // A single entry is still an entry (the shape does not depend on the count).
+    let v = ok(&s, "scene", json!({"about": [tie_npc(2)]}));
+    assert_eq!(v["entities"][0]["groups"]["ties"], json!([{"tie_kind": "Rival", "tie_with": {"id": tie_npc(1), "name": "Marta", "model": "NPC"}}]), "{v}");
+    // More entries than are listed: counted, and the answer is not complete.
+    let v = ok(&s, "scene", json!({"about": [tie_npc(4)], "budget": 24000}));
+    let e = &v["entities"][0];
+    assert_eq!(e["groups"]["ties"].as_array().unwrap().len(), 8, "{v}");
+    assert_eq!(e["groups_more"]["ties"], 2, "{v}");
+    assert_eq!(v["complete"], false, "{v}");
+    // Under budget pressure whole entries go, never half of one, and are counted.
+    let v = ok(&s, "scene", json!({"about": [tie_npc(4)], "budget": 700}));
+    let e = &v["entities"][0];
+    let kept = e["groups"]["ties"].as_array().map_or(0, Vec::len);
+    assert!(kept < 8, "{v}");
+    assert!(e["groups"]["ties"].as_array().into_iter().flatten().all(|t| t["tie_kind"] == "Kin" && t["tie_with"]["id"].is_string()), "{v}");
+    assert_eq!(e["groups_more"]["ties"].as_u64().unwrap() as usize, 10 - kept, "{v}");
+    assert_eq!(v["truncated"]["group_entries"].as_u64().unwrap() as usize, 8 - kept, "{v}");
+    assert_eq!(v["complete"], false, "{v}");
+    assert!(v["budget"]["used"].as_u64().unwrap() <= 700 || v["budget"].get("exceeded").is_some(), "{v}");
+}
+
 #[test]
 fn records_beyond_the_cap_are_named_not_dropped_silently() {
     let s = gm();

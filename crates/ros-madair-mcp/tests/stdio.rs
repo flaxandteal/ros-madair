@@ -81,7 +81,10 @@ impl Server {
     fn ok(&mut self, tool: &str, args: Value) -> Value {
         let (v, is_error) = self.call(tool, args.clone());
         assert!(!is_error, "{tool} {args}: {v}");
-        assert!(v["source"]["layers"].is_array(), "every answer carries a source block: {v}");
+        // Every answer says where it came from: the block in full, or its id
+        // and the trust state of each layer.
+        let source = &v["source"];
+        assert!(source["id"].is_string() && (source["layers"].is_array() || !source["trust"].is_null()), "{v}");
         v
     }
 
@@ -282,4 +285,44 @@ fn layers_and_graphs_come_from_the_environment_too() {
     let v: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(v["result"]["isError"], false, "{v}");
     child.wait().unwrap();
+}
+
+/// Blind re-run: `source` and `semantic` were a fifth to a third of every byte
+/// returned. They go out in full once (`initialize`, `overview`, and again
+/// when they change) and otherwise as an id and each layer's trust state,
+/// which is therefore still in every single answer.
+#[test]
+fn source_is_sent_in_full_once_and_in_brief_after_with_the_trust_always_stated() {
+    let mut s = Server::start(base(), &[]);
+    let init = s.initialize();
+    let full = &init["result"]["_meta"]["source"];
+    assert_eq!(full["layers"][0]["trust"], "unsigned", "{init}");
+    assert!(full["layers"][0]["snapshot"].is_string() && full["id"].is_string(), "{init}");
+    assert!(init["result"]["_meta"]["semantic"].as_str().unwrap().starts_with("absent"), "{init}");
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("`overview` gives it in full"));
+    // After that: the id and the state of EACH layer; an unsigned layer is
+    // never folded into silence.
+    let v = s.ok("query", json!({"model": "site", "count_only": true}));
+    assert_eq!(v["source"], json!({"id": full["id"], "trust": ["unsigned"]}), "{v}");
+    let v = s.ok("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "gold"}}}}));
+    assert_eq!(v["status"], "needs_choice");
+    assert_eq!(v["semantic"], "absent", "{v}");
+    assert_eq!(v["source"]["trust"], json!(["unsigned"]), "{v}");
+    // `overview` always carries both whole.
+    let v = s.ok("overview", json!({}));
+    assert_eq!(v["source"]["layers"], full["layers"], "{v}");
+    assert_eq!(v["source"]["id"], full["id"], "{v}");
+    assert!(v["semantic"].as_str().unwrap().len() > 20, "{v}");
+    // --full-source: the old behaviour, every answer whole.
+    let mut whole = Server::start(base(), &["--full-source"]);
+    whole.initialize();
+    let v = whole.ok("query", json!({"model": "site", "count_only": true}));
+    assert_eq!(v["source"]["layers"][0]["trust"], "unsigned", "{v}");
+    // A caller that never initialised (or never saw the block) gets it whole
+    // on its first answer, then in brief.
+    let mut cold = Server::start(base(), &[]);
+    let v = cold.ok("query", json!({"model": "site", "count_only": true}));
+    assert!(v["source"]["layers"].is_array(), "{v}");
+    let v = cold.ok("query", json!({"model": "site", "count_only": true}));
+    assert!(v["source"].get("layers").is_none() && v["source"]["trust"] == json!(["unsigned"]), "{v}");
 }

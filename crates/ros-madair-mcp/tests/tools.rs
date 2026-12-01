@@ -1056,19 +1056,223 @@ fn the_overview_reports_nodegroups_with_more_than_one_writer() {
     })
     .expect("open");
     let v = ok(&s, "overview", json!({}));
-    let report = v["source"]["multi_writer_nodegroups"].as_array().expect("reported");
-    assert!(!report.is_empty());
-    let material = report
-        .iter()
-        .find(|r| r["nodegroup"] == ng(G_SITE, MATERIAL))
-        .unwrap_or_else(|| panic!("{v}"));
-    assert_eq!(material["layers"], json!([0, 1]));
-    assert_eq!(material["field_group"], "Site: material");
-    assert!(material["resources"].as_u64().unwrap() >= 1);
-    assert!(v["source"]["multi_writer_note"].as_str().unwrap().contains("replaces"));
+    let report = &v["source"]["multi_writer"];
+    // Compact: a count, the layers, and per model how many groups and records;
+    // no per-nodegroup ids.
+    assert!(report["field_groups"].as_u64().unwrap() >= 2, "{v}");
+    assert_eq!(report["layers"], json!([0, 1]));
+    assert!(report["models"]["Site"]["field_groups"].as_u64().unwrap() >= 1, "{v}");
+    assert_eq!(report["models"]["Site"]["records"], 5, "{v}");
+    assert!(report["means"].as_str().unwrap().contains("replaces"));
+    assert!(!report.to_string().contains(&ng(G_SITE, MATERIAL)), "{report}");
+    assert!(report.to_string().len() < 700, "a caller can read it: {report}");
     // A single head has nothing to report, and other answers do not carry it.
     let one = open(fixture::base());
-    assert!(ok(&one, "overview", json!({}))["source"].get("multi_writer_nodegroups").is_none());
+    assert!(ok(&one, "overview", json!({}))["source"].get("multi_writer").is_none());
     let v = ok(&s, "query", json!({"model": "site", "count_only": true}));
-    assert!(v["source"].get("multi_writer_nodegroups").is_none());
+    assert!(v["source"].get("multi_writer").is_none());
+}
+
+/// Blind re-run, game set: a tier stacked on its full head showed every record
+/// and every link twice in `overview` (the per-layer summaries added up). The
+/// counts are of the COMPOSED records, the ones `query` counts.
+#[test]
+fn the_overview_of_a_stack_counts_each_record_and_link_once() {
+    let (base, graphs) = base().clone();
+    let one = open(fixture::base());
+    let stack = Session::open(&Config {
+        layers: vec![base, tiered().0.clone()],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    let (single, stacked) = (ok(&one, "overview", json!({})), ok(&stack, "overview", json!({})));
+    let records = |v: &Value, name: &str| v["models"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["records"].clone();
+    for name in ["Site", "Parish", "Person"] {
+        assert_eq!(records(&stacked, name), records(&single, name), "{name}: {stacked}");
+        let q = ok(&stack, "query", json!({"model": name.to_lowercase(), "count_only": true}));
+        assert_eq!(records(&stacked, name), q["count"], "overview and query agree on {name}");
+    }
+    let links = |v: &Value| {
+        let mut l: Vec<(String, String, u64)> = v["relationships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["field"].as_str().unwrap().to_string(), r["to"].as_str().unwrap().to_string(), r["links"].as_u64().unwrap()))
+            .collect();
+        l.sort();
+        l
+    };
+    assert_eq!(links(&stacked), links(&single), "{stacked}");
+    assert!(links(&stacked).contains(&("parish".into(), "Parish".into(), 3)), "{stacked}");
+    assert!(stacked["counts"].as_str().unwrap().contains("counted once"), "{stacked}");
+    assert!(single.get("counts").is_none(), "a single head needs no such note");
+    // The field the tier cut has no row, although the full layer holds its values.
+    assert!(!stacked["relationships"].to_string().contains("secret"), "{stacked}");
+}
+
+/// Blind re-run M10: "the five most common materials" where hundreds of terms
+/// tie. A cut that falls between equal counts says so, with how many values
+/// share the count, and the order is stated; a list that is not cut, or cut
+/// between different counts, says nothing of the kind.
+#[test]
+fn a_facet_cut_inside_a_tie_says_how_many_values_share_the_count() {
+    let s = open(base());
+    let facet = |spec: Value| ok(&s, "query", json!({"model": "site", "count_only": true, "facets": [{"concept": spec}]}))["facets"][0].clone();
+    // Own values: gold (metal), silver, gold (plastic) and metal, one record each.
+    let f = facet(json!({"field": "material", "rollup": false, "limit": 2}));
+    assert_eq!(f["buckets"].as_array().unwrap().len(), 2, "the limit holds: {f}");
+    assert_eq!(f["more"], 2, "{f}");
+    assert_eq!(f["order"], "count, largest first; equal counts by id", "{f}");
+    let tie = &f["tie_at_limit"];
+    assert_eq!((&tie["count"], &tie["tied"], &tie["shown"], &tie["distinct"]), (&json!(1), &json!(4), &json!(2), &json!(4)), "{f}");
+    assert!(tie["note"].as_str().unwrap().contains("no value has more"), "{f}");
+    // Everything listed: no cut, so no tie to speak of and no order note.
+    let f = facet(json!({"field": "material", "rollup": false}));
+    assert!(f.get("tie_at_limit").is_none() && f.get("order").is_none() && f.get("more").is_none(), "{f}");
+    // Rolled up, `metal` (3 records) leads alone: a cut after it is between
+    // different counts, so it is a real "top one".
+    let f = facet(json!({"field": "material", "limit": 1}));
+    assert_eq!(f["buckets"][0]["id"], METAL, "{f}");
+    assert!(f.get("tie_at_limit").is_none(), "{f}");
+    assert!(f["more"].as_u64().unwrap() > 0 && f.get("order").is_some(), "{f}");
+    // The tool description says what the key means.
+    let tools = ros_madair_mcp::tools::tool_list(true).to_string();
+    assert!(tools.contains("tie_at_limit") && tools.contains("largest count first"), "{tools}");
+}
+
+/// Blind re-run M9: "red" resolved exactly to the leaf (2 records) and nothing
+/// said that its family held 119. A resolved term gives its immediate broader
+/// term with THAT term's rolled-up count, and says when it has narrower terms
+/// or no records.
+#[test]
+fn a_resolved_term_gives_its_broader_term_with_that_terms_count() {
+    let s = open(base());
+    let slot = |value: Value| {
+        let v = ok(&s, "query", json!({"model": "site", "count_only": true, "where": {"concept": {"path": "material", "value": value}}}));
+        v["resolved_as"]["slots"].as_array().unwrap().iter().find(|x| x["slot"] == "where.concept.value").unwrap_or_else(|| panic!("{v}")).clone()
+    };
+    // A leaf under `metal`: one record of its own, three in the family.
+    let silver = slot(json!({"guess": "silver"}));
+    assert_eq!((&silver["id"], &silver["records"]), (&json!(SILVER), &json!(1)), "{silver}");
+    assert_eq!(silver["broader"], json!({"id": METAL, "label": "metal", "records": 3}), "{silver}");
+    assert!(silver.get("narrower").is_none() && silver.get("no_records").is_none(), "{silver}");
+    // A term with narrower terms says how many; a top term has no broader one.
+    let metal = slot(json!({"guess": "metal"}));
+    assert_eq!(metal["narrower"], 3, "{metal}");
+    assert!(metal.get("broader").is_none(), "a collection is not a broader term: {metal}");
+    // A term no record carries says so beside its broader term.
+    let bronze = slot(json!({"guess": "bronze"}));
+    assert_eq!(bronze["records"], 0, "{bronze}");
+    assert!(bronze["no_records"].as_str().unwrap().contains("no record carries"), "{bronze}");
+    assert_eq!(bronze["broader"]["records"], 3, "{bronze}");
+    // No hierarchy in the layers: no family to point at.
+    let b = open(bare());
+    let v = ok(&b, "query", json!({"model": "site", "count_only": true, "where": {"concept": {"path": "material", "value": SILVER}}}));
+    assert!(!v["resolved_as"].to_string().contains("broader"), "{v}");
+}
+
+/// Blind re-run M15: `not has_link` on a concept field was refused with no
+/// alternative named, and the caller built a wrong negated union. A field of
+/// any type takes `missing` / `has_value`, and the refusal says so.
+#[test]
+fn missing_and_has_value_work_on_any_field_and_the_has_link_refusal_names_them() {
+    let s = open(base());
+    let count = |w: Value| ok(&s, "query", json!({"model": "site", "count_only": true, "where": w}))["count"].as_u64().unwrap();
+    // Concept (the melted store): Quiet House has no material.
+    assert_eq!(count(json!({"missing": {"path": "material"}})), 1);
+    assert_eq!(count(json!({"has_value": {"path": "material"}})), 4);
+    let v = ok(&s, "query", json!({"model": "site", "where": {"missing": {"path": "material"}}}));
+    assert_eq!(ids(&v), [site(5)], "{v}");
+    assert_eq!(v["resolved_as"]["where"], json!({"not": {"has_value": {"path": "material"}}}), "{v}");
+    // The facet's own `missing` is the same number.
+    let f = ok(&s, "query", json!({"model": "site", "count_only": true, "facets": [{"concept": {"field": "material"}}]}));
+    assert_eq!(f["facets"][0]["missing"], 1, "{f}");
+    // Date (the tile rows): Gold Hall, Toy Factory and Old Forge are dated.
+    assert_eq!(count(json!({"has_value": {"path": "built"}})), 3);
+    assert_eq!(count(json!({"missing": {"path": "built"}})), 2);
+    // Link (the edge table): Toy Factory and Quiet House have no parish.
+    assert_eq!(count(json!({"missing": {"path": "parish"}})), 2);
+    assert_eq!(count(json!({"has_value": {"path": {"guess": "parish"}}})), 3);
+    // A string field, which takes no other filter at all.
+    let n = |w: Value| ok(&s, "query", json!({"model": "parish", "count_only": true, "where": w}))["count"].as_u64().unwrap();
+    assert_eq!((n(json!({"has_value": {"path": "title"}})), n(json!({"missing": {"path": "title"}}))), (1, 1));
+    // Composes like any condition, and inside a hop.
+    assert_eq!(count(json!({"all": [{"has_value": {"path": "built"}}, {"missing": {"path": "parish"}}]})), 1);
+    assert_eq!(count(json!({"on_link": {"path": "parish", "where": {"has_value": {"path": "title"}}}})), 2);
+    // The refusal that sent the blind caller the wrong way now names the way.
+    let e = call(&s, "query", json!({"model": "site", "where": {"not": {"has_link": {"path": "material"}}}})).unwrap_err();
+    assert!(e.contains("it takes a `concept` condition") && e.contains("{\"missing\": {\"path\": \"material\"}}"), "{e}");
+    // A grouping node holds no value: refused, not counted as always missing.
+    let e = call(&s, "query", json!({"model": "site", "where": {"missing": {"path": "material_group"}}})).unwrap_err();
+    assert!(e.contains("grouping node"), "{e}");
+    // A field the tier excludes is REFUSED, never reported as missing: alone
+    // and stacked on the full head that still holds its values.
+    let (base_dir, graphs) = base().clone();
+    let stack = Session::open(&Config {
+        layers: vec![base_dir, tiered().0.clone()],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    for t in [&open(tiered()), &stack] {
+        for kind in ["missing", "has_value"] {
+            let e = call(t, "query", json!({"model": "site", "count_only": true, "where": {kind: {"path": "secret"}}})).unwrap_err();
+            assert!(e.contains("denied") && e.contains("out of scope for this tier"), "{kind}: {e}");
+        }
+        // What the tier keeps is counted as on the full head.
+        let v = ok(t, "query", json!({"model": "site", "count_only": true, "where": {"missing": {"path": "material"}}}));
+        assert_eq!(v["count"], 1, "{v}");
+    }
+    assert_eq!(count(json!({"has_value": {"path": "secret"}})), 1, "the full head itself answers");
+    // The tool description names the condition.
+    let tools = ros_madair_mcp::tools::tool_list(false).to_string();
+    assert!(tools.contains("{\\\"missing\\\": {\\\"path\\\": FIELD}}"), "{tools}");
+}
+
+/// The brief `source` keeps what qualifies the ONE answer (which layers or
+/// fields a text search did not cover) and drops only what `overview` holds.
+#[test]
+fn the_brief_source_keeps_what_qualifies_one_answer() {
+    use ros_madair_mcp::protocol::compact;
+    let s = open(base());
+    let full = ok(&s, "query", json!({"model": "site", "count_only": true}));
+    let answer = || {
+        let mut v = full.clone();
+        v["source"]["text_unindexed"] = json!([{"layer": 0, "model": "Site"}]);
+        v["source"]["text_note"] = json!("text matches are not exhaustive");
+        v["semantic"] = s.semantic.status_json();
+        v
+    };
+    // First time in a session: whole (with an id).
+    let mut first = answer();
+    compact(&s, "query", &mut first);
+    assert!(first["source"]["layers"].is_array() && first["source"]["id"].is_string(), "{first}");
+    assert!(first["semantic"].as_str().unwrap().starts_with("absent:"), "{first}");
+    // Then brief, the caveats of this answer kept.
+    let mut then = answer();
+    compact(&s, "query", &mut then);
+    assert_eq!(
+        then["source"],
+        json!({"id": first["source"]["id"], "trust": ["unsigned"],
+               "text_unindexed": [{"layer": 0, "model": "Site"}], "text_note": "text matches are not exhaustive"}),
+    );
+    assert_eq!(then["semantic"], "absent", "{then}");
+    assert_eq!(then["count"], full["count"], "nothing else is touched");
+    // `overview` is always whole; so is everything under --full-source.
+    let mut o = answer();
+    compact(&s, "overview", &mut o);
+    assert!(o["source"]["layers"].is_array(), "{o}");
+    s.wire.full.set(true);
+    let mut whole = answer();
+    compact(&s, "query", &mut whole);
+    assert!(whole["source"]["layers"].is_array() && whole["semantic"].as_str().unwrap().len() > 20, "{whole}");
+    // The tool list is what a caller reads before its first question: it was
+    // 15.5 kB (22.6 kB with memory) and must not creep back.
+    let list = ros_madair_mcp::tools::tool_list(false).to_string();
+    assert!(list.len() < 13_300, "tools/list is {} bytes", list.len());
 }

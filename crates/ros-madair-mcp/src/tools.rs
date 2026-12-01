@@ -2,7 +2,8 @@
 //! The tools: `overview`, `query`, `browse`, `get`, and the two that work
 //! from a record's NAME rather than a model and a filter, `find`
 //! ([`crate::entity`]) and `scene` ([`crate::scene`]). Each returns one compact
-//! JSON object and always carries a `source` block.
+//! JSON object and always carries a `source` block (the wire sends it whole
+//! once and in brief after: [`crate::protocol`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,7 +62,8 @@ one or a few records in one call, use `scene` (their fields, what they link to a
 the dated entries around them in order); check \"complete\" and \"truncated\" before concluding that \
 something is absent.\n\
 Every answer has a \
-\"source\" block saying which layers it came from and whether they are signed; report it if asked.",
+\"source\": the trust state of the layers it came from (verified, unsigned, …) and an id. `overview` gives it in full \
+(which layers, their signers and snapshots), as does any answer after it changes; report it if asked.",
         if ontology { ONTOLOGY_YES } else { ONTOLOGY_NO }
     )
 }
@@ -98,6 +100,15 @@ fn slot_schema(what: &str, ontology: bool) -> Value {
     schema
 }
 
+/// A slot after the first: the guess object is spelt out once, on `query`'s
+/// "model" (and in the instructions); elsewhere the schema only says it is one.
+fn slot_ref(what: &str) -> Value {
+    json!({
+        "description": format!("{what}: an exact id / alias (string) or a guess object, as `query` \"model\"."),
+        "anyOf": [{"type": "string"}, {"type": "object"}]
+    })
+}
+
 /// What the instructions add for a server started with a memory directory.
 const MEMORY_INSTRUCTIONS: &str = "\n\
 This server also REMEMBERS: `remember` records a fact you have learnt (a value of a field of an existing \
@@ -121,32 +132,22 @@ pub fn tool_list_for(session: &Session) -> Value {
     let mut list = tool_list(session.has_ontology());
     if session.memory.is_some() {
         let tools = list["tools"].as_array_mut().unwrap();
-        for t in tools.iter_mut() {
-            let extra = match t["name"].as_str() {
-                Some("get") => " \"remembered\" lists the facts on this record that came from your memory layer (their tile ids, fields and notes), and says \"record\": true when the record itself exists only because you remembered it; everything else is the base's.",
-                Some("query") => " A result marked \"remembered\" is a record you remembered (\"record\") or a base record carrying facts you remembered (\"facts\": it may match because of one of them).",
-                Some("find") => " A candidate marked \"remembered\" is a record you remembered (\"record\") or a base record carrying facts you remembered (\"facts\").",
-                Some("scene") => " What came from your memory layer is marked: a record's \"remembered\" (as `get` gives it), a link target or timeline entry with \"remembered\" (\"link\": you remembered this link; \"record\": the record at the other end is one you remembered; true: you remembered this date).",
-                _ => "",
-            };
-            if !extra.is_empty() {
-                let d = format!("{}{extra}", t["description"].as_str().unwrap_or(""));
-                t["description"] = json!(d);
-            }
-        }
         tools.push(json!({
             "name": "remember",
-            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}) or, for a link field, a record id or exact name (or a list). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted; if any name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A list-valued field gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. \"note\" keeps where you learnt it. To correct yourself give \"replaces\": TILE_ID on the new fact; to drop facts give \"forget\": [TILE_ID, …] (tile ids are in this tool's answers and under \"remembered\" in `get` and `scene`). Only your own facts can be replaced or forgotten: a fact of the base cannot be retracted, only contradicted by a note. \"dry_run\": true checks without writing. At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Later reads mark everything from here \"remembered\".", MAX = crate::memory::MAX_FACTS),
+            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}) or, for a link field, a record id or exact name (or a list). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted (a term that is not in the field's vocabulary is refused, naming the nearest terms it has); if a name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A field that holds a list gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. On a field that holds a list, \"replace\": true replaces your OWN earlier entries of it on that record, never the base's; the answer says under \"replace\" what it did. \"note\" keeps where you learnt it. To correct yourself give \"replaces\": TILE_ID on the new fact; to drop facts give \"forget\": [TILE_ID, …]. Only your own facts can be replaced or forgotten: a fact of the base cannot be retracted, only contradicted by a note. \"dry_run\": true checks without writing. \"list\": true writes nothing and lists what you have remembered, oldest first (tile id, record, fields, note, when), \"limit\" / \"offset\" paging it. At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Every read marks what came from here \"remembered\": a record or result as \"record\" (it exists only because you remembered it) or \"facts\" (a base record carrying facts of yours; `get` and `scene` list them with their tile ids), a link target as \"link\" or \"record\", a timeline entry as true.", MAX = crate::memory::MAX_FACTS),
             "inputSchema": {"type": "object", "properties": {
                 "facts": {"type": "array", "items": {"type": "object", "properties": {
                     "about": {"description": "A record id or unique name, or {\"new\": {\"model\", \"name\", \"description\"?, \"allow_duplicate\"?}}."},
                     "set": {"type": "object", "description": "Field alias → value."},
                     "note": {"type": "string", "description": "Where or from whom you learnt it."},
-                    "replace": {"type": "boolean", "description": "Allow a single-valued field that already has a value to be overridden in your view."},
+                    "replace": {"type": "boolean", "description": "Override a single-valued field's value in your view; on a list field, replace your own earlier entries."},
                     "replaces": {"type": "string", "description": "The tile id of an earlier remembered fact this one corrects."}
                 }, "required": ["about", "set"], "additionalProperties": false}},
                 "forget": {"type": "array", "items": {"type": "string"}, "description": "Tile ids of remembered facts to drop."},
-                "dry_run": {"type": "boolean"}
+                "dry_run": {"type": "boolean"},
+                "list": {"type": "boolean", "description": "List what is remembered instead of writing."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": crate::memory::MAX_FACTS, "description": format!("\"list\": facts per page (default {}).", crate::memory::LIST_PAGE)},
+                "offset": {"type": "integer", "minimum": 0, "description": "\"list\": facts to skip."}
             }, "additionalProperties": false}
         }));
     }
@@ -172,11 +173,12 @@ pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value,
 pub fn tool_list(ontology: bool) -> Value {
     let slot_schema = |what: &str| slot_schema(what, ontology);
     let where_doc = "Filter tree. One of: \
-{\"concept\": {\"path\": FIELD, \"value\": CONCEPT, \"op\": \"descendant_or_self_of\"|\"is\"}} (op defaults to including narrower terms); \
+{\"concept\": {\"path\": FIELD, \"value\": CONCEPT, \"op\": \"descendant_or_self_of\"|\"is\"}} (default: narrower terms included); \
 {\"range\": {\"path\": FIELD, \"from\": \"1850\", \"to\": \"1900-12-31\"}} (dates or numbers; either end optional; or {\"path\": FIELD, \"in\": \"1850\"} for one value. A date is the days it covers, YYYY, YYYY-MM or YYYY-MM-DD: a record matches when its date OVERLAPS the range, so one dated only \"1850\" matches a range inside 1850); \
 {\"before\": {\"path\": FIELD, \"value\": \"1850\"}}, {\"after\": {\"path\": FIELD, \"value\": \"1850\"}} (the whole of the record's date lies before the value begins / after it ends; for a number, smaller / larger); \
 {\"text\": {\"query\": \"words\"}}; \
 {\"has_link\": {\"path\": FIELD, \"target\": RECORD_ID?}}; \
+{\"missing\": {\"path\": FIELD}}, {\"has_value\": {\"path\": FIELD}} (no value / some value on the field, whatever its type: 'no colour recorded'); \
 {\"on_link\": {\"path\": FIELD, \"model\": MODEL?, \"where\": FILTER}} (records linking to records that match); \
 {\"on_backlink\": {\"path\": FIELD_OF_OTHER_MODEL, \"model\": OTHER_MODEL, \"where\": FILTER}} (records linked FROM records that match); \
 {\"backlink\": {\"target\": RECORD_ID}}; {\"resource\": {\"ids\": [..]}}; \
@@ -197,17 +199,17 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
     json!({"tools": [
         {
             "name": "overview",
-            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; and whether full-text search is available. A model's \"dates_not_indexed\" lists date fields some of whose values no date condition can match. Reads no records."),
+            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; whether full-text search is available; and \"source\" in full. A model's \"dates_not_indexed\" lists date fields some of whose values no date condition can match. Reads no records."),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
             "name": "query",
-            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name, and \"qualified\" where the record's value on a date field of the query is marked approximate or uncertain), \"resolved_as\" (the query with real ids, to check and reuse; for a guess given as a list each slot says which name was \"used\", which have \"no_match\" and which would alone have meant something else, \"other_match\"), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
+            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name, and \"qualified\" where the record's value on a date field of the query is marked approximate or uncertain), \"resolved_as\" (the query with real ids, to check and reuse; a resolved term gives its \"records\", its \"broader\" term with THAT term's count, and how many \"narrower\" terms it has: check whether you meant the one term or its family; for a guess given as a list each slot says which name was \"used\", which have \"no_match\" and which would alone have meant something else, \"other_match\"), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
             "inputSchema": {"type": "object", "properties": {
                 "model": slot_schema("The kind of record to find"),
                 "where": {"type": "object", "description": where_doc},
                 "text": {"type": "string", "description": "Shorthand: records containing all these words (needs a text index; see overview)."},
-                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20, \"rollup\": true|false, \"under\": CONCEPT?}} (rollup true, the default where the vocabulary has a hierarchy, counts a record under its term AND every broader term, so the top terms lead; rollup false counts it under exactly the term it carries: use that for 'the most common values'; each facet answer says which in \"counts\"), {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}} (on a date field a record counts in every range its date overlaps, and the answer says so in \"spans\"), {\"link\": {\"field\": FIELD}}, or \"model\".", "items": {}},
+                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20, \"rollup\": true|false, \"under\": CONCEPT?}} (rollup true, the default where the vocabulary has a hierarchy, counts a record under its term AND every broader term, so the top terms lead; rollup false counts it under exactly the term it carries: use that for 'the most common values'; each facet answer says which in \"counts\"), {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}} (on a date field a record counts in every range its date overlaps, and the answer says so in \"spans\"), {\"link\": {\"field\": FIELD}}, or \"model\". Buckets come largest count first, equal counts in id order; a list cut between values of EQUAL count says so in \"tie_at_limit\" (how many share that count): which of them are listed is then arbitrary, and there may be no 'top N'.", "items": {}},
                 "limit": {"type": "integer", "minimum": 0, "maximum": MAX_LIMIT, "description": format!("Rows to return (default {DEFAULT_LIMIT}). 0 = count only.")},
                 "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip, for the next page."},
                 "count_only": {"type": "boolean", "description": "Return only the count (and facets)."}
@@ -215,11 +217,11 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
         },
         {
             "name": "browse",
-            "description": format!("Walk the schema or a vocabulary one level at a time. {{\"model\": M}} lists that model's fields (alias, datatype, which filter it takes,{browse_classes} link targets, and for concept fields how many terms are in its vocabulary). {{\"model\": M, \"field\": F}} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {{\"concept\": C}} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower. Or give \"describe\": free text, to list what is NEAREST it instead of walking: with \"model\" and \"field\" the nearest terms of that field's vocabulary, with \"model\" its nearest fields, alone the nearest terms and fields anywhere. Each entry says what found it (\"match\")."),
+            "description": format!("Walk the schema or a vocabulary one level at a time. {{\"model\": M}} lists that model's fields (alias, datatype, which filter it takes,{browse_classes} link targets, and for concept fields the size of its vocabulary). {{\"model\": M, \"field\": F}} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {{\"concept\": C}} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower. Or give \"describe\": free text, to list what is NEAREST it instead of walking: with \"model\" and \"field\" the nearest terms of that field's vocabulary, with \"model\" its nearest fields, alone the nearest terms and fields anywhere. Each entry says what found it (\"match\")."),
             "inputSchema": {"type": "object", "properties": {
-                "model": slot_schema("The model"),
-                "field": slot_schema("A concept field of the model"),
-                "concept": slot_schema("The term whose narrower terms to list"),
+                "model": slot_ref("The model"),
+                "field": slot_ref("A concept field of the model"),
+                "concept": slot_ref("The term whose narrower terms to list"),
                 "describe": {"type": "string", "description": "Free text describing what you are looking for (a meaning, not necessarily a name). Lists the nearest terms or fields; resolves nothing."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": format!("Entries per page (default {DEFAULT_PAGE}).")},
                 "offset": {"type": "integer", "minimum": 0}
@@ -227,10 +229,10 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
         },
         {
             "name": "get",
-            "description": "Read one record by id (from `query` results). Give \"fields\" (aliases or guesses) to read only those; without it the whole record is returned, which can be large. A linked record is shown as {\"id\", \"name\"}.",
+            "description": "Read one record by id (from `query` or `find`). Give \"fields\" (aliases or guesses) to read only those; without it the whole record is returned, which can be large. A linked record is shown as {\"id\", \"name\"}.",
             "inputSchema": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The record id (the bare id, or a URL ending in it)."},
-                "fields": {"type": "array", "description": "Field aliases (or guess objects) to return.", "items": slot_schema("A field")}
+                "fields": {"type": "array", "description": "Field aliases (or guess objects) to return.", "items": slot_ref("A field")}
             }, "required": ["id"], "additionalProperties": false}
         },
         {
@@ -239,14 +241,14 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
             "inputSchema": {"type": "object", "properties": {
                 "name": {"description": "The name or fragment as you would say it; a list gives alternative names for the ONE thing meant.",
                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-                "model": slot_schema("Only records of this model"),
+                "model": slot_ref("Only records of this model"),
                 "near": {"type": "string", "description": "A record id (or exact name) the thing you mean is connected to, such as the place you are in: candidates one link from it are marked \"near\" and listed first. It orders the list; it never makes an answer \"unique\"."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": crate::entity::MAX_FOUND, "description": format!("Candidates to list (default {}).", crate::entity::DEFAULT_FOUND)}
             }, "required": ["name"], "additionalProperties": false}
         },
         {
             "name": "scene",
-            "description": format!("Everything worth knowing about a few records, in ONE bounded answer (use it instead of a `get` and several `query` calls per record). \"about\": record ids, or names (a name is used only if `find` would call it \"unique\", and the record then says so in \"found_by\"; otherwise it comes back under \"unresolved\" with its candidates and NOTHING is packed for it: choose an id and call again). Per record: \"fields\" (its own values), \"links\" (what it points at, by field, each target with id, name and model; a target marked \"unreadable\" is a record these layers do not let you read, known by id only; \"unreadable_links\" counts them) and \"linked_from\" (what points at it, by the other model's field). Across them \"timeline\": every dated value of those records and of the EVENTS one link away (linked records of other kinds keep their dates to themselves: \"timeline_skipped_non_events\" counts them, and `scene` on one shows its own), oldest first, each saying how it is tied to the record in \"link\" (\"A —field→ this\" or \"this —field→ A\"; being on the timeline of a record does not mean the record took part). \"before\" / \"after\" / \"in\" (YYYY, YYYY-MM or YYYY-MM-DD) keep only the entries wholly before / wholly after / overlapping that date, exactly as `query` reads dates; \"window.outside\" counts the entries left out, and \"window.straddling\" names those of them that reach across the boundary (began before a \"before\" date but did not end before it, as a date with an open end never does): they are NOT in the timeline, so read them before saying nothing else happened. \"undated\" lists values that could not be read as dates: they are in no order and match no window, and while there are any (\"undated_count\") \"complete\" is false, because the timeline is not the whole story. \"hops\": 2 adds \"nearby\": the linked records with their own links. The answer is cut to \"budget\" characters (default {DEFAULT}, at most {MAX}; \"source\" not counted): \"complete\" is false when ANYTHING was left out, could not be read or could not be placed in order, a shortened list says \"more\", and \"truncated\" counts what went: \"nearby\" records, \"timeline_oldest\" entries (the oldest go first), \"candidates\", \"link_targets\", \"text_cut\" (values ending \"… (cut)\"), \"fields\" (each record says \"fields_omitted\"), whole \"entities\"; and what was never read: \"text_clipped\" (long values), \"dated_records_not_read\", \"nearby_not_listed\", \"about_not_packed\". Raise the budget, ask about fewer records, or `get` one record for all it holds. At most {N} records per call.", DEFAULT = crate::scene::DEFAULT_BUDGET, MAX = crate::scene::MAX_BUDGET, N = crate::scene::MAX_ENTITIES),
+            "description": format!("Everything worth knowing about a few records, in ONE bounded answer (use it instead of a `get` and several `query` calls per record). \"about\": record ids, or names (a name is used only if `find` would call it \"unique\", and the record then says so in \"found_by\"; otherwise it comes back under \"unresolved\" with its candidates and NOTHING is packed for it: choose an id and call again). Per record: \"fields\" (its own values); \"groups\" (a repeated field group, each entry kept whole: a tie's kind beside whom it is with); \"links\" (what it points at, by field, each target with id, name and model; \"unreadable\" marks a record these layers do not let you read, known by id only); \"linked_from\" (what points at it, by the other model's field). Across them \"timeline\": every dated value of those records and of the EVENTS one link away (other linked records keep their dates: \"timeline_skipped_non_events\" counts them), oldest first, each saying how it is tied to the record in \"link\" (\"A —field→ this\" or \"this —field→ A\"; being on the timeline of a record does not mean the record took part). \"before\" / \"after\" / \"in\" (YYYY, YYYY-MM or YYYY-MM-DD) keep only the entries wholly before / wholly after / overlapping that date, as `query` reads dates; \"window.outside\" counts the entries left out, and \"window.straddling\" names those that reach across the boundary (began before a \"before\" date but did not end before it, as a date with an open end never does): they are NOT in the timeline, so read them before saying nothing else happened. \"undated\" lists values that could not be read as dates: they are in no order and match no window, and while there are any \"complete\" is false. \"hops\": 2 adds \"nearby\": the linked records with their own links. The answer is cut to \"budget\" characters (default {DEFAULT}, at most {MAX}; \"source\" not counted): \"complete\" is false when ANYTHING was left out, could not be read or could not be placed in order; a shortened list says \"more\" (\"groups_more\" for groups), and \"truncated\" counts what was cut (the oldest timeline entries go first) or never read. Then raise the budget, ask about fewer records, or `get` one record for all it holds. At most {N} records per call.", DEFAULT = crate::scene::DEFAULT_BUDGET, MAX = crate::scene::MAX_BUDGET, N = crate::scene::MAX_ENTITIES),
             "inputSchema": {"type": "object", "properties": {
                 "about": {"description": "Record ids or names; one or a list.",
                           "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
@@ -340,13 +342,32 @@ fn overview(s: &Session) -> Result<Value, String> {
                 .iter()
                 .filter_map(|f| {
                     let c = s.reader.date_coverage_of(&f.node_id).filter(|c| c.unindexed > 0)?;
+                    // The manifests' figures are per layer, added up. On a
+                    // stack: count the composed values instead; where that
+                    // cannot be done, say that the figures are upper bounds.
+                    let composed = match (s.reader.layer_count() > 1, f.nodegroup.as_deref()) {
+                        (true, Some(ng)) => s.reader.composed_date_values(ng, &f.node_id).ok().flatten(),
+                        _ => None,
+                    };
+                    let (values, unindexed, caveat) = match composed {
+                        Some((values, indexed)) => (values, values.saturating_sub(indexed), ""),
+                        None if s.reader.layer_count() > 1 => (
+                            c.values,
+                            c.unindexed,
+                            " (added up over the layers: a value held by more than one layer is counted in each, so both figures are upper bounds)",
+                        ),
+                        None => (c.values, c.unindexed, ""),
+                    };
+                    if unindexed == 0 {
+                        return None;
+                    }
                     Some(json!({
                         "field": f.reference,
-                        "values": c.values,
-                        "not_indexed": c.unindexed,
+                        "values": values,
+                        "not_indexed": unindexed,
                         "note": format!(
-                            "{} of {} dated values are not indexed: {}",
-                            c.unindexed, c.values, ros_madair_handlers::unreadable_dates_why(&c.datatype)
+                            "{unindexed} of {values} dated values are not indexed{caveat}: {}",
+                            ros_madair_handlers::unreadable_dates_why(&c.datatype)
                         ),
                         "examples": c.examples,
                     }))
@@ -362,14 +383,42 @@ fn overview(s: &Session) -> Result<Value, String> {
         SummaryAnswer::Known(r) => (true, r),
         SummaryAnswer::Unknown { partial } => (false, partial),
     };
-    // One line per (field, target model), layers added up.
+    // One line per (field, target model). One layer: its summary. A stack: the
+    // links as the layers COMPOSE (each once), not the per-layer summaries
+    // added up, which count a link once per layer that holds it.
     let mut links: Vec<(String, String, Option<String>, u64)> = Vec::new();
-    for r in &rows {
-        match links.iter_mut().find(|l| l.0 == r.src_node && l.2 == r.tgt_graph) {
-            Some(l) => l.3 += r.edge_count,
-            None => links.push((r.src_node.clone(), r.src_graph.clone(), r.tgt_graph.clone(), r.edge_count)),
+    let composed = if s.reader.layer_count() > 1 {
+        s.reader.composed_link_counts().map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+    let links_composed = composed.is_some();
+    match composed {
+        Some(counted) => {
+            for (node, tgt, n) in counted {
+                // Only a field of a model the server has and may read (the
+                // tier's cut is by absence: a field it excludes is not listed
+                // even where a fuller layer of the stack holds its links).
+                let owner = s.models.iter().enumerate().find(|(m, model)| {
+                    s.denied_model(*m).is_none() && model.fields.iter().any(|f| f.node_id == node && s.denied(f).is_none())
+                });
+                let Some((_, model)) = owner else { continue };
+                match links.iter_mut().find(|l| l.0 == node && l.2 == tgt) {
+                    Some(l) => l.3 += n,
+                    None => links.push((node, model.graph_id.clone(), tgt, n)),
+                }
+            }
+        }
+        None => {
+            for r in &rows {
+                match links.iter_mut().find(|l| l.0 == r.src_node && l.2 == r.tgt_graph) {
+                    Some(l) => l.3 += r.edge_count,
+                    None => links.push((r.src_node.clone(), r.src_graph.clone(), r.tgt_graph.clone(), r.edge_count)),
+                }
+            }
         }
     }
+    let stacked = s.reader.layer_count() > 1;
     let name_of = |g: &str| s.model_index(g).map(|m| s.models[m].name.clone()).unwrap_or_else(|| g.to_string());
     let relationships: Vec<Value> = links
         .iter()
@@ -412,8 +461,13 @@ fn overview(s: &Session) -> Result<Value, String> {
     if !s.has_ontology() {
         out["ontology"] = json!("none: the models carry no ontology classes or properties, so \"class\", \"domain_class\" and \"property\" in a guess have nothing to match; guess by name");
     }
-    if !known {
+    if !known && !links_composed {
         out["relationships_note"] = json!("some layers carry no relationship summary: the list and the record counts are incomplete");
+    } else if stacked && !links_composed {
+        out["relationships_note"] = json!("link counts are added up over the layers (these layers cannot be counted together): a link held by more than one layer is counted in each");
+    }
+    if stacked {
+        out["counts"] = json!("of the layers composed: a record or link held by more than one layer is counted once");
     }
     out["semantic"] = s.semantic.status_json();
     if let Some(mem) = &s.memory {
@@ -432,7 +486,7 @@ fn overview(s: &Session) -> Result<Value, String> {
     // Only here, and only when there is something to say: where two layers
     // write one field group of the same record.
     if let Some(report) = s.multi_writer_report()? {
-        out["source"]["multi_writer_nodegroups"] = report;
+        out["source"]["multi_writer"] = report;
         // What "more than one writer" means depends on how the upper layers
         // declared they compose (`manifest.compose`).
         let contributing: Vec<usize> = s
@@ -444,11 +498,11 @@ fn overview(s: &Session) -> Result<Value, String> {
             .filter(|(_, c)| c.contributes())
             .map(|(i, _)| i)
             .collect();
-        out["source"]["multi_writer_note"] = if contributing.is_empty() {
-            json!("for the records counted, more than one layer holds this field group; the upper layer's values are the ones seen (it replaces the lower layer's whole group, it does not add to it)")
+        out["source"]["multi_writer"]["means"] = if contributing.is_empty() {
+            json!("more than one layer holds these field groups of the same records (per model: how many groups, and the most records any one is doubly held for). The upper layer's values are the ones seen: it replaces the lower layer's whole group")
         } else {
-            out["source"]["contributing_layers"] = json!(contributing);
-            json!("for the records counted, more than one layer holds this field group; a layer listed in contributing_layers adds its entries to those of the layers below it (replacing only an entry it restates), any other upper layer replaces the lower layers' whole group")
+            out["source"]["multi_writer"]["contributing_layers"] = json!(contributing);
+            json!("more than one layer holds these field groups of the same records (per model: how many groups, and the most records any one is doubly held for). A layer in contributing_layers adds its entries to those below (replacing only an entry it restates); any other upper layer replaces the lower layers' whole group")
         };
     }
     Ok(out)
@@ -594,13 +648,38 @@ fn rows_all_positive(v: &Value) -> bool {
 fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, String> {
     let m = plan.models[0];
     let (graph, linked) = s.graphs_around(m);
-    let res = s
+    // One bucket more than asked for, so that a cut that falls between two
+    // equal counts can be seen (and only then counted).
+    let wider: Vec<FacetSpec> = plan
+        .facets
+        .iter()
+        .cloned()
+        .map(|mut spec| {
+            if let FacetSpec::Concept { limit: Some(n), .. } | FacetSpec::Link { limit: Some(n), .. } = &mut spec {
+                *n = n.saturating_add(1);
+            }
+            spec
+        })
+        .collect();
+    let mut res = s
         .reader
-        .facet_counts_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion, &plan.facets)
+        .facet_counts_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion, &wider)
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for ((spec, result), asked) in plan.facets.iter().zip(&res.facets).zip(&req.facets) {
+    for ((spec, result), asked) in plan.facets.iter().zip(res.facets.iter_mut()).zip(&req.facets) {
         let mut o = Map::new();
+        // Cut back to what was asked; `tie` = the count on both sides of the cut.
+        let mut tie: Option<u64> = None;
+        if let FacetSpec::Concept { limit: Some(n), .. } | FacetSpec::Link { limit: Some(n), .. } = spec {
+            let n = *n as usize;
+            if result.buckets.len() > n {
+                if n > 0 && result.buckets[n].count == result.buckets[n - 1].count {
+                    tie = Some(result.buckets[n].count);
+                }
+                result.buckets.truncate(n);
+            }
+        }
+        let result = &*result;
         let field = match spec {
             FacetSpec::Concept { field, .. } | FacetSpec::Ordered { field, .. } | FacetSpec::Link { field, .. } => {
                 Some(field.to_string())
@@ -682,6 +761,40 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
         o.insert("buckets".into(), Value::Array(buckets));
         if more > 0 {
             o.insert("more".into(), json!(more));
+            if matches!(spec, FacetSpec::Concept { .. } | FacetSpec::Link { .. }) {
+                o.insert("order".into(), json!("count, largest first; equal counts by id"));
+            }
+        }
+        if let Some(count) = tie {
+            // The cut falls INSIDE a run of equal counts: which of the tied
+            // values are listed is an accident of their ids, not a ranking.
+            let all = match spec {
+                FacetSpec::Concept { field, rollup, under, .. } => {
+                    FacetSpec::Concept { field: field.clone(), limit: None, rollup: *rollup, under: under.clone() }
+                }
+                FacetSpec::Link { field, .. } => FacetSpec::Link { field: field.clone(), limit: None },
+                other => other.clone(),
+            };
+            let full = s
+                .reader
+                .facet_counts_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion, &[all])
+                .map_err(|e| e.to_string())?;
+            let tied = full.facets.first().map_or(0, |f| f.buckets.iter().filter(|b| b.count == count).count());
+            let shown = result.buckets.iter().filter(|b| b.count == count).count();
+            let higher = result.buckets.len() - shown;
+            o.insert(
+                "tie_at_limit".into(),
+                json!({
+                    "count": count,
+                    "tied": tied,
+                    "shown": shown,
+                    "distinct": result.bucket_count,
+                    "note": format!(
+                        "the list is cut inside a tie: {tied} values each have {count} record(s) and only {shown} of them are listed (by id, not by rank){}",
+                        if higher == 0 { "; no value has more, so there is no single 'most common' here".to_string() } else { format!("; {higher} value(s) rank above the tie") }
+                    ),
+                }),
+            );
         }
         if result.missing > 0 {
             o.insert("missing".into(), json!(result.missing));
