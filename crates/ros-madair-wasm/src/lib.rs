@@ -174,12 +174,26 @@ impl Compiler {
     }
 
     /// Convert a raw date / number literal to the quantized key an `ordered`
-    /// facet's `boundaries` (and `Range` filters) are expressed in, for the field
-    /// `alias` of model `model` (a graph id). Returned as a decimal string, since
-    /// the key is an i64.
+    /// facet's `boundaries` (and `Range` / `Before` / `After` filters) are
+    /// expressed in, for the field `alias` of model `model` (a graph id).
+    /// Returned as a decimal string, since the key is an i64.
+    ///
+    /// A dated value covers a span of days, so it has two keys (format 8).
+    /// `end` picks one: omitted or `"lower"` gives its FIRST day (a facet
+    /// boundary, a range's `lo`, the key of `before`); `"upper"` gives its LAST
+    /// day (a range's `hi`, the key of `after`). `"0812"` is 0812-01-01 and
+    /// 0812-12-31; "in 812" is the range from the one to the other. For a
+    /// number the two are equal.
     #[wasm_bindgen(js_name = quantizeOrdered)]
-    pub fn quantize_ordered(&self, model: &str, alias: &str, raw: &str) -> Result<String, JsError> {
-        self.quantize(model, alias, raw).map_err(|e| JsError::new(&e))
+    pub fn quantize_ordered(
+        &self,
+        model: &str,
+        alias: &str,
+        raw: &str,
+        end: Option<String>,
+    ) -> Result<String, JsError> {
+        self.quantize(model, alias, raw, end.as_deref())
+            .map_err(|e| JsError::new(&e))
     }
 }
 
@@ -597,14 +611,25 @@ impl Compiler {
         .map_err(|e| e.0)
     }
 
-    fn quantize(&self, model: &str, alias: &str, raw: &str) -> Result<String, String> {
+    fn quantize(
+        &self,
+        model: &str,
+        alias: &str,
+        raw: &str,
+        end: Option<&str>,
+    ) -> Result<String, String> {
         let graph = self
             .graphs
             .iter()
             .find(|g| g.graphid == model)
             .ok_or_else(|| format!("model '{model}' is not among the supplied graph(s)"))?;
-        ros_madair_compile::facet::quantize_ordered(graph, alias, &self.registry, raw)
-            .map(|k| k.to_string())
+        let upper = match end {
+            None | Some("lower") => false,
+            Some("upper") => true,
+            Some(other) => return Err(format!("end must be \"lower\" or \"upper\", not '{other}'")),
+        };
+        ros_madair_compile::facet::quantize_ordered_bounds(graph, alias, &self.registry, raw)
+            .map(|(lo, hi)| if upper { hi } else { lo }.to_string())
             .map_err(|e| e.0)
     }
 
@@ -1069,5 +1094,44 @@ mod tests {
         let idx = TextIndex::parse(r#"[{"tiles":["tiles_g.parquet"]}]"#).unwrap();
         assert_eq!(idx.view_sql(), None);
         assert!(idx.check().unwrap_err().contains("none of the registered layers"));
+    }
+
+    /// Format 8: a dated value has two keys, and a date range is an overlap.
+    #[test]
+    fn a_dated_field_quantizes_to_two_ends_and_ranges_by_overlap() {
+        let graph = json!([{
+            "graphid": "test-g",
+            "name": "TestGraph",
+            "root": { "nodeid": "root", "name": "Root", "datatype": "semantic", "graph_id": "test-g" },
+            "nodes": [
+                { "nodeid": "root", "name": "Root", "datatype": "semantic", "graph_id": "test-g" },
+                { "nodeid": "built-node", "name": "Built", "alias": "built", "datatype": "edtf",
+                  "nodegroup_id": "built-ng", "graph_id": "test-g", "is_collector": true },
+            ],
+            "nodegroups": [ {"nodegroupid": "built-ng", "cardinality": "1", "parentnodegroup_id": null} ],
+            "edges": [ {"domainnode_id": "root", "rangenode_id": "built-node", "graph_id": "test-g"} ],
+        }])
+        .to_string();
+        let c = Compiler::new(&graph).unwrap();
+        let day = |s: &str| alizarin_core::quantize::quantize_date(s).unwrap().to_string();
+        assert_eq!(c.quantize("test-g", "built", "0812", None).unwrap(), day("0812-01-01"));
+        assert_eq!(c.quantize("test-g", "built", "0812", Some("lower")).unwrap(), day("0812-01-01"));
+        assert_eq!(c.quantize("test-g", "built", "0812", Some("upper")).unwrap(), day("0812-12-31"));
+        assert_eq!(c.quantize("test-g", "built", "0812-02", Some("upper")).unwrap(), day("0812-02-29"));
+        assert!(c.quantize("test-g", "built", "0812", Some("middle")).is_err());
+        assert!(c.quantize("test-g", "built", "0812?", None).is_err());
+
+        let lower = |where_: serde_json::Value| {
+            let q = json!({ "model": "test-g", "where": where_, "measures": [] }).to_string();
+            c.lower(&q, false, false, false, true, false, false).expect("compile")
+        };
+        let sql = lower(json!({ "range": { "path": "built", "lo": 10, "hi": 20 } }));
+        assert!(sql.contains("q_lo <= 20 AND q_hi >= 10"), "{sql}");
+        assert!(sql.contains("q_lo IS NULL") && sql.contains("q_hi IS NULL"), "{sql}");
+        assert!(!sql.contains("q_ordered"), "{sql}");
+        let sql = lower(json!({ "before": { "path": "built", "key": 10 } }));
+        assert!(sql.ends_with("WHERE node_id = 'built-node' AND q_hi < 10"), "{sql}");
+        let sql = lower(json!({ "after": { "path": "built", "key": 20 } }));
+        assert!(sql.ends_with("WHERE node_id = 'built-node' AND q_lo > 20"), "{sql}");
     }
 }
