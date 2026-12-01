@@ -274,6 +274,12 @@ excluded record or model is not emitted. The cut also reaches
   Copying the source `graph.json` into a tiered head puts every excluded
   node's name, card and collection back.
 
+A reader refuses what is addressed to an excluded model as it does an excluded
+field (`denied: model '<graph id>' is out of scope for this tier (excluded
+model)`), taking the union of the exclusions over the stack, so a full head
+under a tiered one does not answer for it. In a tiered emit a linked record
+whose model has no graph in the input contributes no title.
+
 What a tiered head still says: `manifest.tier` names the excluded nodegroup and
 model ids (ids only); a kept link field holds the id of a record the tier
 dropped; and a descriptor the graph has no template for is kept as supplied.
@@ -354,7 +360,9 @@ this before building on either.
   `composeResourceLayers`: there an upper layer's tile under a new tile id is
   *added* to a cardinality-n nodegroup, where a stack replaces the lower tiles;
   `docs/design/layer-composition.md` lists the cases that differ and what a
-  publisher does about them.
+  publisher does about them. A stack can say where two layers write the same
+  nodegroup of a resource (`DuckReader::multi_writer_nodegroups`), and refuse
+  to open if any do (`require_single_writer`).
 - **Spatial ownership is UNDECIDED — and the shipped code conflicts with the
   recorded decision.** An earlier decision (memory `spatial-via-flatbush-not-
   geoclustering`) said spatial is *not* RM's job: a standalone R-tree (flatbush)
