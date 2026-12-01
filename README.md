@@ -31,7 +31,7 @@ alizarin graphs + resources + vocabularies (a data_dir)
   tiles_<graphid>.parquet  tile = row; only geo_* promoted (its row-group min/max
                          stats ARE the spatial zone-map); `data` = hydration JSON
   concepts_<graphid>.parquet  melted concept store (one row per node/concept_id)
-  ordered_<graphid>.parquet   melted ordered-scalar store (dates/numbers), node-keyed
+  ordered_<graphid>.parquet   melted ordered-scalar store (dates as [q_lo, q_hi] day intervals, numbers), node-keyed
   edges_<graphid>.parquet  one row per link target — HasLink / OnLink / cited_by semijoin this
   concept_catalog.parquet  concept DFS intervals (hierarchy = a range join)
   concept_labels.parquet   collection membership, every label per language, scope notes
@@ -133,7 +133,9 @@ with the head backend now deleted, `duck`'s `tests/{behavioral,descendant}.rs`
 exercise the substrate directly. The investigation established:
 
 - **Ranges / equality match exactly.** RM's `qvalue BETWEEN` on day-quantised
-  dates == DuckDB `BETWEEN`. RM here is a hand-built SQLite index matching what
+  dates == DuckDB `BETWEEN`. (That was the head backend's single day per date.
+  Since format 8 a date is the interval of days it covers and a date range is an
+  overlap test; see `docs/design/date-intervals.md`.) RM here is a hand-built SQLite index matching what
   Parquet derives for free from the file format.
 - **Spatial diverges — RM is *less* correct.** RM's `resolve()` returns the
   bbox-overlap **superset**; its documented "client verifies exact intersection
@@ -203,7 +205,7 @@ These are rehomed to read their tiles from Parquet; their logic is unchanged.
 
 - **Tile = one row** — the finest unit of retrieval.
 - **Row group = the RM "chunk"** — the unit DuckDB range-fetches and prunes.
-- **Node-level index = promoted typed columns** (`q_ordered`, `concept_id`,
+- **Node-level index = promoted typed columns** (`q_lo` / `q_hi`, `concept_id`,
   `geo_*`); their per-row-group min/max stats in the Parquet footer *are* the
   zone-map. No `summary_quads`, no separate index build. Everything else stays
   in a `data` JSON blob for hydration — the same head/detail split, for free.

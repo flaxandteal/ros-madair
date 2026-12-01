@@ -215,6 +215,8 @@ in one request cost about the sum of the two minus one base.
 - **Browser.** `ros-madair-wasm` exports `Compiler.compileFacets(query, facets, …caps)`,
   returning a plan with `sql` (run it in duckdb-wasm) and `assemble(rowsJson)` (the same
   decoder as the native reader), and `Compiler.quantizeOrdered(model, alias, raw)` for
-  `ordered` boundaries. Checked from Node against a `wasm-pack --no-opt` build; not yet run
+  `ordered` boundaries (format 8: an optional fourth argument `"upper"` gives a dated
+  value's last day; an ordered facet over a dated field counts a value in every bucket it
+  overlaps, see `date-intervals.md`). Checked from Node against a `wasm-pack --no-opt` build; not yet run
   against duckdb-wasm on real Parquet. It applies no tier exclusions and no ontology
   expansion, like the browser's query compile.
