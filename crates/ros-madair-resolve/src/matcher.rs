@@ -282,6 +282,20 @@ impl<'a> Work<'a> {
         v
     }
 
+    /// [`sem`](Self::sem) for one label string, without scoring every string
+    /// when `text` has not been scored against all of them already (a flat
+    /// guess's split readings each need one label only).
+    fn sem_one(&mut self, text: &str, string: usize) -> Option<f32> {
+        let semantic = self.semantic?;
+        if let Some(v) = self.sem.get(text) {
+            return v.as_ref().map(|v| v[string]);
+        }
+        semantic
+            .queries
+            .label(text)
+            .map(|q| semantic.vectors.label_sim(string, q))
+    }
+
     /// The blend for one label string: `α · lexical + (1 − α) · vector`, or
     /// the lexical score alone where there is no vector.
     fn blend(&self, lex: f32, sem: Option<f32>) -> f32 {
@@ -571,7 +585,7 @@ fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
         let coverage = (matched.len() as f32 / words.len() as f32).powf(params.beta);
         let name_text = matched.join(" ");
         let lx = work.lex(&name_text)[j as usize];
-        let sv = work.sem(&name_text).map(|v| v[j as usize]);
+        let sv = work.sem_one(&name_text, j as usize);
         let name = work.blend(lx, sv);
         let sem_part = match sv {
             Some(x) if !x.is_nan() => x,

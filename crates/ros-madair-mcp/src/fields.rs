@@ -26,6 +26,7 @@ use ros_madair_resolve::{
 use serde_json::json;
 
 use crate::request::{FieldSlot, GuessKind, GuessSpec, ModelSlot, Slot};
+use crate::semantic::SemanticState;
 use crate::session::{Field, Model};
 use crate::slots::{CandidateOut, Log, Pick, ResolvedSlot, SlotReport, SlotStatus, CANDIDATE_CAP};
 
@@ -188,6 +189,29 @@ pub fn resolve_model(
     expansion: &OntologyExpansion,
     log: &mut Log,
 ) -> Result<Pick<ModelPick>, String> {
+    resolve_model_with(models, slot, slot_path, params, expansion, None, log)
+}
+
+/// A candidate's `match` reason, when the semantic channel ranked it.
+fn with_match(mut c: CandidateOut, reason: &str) -> CandidateOut {
+    c.extra.insert("match".into(), json!(reason));
+    c
+}
+
+/// [`resolve_model`] with the semantic channel, when the session has one: a
+/// guess is then ranked by spelling AND meaning, and an unmatched guess comes
+/// back with the nearest models by either. Resolution itself still needs
+/// lexical evidence.
+pub fn resolve_model_with(
+    models: &[Model],
+    slot: &ModelSlot,
+    slot_path: &str,
+    params: &Params,
+    expansion: &OntologyExpansion,
+    semantic: Option<&SemanticState>,
+    log: &mut Log,
+) -> Result<Pick<ModelPick>, String> {
+    let semantic = semantic.filter(|s| s.is_active());
     let spec = match slot {
         Slot::Exact(ModelRef::Class(class)) => {
             let which: Vec<usize> = (0..models.len())
@@ -317,7 +341,12 @@ pub fn resolve_model(
     for h in spec.hints() {
         guess = guess.under(h);
     }
-    let scores = score(&index, &guess, params);
+    let vectors = semantic.and_then(|s| s.index_vectors(&index, false));
+    let (scores, used) = match semantic {
+        Some(s) => s.score(&index, vectors.as_deref(), &guess, params),
+        None => (score(&index, &guess, params), *params),
+    };
+    let params = &used;
     let all = ranked(&index, &scores, &|i| allowed[i]);
     let outcome = decide_ranked(&all, params, CANDIDATE_CAP);
     let out = |c: &Candidate| model_candidate(&models[c.item], &matched_text(&index, c, &names));
@@ -355,7 +384,10 @@ pub fn resolve_model(
         }
         Status::Unmatched => {
             // Recall first: every model allowed, nearest first, then the rest.
-            let mut list: Vec<CandidateOut> = all.iter().map(out).collect();
+            let mut list: Vec<CandidateOut> = match semantic {
+                Some(s) => all.iter().map(|c| with_match(out(c), s.evidence(c).as_str())).collect(),
+                None => all.iter().map(out).collect(),
+            };
             for (m, model) in models.iter().enumerate() {
                 if allowed[m] && !all.iter().any(|c| c.item == m) {
                     list.push(model_candidate(model, ""));
@@ -364,7 +396,11 @@ pub fn resolve_model(
             log.pending.push(
                 SlotReport::new(slot_path, SlotStatus::Unmatched)
                     .guess(&names, &spec.hints())
-                    .note("no model name, slug or class label matches. The models are listed, nearest first; `overview` describes them.")
+                    .note(if semantic.is_some() {
+                        "no model name, slug or class label matches by spelling. The models are listed, nearest first by spelling and meaning (\"match\" says which); none was chosen for you. `overview` describes them."
+                    } else {
+                        "no model name, slug or class label matches. The models are listed, nearest first; `overview` describes them."
+                    })
                     .candidates(list),
             );
             Ok(Pick::Pending)
@@ -389,7 +425,7 @@ fn field_path(models: &[Model], scope: &[usize], m: usize, f: usize) -> String {
     format!("{} > {}", model.name, names.join(" > "))
 }
 
-fn field_candidate(models: &[Model], scope: &[usize], m: usize, f: usize, matched: &str) -> CandidateOut {
+pub(crate) fn field_candidate(models: &[Model], scope: &[usize], m: usize, f: usize, matched: &str) -> CandidateOut {
     let field = &models[m].fields[f];
     let mut c = CandidateOut {
         id: field.reference.clone(),
@@ -423,6 +459,44 @@ fn denied(field: &Field, excluded: &HashSet<String>) -> Option<String> {
     })
 }
 
+/// The matcher's view of the fields of `scope`: one item per scope model
+/// (context only) and per field, and which `(model, field)` each item is.
+pub fn field_index(models: &[Model], scope: &[usize]) -> (Index, Vec<Option<(usize, usize)>>) {
+    let mut items: Vec<Item> = Vec::new();
+    let mut owner: Vec<Option<(usize, usize)>> = Vec::new();
+    for &m in scope {
+        let model = &models[m];
+        let mut item = Item::new(format!("m{m}")).label(LabelKind::Preferred, model.name.clone());
+        if norm(&model.slug) != norm(&model.name) {
+            item = item.label(LabelKind::Alias, model.slug.replace('-', " "));
+        }
+        items.push(item.context_only());
+        owner.push(None);
+        for (f, field) in model.fields.iter().enumerate() {
+            let mut item = Item::new(format!("m{m}:{}", field.path)).label(LabelKind::Preferred, field.name.clone());
+            let alias = field.alias.replace('_', " ");
+            if norm(&alias) != norm(&field.name) {
+                item = item.label(LabelKind::Alias, alias);
+            }
+            for form in field.classes.iter().chain(&field.properties).flat_map(|t| label_forms(t)) {
+                item = item.label(LabelKind::Ontology, form);
+            }
+            let parent = field
+                .path
+                .rfind('.')
+                .map(|i| format!("m{m}:{}", &field.path[..i]))
+                .unwrap_or_else(|| format!("m{m}"));
+            item = item.parent(parent);
+            if let Some(d) = &field.description {
+                item = item.note(d.clone());
+            }
+            items.push(item);
+            owner.push(Some((m, f)));
+        }
+    }
+    (Index::build(items, &IndexOptions::default()), owner)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_field(
     models: &[Model],
@@ -435,6 +509,26 @@ pub fn resolve_field(
     excluded: &HashSet<String>,
     log: &mut Log,
 ) -> Result<Pick<FieldPick>, String> {
+    resolve_field_with(models, scope, slot, want, slot_path, params, expansion, excluded, None, log)
+}
+
+/// [`resolve_field`] with the semantic channel, when the session has one: a
+/// field can then be found by what it MEANS (`usage` for a field named
+/// `role`), as a candidate to choose, never as a silent resolution.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_field_with(
+    models: &[Model],
+    scope: &[usize],
+    slot: &FieldSlot,
+    want: Want,
+    slot_path: &str,
+    params: &Params,
+    expansion: &OntologyExpansion,
+    excluded: &HashSet<String>,
+    semantic: Option<&SemanticState>,
+    log: &mut Log,
+) -> Result<Pick<FieldPick>, String> {
+    let semantic = semantic.filter(|s| s.is_active());
     let scope_names = names_of(models, scope);
     let fitting = |limit: usize| -> String {
         let mut v: Vec<&str> = scope
@@ -566,40 +660,7 @@ pub fn resolve_field(
     if names.is_empty() {
         return Err(format!("{slot_path}: the guess is empty"));
     }
-    // One item per scope model (context only) and per field.
-    let mut items: Vec<Item> = Vec::new();
-    let mut owner: Vec<Option<(usize, usize)>> = Vec::new();
-    for &m in scope {
-        let model = &models[m];
-        let mut item = Item::new(format!("m{m}")).label(LabelKind::Preferred, model.name.clone());
-        if norm(&model.slug) != norm(&model.name) {
-            item = item.label(LabelKind::Alias, model.slug.replace('-', " "));
-        }
-        items.push(item.context_only());
-        owner.push(None);
-        for (f, field) in model.fields.iter().enumerate() {
-            let mut item = Item::new(format!("m{m}:{}", field.path)).label(LabelKind::Preferred, field.name.clone());
-            let alias = field.alias.replace('_', " ");
-            if norm(&alias) != norm(&field.name) {
-                item = item.label(LabelKind::Alias, alias);
-            }
-            for form in field.classes.iter().chain(&field.properties).flat_map(|t| label_forms(t)) {
-                item = item.label(LabelKind::Ontology, form);
-            }
-            let parent = field
-                .path
-                .rfind('.')
-                .map(|i| format!("m{m}:{}", &field.path[..i]))
-                .unwrap_or_else(|| format!("m{m}"));
-            item = item.parent(parent);
-            if let Some(d) = &field.description {
-                item = item.note(d.clone());
-            }
-            items.push(item);
-            owner.push(Some((m, f)));
-        }
-    }
-    let index = Index::build(items, &IndexOptions::default());
+    let (index, owner) = field_index(models, scope);
     let field_at = |i: usize| -> Option<&Field> { owner[i].map(|(m, f)| &models[m].fields[f]) };
 
     // Hard constraints: the kind the operator needs, and the classes.
@@ -650,6 +711,33 @@ pub fn resolve_field(
         }
     }
 
+    let vectors = semantic.and_then(|s| s.index_vectors(&index, false));
+    if let (GuessKind::Description, Some(s)) = (spec.kind, semantic) {
+        // By meaning: field descriptions where the models have them, field
+        // names where they do not.
+        let found = s.notes(&index, vectors.as_deref(), &names, &|i| allowed[i], CANDIDATE_CAP);
+        log.pending.push(
+            SlotReport::new(slot_path, SlotStatus::Described)
+                .guess(&names, &[])
+                .note("matched by meaning against field descriptions (and names, for fields with none); choose one and pass its id.")
+                .candidates(
+                    found
+                        .iter()
+                        .filter_map(|c| owner[c.item])
+                        .filter(|(m, f)| denied(&models[*m].fields[*f], excluded).is_none())
+                        .map(|(m, f)| {
+                            let how = if models[m].fields[f].description.is_some() {
+                                "description"
+                            } else {
+                                "name (it has no description)"
+                            };
+                            with_match(field_candidate(models, scope, m, f, how), "note-vector")
+                        })
+                        .collect(),
+                ),
+        );
+        return Ok(Pick::Pending);
+    }
     if spec.kind == GuessKind::Description {
         let Some(found) = ros_madair_resolve::describe(&index, &names.join(" "), &|i| allowed[i], CANDIDATE_CAP) else {
             log.pending.push(
@@ -681,7 +769,11 @@ pub fn resolve_field(
     for h in spec.hints() {
         guess = guess.under(h);
     }
-    let mut scores = score(&index, &guess, params);
+    let (mut scores, used) = match semantic {
+        Some(s) => s.score(&index, vectors.as_deref(), &guess, params),
+        None => (score(&index, &guess, params), *params),
+    };
+    let params = &used;
 
     // The property: evidence, not a filter.
     let mut property_iri: Option<String> = None;
@@ -707,6 +799,7 @@ pub fn resolve_field(
                     let carries = f.properties.iter().any(|s| expansion.property_matches(&iri, s));
                     let delta = if carries { PROPERTY_EVIDENCE } else { -PROPERTY_EVIDENCE };
                     scores.leaf[i] = (scores.leaf[i] + delta).max(0.0);
+                    scores.lexical[i] = (scores.lexical[i] + delta).max(0.0);
                     scores.score[i] = (scores.score[i] + delta).max(0.0);
                 }
                 property_iri = Some(iri);
@@ -763,13 +856,43 @@ pub fn resolve_field(
             }
         }
         Status::Unmatched => {
-            let list: Vec<CandidateOut> = all.iter().filter(|c| is_denied(c).is_none()).map(out).collect();
+            let offers = semantic.and_then(|s| {
+                let present: Vec<Candidate> = all.iter().filter(|c| is_denied(c).is_none()).copied().collect();
+                s.offers(&index, vectors.as_deref(), &present, &names, &spec.hints(), &|i| {
+                    allowed[i] && owner[i].is_some_and(|(m, f)| denied(&models[m].fields[f], excluded).is_none())
+                }, CANDIDATE_CAP)
+            });
+            let list: Vec<CandidateOut> = match &offers {
+                Some(offers) => offers
+                    .iter()
+                    .map(|o| {
+                        let c = &o.candidate;
+                        let (m, f) = owner[c.item].expect("only fields are candidates");
+                        let how = if o.evidence != ros_madair_resolve::Evidence::NoteVector {
+                            matched(c)
+                        } else if models[m].fields[f].description.is_some() {
+                            "description".to_string()
+                        } else {
+                            "name (it has no description)".to_string()
+                        };
+                        with_match(field_candidate(models, scope, m, f, &how), o.evidence.as_str())
+                    })
+                    .collect(),
+                None => all.iter().filter(|c| is_denied(c).is_none()).map(out).collect(),
+            };
             let mut report = SlotReport::new(slot_path, SlotStatus::Unmatched)
                 .guess(&names, &spec.hints())
-                .note(format!(
-                    "no field of {scope_names} that is {} matches. The nearest are listed; `browse` with this model lists every field.",
-                    want.describe()
-                ));
+                .note(if offers.is_some() {
+                    format!(
+                        "no field of {scope_names} that is {} matches by spelling. Listed: the nearest by spelling and by meaning (\"match\" says which found each); none was chosen for you. `browse` with this model lists every field.",
+                        want.describe()
+                    )
+                } else {
+                    format!(
+                        "no field of {scope_names} that is {} matches. The nearest are listed; `browse` with this model lists every field.",
+                        want.describe()
+                    )
+                });
             if list.is_empty() {
                 report = report.note(format!("Fields that fit: {}.", fitting(CANDIDATE_CAP)));
             }

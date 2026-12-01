@@ -77,7 +77,22 @@ impl OnnxEmbedder {
         Ok(me)
     }
 
+    /// Embed in batches of similar length (a batch is padded to its longest
+    /// text, so mixing a label with a paragraph wastes most of the work), and
+    /// hand the vectors back in the order asked.
     fn run(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        let mut order: Vec<usize> = (0..texts.len()).collect();
+        order.sort_by_key(|i| texts[*i].len());
+        let sorted: Vec<&str> = order.iter().map(|i| texts[*i]).collect();
+        let vectors = self.run_in_order(&sorted)?;
+        let mut out: Vec<Vec<f32>> = vec![Vec::new(); texts.len()];
+        for (i, v) in order.into_iter().zip(vectors) {
+            out[i] = v;
+        }
+        Ok(out)
+    }
+
+    fn run_in_order(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         let mut out = Vec::with_capacity(texts.len());
         for chunk in texts.chunks(BATCH) {
             let encodings = self

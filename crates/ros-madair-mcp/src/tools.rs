@@ -96,11 +96,12 @@ A field guess may add \"class\" (required) and \"property\" (evidence).";
         },
         {
             "name": "browse",
-            "description": "Walk the schema or a vocabulary one level at a time. {\"model\": M} lists that model's fields (alias, datatype, which filter it takes, ontology class/property, link targets, and for concept fields how many terms are in its vocabulary). {\"model\": M, \"field\": F} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {\"concept\": C} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower.",
+            "description": "Walk the schema or a vocabulary one level at a time. {\"model\": M} lists that model's fields (alias, datatype, which filter it takes, ontology class/property, link targets, and for concept fields how many terms are in its vocabulary). {\"model\": M, \"field\": F} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {\"concept\": C} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower. Or give \"describe\": free text, to list what is NEAREST it instead of walking: with \"model\" and \"field\" the nearest terms of that field's vocabulary, with \"model\" its nearest fields, alone the nearest terms and fields anywhere. Each entry says what found it (\"match\").",
             "inputSchema": {"type": "object", "properties": {
                 "model": slot_schema("The model"),
                 "field": slot_schema("A concept field of the model"),
                 "concept": slot_schema("The term whose narrower terms to list"),
+                "describe": {"type": "string", "description": "Free text describing what you are looking for (a meaning, not necessarily a name). Lists the nearest terms or fields; resolves nothing."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": format!("Entries per page (default {DEFAULT_PAGE}).")},
                 "offset": {"type": "integer", "minimum": 0}
             }, "additionalProperties": false}
@@ -215,6 +216,7 @@ fn overview(s: &Session) -> Result<Value, String> {
     if !known {
         out["relationships_note"] = json!("some layers carry no relationship summary: the list and the record counts are incomplete");
     }
+    out["semantic"] = s.semantic.status_json();
     out["source"] = s.source(s.reader.has_text_index());
     Ok(out)
 }
@@ -245,6 +247,8 @@ fn choices(s: &Session, log: &Log) -> Value {
         json!("nothing was run. For each slot pick a candidate and call again with its id in place of the guess (or refine the guess)."),
     );
     log_json(log, &mut out);
+    // Whether the candidates above were ranked by meaning as well as spelling.
+    out.insert("semantic".into(), s.semantic.status_json());
     out.insert("source".into(), s.source(log.text_used));
     Value::Object(out)
 }
@@ -539,6 +543,10 @@ fn child_json(scope: &Scope, i: usize) -> Value {
 }
 
 fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
+    // By description: the nearest terms or fields, not one level of a walk.
+    if let Some(text) = &req.describe {
+        return crate::describe::browse_describe(s, req, text);
+    }
     let mut resolver = Resolver::new(s);
     let Some(model_slot) = &req.model else {
         // The whole vocabulary beneath one concept: no field, so no counts.

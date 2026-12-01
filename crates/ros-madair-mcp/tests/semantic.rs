@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The semantic channel through the tools: what a guess that names something
+//! by MEANING comes back with, that it is never resolved on that evidence,
+//! and what a server without the channel says.
+//!
+//! No model is needed. The supplier is a tiny thesaurus (`Thesaurus` below):
+//! words that mean the same thing share an axis, so "bullion" lands on "gold"
+//! and "hue" on "Surface Colour" by construction. What is under test is the
+//! server's use of the vectors, not an embedding's quality; the real model is
+//! measured in `bench/terms/results/vectors.md`.
+
+use ros_madair_duck::TrustPolicy;
+use ros_madair_emit::vectors::add_term_vectors;
+use ros_madair_format::term_vectors::{Embedder, TermVectorSpace};
+use ros_madair_mcp::session::{Config, Session};
+use ros_madair_mcp::tools::call;
+use serde_json::{json, Value};
+
+#[path = "support/fixture.rs"]
+mod fixture;
+use fixture::*;
+
+/// Words on one axis mean the same thing. A text is the normalised sum of its
+/// words' axes; a word in no row goes to a hashed spare axis.
+struct Thesaurus {
+    space: TermVectorSpace,
+}
+
+const ROWS: [&[&str]; 11] = [
+    &["gold", "aurum", "bullion", "ór"],
+    &["silver", "argent"],
+    &["bronze", "alloy", "copper", "tin"],
+    &["material", "materials", "substance", "fabric"],
+    &["colour", "colours", "surface", "hue", "tint", "lustrous", "yellow"],
+    &["metal", "metals", "metallic"],
+    &["date", "built", "constructed", "erected", "year"],
+    &["parish", "district", "locality"],
+    &["stone", "rock", "masonry"],
+    &["plastic", "polymer"],
+    &["red", "crimson", "scarlet"],
+];
+const DIM: usize = 24;
+
+impl Thesaurus {
+    fn new(model: &str) -> Self {
+        Thesaurus {
+            space: TermVectorSpace::new(model, DIM),
+        }
+    }
+}
+
+impl Embedder for Thesaurus {
+    fn space(&self) -> &TermVectorSpace {
+        &self.space
+    }
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| {
+                let mut v = vec![0f32; DIM];
+                for word in t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2) {
+                    let axis = ROWS.iter().position(|row| row.contains(&word)).unwrap_or_else(|| {
+                        ROWS.len() + word.bytes().map(|b| b as usize).sum::<usize>() % (DIM - ROWS.len())
+                    });
+                    // A known word counts for more than an unknown one.
+                    v[axis] += if axis < ROWS.len() { 1.0 } else { 0.25 };
+                }
+                let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+                if n > 0.0 {
+                    v.iter_mut().for_each(|x| *x /= n);
+                } else {
+                    v[DIM - 1] = 1.0;
+                }
+                v
+            })
+            .collect())
+    }
+}
+
+fn config(head: &(std::path::PathBuf, std::path::PathBuf)) -> Config {
+    Config {
+        layers: vec![head.0.clone()],
+        graphs: vec![head.1.clone()],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    }
+}
+
+/// A head of the fixture data with term vectors from the thesaurus.
+fn vector_head() -> &'static (std::path::PathBuf, std::path::PathBuf) {
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let head = emit("semantic", None, true, false);
+        let input = head.1.parent().unwrap().to_path_buf();
+        let (stats, _) = add_term_vectors(&head.0, Some(&input), &Thesaurus::new("thesaurus-1")).unwrap();
+        assert!(stats.unwrap().labels > 10);
+        head
+    })
+}
+
+fn with_vectors() -> Session {
+    let mut s = Session::open(&config(vector_head())).expect("open");
+    assert!(s.enable_vectors(Box::new(Thesaurus::new("thesaurus-1"))).unwrap());
+    s
+}
+
+fn without_model() -> Session {
+    Session::open(&config(vector_head())).expect("open")
+}
+
+fn ok(s: &Session, tool: &str, args: Value) -> Value {
+    call(s, tool, args.clone()).unwrap_or_else(|e| panic!("{tool} {args}: {e}"))
+}
+
+fn slot<'a>(v: &'a Value, name: &str) -> &'a Value {
+    v["needs_choice"]
+        .as_array()
+        .and_then(|a| a.iter().find(|s| s["slot"] == name))
+        .unwrap_or_else(|| panic!("no pending slot {name} in {v}"))
+}
+
+fn material(value: Value) -> Value {
+    json!({"model": "Site", "where": {"concept": {"path": "material", "value": value}}})
+}
+
+#[test]
+fn a_term_named_by_meaning_is_offered_with_its_path_and_never_resolved() {
+    let s = with_vectors();
+    // "bullion" is the label of nothing; its vector is gold's.
+    let v = ok(&s, "query", material(json!({"guess": "bullion"})));
+    assert_eq!(v["status"], "needs_choice", "{v}");
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "a vector match must not resolve: {pending}");
+    let c = pending["candidates"].as_array().unwrap();
+    // The two golds of this field's vocabulary lead, told apart by their paths.
+    let lead: Vec<(&str, &str, &str)> = c[..2]
+        .iter()
+        .map(|x| (x["id"].as_str().unwrap(), x["path"].as_str().unwrap(), x["match"].as_str().unwrap()))
+        .collect();
+    assert!(lead.contains(&(GOLD_METAL, "Materials > metal > gold", "label-vector")), "{lead:?}");
+    assert!(lead.contains(&(GOLD_PLASTIC, "Materials > plastic > gold", "label-vector")), "{lead:?}");
+    // Scope still filters: gold the colour is not in `material`'s vocabulary.
+    assert!(c.iter().all(|x| x["id"] != GOLD_COLOUR));
+    assert!(pending["note"].as_str().unwrap().contains("none was chosen"));
+    assert_eq!(v["semantic"]["model"], "thesaurus-1");
+    assert!(v["semantic"]["label_vectors"].as_u64().unwrap() > 10);
+
+    // The same guess with no model: today's answer, and it says the channel is absent.
+    let plain = without_model();
+    let v0 = ok(&plain, "query", material(json!({"guess": "bullion"})));
+    let c0 = slot(&v0, "where.concept.value")["candidates"].as_array().unwrap().clone();
+    assert!(c0.iter().all(|x| x.get("match").is_none()), "no `match` without the channel");
+    assert!(v0["semantic"].as_str().unwrap().starts_with("absent: "), "{}", v0["semantic"]);
+    assert!(v0["semantic"].as_str().unwrap().contains("spelling only"));
+}
+
+#[test]
+fn a_description_shaped_guess_leads_with_scope_notes() {
+    let s = with_vectors();
+    // Three content words, none of them a label: the router reads a description.
+    let v = ok(&s, "query", material(json!({"guess": "alloy of copper and tin"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched");
+    let first = &pending["candidates"][0];
+    assert_eq!(first["id"], BRONZE, "{pending}");
+    assert_eq!(first["match"], "note-vector");
+    assert_eq!(first["matched"], "scope note");
+    // Flagged as a description by the caller: the note channel only.
+    let v = ok(&s, "query", material(json!({"guess": "alloy of copper and tin", "kind": "description"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "described");
+    assert_eq!(pending["candidates"][0]["id"], BRONZE);
+    assert_eq!(pending["candidates"][0]["match"], "note-vector");
+}
+
+#[test]
+fn spelling_still_decides_what_resolves() {
+    let s = with_vectors();
+    let plain = without_model();
+    // An exact name with a hint resolves to the same concept either way.
+    for session in [&s, &plain] {
+        let v = ok(session, "query", material(json!({"guess": "gold", "under": "metal"})));
+        assert_eq!(v["count"], 1, "{v}");
+        assert_eq!(v["resolved_as"]["where"]["concept"]["value"], GOLD_METAL);
+    }
+    // A bare homonym is still a tie, with exactly its senses.
+    let v = ok(&s, "query", material(json!({"guess": "gold"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "ambiguous");
+    assert_eq!(pending["candidates"].as_array().unwrap().len(), 2);
+    // A synonym the head stores resolves on its spelling.
+    let v = ok(&s, "query", material(json!({"guess": "aurum"})));
+    assert_eq!(v["resolved_as"]["where"]["concept"]["value"], GOLD_METAL, "{v}");
+    // A misspelling too.
+    let v = ok(&s, "query", material(json!({"guess": "sliver"})));
+    assert_eq!(v["resolved_as"]["where"]["concept"]["value"], SILVER, "{v}");
+}
+
+#[test]
+fn a_field_named_by_meaning_is_offered_not_taken() {
+    let s = with_vectors();
+    // "hue" is no field's name or alias; "Surface Colour" means it.
+    let v = ok(&s, "query", json!({"model": "Site", "where": {"concept": {"path": {"guess": "hue"}, "value": "red"}}}));
+    assert_eq!(v["status"], "needs_choice", "{v}");
+    let pending = slot(&v, "where.concept.path");
+    assert_eq!(pending["status"], "unmatched");
+    let first = &pending["candidates"][0];
+    assert_eq!(first["id"], "finish", "{pending}");
+    assert_eq!(first["match"], "label-vector");
+    assert_eq!(first["path"], "Site > Surface Colour group > Surface Colour");
+    // Only fields the condition can take are offered (concept fields).
+    assert!(pending["candidates"].as_array().unwrap().iter().all(|c| c["filter"] == "concept"));
+    // And a model: "locality" for Parish.
+    let v = ok(&s, "query", json!({"model": {"guess": "locality"}}));
+    let pending = slot(&v, "model");
+    assert_eq!(pending["status"], "unmatched");
+    assert_eq!(pending["candidates"][0]["label"], "Parish", "{pending}");
+    assert_eq!(pending["candidates"][0]["match"], "label-vector");
+    // The field's exact alias still resolves, as ever.
+    let v = ok(&s, "query", json!({"model": "Site", "where": {"concept": {"path": "finish", "value": "red"}}}));
+    assert_eq!(v["count"], 1);
+}
+
+#[test]
+fn browse_takes_a_description() {
+    let s = with_vectors();
+    // The nearest fields of a model.
+    let v = ok(&s, "browse", json!({"model": "Site", "describe": "year it was erected"}));
+    assert_eq!(v["fields"][0]["id"], "built", "{v}");
+    assert_eq!(v["fields"][0]["match"], "label-vector");
+    assert_eq!(v["semantic"]["model"], "thesaurus-1");
+    // The nearest terms of one field's vocabulary, with counts.
+    let v = ok(&s, "browse", json!({"model": "Site", "field": "material", "describe": "masonry"}));
+    let first = &v["concepts"][0];
+    assert_eq!(first["id"], STONE, "{v}");
+    assert_eq!(first["match"], "label-vector");
+    assert_eq!(first["in_scope"], "declared");
+    assert!(first.get("records").is_some());
+    // Anywhere: terms of the whole vocabulary and fields of every model.
+    let v = ok(&s, "browse", json!({"describe": "scarlet", "limit": 3}));
+    assert_eq!(v["concepts"][0]["id"], RED, "{v}");
+    // (The toy space is orthogonal: only what shares an axis scores at all.)
+    assert!((1..=3).contains(&v["concepts"].as_array().unwrap().len()));
+    assert!(v["fields"].as_array().unwrap().len() <= 3);
+    assert!(v["counts"].as_str().unwrap().contains("none without a field"));
+
+    // Without the channel the same call still answers, by spelling and BM25,
+    // and says so.
+    let plain = without_model();
+    let v = ok(&plain, "browse", json!({"model": "Site", "field": "material", "describe": "alloy of copper and tin"}));
+    assert_eq!(v["concepts"][0]["id"], BRONZE, "{v}");
+    assert_eq!(v["concepts"][0]["match"], "note-bm25");
+    assert!(v["semantic"].as_str().unwrap().starts_with("absent: "));
+    // The tier's field cut applies: a cut field is not listed.
+    let tier = Session::open(&config(tiered())).unwrap();
+    let v = ok(&tier, "browse", json!({"model": "Site", "describe": "secret"}));
+    assert!(v["fields"].as_array().unwrap().iter().all(|f| f["id"] != "secret"), "{v}");
+}
+
+#[test]
+fn a_model_the_layers_were_not_embedded_with_leaves_the_channel_absent_and_says_why() {
+    let mut s = Session::open(&config(vector_head())).expect("open");
+    let active = s.enable_vectors(Box::new(Thesaurus::new("another-model"))).unwrap();
+    assert!(!active);
+    let status = s.semantic.status_json();
+    let text = status.as_str().unwrap();
+    assert!(text.starts_with("absent: "), "{text}");
+    assert!(text.contains("embedded with model 'thesaurus-1', not 'another-model'"), "{text}");
+    // And it behaves as a server with no model.
+    let v = ok(&s, "query", material(json!({"guess": "bullion"})));
+    let pending = slot(&v, "where.concept.value");
+    assert!(pending["candidates"].as_array().unwrap().iter().all(|c| c.get("match").is_none()));
+
+    // A head with no vector file at all.
+    let mut bare = Session::open(&config(base())).expect("open");
+    assert!(!bare.enable_vectors(Box::new(Thesaurus::new("thesaurus-1"))).unwrap());
+    assert!(bare.semantic.status_json().as_str().unwrap().contains("no layer carries term vectors"));
+}
+
+#[test]
+fn overview_says_whether_the_channel_is_there() {
+    let v = ok(&with_vectors(), "overview", json!({}));
+    assert_eq!(v["semantic"]["model"], "thesaurus-1");
+    let v = ok(&without_model(), "overview", json!({}));
+    assert!(v["semantic"].as_str().unwrap().starts_with("absent: "));
+}

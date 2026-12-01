@@ -12,7 +12,15 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let session = match Session::open(&config) {
+    let vectors = match config::vectors(&args, &|k| std::env::var(k).ok()) {
+        Ok(v) => v,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    #[allow(unused_mut)]
+    let mut session = match Session::open(&config) {
         Ok(s) => s,
         Err(message) => {
             // A layer the trust policy refuses, a missing directory, no graphs.
@@ -20,6 +28,41 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(dir) = &vectors.model {
+        // Asked for and impossible is an error, not a silent lexical server.
+        #[cfg(not(feature = "vectors"))]
+        {
+            eprintln!(
+                "ros-madair-mcp: --vectors-model {} was given, but this binary was built without the `vectors` feature (no embedding supplier). Rebuild with `--features vectors`.",
+                dir.display()
+            );
+            std::process::exit(2);
+        }
+        #[cfg(feature = "vectors")]
+        {
+            let started = std::time::Instant::now();
+            let embedder = match ros_madair_embed::OnnxEmbedder::open(dir, vectors.threads) {
+                Ok(e) => e,
+                Err(message) => {
+                    eprintln!("ros-madair-mcp: cannot load the embedding model: {message}");
+                    std::process::exit(1);
+                }
+            };
+            let loaded = started.elapsed();
+            match session.enable_vectors(Box::new(embedder)) {
+                Ok(_) => eprintln!(
+                    "ros-madair-mcp: semantic channel: {} (model load {} ms, vectors {} ms)",
+                    session.semantic.status_json(),
+                    loaded.as_millis(),
+                    (started.elapsed() - loaded).as_millis()
+                ),
+                Err(message) => {
+                    eprintln!("ros-madair-mcp: cannot read the term vectors: {message}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
     eprintln!(
         "ros-madair-mcp: {} layer(s), {} model(s); serving on stdio",
         config.layers.len(),

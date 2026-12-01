@@ -171,6 +171,14 @@ impl IndexVectors {
             .collect()
     }
 
+    /// [`label_sims`](Self::label_sims) for ONE index string.
+    pub fn label_sim(&self, string: usize, q: &[f32]) -> f32 {
+        match self.label_at.get(string) {
+            Some(&at) if at != NONE && q.len() == self.dim => self.labels.cosine(at, self.dim, q, Self::inv_norm(q)),
+            _ => f32::NAN,
+        }
+    }
+
     /// Per item: cosine of `q` with its note's vector; for an item with no
     /// note vector, with its display label's vector (so it is not unreachable
     /// by description); NaN where it has neither. The `bool` says whether the
