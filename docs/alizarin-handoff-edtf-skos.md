@@ -384,3 +384,21 @@ Answering the question in 6.2. **Status:** asked, not started.
   there is no scope note in that language, so existing RDM output does not change.
 - Test: a concept with a `definition` and no `scopeNote`; one with both in the same language (both
   present, scope note first); one with neither (serialises as in alpha.153).
+
+## 8. Found on RM's bump to alpha.153 (1 Dec 2026)
+
+**Status:** reported, not started. RM's pins moved to `=2.0.0-alpha.153` with no compile break.
+
+- **A `SkosCollection` JSON file whose `altLabels`, `hiddenLabels` or `scopeNotes` are not exactly
+  `{lang: [{id, value}]}` is now rejected whole.** At alpha.152 those keys were unknown and ignored,
+  so the file loaded with its preferred labels; at alpha.153 the whole collection fails to
+  deserialise and is skipped with a warning on stderr. RM's own fixture (`colours.json`, which
+  carried these keys as plain strings per language, the `RdmConcept` shape) lost its collection and
+  every concept in it on the bump. RM fixed the fixture; a real export in the same state would
+  silently lose its vocabulary.
+- **Ask:** accept the shapes that exist in the wild for these three fields, at least `{lang:
+  [string]}` (the `RdmConcept` form, ids derived as for parsed values) and `{lang: string}`, and on
+  anything else drop the field with a warning naming the concept, not the collection. A collection
+  should not fail to load because of an optional field.
+- **Also observed, as intended:** RM's labels file now gains `alt` and `note` rows for SKOS XML
+  sources through `RdmConcept`, with no RM change.
