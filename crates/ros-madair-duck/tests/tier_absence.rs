@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! **RM's own absence check for a tiered head.** A tier protects by absence:
+//! what it excludes must not be in the bytes it writes, by value, by name or by
+//! id. This emits a corpus in which everything a tier excludes is marked with a
+//! distinctive token, then searches EVERY byte of the tiered head — file and
+//! directory names, raw bytes, every Parquet column decoded, column names and
+//! footer metadata (`support/absence_scan.rs`) — for each token.
+//!
+//! The head is searched AS PUBLISHED: the emitter's output plus each remaining
+//! model's graph, cut for the tier (`ros_madair_emit::tier_graph`), in
+//! `graphs/<graphid>.json` — a publisher copies model files into a head, and a
+//! reader needs them.
+//!
+//! The corpus (`Building` kept, `Person` kept, `Zqxmodel` excluded):
+//!
+//! ```text
+//! Building
+//!   open    (kept)      kind, owner -> Person | Zqxmodel, period [Periods], neighbour -> Building
+//!   secret  (EXCLUDED)  note, concept [Zqsecretcoll], list [Zqlistcoll], link -> Zqxmodel, geometry
+//!     child (under secret, NOT listed in the tier)  childval
+//!   descriptors: name, map popup and slug are templates over `secret`;
+//!                description is a template over `open`
+//!   cards + widgets for every nodegroup; a second function whose config names
+//!   a `secret` node; `relatable_resource_model_ids` names Zqxmodel
+//! ```
+//!
+//! What a tiered head is ALLOWED to say about what it excludes is the
+//! [`ALLOWED`] table, and nothing else: the excluded nodegroup and model ids in
+//! `manifest.json` (the reader refuses a query on them), and the id of an
+//! excluded model's record where a KEPT link field points at it.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use alizarin_core::graph::StaticGraph;
+use ros_madair_duck::DuckReader;
+use ros_madair_emit::{ClusterConfig, TextIndexConfig, TierFilter};
+use ros_madair_handlers::default_registry;
+use ros_madair_query::{ConceptOp, Expr, Measure, Query};
+use serde_json::{json, Value};
+
+#[path = "support/absence_scan.rs"]
+mod absence_scan;
+
+const G_BUILDING: &str = "b1000000-0000-4000-8000-000000000001";
+const G_PERSON: &str = "b1000000-0000-4000-8000-000000000002";
+const G_X: &str = "b1000000-0000-4000-8000-0000000000ee";
+const ROOT_B: &str = "b1000000-0000-4000-8000-0000000000f1";
+const ROOT_P: &str = "b1000000-0000-4000-8000-0000000000f2";
+const ROOT_X: &str = "b1000000-0000-4000-8000-0000000000fe";
+
+// Building, kept.
+const NG_OPEN: &str = "b2000000-0000-4000-8000-0000000000a0";
+const N_KIND: &str = "b2000000-0000-4000-8000-0000000000a1";
+const N_OWNER: &str = "b2000000-0000-4000-8000-0000000000a2";
+const N_PERIOD: &str = "b2000000-0000-4000-8000-0000000000a3";
+const N_NEIGHBOUR: &str = "b2000000-0000-4000-8000-0000000000a4";
+// Building, excluded by the tier.
+const NG_SECRET: &str = "b2000000-0000-4000-8000-0000000000c0";
+const N_SNOTE: &str = "b2000000-0000-4000-8000-0000000000c1";
+const N_SCONCEPT: &str = "b2000000-0000-4000-8000-0000000000c2";
+const N_SLIST: &str = "b2000000-0000-4000-8000-0000000000c3";
+const N_SLINK: &str = "b2000000-0000-4000-8000-0000000000c4";
+const N_SGEO: &str = "b2000000-0000-4000-8000-0000000000c5";
+// Building, a nodegroup UNDER the excluded one that the tier does not list.
+const NG_CHILD: &str = "b2000000-0000-4000-8000-0000000000d0";
+const N_CHILDVAL: &str = "b2000000-0000-4000-8000-0000000000d1";
+// Person (kept) and the excluded model.
+const NG_PNAME: &str = "b2000000-0000-4000-8000-0000000000e0";
+const N_PNAME: &str = "b2000000-0000-4000-8000-0000000000e1";
+const NG_X: &str = "b2000000-0000-4000-8000-0000000000f0";
+const N_XNAME: &str = "b2000000-0000-4000-8000-0000000000f1";
+const N_XCONCEPT: &str = "b2000000-0000-4000-8000-0000000000f2";
+
+const CARD_OPEN: &str = "b7000000-0000-4000-8000-0000000000a0";
+const CARD_SECRET: &str = "b7000000-0000-4000-8000-0000000000c0";
+const CARD_CHILD: &str = "b7000000-0000-4000-8000-0000000000d0";
+const FN_DESCRIPTOR: &str = "60000000-0000-0000-0000-000000000001";
+const FN_OTHER: &str = "b8000000-0000-4000-8000-000000000001";
+
+const C_PERIODS: &str = "b3000000-0000-4000-8000-000000000001";
+const C_SECRET: &str = "b3000000-0000-4000-8000-0000000000c1";
+const C_SLIST: &str = "b3000000-0000-4000-8000-0000000000c2";
+const C_X: &str = "b3000000-0000-4000-8000-0000000000ee";
+const P_IRON: &str = "b4000000-0000-4000-8000-000000000001";
+const SC1: &str = "b4000000-0000-4000-8000-0000000000c1";
+const SL1: &str = "b4000000-0000-4000-8000-0000000000c2";
+const XC1: &str = "b4000000-0000-4000-8000-0000000000ee";
+
+const HALL: &str = "b5000000-0000-4000-8000-000000000001";
+const BARN: &str = "b5000000-0000-4000-8000-000000000002";
+const URSULA: &str = "b5000000-0000-4000-8000-000000000011";
+const XREC1: &str = "b5000000-0000-4000-8000-0000000000e1"; // linked from the KEPT `owner`
+const XREC2: &str = "b5000000-0000-4000-8000-0000000000e2"; // linked from `secret` only
+const T_SECRET_HALL: &str = "b6000000-0000-4000-8000-0000000000c1";
+
+/// Everything the tier excludes, as `(what it is, token)`. Tokens are single
+/// lower-case words or whole ids (see `absence_scan`).
+const SENTINELS: &[(&str, &str)] = &[
+    // --- an excluded FIELD of a kept model ---
+    ("excluded field: a string value", "zqsecretvalue"),
+    ("excluded field: geometry coordinate", "12.345678"),
+    ("excluded field: node name", "zqnodename"),
+    ("excluded field: node alias", "zqnodealias"),
+    ("excluded field: node description", "zqnodedesc"),
+    ("excluded field: card name", "zqcardname"),
+    ("excluded field: card help text", "zqcardhelp"),
+    ("excluded field: widget label", "zqwidgetlabel"),
+    ("excluded field: other function's config", "zqfnconfig"),
+    ("excluded field: nodegroup id", NG_SECRET),
+    ("excluded field: node id (string)", N_SNOTE),
+    ("excluded field: node id (concept)", N_SCONCEPT),
+    ("excluded field: node id (list)", N_SLIST),
+    ("excluded field: node id (link)", N_SLINK),
+    ("excluded field: node id (geometry)", N_SGEO),
+    ("excluded field: card id", CARD_SECRET),
+    ("excluded field: a tile id", T_SECRET_HALL),
+    ("excluded field: record linked only through it", XREC2),
+    // --- vocabulary only excluded fields declare ---
+    ("rdmCollection of an excluded field: id", C_SECRET),
+    ("rdmCollection of an excluded field: name", "zqsecretcoll"),
+    ("rdmCollection of an excluded field: concept id", SC1),
+    ("rdmCollection of an excluded field: concept label", "zqsecretconcept"),
+    ("rdmCollection of an excluded field: alt label", "zqsecretalt"),
+    ("rdmCollection of an excluded field: scope note", "zqsecretscope"),
+    ("controlledList of an excluded field: id", C_SLIST),
+    ("controlledList of an excluded field: name", "zqlistcoll"),
+    ("controlledList of an excluded field: concept id", SL1),
+    ("controlledList of an excluded field: concept label", "zqlistconcept"),
+    // --- descriptors rendered from an excluded field ---
+    ("descriptor over an excluded field: name", "zqdescname"),
+    ("descriptor over an excluded field: map popup", "zqdescpopup"),
+    ("descriptor over an excluded field: slug", "zqdescslug"),
+    ("descriptor point (the only geometry is excluded)", "23.456789"),
+    // --- a nodegroup UNDER an excluded one ---
+    ("under an excluded nodegroup: nodegroup id", NG_CHILD),
+    ("under an excluded nodegroup: node id", N_CHILDVAL),
+    ("under an excluded nodegroup: node alias", "zqchildalias"),
+    ("under an excluded nodegroup: value", "zqchildvalue"),
+    ("under an excluded nodegroup: card id", CARD_CHILD),
+    // --- an excluded MODEL ---
+    ("excluded model: graph id", G_X),
+    ("excluded model: name", "zqxmodel"),
+    ("excluded model: root node id", ROOT_X),
+    ("excluded model: nodegroup id", NG_X),
+    ("excluded model: node id", N_XNAME),
+    ("excluded model: node id (concept)", N_XCONCEPT),
+    ("excluded model: node alias", "zqxalias"),
+    ("excluded model: node name", "zqxnodename"),
+    ("excluded model: collection id", C_X),
+    ("excluded model: collection name", "zqxcoll"),
+    ("excluded model: concept id", XC1),
+    ("excluded model: concept label", "zqxconcept"),
+    ("excluded model: record title", "zqxrecord"),
+    ("excluded model: record value", "zqxvalue"),
+    ("excluded model: record linked from a KEPT field", XREC1),
+];
+
+/// What a tiered head may still say about what it excludes: `(token, file)`,
+/// where `file` is a file name or the stem of a store (`tiles_<graph>` is the
+/// one file, or the directory of its partitions). Anything outside this table
+/// fails the test.
+fn allowed() -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    let mut allow = |token: &str, file: String| {
+        out.insert((token.to_ascii_lowercase(), file));
+    };
+    // The head's own declaration of its scope: ids, which the reader needs to
+    // refuse a query on an excluded field.
+    allow(NG_SECRET, "manifest.json".into());
+    allow(NG_CHILD, "manifest.json".into());
+    allow(G_X, "manifest.json".into());
+    // The value of a KEPT link field: the id of the record it points at.
+    for store in ["tiles", "edges", "redges"] {
+        allow(XREC1, format!("{store}_{G_BUILDING}"));
+    }
+    out
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rm-tierabsence-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[allow(clippy::too_many_arguments)]
+fn node(g: &str, id: &str, ng: &str, name: &str, alias: &str, dt: &str, config: Value) -> Value {
+    json!({"nodeid": id, "nodegroup_id": ng, "name": name, "alias": alias, "datatype": dt,
+           "description": format!("{} description", alias.replace("alias", "desc")),
+           "graph_id": g, "istopnode": false, "is_collector": id == ng, "isrequired": false,
+           "issearchable": true, "exportable": false, "sortorder": 0, "config": config})
+}
+
+fn edges(g: &str, pairs: &[(&str, &str)]) -> Vec<Value> {
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(n, (from, to))| {
+            json!({"edgeid": format!("{}-e{n}", &g[..8]), "domainnode_id": from,
+                   "rangenode_id": to, "graph_id": g})
+        })
+        .collect()
+}
+
+fn building_graph() -> Value {
+    let g = G_BUILDING;
+    let root = json!({"nodeid": ROOT_B, "name": "Building", "alias": "building",
+                      "datatype": "semantic", "graph_id": g, "istopnode": true});
+    let card = |id: &str, ng: &str, name: &str, help: &str| {
+        json!({"active": true, "cardid": id, "component_id": "b9000000-0000-4000-8000-000000000001",
+               "config": {}, "constraints": [], "graph_id": g, "helpenabled": false,
+               "helptext": {"en": help}, "helptitle": {"en": ""}, "instructions": {"en": ""},
+               "name": {"en": name}, "nodegroup_id": ng, "sortorder": 0, "visible": true})
+    };
+    let widget = |n: usize, card: &str, node: &str, label: &str| {
+        json!({"card_id": card, "config": {"label": label}, "id": format!("b9100000-0000-4000-8000-{n:012x}"),
+               "label": {"en": label}, "node_id": node, "sortorder": n, "visible": true,
+               "widget_id": "b9200000-0000-4000-8000-000000000001"})
+    };
+    json!({"graph": [{
+        "graphid": g, "name": "Building", "root": root.clone(),
+        "relatable_resource_model_ids": [G_PERSON, G_X],
+        "nodes": [root,
+            node(g, NG_OPEN, NG_OPEN, "Open", "open", "semantic", json!({})),
+            node(g, N_KIND, NG_OPEN, "Kind", "kind", "string", json!({})),
+            node(g, N_OWNER, NG_OPEN, "Owner", "owner", "resource-instance",
+                 json!({"graphs": [{"graphid": G_PERSON, "name": "Person"},
+                                   {"graphid": G_X, "name": "Zqxmodel Name"}]})),
+            node(g, N_PERIOD, NG_OPEN, "Period", "period", "concept",
+                 json!({"rdmCollection": C_PERIODS})),
+            node(g, N_NEIGHBOUR, NG_OPEN, "Neighbour", "neighbour", "resource-instance",
+                 json!({"graphs": [{"graphid": g, "name": "Building"}]})),
+            node(g, NG_SECRET, NG_SECRET, "Zqnodename Group", "zqnodealias_group", "semantic", json!({})),
+            node(g, N_SNOTE, NG_SECRET, "Zqnodename Note", "zqnodealias_note", "string", json!({})),
+            node(g, N_SCONCEPT, NG_SECRET, "Zqnodename Concept", "zqnodealias_concept", "concept",
+                 json!({"rdmCollection": C_SECRET})),
+            node(g, N_SLIST, NG_SECRET, "Zqnodename List", "zqnodealias_list", "concept",
+                 json!({"controlledList": C_SLIST})),
+            node(g, N_SLINK, NG_SECRET, "Zqnodename Link", "zqnodealias_link", "resource-instance",
+                 json!({"graphs": [{"graphid": G_X, "name": "Zqxmodel Name"}]})),
+            node(g, N_SGEO, NG_SECRET, "Zqnodename Spot", "zqnodealias_spot",
+                 "geojson-feature-collection", json!({})),
+            node(g, NG_CHILD, NG_CHILD, "Zqchildalias Group", "zqchildalias_group", "semantic", json!({})),
+            node(g, N_CHILDVAL, NG_CHILD, "Zqchildalias Value", "zqchildalias_value", "string", json!({}))],
+        "nodegroups": [
+            {"nodegroupid": NG_OPEN, "cardinality": "1", "parentnodegroup_id": null},
+            {"nodegroupid": NG_SECRET, "cardinality": "1", "parentnodegroup_id": null},
+            {"nodegroupid": NG_CHILD, "cardinality": "n", "parentnodegroup_id": NG_SECRET}],
+        "edges": edges(g, &[
+            (ROOT_B, NG_OPEN), (NG_OPEN, N_KIND), (NG_OPEN, N_OWNER), (NG_OPEN, N_PERIOD),
+            (NG_OPEN, N_NEIGHBOUR),
+            (ROOT_B, NG_SECRET), (NG_SECRET, N_SNOTE), (NG_SECRET, N_SCONCEPT),
+            (NG_SECRET, N_SLIST), (NG_SECRET, N_SLINK), (NG_SECRET, N_SGEO),
+            (NG_SECRET, NG_CHILD), (NG_CHILD, N_CHILDVAL)]),
+        "cards": [
+            card(CARD_OPEN, NG_OPEN, "Open", "what anyone may see"),
+            card(CARD_SECRET, NG_SECRET, "Zqcardname Secret", "zqcardhelp text"),
+            card(CARD_CHILD, NG_CHILD, "Zqcardname Child", "zqcardhelp text")],
+        "cards_x_nodes_x_widgets": [
+            widget(1, CARD_OPEN, N_KIND, "Kind"),
+            widget(2, CARD_SECRET, N_SNOTE, "Zqwidgetlabel Note"),
+            widget(3, CARD_SECRET, N_SCONCEPT, "Zqwidgetlabel Concept"),
+            widget(4, CARD_CHILD, N_CHILDVAL, "Zqwidgetlabel Child")],
+        "functions_x_graphs": [
+            {"id": "b8100000-0000-4000-8000-000000000001", "function_id": FN_DESCRIPTOR, "graph_id": g,
+             "config": {"descriptor_types": {
+                 "name": {"nodegroup_id": NG_SECRET, "string_template": "<Zqnodename Note>"},
+                 "description": {"nodegroup_id": NG_OPEN, "string_template": "<Kind>"},
+                 "map_popup": {"nodegroup_id": NG_SECRET, "string_template": "<Zqnodename Note> popup"},
+                 "slug": {"nodegroup_id": NG_SECRET, "string_template": "<Zqnodename Note>"}}}},
+            {"id": "b8100000-0000-4000-8000-000000000002", "function_id": FN_OTHER, "graph_id": g,
+             "config": {"triggering_nodegroups": [NG_SECRET], "zqfnconfig_target": N_SNOTE}}],
+    }]})
+}
+
+fn person_graph() -> Value {
+    let g = G_PERSON;
+    let root = json!({"nodeid": ROOT_P, "name": "Person", "alias": "person",
+                      "datatype": "semantic", "graph_id": g, "istopnode": true});
+    json!({"graph": [{
+        "graphid": g, "name": "Person", "root": root.clone(),
+        "nodes": [root,
+            node(g, NG_PNAME, NG_PNAME, "Names", "names", "semantic", json!({})),
+            node(g, N_PNAME, NG_PNAME, "Pname", "pname", "string", json!({}))],
+        "nodegroups": [{"nodegroupid": NG_PNAME, "cardinality": "1", "parentnodegroup_id": null}],
+        "edges": edges(g, &[(ROOT_P, NG_PNAME), (NG_PNAME, N_PNAME)]),
+    }]})
+}
+
+fn x_graph() -> Value {
+    let g = G_X;
+    let root = json!({"nodeid": ROOT_X, "name": "Zqxmodel Name", "alias": "zqxalias_root",
+                      "datatype": "semantic", "graph_id": g, "istopnode": true});
+    json!({"graph": [{
+        "graphid": g, "name": "Zqxmodel Name", "root": root.clone(),
+        "nodes": [root,
+            node(g, NG_X, NG_X, "Zqxnodename Group", "zqxalias_group", "semantic", json!({})),
+            node(g, N_XNAME, NG_X, "Zqxnodename Name", "zqxalias_name", "string", json!({})),
+            node(g, N_XCONCEPT, NG_X, "Zqxnodename Concept", "zqxalias_concept", "concept",
+                 json!({"rdmCollection": C_X}))],
+        "nodegroups": [{"nodegroupid": NG_X, "cardinality": "1", "parentnodegroup_id": null}],
+        "edges": edges(g, &[(ROOT_X, NG_X), (NG_X, N_XNAME), (NG_X, N_XCONCEPT)]),
+    }]})
+}
+
+/// `(file stem, graph id, document)` of every model.
+fn graphs() -> Vec<(&'static str, &'static str, Value)> {
+    vec![
+        ("building", G_BUILDING, building_graph()),
+        ("person", G_PERSON, person_graph()),
+        ("zqxmodel", G_X, x_graph()),
+    ]
+}
+
+fn text(s: &str) -> Value {
+    json!({"en": {"value": s, "direction": "ltr"}})
+}
+fn link(ids: &[&str]) -> Value {
+    Value::Array(ids.iter().map(|id| json!({"resourceId": id})).collect())
+}
+
+fn resource(g: &str, id: &str, descriptors: Value, tiles: Vec<(String, &str, Option<&str>, Value)>) -> Value {
+    let tiles: Vec<Value> = tiles
+        .into_iter()
+        .map(|(tileid, ng, parent, data)| {
+            json!({"tileid": tileid, "nodegroup_id": ng, "parenttile_id": parent,
+                   "resourceinstance_id": id, "sortorder": 0, "provisionaledits": null,
+                   "data": data})
+        })
+        .collect();
+    json!({
+        "resourceinstance": {"resourceinstanceid": id, "graph_id": g,
+            "name": descriptors["name"].clone(), "legacyid": null,
+            "descriptors": {"en": descriptors}},
+        "tiles": tiles,
+    })
+}
+
+fn write_corpus(dir: &Path) {
+    std::fs::create_dir_all(dir.join("graphs")).unwrap();
+    for (stem, _, doc) in graphs() {
+        std::fs::write(dir.join("graphs").join(format!("{stem}.json")), serde_json::to_vec(&doc).unwrap())
+            .unwrap();
+    }
+    let cdir = dir.join("reference_data").join("collections");
+    std::fs::create_dir_all(&cdir).unwrap();
+    for (coll, name, concept, label, alt, note) in [
+        (C_PERIODS, "Periods", P_IRON, "Iron Age", "Ferrous", "after bronze"),
+        (C_SECRET, "Zqsecretcoll Name", SC1, "Zqsecretconcept Label", "zqsecretalt", "zqsecretscope note"),
+        (C_SLIST, "Zqlistcoll Name", SL1, "Zqlistconcept Label", "", ""),
+        (C_X, "Zqxcoll Name", XC1, "Zqxconcept Label", "", ""),
+    ] {
+        let mut c = json!({"id": concept, "prefLabel": {"en": label}, "broader": []});
+        if !alt.is_empty() {
+            c["altLabels"] = json!({"en": [alt]});
+            c["scopeNote"] = json!({"en": note});
+        }
+        std::fs::write(
+            cdir.join(format!("{coll}.json")),
+            serde_json::to_vec(&json!({"id": coll, "name": name, "concepts": [c]})).unwrap(),
+        )
+        .unwrap();
+    }
+
+    let tid = |n: usize| format!("b6000000-0000-4000-8000-{n:012x}");
+    let spot = json!({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {},
+         "geometry": {"type": "Point", "coordinates": [12.345678, 45.678912]}}]});
+    let building = |id: &str, tag: &str, kind: &str, open: Value, secret_tile: String| {
+        resource(
+            G_BUILDING,
+            id,
+            json!({"name": format!("Zqdescname {tag}"), "description": kind,
+                   "map_popup": format!("Zqdescpopup {tag}"),
+                   "slug": format!("zqdescslug-{}", tag.to_lowercase()),
+                   "point": r#"{"type":"Point","coordinates":[23.456789,34.567891]}"#}),
+            vec![
+                (tid(id.len() + tag.len()), NG_OPEN, None, open),
+                (secret_tile.clone(), NG_SECRET, None,
+                 json!({N_SNOTE: text(&format!("Zqsecretvalue {tag}")), N_SCONCEPT: SC1,
+                        N_SLIST: SL1, N_SLINK: link(&[XREC2]), N_SGEO: spot.clone()})),
+                (format!("{}9", &secret_tile[..35]), NG_CHILD, Some(T_SECRET_HALL),
+                 json!({N_CHILDVAL: text("zqchildvalue")})),
+            ],
+        )
+    };
+    let plain = |g: &str, id: &str, name: &str, ng: &str, data: Value| {
+        resource(g, id, json!({"name": name, "description": "", "map_popup": ""}),
+                 vec![(format!("b6100000-0000-4000-8000-{}", &id[24..]), ng, None, data)])
+    };
+    let resources = json!([
+        building(HALL, "Hall", "granary",
+                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA]), N_PERIOD: P_IRON}),
+                 T_SECRET_HALL.to_string()),
+        // The barn's KEPT `neighbour` link points at the hall: the hall's title
+        // is what the link cache and the render summary would carry.
+        building(BARN, "Barn", "byre",
+                 json!({N_KIND: text("byre"), N_NEIGHBOUR: link(&[HALL])}),
+                 "b6000000-0000-4000-8000-0000000000c2".to_string()),
+        plain(G_PERSON, URSULA, "Ursula Yarrow", NG_PNAME, json!({N_PNAME: text("Ursula Yarrow")})),
+        plain(G_X, XREC1, "Zqxrecord One", NG_X, json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1})),
+        plain(G_X, XREC2, "Zqxrecord Two", NG_X, json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1})),
+    ]);
+    let rdir = dir.join("resources").join("all");
+    std::fs::create_dir_all(&rdir).unwrap();
+    std::fs::write(
+        rdir.join("all.json"),
+        serde_json::to_vec(&json!({"business_data": {"resources": resources}})).unwrap(),
+    )
+    .unwrap();
+}
+
+fn tier() -> TierFilter {
+    TierFilter {
+        name: "public".into(),
+        exclude_nodegroups: HashSet::from([NG_SECRET.to_string()]),
+        exclude_models: HashSet::from([G_X.to_string()]),
+        include_resources: None,
+    }
+}
+
+/// The graph of one model as a publisher puts it into a head: cut for the tier.
+/// `None` = the model is not published in this head.
+fn published_graph(doc: &Value, tier: Option<&TierFilter>) -> Option<Value> {
+    let _ = tier;
+    Some(doc.clone())
+}
+
+/// Emit the corpus (text index over every string, a render field on an excluded
+/// node, the nodegroup-interval sidecar) and publish the graphs into the head.
+fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
+    let input = scratch(&format!("{tag}-in"));
+    write_corpus(&input);
+    let out = scratch(&format!("{tag}-out"));
+    let cfg = ClusterConfig {
+        render_fields: vec!["kind".into(), "zqnodealias_note".into(), "zqchildalias_value".into()],
+        nodegroup_hierarchical_order: true,
+        partition_by_nodegroup: partitioned,
+        text: Some(TextIndexConfig { all_string_nodes: true, ..Default::default() }),
+        ..Default::default()
+    };
+    let by_graph: HashMap<String, ClusterConfig> =
+        [G_BUILDING, G_PERSON, G_X].iter().map(|g| (g.to_string(), cfg.clone())).collect();
+    ros_madair_emit::emit_parquet_with_progress(
+        input.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "http://example.org/",
+        &default_registry(),
+        &by_graph,
+        tier,
+        None,
+        None,
+        &mut |_| std::ops::ControlFlow::Continue(()),
+    )
+    .expect("emit");
+    std::fs::create_dir_all(out.join("graphs")).unwrap();
+    for (_, id, doc) in graphs() {
+        if let Some(cut) = published_graph(&doc, tier) {
+            std::fs::write(out.join("graphs").join(format!("{id}.json")), serde_json::to_vec(&cut).unwrap())
+                .unwrap();
+        }
+    }
+    out
+}
+
+fn describe(token: &str) -> String {
+    SENTINELS
+        .iter()
+        .find(|s| s.1.eq_ignore_ascii_case(token))
+        .map(|s| s.0.to_string())
+        .unwrap_or_default()
+}
+
+fn tokens() -> Vec<&'static str> {
+    SENTINELS.iter().map(|s| s.1).collect()
+}
+
+/// The inventory: every sentinel, everywhere in the tiered head as published.
+fn check_absent(tag: &str, partitioned: bool) {
+    // Control: the scan finds every sentinel in the UNTIERED head.
+    let full = head(&format!("{tag}-full"), None, partitioned);
+    let in_full = absence_scan::scan(&full, &tokens());
+    let unseen: Vec<&str> = tokens()
+        .into_iter()
+        .filter(|t| !in_full.contains_key(&t.to_ascii_lowercase()))
+        .collect();
+    assert!(unseen.is_empty(), "control: not found in the untiered head: {unseen:?}");
+
+    let tiered = head(&format!("{tag}-tiered"), Some(&tier()), partitioned);
+    let hits = absence_scan::scan(&tiered, &tokens());
+    let allowed = allowed();
+    let permits = |token: &str, file: &str| -> Option<&(String, String)> {
+        allowed.iter().find(|(t, stem)| {
+            t == token
+                && (file == stem
+                    || file.strip_prefix(stem.as_str()).is_some_and(|rest| {
+                        rest == ".parquet" || rest.starts_with('/')
+                    }))
+        })
+    };
+    let used: BTreeSet<&(String, String)> = hits
+        .iter()
+        .flat_map(|(t, places)| places.iter().filter_map(|p| permits(t, &p.file)))
+        .collect();
+    let leaks: absence_scan::Hits = hits
+        .iter()
+        .map(|(t, places)| {
+            let places: BTreeSet<_> = places
+                .iter()
+                .filter(|p| permits(t, &p.file).is_none())
+                .cloned()
+                .collect();
+            (t.clone(), places)
+        })
+        .filter(|(_, places)| !places.is_empty())
+        .collect();
+    assert!(
+        leaks.is_empty(),
+        "the tiered head names what it excludes ({} places):\n{}",
+        leaks.values().map(BTreeSet::len).sum::<usize>(),
+        absence_scan::table(&leaks, &describe)
+    );
+    // The allowed residuals are all still there: this table is a statement of
+    // what the head says, not a ceiling.
+    let gone: Vec<_> = allowed.iter().filter(|a| !used.contains(a)).collect();
+    assert!(gone.is_empty(), "allowed but no longer present (tighten the table): {gone:?}");
+}
+
+#[test]
+fn a_tiered_head_names_nothing_it_excludes() {
+    check_absent("flat", false);
+}
+
+/// The same with tiles partitioned by nodegroup: the partition directories are
+/// named after nodegroup ids.
+#[test]
+fn a_partitioned_tiered_head_names_nothing_it_excludes() {
+    check_absent("part", true);
+}
+
+fn column(head: &Path, file: &str, col: &str) -> Vec<Option<String>> {
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT CAST({col} AS VARCHAR) FROM read_parquet('{}') ORDER BY resource_id",
+            head.join(file).display()
+        ))
+        .unwrap();
+    st.query_map([], |r| r.get::<_, Option<String>>(0)).unwrap().map(|x| x.unwrap()).collect()
+}
+
+/// The descriptor rule: a descriptor whose template (in the model's descriptor
+/// function) draws on an excluded nodegroup is DROPPED, not re-rendered; one
+/// over kept fields stays. The supplied `point` is dropped when the tier
+/// excludes a geometry of the model.
+#[test]
+fn a_descriptor_over_an_excluded_field_is_dropped_and_others_kept() {
+    let tiered = head("desc-tiered", Some(&tier()), false);
+    let full = head("desc-full", None, false);
+    let resources = format!("resources_{G_BUILDING}.parquet");
+    // HALL, BARN in id order.
+    assert_eq!(
+        column(&full, &resources, "descriptor"),
+        vec![Some("Zqdescname Hall".into()), Some("Zqdescname Barn".into())]
+    );
+    assert_eq!(column(&tiered, &resources, "descriptor"), vec![None, None]);
+    assert_eq!(
+        column(&tiered, &resources, "descriptor_description"),
+        vec![Some("granary".into()), Some("byre".into())],
+        "the description is a template over a kept nodegroup"
+    );
+    assert_eq!(column(&tiered, &resources, "geo_descriptor"), vec![None, None]);
+    assert!(column(&full, &resources, "geo_descriptor")[0].as_deref().unwrap().contains("23.456789"));
+    // A model with no descriptor function keeps what it was given.
+    assert_eq!(
+        column(&tiered, &format!("resources_{G_PERSON}.parquet"), "descriptor"),
+        vec![Some("Ursula Yarrow".into())]
+    );
+}
+
+fn load(doc: &Value) -> StaticGraph {
+    StaticGraph::from_json_string(&doc.to_string()).expect("graph loads in alizarin-core")
+}
+
+fn query(w: Expr) -> Query {
+    Query { model: G_BUILDING.into(), r#where: Some(w), measures: vec![Measure::SelectIds], limit: None }
+}
+
+/// The cut graph is still a model: it loads in alizarin-core, the compiler and
+/// the reader answer on its kept fields, hydration renders them, and the
+/// excluded fields are simply not fields of it.
+#[test]
+fn the_cut_graph_loads_and_the_reader_answers_on_it() {
+    let tiered = head("graph-tiered", Some(&tier()), false);
+    let t = tier();
+    assert!(published_graph(&x_graph(), Some(&t)).is_none(), "an excluded model has no graph");
+    let cut = published_graph(&building_graph(), Some(&t)).expect("a kept model");
+    let graph = load(&cut);
+
+    let aliases: BTreeSet<&str> =
+        graph.nodes_slice().iter().filter_map(|n| n.alias.as_deref()).collect();
+    assert_eq!(
+        aliases,
+        BTreeSet::from(["building", "open", "kind", "owner", "period", "neighbour"])
+    );
+    assert_eq!(graph.nodegroups_slice().len(), 1);
+    // A kept link field no longer lists the excluded model as a target.
+    let owner = graph.get_node_by_id(N_OWNER).unwrap();
+    assert_eq!(
+        serde_json::to_value(&owner.config).unwrap()["graphs"],
+        json!([{"graphid": G_PERSON, "name": "Person"}])
+    );
+    // The descriptor function keeps the template over kept fields only.
+    let fxg = serde_json::to_value(graph.functions_x_graphs.as_ref().unwrap()).unwrap();
+    assert_eq!(fxg.as_array().unwrap().len(), 1, "the function naming an excluded node is gone");
+    assert_eq!(
+        fxg[0]["config"]["descriptor_types"],
+        json!({"description": {"nodegroup_id": NG_OPEN, "string_template": "<Kind>"}})
+    );
+
+    let duck = DuckReader::open_layers(&[tiered.as_path()]).expect("open");
+    let ids = |w: Expr| duck.resolve_ids(&query(w), &graph, &default_registry());
+    assert_eq!(
+        ids(Expr::Concept { path: "period".into(), op: ConceptOp::Is, value: P_IRON.into() }).unwrap(),
+        vec![HALL.to_string()]
+    );
+    assert_eq!(
+        ids(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) }).unwrap(),
+        vec![HALL.to_string()]
+    );
+    assert_eq!(
+        ids(Expr::HasLink { path: "neighbour".into(), target: Some(HALL.into()) }).unwrap(),
+        vec![BARN.to_string()]
+    );
+    // An excluded field is not a field of the cut graph.
+    let err = ids(Expr::Concept {
+        path: "zqnodealias_concept".into(),
+        op: ConceptOp::Is,
+        value: SC1.into(),
+    })
+    .expect_err("no such field");
+    assert!(!format!("{err:?}").contains(NG_SECRET), "{err:?}");
+    // With the FULL graph the reader still refuses it, from the manifest.
+    let full_graph = load(&building_graph());
+    let denied = duck
+        .resolve_ids(
+            &query(Expr::Concept {
+                path: "zqnodealias_concept".into(),
+                op: ConceptOp::Is,
+                value: SC1.into(),
+            }),
+            &full_graph,
+            &default_registry(),
+        )
+        .expect_err("denied");
+    assert!(format!("{denied:?}").contains("out of scope"), "{denied:?}");
+    // …and a field UNDER the excluded nodegroup, which the tier did not list.
+    let child = duck
+        .hydrate(HALL, &graph, &["en"])
+        .expect("hydrate on the cut graph");
+    let dump = child.to_string();
+    assert!(dump.contains("granary"), "{dump}");
+    assert!(!dump.to_lowercase().contains("zq"), "{dump}");
+}
+
+/// What `manifest.tier` says: the tier's name and the excluded ids — the
+/// nodegroups (with every nodegroup under them) and the models. No alias, no
+/// name, no count of records.
+#[test]
+fn manifest_tier_states_ids_only() {
+    let tiered = head("manifest-tiered", Some(&tier()), false);
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(tiered.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(
+        m["tier"],
+        json!({"name": "public", "exclude_nodegroups": [NG_SECRET, NG_CHILD], "exclude_models": [G_X]})
+    );
+    let models: Vec<&str> =
+        m["models"].as_array().unwrap().iter().map(|x| x["graph_id"].as_str().unwrap()).collect();
+    assert_eq!(models, vec![G_BUILDING, G_PERSON]);
+}
