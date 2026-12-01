@@ -92,6 +92,10 @@ const BARN: &str = "b5000000-0000-4000-8000-000000000002";
 const URSULA: &str = "b5000000-0000-4000-8000-000000000011";
 const XREC1: &str = "b5000000-0000-4000-8000-0000000000e1"; // linked from the KEPT `owner`
 const XREC2: &str = "b5000000-0000-4000-8000-0000000000e2"; // linked from `secret` only
+// A record whose model has NO graph in the input: nothing can judge it against
+// a tier. Linked from the KEPT `owner`.
+const G_GHOST: &str = "b1000000-0000-4000-8000-0000000000dd";
+const GHOST: &str = "b5000000-0000-4000-8000-0000000000d1";
 const T_SECRET_HALL: &str = "b6000000-0000-4000-8000-0000000000c1";
 
 /// Everything the tier excludes, as `(what it is, token)`. Tokens are single
@@ -154,6 +158,8 @@ const SENTINELS: &[(&str, &str)] = &[
     ("excluded model: record title", "zqxrecord"),
     ("excluded model: record value", "zqxvalue"),
     ("excluded model: record linked from a KEPT field", XREC1),
+    // --- a model the emitter was given no graph for ---
+    ("record of a model with no graph: title (as a link target)", "zqghost"),
 ];
 
 /// What a tiered head may still say about what it excludes: `(token, file)`,
@@ -391,7 +397,7 @@ fn write_corpus(dir: &Path) {
     };
     let resources = json!([
         building(HALL, "Hall", "granary",
-                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA]), N_PERIOD: P_IRON}),
+                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA, GHOST]), N_PERIOD: P_IRON}),
                  T_SECRET_HALL.to_string()),
         // The barn's KEPT `neighbour` link points at the hall: the hall's title
         // is what the link cache and the render summary would carry.
@@ -401,6 +407,7 @@ fn write_corpus(dir: &Path) {
         plain(G_PERSON, URSULA, "Ursula Yarrow", NG_PNAME, json!({N_PNAME: text("Ursula Yarrow")})),
         plain(G_X, XREC1, "Zqxrecord One", NG_X, json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1})),
         plain(G_X, XREC2, "Zqxrecord Two", NG_X, json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1})),
+        plain(G_GHOST, GHOST, "Zqghost Title", NG_PNAME, json!({N_PNAME: text("unjudged")})),
     ]);
     let rdir = dir.join("resources").join("all");
     std::fs::create_dir_all(&rdir).unwrap();
@@ -774,9 +781,11 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 }
 
 /// The snapshot id of the corpus emitted UNTIERED (flat layout) by the emitter
-/// at 94a8e49, before the cuts this file tests. None of them may change an
-/// untiered head by a byte.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "a0bf1dc1200b74e8";
+/// before the cuts this file tests. None of them may change an untiered head
+/// by a byte. (`a0bf1dc1200b74e8` at 94a8e49; re-taken at 4ae72de, with no
+/// change to the emitter, when the record of a graph-less model joined the
+/// corpus.)
+const SNAPSHOT_UNTIERED_BEFORE: &str = "8ca6a24da4208742";
 
 #[test]
 fn untiered_bytes_are_unchanged() {
