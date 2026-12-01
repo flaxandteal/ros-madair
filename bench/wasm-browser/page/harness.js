@@ -143,6 +143,24 @@ async function openDataset(name) {
   return { db, conn, worker, q, version, views, textIndex, compiler, caps, hasResources: !!views.resources };
 }
 
+// A case's `date`: a condition on a dated field given as the person would say
+// it, turned into the query's `where` with `Compiler.quantizeOrdered` (format 8:
+// a dated value has two keys, its first day and — `"upper"` — its last).
+//   {op: "range", alias, from, to}   lo = lower(from), hi = upper(to)
+//   {op: "before", alias, value}     key = lower(value)
+//   {op: "after", alias, value}      key = upper(value)
+// The keys are i64: spliced into the JSON text as decimal strings.
+function dateQuery(c, o) {
+  const d = c.date;
+  if (!d) return null;
+  const key = (raw, end) => o.compiler.quantizeOrdered(c.query.model, d.alias, raw, end);
+  const path = JSON.stringify(d.alias);
+  const where = d.op === 'range' ? `{"range":{"path":${path},"lo":${key(d.from)},"hi":${key(d.to, 'upper')}}}`
+    : d.op === 'before' ? `{"before":{"path":${path},"key":${key(d.value, 'lower')}}}`
+      : `{"after":{"path":${path},"key":${key(d.value, 'upper')}}}`;
+  return JSON.stringify({ ...c.query, where: '@@W@@' }).replace('"@@W@@"', where);
+}
+
 // One case's answer, in the shape the native example writes.
 async function answer(c, o) {
   const gaps = () => JSON.parse(o.textIndex.gaps);
@@ -157,8 +175,9 @@ async function answer(c, o) {
     case 'ids': {
       // `compile` does not see the text index: textGaps refuses what it cannot
       // answer (no index; a condition on fields no layer indexes).
-      const fieldGaps = JSON.parse(o.compiler.textGaps(JSON.stringify(c.query), o.textIndex));
-      const sql = o.compiler.compile(JSON.stringify(c.query), ...o.caps);
+      const query = dateQuery(c, o) ?? JSON.stringify(c.query);
+      const fieldGaps = JSON.parse(o.compiler.textGaps(query, o.textIndex));
+      const sql = o.compiler.compile(query, ...o.caps);
       return { ids: (await o.q(sql)).map(r => r.resource_id).sort(), field_gaps: fieldGaps };
     }
     case 'facets': {

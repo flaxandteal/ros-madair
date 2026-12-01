@@ -1,5 +1,5 @@
 {
- "about": "Cases the page (page/harness.js) and the native reader (crates/ros-madair-duck/examples/wasm_browser_native.rs) both answer. `expect` is checked on top of agreement: refused (an error; a string = the error must contain it), indexRefused (TextIndex.refusal is set), fieldGaps (how many fields a layer's text store lacks), gaps (text gaps reported), langs (label languages), text (a label with exactly this text), hits / minHits.",
+ "about": "Cases the page (page/harness.js) and the native reader (crates/ros-madair-duck/examples/wasm_browser_native.rs) both answer. `expect` is checked on top of agreement: refused (an error; a string = the error must contain it), indexRefused (TextIndex.refusal is set), fieldGaps (how many fields a layer's text store lacks), gaps (text gaps reported), langs (label languages), text (a label with exactly this text), hits / minHits, spans (an ordered facet over a dated field says its values span buckets, and its counts sum to more than the records with a value). A case's `date` ({op: range|before|after, alias, from/to or value}) is a condition on a dated field, quantised on each side (`Compiler.quantizeOrdered` with its `end`; `quantize_ordered_bounds`).",
  "datasets": {
   "zipf": {
    "layers": [
@@ -1096,6 +1096,448 @@
    "expect": {
     "gaps": true,
     "minHits": 1
+   }
+  },
+  {
+   "id": "mixed/date range, overlap (March to June 1200: years, seasons and intervals that cover it)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "1200-03",
+    "to": "1200-06",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/date in one year (1450)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "1450",
+    "to": "1450",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/date range before every closed value (0300 to 0400: only open starts match)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "0300",
+    "to": "0400",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/date range after every closed value (2100: only open ends match)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "2100",
+    "to": "2100",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/date range, an interval as the endpoint (1000/1100)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "1000/1100",
+    "to": "1000/1100",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/date before 0700 (wholly before; no open end)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "before",
+    "value": "0700",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/date after 1900 (wholly after; no open start)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "after",
+    "value": "1900",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed/facet ordered (dated by century: a value counts in every bucket it overlaps)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "dated",
+      "boundaries": []
+     }
+    }
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "dated",
+    "raw": [
+     "0700",
+     "0800",
+     "0900",
+     "1000",
+     "1100",
+     "1200",
+     "1300",
+     "1400",
+     "1500",
+     "1600",
+     "1700",
+     "1800",
+     "1900"
+    ]
+   },
+   "expect": {
+    "spans": true
+   }
+  },
+  {
+   "id": "mixed/facet ordered (dated, quarter centuries) + date filter",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "concept": {
+      "path": "period",
+      "op": "descendant_or_self_of",
+      "value": "e2d711da-b879-5d93-baac-22de4ded97e4"
+     }
+    }
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "dated",
+      "boundaries": []
+     }
+    }
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "dated",
+    "raw": [
+     "1000",
+     "1025",
+     "1050",
+     "1075",
+     "1100"
+    ]
+   },
+   "expect": {
+    "spans": true
+   }
+  },
+  {
+   "id": "mixed+overlay/date range, overlap (March to June 1200: years, seasons and intervals that cover it)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "1200-03",
+    "to": "1200-06",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/date in one year (1450)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "1450",
+    "to": "1450",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/date range before every closed value (0300 to 0400: only open starts match)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "0300",
+    "to": "0400",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/date range after every closed value (2100: only open ends match)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "2100",
+    "to": "2100",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/date range, an interval as the endpoint (1000/1100)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "range",
+    "from": "1000/1100",
+    "to": "1000/1100",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/date before 0700 (wholly before; no open end)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "before",
+    "value": "0700",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/date after 1900 (wholly after; no open start)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "date": {
+    "op": "after",
+    "value": "1900",
+    "alias": "dated"
+   },
+   "expect": {
+    "minIds": 1
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (dated by century: a value counts in every bucket it overlaps)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ]
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "dated",
+      "boundaries": []
+     }
+    }
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "dated",
+    "raw": [
+     "0700",
+     "0800",
+     "0900",
+     "1000",
+     "1100",
+     "1200",
+     "1300",
+     "1400",
+     "1500",
+     "1600",
+     "1700",
+     "1800",
+     "1900"
+    ]
+   },
+   "expect": {
+    "spans": true
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (dated, quarter centuries) + date filter",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "concept": {
+      "path": "period",
+      "op": "descendant_or_self_of",
+      "value": "e2d711da-b879-5d93-baac-22de4ded97e4"
+     }
+    }
+   },
+   "facets": [
+    {
+     "ordered": {
+      "field": "dated",
+      "boundaries": []
+     }
+    }
+   ],
+   "quantize": {
+    "facet": 0,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "alias": "dated",
+    "raw": [
+     "1000",
+     "1025",
+     "1050",
+     "1075",
+     "1100"
+    ]
+   },
+   "expect": {
+    "spans": true
    }
   }
  ]

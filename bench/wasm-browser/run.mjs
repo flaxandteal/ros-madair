@@ -186,6 +186,14 @@ function expectation(c, verdict, browser, run) {
   if (e.text && !browser.rows?.some(r => r.text === e.text)) out.push(`expected a label "${e.text}"`);
   if (e.hits === 0 && browser.hits?.length !== 0) out.push('expected no hits');
   if (e.minHits && !(browser.hits?.length >= e.minHits)) out.push(`expected at least ${e.minHits} hits`);
+  if (e.minIds && !(browser.ids?.length >= e.minIds)) out.push(`expected at least ${e.minIds} ids`);
+  if (e.spans) {
+    // An ordered facet over a dated field: it says so, and it shows (the counts
+    // add up to more than the records that have a value).
+    const [r, f] = [browser.results, browser.results?.facets?.[0]];
+    if (!f?.spans) out.push('expected the facet to carry `spans`');
+    else if (!(f.buckets.reduce((n, b) => n + b.count, 0) > r.total - f.missing)) out.push('expected bucket counts to sum to more than the records with a value');
+  }
   return out;
 }
 

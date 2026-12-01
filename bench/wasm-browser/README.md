@@ -6,7 +6,8 @@ against the native reader's for the same head.
 
 What it covers: `Compiler.compile` with a `text` filter, `Compiler.compileSearch`,
 `TextIndex` (`viewSql`, `footerSql`, `addFooters`, `gaps`, `refusal`, `require`, `stats`),
-`Compiler.compileFacets` / `FacetPlan.sql` / `FacetPlan.assemble`, `Compiler.quantizeOrdered`,
+`Compiler.compileFacets` / `FacetPlan.sql` / `FacetPlan.assemble`, `Compiler.quantizeOrdered`
+(with its format 8 `end`), date `range` / `before` / `after` conditions,
 `conceptLabelsViewSql`, `tokenize`, `textTokenizerId`.
 
 | file | |
@@ -58,7 +59,7 @@ included: 3 to 9 extra requests per search here, where the registered name
 | `zipf` | `text-1M/zipf-head` | 141 MiB | 250,000 documents with a text index (`bench/text/gen_text_corpus.py`): search over a large file |
 | `aat` | `labels-aat/head` | 1.5 MiB | 5,563 Getty AAT concepts in two collections, 2,000 records: roll-up, labels |
 | `aat2` | `aat` + `labels-aat/overlay-synonyms` | | a labels-only overlay: one preferred label replaced, 556 hidden labels added |
-| `mixed` | `mixed-base` | 7.0 MiB | 20,000 Sites and 40 Parishes with a concept hierarchy labelled in English and Irish, dates, links and a text index on `title`: every facet kind on one corpus |
+| `mixed` | `mixed-base` | 7.0 MiB | 20,000 Sites and 40 Parishes with a concept hierarchy labelled in English and Irish, dates (`built`, full days; `dated`, an `edtf` field of years, months, days, approximate years, 25-year intervals, seasons, open starts, open ends and a few unreadable sets), links and a text index on `title`: every facet kind on one corpus |
 | `mixed2` | `mixed-base` + `mixed-overlay` | | 200 Sites re-emitted, 50 added |
 | `mixed-gap` | `mixed-base` + `mixed-overlay-notext` | | the same overlay emitted without a text index |
 | `mixed-notes` | `mixed-base` + `mixed-overlay-notes` | | the same overlay with `notes` indexed too, over a base that indexes `title` only |
@@ -147,6 +148,50 @@ two-layer dataset it uses its own port of the native reader's `shadow_set_union`
 `shadow_set_union_under`, because the package has no export for them; and it reads the topmost
 layer's concept catalogue, which is only right because the two mixed layers' catalogues are
 identical.
+
+## Results, third pass: format 8 (dates as intervals)
+
+`results/format8/`, on `feat/date-intervals` merged with `feat/multihop` a4c5326. Every head
+re-emitted at format 8 with alizarin 153 (copies under `rm-bench-data/wasm-browser/f8/`; the
+format 7 heads elsewhere were not touched), the mixed corpus with its new `dated` field. Same
+browser, duckdb-wasm 1.33.1-dev57.0 (DuckDB v1.5.4), range reads, registered names. Package:
+`ros_madair_wasm_bg.wasm` 1,964,327 bytes.
+
+| run | what | cases agreeing with native |
+|---|---|--:|
+| `results-format8` | the 60 cases of the second pass and 18 date cases | 78 of 78 |
+| `results-format8-entry` | the same with `--entry-universe` | 78 of 78 |
+
+The date cases (`cases.json`: a case's `date` is a condition as a person would say it; the page
+turns it into keys with `quantizeOrdered(model, alias, raw[, "upper"])`, the native example with
+`quantize_ordered_bounds`). Cold, after the open; requests / KiB of the heads' files:
+
+| case | ids or total | `mixed` | `mixed` + overlay |
+|---|--:|--:|--:|
+| range with overlap, March to June 1200 (years, seasons and intervals covering it) | 443 / 445 | 4 / 112 | 6 / 144 |
+| in one year (1450) | 310 | 3 / 96 | 5 / 128 |
+| 0300 to 0400, before every closed value: only open starts match | 444 / 446 | 1 / 16 | 3 / 48 |
+| 2100, after every closed value: only open ends match | 223 | 1 / 16 | 3 / 48 |
+| an interval as the endpoint (`1000/1100`) | 1598 / 1602 | 4 / 112 | 6 / 144 |
+| `before` 0700 | 1200 / 1116 | 3 / 96 | 5 / 128 |
+| `after` 1900 | 1156 / 1158 | 2 / 32 | 4 / 64 |
+| facet `dated` by century, no filter (counts sum to more than the records: `spans`) | 20000 / 20050 | 35 / 752 | 37 / 784 |
+| … with `--entry-universe` | | 8 / 272 | 13 / 467 |
+| facet `dated`, quarter centuries, with a concept filter | 6818 / 6881 | 11 / 416 | 13 / 448 |
+
+- The open-ended values are found over HTTP, and cheaply: the range only open starts can match
+  is one 16 KiB request on the single head. The closed-rows branch of the overlap reads nothing
+  (every row group pruned on `q_lo` / `q_hi`) and the open-rows branch goes to the row group
+  `open_ends` points at.
+- duckdb-wasm reads in 16 KiB blocks, so its request counts are lower than native DuckDB's with
+  httpfs for the same statement (measured natively on the 1M bench head: 13 requests, 207 kB
+  for a two-branch overlap).
+- The page's own port of the layered views needed no change: it selects `*` from each layer's
+  ordered store, so the format 8 columns ride along. A page that lists the columns must list
+  the new ones (`docs/consumer-handoff-format8.md`).
+- The 60 earlier cases agree as before on the re-emitted heads. The Zipf head's text store now
+  carries `rm.text.fields` (it is no longer "a store written before" that key), so the case of
+  that name is answered from the key; both sides still agree.
 
 ## Results, second pass: field refusal and the unfiltered facet
 

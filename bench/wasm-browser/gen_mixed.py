@@ -7,7 +7,7 @@ every store a facet reads, so each facet kind can be checked on the same data.
 
 Writes two emit inputs, both a function of this code (no RNG):
 
-  <out_dir>/base/      Site (title, notes, period, built, parish) and Parish (name),
+  <out_dir>/base/      Site (title, notes, period, built, parish, dated) and Parish (name),
                        with a `Periods` collection labelled in English and Irish:
 
                          medieval -> early medieval, late medieval
@@ -21,6 +21,12 @@ Writes two emit inputs, both a function of this code (no RNG):
 
 Site i: no period when i % 11 == 0, no date when i % 7 == 0, no parish when
 i % 5 == 0, two parishes when i % 13 == 0.
+
+`built` is a `date` field holding full days. `dated` (format 8) is an `edtf`
+field whose values are intervals of days: a year, a month, a day, an approximate
+year, a 25-year interval, a season, and — rarely — an open start (`../YYYY`), an
+open end (`YYYY/..`) and a set, which is not readable and so not indexed. No
+`dated` when i % 9 == 0. Years run 600 to 1999, as `built`'s do.
 """
 import argparse
 import json
@@ -92,8 +98,34 @@ def model(graph, name, fields):
 
 SITE_FIELDS = [("title", "string", None), ("notes", "string", None),
                ("period", "concept", {"rdmCollection": COLLECTION}),
-               ("built", "date", None), ("parish", "resource-instance-list", None)]
-TITLE, NOTES, PERIOD, BUILT, PARISH = range(5)
+               ("built", "date", None), ("parish", "resource-instance-list", None),
+               ("dated", "edtf", None)]
+TITLE, NOTES, PERIOD, BUILT, PARISH, DATED = range(6)
+
+
+def dated(i, k):
+    """Site i's `dated` value (None = no value)."""
+    if i % 9 == 0:
+        return None
+    y = 600 + (k * 53) % 1400
+    form = i % 8
+    if form == 1:
+        return "%04d-%02d" % (y, 1 + k % 12)
+    if form == 2:
+        return "%04d-%02d-%02d" % (y, 1 + k % 12, 1 + k % 28)
+    if form == 3:
+        return "%04d~" % y
+    if form == 4:
+        return "%04d/%04d" % (y, y + 25)
+    if form == 5 and i % 40 == 5:
+        return "../%04d" % y
+    if form == 6:
+        return "%04d-21" % y
+    if form == 7 and i % 80 == 7:
+        return "%04d/.." % y
+    if form == 7 and i % 200 == 15:
+        return "[%04d,%04d]" % (y, y + 1)
+    return "%04d" % y
 
 
 def site_id(i):
@@ -139,6 +171,9 @@ def site(i, overlay=False):
         if i % 13 == 0:
             targets.append(parish_id((k + 17) % N_PARISHES))
         fields[PARISH] = [{"resourceId": t} for t in targets]
+    when = dated(i, k)
+    if when is not None:
+        fields[DATED] = when
     return resource(G_SITE, site_id(i), title, fields)
 
 
