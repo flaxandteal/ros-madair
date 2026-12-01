@@ -1,0 +1,17 @@
+corpus <rm-bench-data>/1M | layers 1 | threads 8 | 20 warm runs
+case                                                           total  count p50  count p95  facet p50  facet p95    ref p50  entry p50     buckets
+role / all Buildings                                           76760       4.41       4.72      13.05      14.39      24.20      10.71  =  5 of 5 (top 45924, missing 0)
+role / Buildings in bbox F2@10                                    10       3.87       4.13       9.00       9.46       9.14       9.05  =  3 of 3 (top 7, missing 0)
+role / Buildings in bbox F2@100                                  100       3.86       4.05       9.34       9.82       9.82       9.79  =  5 of 5 (top 57, missing 0)
+role / Buildings in bbox F2@1000                                1000       4.19       4.58       9.74      10.61       9.74       9.92  =  5 of 5 (top 607, missing 0)
+role / Buildings in bbox F2@10000                              10001       4.90       5.05      11.42      12.14      11.74      11.35  =  5 of 5 (top 5958, missing 0)
+role / Buildings -keyholder-> Person -member_of-> seed Org      2986      10.22      11.92      16.14      18.92      16.83      17.62  =  5 of 5 (top 1806, missing 0)
+keyholder top 10 / all Buildings                               76760       4.97       5.22      34.02      35.53      41.19      32.62  =  10 of 57138 (top 1640, missing 19234)
+member_of top 10 / all Persons                                 76760       4.91       5.33      17.69      18.09      23.72      15.93  =  10 of 7675 (top 2112, missing 25671)
+role + keyholder top 10 / all Buildings (one request)          76760       4.77       5.44      42.50      45.89      56.31      39.09  =  5 of 5 (top 45924, missing 0); 10 of 57138 (top 1640, missing 19234)
+role / C1 (role = Shelter in the C1 bbox)                        805       7.02       8.51      12.79      13.37      13.25      12.83  =  1 of 1 (top 805, missing 0)
+wrote <rm-bench-data>/wasm-browser/p2/facet_bench-1M.json
+
+real	0m13.762s
+user	0m52.672s
+sys	0m8.044s
