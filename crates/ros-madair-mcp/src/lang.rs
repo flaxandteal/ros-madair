@@ -272,35 +272,44 @@ pub fn has_folded_accent(text: &str) -> bool {
     accented_tokens(text).join(" ") != tokenize(text).join(" ")
 }
 
-/// Among candidates that are ALL the guess once accents are folded, the one
-/// written as the guess is written, accents included.
+fn folded_key(text: &str, irish: bool) -> String {
+    let tokens = tokenize(text);
+    let lead = article_lead(&tokens, irish);
+    tokens[lead..].join(" ")
+}
+
+/// Among candidates that are ALL the SAME guessed name once accents are
+/// folded, the one written as that name is written, accents included.
 ///
 /// `names` are the guess's alternatives; `candidates` gives, per candidate,
-/// the stored texts it may have been matched on. Returns the index of the
-/// only candidate one of whose texts equals, accents kept, a name that
-/// carries an accent. `None` when no name carries one (a guess without
-/// accents does not choose: `Sean` may be either `Sean` or `Seán`), or when
-/// none or several candidates are written that way.
+/// the stored texts it may have been matched on. A name chooses only when it
+/// carries an accent (a guess without accents does not choose: `Sean` may be
+/// either `Sean` or `Seán`), when EVERY candidate has a text equal to it with
+/// accents folded (candidates reached through different alternative names are
+/// different readings, not spellings of one name, and stay a choice), and when
+/// exactly one candidate has a text equal to it with accents kept. Returns
+/// that candidate's index.
 pub fn accent_pick<S: AsRef<str>>(names: &[String], candidates: &[Vec<S>], irish: bool) -> Option<usize> {
-    let keys: Vec<String> = names
-        .iter()
-        .filter(|n| has_folded_accent(n))
-        .map(|n| accented_key(n, irish))
-        .filter(|k| !k.is_empty())
-        .collect();
-    if keys.is_empty() {
-        return None;
-    }
-    let mut hit = None;
-    for (i, texts) in candidates.iter().enumerate() {
-        if texts.iter().any(|t| keys.contains(&accented_key(t.as_ref(), irish))) {
-            if hit.is_some() {
-                return None;
-            }
-            hit = Some(i);
+    for name in names.iter().filter(|n| has_folded_accent(n)) {
+        let (folded, accented) = (folded_key(name, irish), accented_key(name, irish));
+        if folded.is_empty() {
+            continue;
+        }
+        let same_name = |texts: &Vec<S>| texts.iter().any(|t| folded_key(t.as_ref(), irish) == folded);
+        if !candidates.iter().all(same_name) {
+            continue;
+        }
+        let written: Vec<usize> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, texts)| texts.iter().any(|t| accented_key(t.as_ref(), irish) == accented))
+            .map(|(i, _)| i)
+            .collect();
+        if let [only] = written[..] {
+            return Some(only);
         }
     }
-    hit
+    None
 }
 
 #[cfg(test)]
@@ -399,5 +408,12 @@ mod tests {
         // An alias counts as well as the name.
         assert_eq!(accent_pick(&["Órla".into()], &[vec!["Orla"], vec!["Nuala", "Órla"]], true), Some(1));
         assert!(has_folded_accent("Seán") && !has_folded_accent("Sean"));
+        // Two alternative names that are two different records: not spellings
+        // of one name, so nothing is chosen (found in a blind run: the inn
+        // "An Eascann Órga" and a person known as "an Eascann").
+        assert_eq!(
+            accent_pick(&["Eascann Órga".into(), "Eascann".into()], &[vec!["An Eascann Órga"], vec!["an Eascann"]], true),
+            None
+        );
     }
 }

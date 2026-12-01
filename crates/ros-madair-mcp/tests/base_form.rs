@@ -322,6 +322,19 @@ fn an_accented_name_prefers_the_record_written_with_the_accents() {
 }
 
 #[test]
+fn alternative_names_that_are_different_records_stay_a_choice() {
+    // "Eascann Órga" is the inn; "Eascann" is the person known as "an
+    // Eascann". Two names, two records: the accent in one of them settles
+    // nothing (a blind participant sent exactly this list).
+    let s = irish();
+    let v = ok(&s, "find", json!({"name": ["Eascann Órga", "Eascann"]}));
+    assert_eq!(v["status"], "candidates", "{v}");
+    let found = ids(&v);
+    assert!(found.contains(&ait(1)) && found.contains(&duine(3)), "{v}");
+    assert!(!v.to_string().contains("different accents"), "{v}");
+}
+
+#[test]
 fn a_name_without_accents_reports_both_records() {
     let s = irish();
     let v = ok(&s, "find", json!({"name": "Sean Mor"}));
