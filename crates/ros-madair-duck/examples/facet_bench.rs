@@ -15,7 +15,14 @@
 //! - `count`: `count_records_linked` of the query — what resolving the matching
 //!   set costs on its own;
 //! - `facet`: `facet_counts_linked` of the query with the case's facet(s) — the
-//!   matching set plus the grouped counts, in one statement.
+//!   matching set plus the grouped counts, in one statement;
+//! - `ref`: the same through `facet_counts_reference_plan` — the statement as it
+//!   was before a query with no `where` was special-cased (base set from the
+//!   tiles, every facet store semijoined to it). Its answer must equal `facet`'s;
+//! - `entry`: the same through `facet_counts_from_entry_table` (the base set of
+//!   a query with no `where` from the entry table). Whether its answer equals
+//!   `facet`'s is reported (`=` / `DIFFERS`): it need not on a corpus that has
+//!   resources with no tiles.
 //!
 //! `--overlay <dir>` opens `[head, dir]` as a two-layer reader, to measure what
 //! layer composition costs. `--make-overlay <dir>` writes such an overlay with
@@ -269,9 +276,10 @@ fn main() {
     }
 
     println!(
-        "{:<58} {:>9} {:>10} {:>10} {:>10} {:>10}  buckets",
-        "case", "total", "count p50", "count p95", "facet p50", "facet p95"
+        "{:<58} {:>9} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>2}  buckets",
+        "case", "total", "count p50", "count p95", "facet p50", "facet p95", "ref p50", "entry p50", ""
     );
+    let expansion = ros_madair_duck::OntologyExpansion::default();
     let mut records = Vec::new();
     for (label, model, w, specs) in cases {
         let q = corpus.query(model, w);
@@ -292,6 +300,20 @@ fn main() {
                 r.total
             ));
         }
+        let (r50, _, reference) = timed(|| {
+            reader
+                .facet_counts_reference_plan(&q, root, &linked, &corpus.registry, &expansion, &specs)
+                .unwrap_or_else(|e| die(format!("{label}: reference plan: {e}")))
+        });
+        if reference != r {
+            die(format!("{label}: the reference plan answers differently"));
+        }
+        let (e50, _, entry) = timed(|| {
+            reader
+                .facet_counts_from_entry_table(&q, root, &linked, &corpus.registry, &expansion, &specs)
+                .unwrap_or_else(|e| die(format!("{label}: entry-table plan: {e}")))
+        });
+        let entry_same = if entry == r { "=" } else { "DIFFERS" };
         let shape: Vec<String> = r
             .facets
             .iter()
@@ -306,13 +328,16 @@ fn main() {
             })
             .collect();
         println!(
-            "{label:<58} {n:>9} {c50:>10.2} {c95:>10.2} {f50:>10.2} {f95:>10.2}  {}",
+            "{label:<58} {n:>9} {c50:>10.2} {c95:>10.2} {f50:>10.2} {f95:>10.2} {r50:>10.2} {e50:>10.2} {entry_same:>2}  {}",
             shape.join("; ")
         );
         records.push(json!({
             "case": label, "total": n, "threads": threads, "layers": layers.len(),
             "count_p50_ms": (c50 * 100.0).round() / 100.0, "count_p95_ms": (c95 * 100.0).round() / 100.0,
             "facet_p50_ms": (f50 * 100.0).round() / 100.0, "facet_p95_ms": (f95 * 100.0).round() / 100.0,
+            "reference_plan_p50_ms": (r50 * 100.0).round() / 100.0,
+            "entry_table_p50_ms": (e50 * 100.0).round() / 100.0,
+            "entry_table_total": entry.total, "entry_table_same_answer": entry == r,
             "facets": r,
         }));
     }

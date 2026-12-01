@@ -131,11 +131,11 @@ fn main() {
                 let g = ds.model_of(&q);
                 ds.reader
                     .resolve_ids_linked(&q, g, &ds.others(&g.graphid), &registry)
-                    .map(|mut ids| {
-                        ids.sort();
-                        json!({ "ids": ids })
-                    })
                     .map_err(|e| e.to_string())
+                    .and_then(|mut ids| {
+                        ids.sort();
+                        Ok(json!({ "ids": ids, "field_gaps": query_field_gaps(ds, &q)? }))
+                    })
             }
             Some("facets") => facets(ds, case, &registry),
             Some("labels") => labels(ds, case),
@@ -161,6 +161,23 @@ fn gaps(gaps: &[ros_madair_duck::TextGap]) -> Value {
             .map(|g| json!({ "layer": g.layer, "store": g.store }))
             .collect(),
     )
+}
+
+fn field_gaps(gaps: &[ros_madair_duck::TextFieldGap]) -> Value {
+    Value::Array(
+        gaps.iter()
+            .map(|g| json!({ "layer": g.layer, "store": g.store, "field": g.field }))
+            .collect(),
+    )
+}
+
+/// The fields `q`'s text conditions name that a layer's text store lacks.
+fn query_field_gaps(ds: &Dataset, q: &Query) -> Result<Value, String> {
+    let g = ds.model_of(q);
+    ds.reader
+        .text_field_gaps(q, g, &ds.others(&g.graphid), &Default::default())
+        .map(|gaps| field_gaps(&gaps))
+        .map_err(|e| e.to_string())
 }
 
 fn search(
@@ -199,6 +216,7 @@ fn search(
             "resource_id": h.resource_id, "graph_id": h.graph_id, "score": h.score,
         })).collect::<Vec<_>>(),
         "gaps": gaps(&answer.unindexed),
+        "field_gaps": field_gaps(&answer.unindexed_fields),
     }))
 }
 
@@ -233,7 +251,11 @@ fn facets(
         .reader
         .facet_counts_linked(&q, g, &ds.others(&g.graphid), registry, &specs)
         .map_err(|e| e.to_string())?;
-    Ok(json!({ "results": results, "boundaries": boundaries }))
+    Ok(json!({
+        "results": results,
+        "boundaries": boundaries,
+        "field_gaps": query_field_gaps(ds, &q)?,
+    }))
 }
 
 /// Every row the reader's vocabulary holds for the case's concept, as
