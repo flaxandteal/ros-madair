@@ -1,7 +1,13 @@
 # Layer composition: stacked heads against alizarin's `composeResourceLayers`
 
-*2026-12-01. Describes behaviour as built; nothing here was changed. Every statement about the
-reader is pinned in `crates/ros-madair-duck/tests/layer_composition.rs`.*
+*2026-12-01. Describes behaviour as built. Every statement about the reader is pinned in
+`crates/ros-madair-duck/tests/layer_composition.rs`.*
+
+**Since this note was first written a layer can declare how it composes** (`manifest.compose`,
+emitter `--compose contribute`): see "As built: each layer declares its mode" below. That
+declaration is PROVISIONAL. A head that declares nothing is an **edit** layer and behaves
+exactly as described in the first half of this note, which is therefore still the description
+of every existing head.
 
 A publisher with layered data has two routes to a reader:
 
@@ -11,8 +17,9 @@ A publisher with layered data has two routes to a reader:
 2. **Emit per layer, stack at read.** Emit one head per layer and open them together
    (`DuckReader::open_layers`, base first).
 
-The two routes give the same resources **only for some shapes of overlay**. This note says
-which, and what to do about the rest.
+With undeclared (edit) layers the two routes give the same resources **only for some shapes of
+overlay**. This note says which, and what to do about the rest; an overlay declared
+**contributing** gives alizarin's result in every case of the table.
 
 ## The two rules
 
@@ -28,8 +35,8 @@ which, and what to do about the rest.
 - A **cardinality-n** nodegroup keeps every tile whose id is distinct. This is the only way a
   list grows across layers, and why a consumer gives each layer its own tile-id namespace.
 
-**Rós Madair's layered views** (`shadow_set_union` / `shadow_set_union_under` in
-`ros-madair-duck/src/lib.rs`): the topmost layer holding *any* tile for a
+**Rós Madair's layered views, edit layers** (`ros-madair-compile/src/layering.rs`): the
+topmost layer holding *any* tile for a
 `(resource_id, nodegroup_id)` pair hides every lower layer's tiles for that pair. Tile ids,
 cardinality and parent tiles are not consulted; the reader composes without a graph. The stores
 derived from tiles (concept index, ordered index, edges, reverse edges, text postings) are
@@ -37,16 +44,18 @@ hidden with the tile they came from, so filters and facets always agree with the
 
 ## Case by case
 
-| | Overlay does | alizarin | RM stack | Same? |
-|---|---|---|---|---|
-| a | sets a single-valued field in a top-level cardinality-1 nodegroup the base also holds (same tile id, or another) | overlay's tile only; the base tile's other fields are not inherited | the same | **yes** |
-| a′ | restates a cardinality-1 nodegroup nested under *one* tile of a cardinality-n parent | replaces the child under that parent; children under other parents stay | the overlay's child is the only one left for the resource | **no** |
-| a″ | overrides a cardinality-1 tile, under another tile id, that has child tiles below | children re-parented onto the overlay's tile | children kept, still naming the base tile (now absent) as parent | values yes, `parenttile_id` **no** |
-| b | adds a tile (new tile id) to a cardinality-n nodegroup | both tiles: the list grows | overlay's tile only: the list is replaced | **no** |
-| b′ | writes a cardinality-n tile under the base's tile id | overlay's tile only (and a warning: almost always a missing namespace) | overlay's tile only | yes |
-| c | changes a concept-list / resource-instance-list value inside one tile | overlay's list; values are never merged within a tile | the same | **yes** |
-| d | holds only a nodegroup the base lacks | union of both layers' nodegroups | the same | **yes** (but see "A reader fault" below) |
-| e | (derived stores for all of the above) | n/a | agree with the RM tiles in every case | n/a |
+The last column is the same stack with the overlay declared contributing.
+
+| | Overlay does | alizarin | RM stack, edit overlay | Same? | contributing overlay |
+|---|---|---|---|---|---|
+| a | sets a single-valued field in a top-level cardinality-1 nodegroup the base also holds (same tile id, or another) | overlay's tile only; the base tile's other fields are not inherited | the same | **yes** | as alizarin |
+| a′ | restates a cardinality-1 nodegroup nested under *one* tile of a cardinality-n parent | replaces the child under that parent; children under other parents stay | the overlay's child is the only one left for the resource | **no** | as alizarin |
+| a″ | overrides a cardinality-1 tile, under another tile id, that has child tiles below | children re-parented onto the overlay's tile | children kept, still naming the base tile (now absent) as parent | values yes, `parenttile_id` **no** | as alizarin: children re-parented (in `resource_tiles`, `hydrate`, `hydrate_layers`) |
+| b | adds a tile (new tile id) to a cardinality-n nodegroup | both tiles: the list grows | overlay's tile only: the list is replaced | **no** | as alizarin: the list grows |
+| b′ | writes a cardinality-n tile under the base's tile id | overlay's tile only (and a warning: almost always a missing namespace) | overlay's tile only | yes | as alizarin |
+| c | changes a concept-list / resource-instance-list value inside one tile | overlay's list; values are never merged within a tile | the same | **yes** | as alizarin |
+| d | holds only a nodegroup the base lacks | union of both layers' nodegroups | the same | **yes** (but see "A reader fault" below) | as alizarin |
+| e | (derived stores for all of the above) | n/a | agree with the RM tiles in every case | n/a | agree with the RM tiles in every case |
 
 "Fields left blank are inherited", as a consumer may describe alizarin's behaviour, holds when
 each field is its own nodegroup: a blank field is then an absent tile (case d), not a blank in
@@ -66,15 +75,21 @@ campaign layer: Ferrymen  enemies tile t2 -> Ash Cult        (its own tile names
   Wardens` no longer matches Ferrymen, a link facet has no Toll Wardens bucket for it, and
   `cited_by` from Toll Wardens does not list it.
 
-The free function `ros_madair_duck::hydrate_layers` is the exception inside RM: it gathers each
-layer's tiles separately and composes them with alizarin's own two primitives, so the *tree* it
-renders for Ferrymen shows both enemies while every *query* over the same stack sees one. A
-consumer that both queries a stack and renders with `hydrate_layers` will see that disagreement
-in exactly cases a′ and b.
+With the campaign layer emitted `--compose contribute`, the stack gives alizarin's answer: both
+enemies, in the tiles, the filters, the facets and `cited_by`.
+
+The free function `ros_madair_duck::hydrate_layers` **used to be** the exception inside RM: it
+composed every stack with alizarin's own two primitives, so the *tree* it rendered for Ferrymen
+showed both enemies while every *query* over the same (edit) stack saw one. It now composes by
+the layers' declarations, as the views do, and renders what the queries see. **This changes
+what an existing consumer of `hydrate_layers` renders for an undeclared stack in cases a′ and
+b**: the overlay's tiles only, where it showed the union. A consumer that wants the union
+declares the overlay contributing.
 
 ## What a publisher must do to get alizarin's result
 
-Any one of:
+Declare the overlay contributing (`--compose contribute`, see "As built" below), or, with edit
+layers, any one of:
 
 - **Compose before emit** (route 1). The head holds alizarin's output; nothing is composed at
   read. This is the only route that is right for every case, and the one to use when
@@ -88,24 +103,6 @@ Any one of:
   `(resource, nodegroup)`, stacking is a plain union (case d) and the rules cannot differ.
 - For a″, use alizarin's canonical tile ids for cardinality-1 nodegroups (the same id in every
   layer), so there is no discarded parent to point at.
-
-## What a read-side "append" mode would cost
-
-Not built, and not proposed. To make a stack answer as alizarin for case b the reader would
-shadow a cardinality-n nodegroup by `(resource_id, tileid)` instead of
-`(resource_id, nodegroup_id)`, in the `tiles` view and in every store derived from tiles:
-`concept_index` and `ordered_index` (they carry `tile_id`), `edges` and `edges_rev` (they carry
-`src_tile`), and the text postings, which are per `(term, resource, field)` with no tile id and
-would need one added (a schema change to `text_*.parquet`) or the lower layer's postings would
-be all-or-nothing. The reader would also have to know each nodegroup's cardinality, and for a′
-its parent, when it builds the views; today it opens a stack with no graph. That means either a
-graph argument to every layered opener or a per-nodegroup cardinality list written into the
-head (a manifest or sidecar addition, and with it a `FORMAT_VERSION` decision, since a reader
-that ignored the list would silently compose the old way). The anti-join key would no longer be
-the tiles' clustering-friendly pair, so the layered scan costs measured in `facets.md` would
-need re-measuring. And a clearing overlay (a tile re-emitted with a value removed) would stop
-hiding the lower value unless it reused the lower tile's id, which is the opposite of what the
-tile-namespace rule asks publishers to do.
 
 ## A reader fault found while pinning this (fixed)
 
@@ -185,3 +182,149 @@ rule for the rest. It still needs the tile id in every derived store. Open quest
 the marks live (a small store in the overlay, or a column on the tiles), how an author
 expresses "restate" in the source data, and whether alizarin's composition should learn the
 same mark so the two agree.
+
+
+## As built (2026-12-01): each layer declares its mode — PROVISIONAL
+
+Built as decided above, on `feat/layer-compose-mode`. Still provisional for the reasons the
+decision records; the code is arranged so the owner's alternative (marks per
+`(resource, nodegroup)`) can replace the per-layer mode without touching its callers.
+
+### What a layer declares
+
+`manifest.json` gains an optional `compose` block, written by the emitter when it is run with
+`--compose contribute` (API: `ros_madair_emit::emit_parquet_composing`). Absent means edit: an
+existing head, and a head emitted with `--compose edit` or without the flag, has no such key
+and the same manifest bytes and `snapshot_id` as before.
+
+```json
+"compose": {
+  "mode": "contribute",
+  "single_nodegroups": ["<cardinality-1 nodegroups with no parent nodegroup>"],
+  "single_nested_nodegroups": ["<cardinality-1 nodegroups under a parent nodegroup>"]
+}
+```
+
+The two lists are there because the reader composes a stack without a graph: they are the
+cardinality-1 nodegroups of the models the head was emitted with (a nodegroup with no stated
+cardinality counts as 1, as in alizarin), less the nodegroups a tier excludes. A nodegroup in
+neither list composes as cardinality-n. The block is in the manifest, so the signed
+`snapshot_id` covers it: a layer's mode cannot be edited without failing verification. The data
+files do not depend on the mode.
+
+An offline slice records each layer's block in its own manifest (`layers[i].compose`, covered by
+the slice id) besides carrying the source manifest, so a slice stacks as its sources did.
+
+### The rule, for a stack that may mix modes
+
+Each layer hides what is BELOW it by its own rule, independently of the others. A tile (or a
+derived row) of layer `j` is in the composed view unless some higher layer `k`:
+
+- is an **edit** layer and holds a tile of the same `(resource, nodegroup)` (or, for a derived
+  store, a row of the same store for that pair) — the rule of the first half of this note;
+- is a **contributing** layer and holds
+  - a tile with the same `(resource, tile id)`; or
+  - a tile of the same `(resource, nodegroup)`, the nodegroup being one of its
+    `single_nodegroups`; or
+  - a tile of the same `(resource, nodegroup, parent tile id)`, the nodegroup being one of its
+    `single_nested_nodegroups`.
+
+So an edit layer above a contributing one replaces, for the pairs it holds, everything below
+it, and a contributing layer above an edit one adds to what the edit layer left. For a stack of
+contributing layers this is alizarin's `merge_resources` + `unify_cardinality_one_tiles`
+(`PerNodegroup`), with the differences listed under "Where a contributing stack and alizarin
+still differ".
+
+The stores keyed by resource alone (`resources`, `grid`: one row per resource) and the
+vocabulary (`concepts`, `concept_labels`) do not depend on the mode: the topmost entry row wins
+and the vocabulary composes by its own rules, as before. alizarin likewise takes the topmost
+layer's resource header.
+
+### Where it is applied
+
+| read path | how |
+|---|---|
+| `tiles` view | anti-join on pairs (edit layers above) and on `(resource, tileid)` (contributing layers above) |
+| `concept_index`, `ordered_index` (ranges, date intervals), `edges`, `edges_rev` | the same, on their `tile_id` / `src_tile` |
+| `text_index` (the `Text` filter, ranked `search`) | the same, on the postings' new `tile_id` column |
+| facets | built on the views above |
+| `DuckReader::resource_tiles`, `hydrate` | a stack with a contributing layer is read layer by layer and composed in memory by the same rule, which is also where children are re-parented |
+| `hydrate_layers` (free function over directories) | the same in-memory composition, each directory's declaration read from its `manifest.json` (a slice's `layer-<i>`: from the slice manifest beside it) |
+| `open_http_layers` | the same SQL as `open_layers`, declarations from each judged remote manifest |
+| offline slice export / open | each layer's block travels in the slice manifest |
+| tier exclusions | unchanged: the refusals are by nodegroup and model, applied after composition; the absence scans pass |
+| browser (wasm) | `LayerStack` builds the same views from the same SQL; `TextIndex` takes each layer's `compose` |
+
+### Where the mode is resolved
+
+Two functions, to be changed together:
+
+- `LayerCompose::mode_for(resource_id, nodegroup_id) -> ComposeMode`
+  (`ros-madair-handlers/src/compose.rs`, re-exported by `ros-madair-format`): the scalar form,
+  used by the in-memory composition `compose_resource_tiles`. Today it returns the layer's one
+  mode and ignores its arguments.
+- `ros_madair_compile::layering::hides(compose, src, keys)`: the set form, which turns one
+  layer into the key sets it hides below it (pairs, tiles). Every layered view is built from
+  it, natively and in the browser.
+
+A restate-mark scheme (the owner's candidate above) would make `mode_for` look the pair up in
+the layer's marks and make `hides` emit the pair form for the marked pairs and the tile form
+for the rest. The views, the text index, `resource_tiles` and `hydrate_layers` call only these
+two and would not change. What it would still need: somewhere for the marks to live, and a way
+for a mark with NO tile (an emptied nodegroup) to hide, which the present key sets, being read
+from the layer's tiles, cannot express.
+
+### The nested cardinality-1 probe
+
+A derived row carries its tile id but not its tile's parent, so "the lower tile of this
+nodegroup under the same parent" cannot be anti-joined from the row alone. When a contributing
+layer declares `single_nested_nodegroups`, the opener builds one temp table at open
+(`_rm_hidden_tiles`: the lower layers' tiles such a layer supersedes) and every view anti-joins
+it by `(resource, tile id)`. It reads the contributing layer's keys for those nodegroups, then
+probes the lower layers' tile keys for the same nodegroups; when the contributing layer holds
+no tile of a nested cardinality-1 nodegroup the probe reads nothing of the lower layers. A stack
+with no such declaration builds no table and reads nothing at open, as before. Canonical tile
+ids (alizarin's `canonical_tile_id`, the same id in every layer) make the probe find nothing to
+add: the same-tile-id rule already covers them.
+
+### Where a contributing stack and alizarin still differ
+
+- **Sort order.** alizarin sorts the merged tiles by `(nodegroup, sortorder)` before collapsing
+  a cardinality-1 scope, so it keeps the tile with the LOWEST sort order and the topmost
+  layer's only on a tie. RM keeps the topmost layer's tile. They agree when the layers give a
+  cardinality-1 tile the same sort order or none. Pinned
+  (`contributing_keeps_the_topmost_single_tile_where_alizarin_keeps_the_lowest_sortorder`).
+- **A tile that changes scope under one id across three layers.** RM lets a layer's tile hide
+  what is below it even when that tile is itself replaced (by id) by a higher layer whose copy
+  sits under another parent; alizarin drops the replaced tile first, so it hides nothing. Not
+  pinned by a test; needs three contributing layers and a tile whose parent differs between two
+  of them.
+- **Cardinality comes from the manifest, not a graph.** alizarin reads cardinality from the
+  graph it is handed; RM from the lists the contributing layer's emitter wrote. They differ if
+  a consumer composes with a graph other than the one the layer was emitted with. This applies
+  to `hydrate_layers` too: it no longer consults its `graph` argument for composition.
+- **Tiles without a tile id** cannot be matched by id; they are only ever hidden by a pair or
+  scope rule.
+- **Nothing is merged within one layer.** Two tiles of one cardinality-1 scope inside a single
+  head stay two tiles; alizarin would collapse them.
+- Field-by-field inheritance, lifecycle state folding, metadata/cache/scopes merging and
+  alizarin's warnings are not part of a stack read.
+
+### Limitations
+
+- The mode is per layer (the owner's reservation above). A layer cannot add to one list and
+  restate another, and a contributing layer **cannot remove**: an entry it does not restate
+  stays visible from below, and a tile re-emitted with a value cleared hides the lower value
+  only if it reuses the lower tile's id (or its nodegroup is cardinality-1).
+- Text postings written before the `tile_id` column existed (any head emitted before this
+  change, including earlier format 8 heads) cannot be hidden tile by tile. Under a contributing
+  layer such a base's postings are hidden by `(resource, nodegroup)` instead — the edit rule,
+  for text only — so a query's `Text` filter can then disagree with the tiles for a
+  cardinality-n text field the overlay adds to. Re-emit the lower layers to get the column.
+- A reader built before this change ignores `compose` and composes a contributing layer as an
+  edit layer, silently. FORMAT_VERSION was not bumped (8 is unreleased); a release that ships
+  format 8 should not ship a reader without this.
+- The relationship summaries are per layer and were never composed; a contributing stack does
+  not change that (a lower layer's summary row still counts edges an upper layer hides).
+- `multi_writer_nodegroups` / `require_single_writer` still report every pair two layers hold,
+  whatever the modes.

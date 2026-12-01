@@ -275,6 +275,9 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
         ("node_id", "VARCHAR"),
         ("tf", "INTEGER"),
         ("dl", "INTEGER"),
+        // The tile a posting came from (NULL for a descriptor): what lets a
+        // stacked reader hide one tile's words under a contributing layer.
+        ("tile_id", "VARCHAR"),
     ];
     assert_eq!(
         schema.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>(),
@@ -284,11 +287,11 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
     let one = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
     let rows = one(&format!("SELECT count(*) FROM read_parquet('{file}')"));
     assert_eq!(rows as usize, summaries[0].text_postings);
-    // One posting per (term, resource, field): the key is unique.
+    // One posting per (term, resource, field, tile): the key is unique.
     assert_eq!(
         one(&format!(
-            "SELECT count(*) FROM (SELECT DISTINCT term, resource_id, nodegroup_id, node_id \
-             FROM read_parquet('{file}'))"
+            "SELECT count(*) FROM (SELECT DISTINCT term, resource_id, nodegroup_id, node_id, \
+                                   tile_id FROM read_parquet('{file}'))"
         )),
         rows
     );

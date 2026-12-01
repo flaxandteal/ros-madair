@@ -744,6 +744,7 @@ mod tests {
                 stores: BTreeSet::new(),
                 tiles_src: None,
                 resources_src: None,
+                compose: Default::default(),
             },
             // An overlay with NO text store that re-emits (r7, ng).
             LayerText {
@@ -751,6 +752,7 @@ mod tests {
                 stores: BTreeSet::from(["over".to_string()]),
                 tiles_src: Some(crate::local_src(&over_tiles.display().to_string())),
                 resources_src: Some(crate::local_src(&over_resources.display().to_string())),
+                compose: Default::default(),
             },
         ];
         let state = TextState::register(&conn, &layers, &HashSet::new()).unwrap();

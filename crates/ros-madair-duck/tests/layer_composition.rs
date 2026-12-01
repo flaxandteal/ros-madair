@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use alizarin_core::graph::{compose_resource_across_layers, StaticGraph, StaticResource};
-use ros_madair_duck::DuckReader;
+use ros_madair_duck::{export_offline_layers, DuckReader, LayerSpec};
 use ros_madair_format::{ComposeMode, LayerCompose};
 use ros_madair_emit::{ClusterConfig, TextIndexConfig};
 use ros_madair_handlers::default_registry;
@@ -83,6 +83,11 @@ const N_DETAIL: &str = "a2000000-0000-4000-8000-0000000000e1";
 // Nested: cardinality-n under the cardinality-1 `state`.
 const NG_SUB: &str = "a2000000-0000-4000-8000-0000000000f0";
 const N_SUB: &str = "a2000000-0000-4000-8000-0000000000f1";
+
+// A point geometry, in the base only: what an offline slice seeds on.
+const NG_SITE: &str = "a2000000-0000-4000-8000-0000000000a9";
+const N_SITE: &str = "a2000000-0000-4000-8000-0000000000aa";
+const BBOX: [f64; 4] = [-1.0, -1.0, 1.0, 1.0];
 
 const COLLECTION: &str = "a3000000-0000-4000-8000-000000000001";
 const ALPHA: &str = "a3000000-0000-4000-8000-0000000000a1";
@@ -150,6 +155,7 @@ fn graph_doc() -> Value {
         (ROOT, NG_EXTRA), (NG_EXTRA, N_EXTRA),
         (NG_MULTI, NG_CHILD), (NG_CHILD, N_DETAIL),
         (NG_STATE, NG_SUB), (NG_SUB, N_SUB),
+        (ROOT, NG_SITE), (NG_SITE, N_SITE),
     ] {
         edges.push(json!({"edgeid": format!("e{}", edges.len()), "domainnode_id": from,
                           "rangenode_id": to, "graph_id": GRAPH}));
@@ -172,8 +178,11 @@ fn graph_doc() -> Value {
             node(NG_CHILD, NG_CHILD, "child", "semantic", json!({})),
             node(N_DETAIL, NG_CHILD, "detail", "concept", coll()),
             node(NG_SUB, NG_SUB, "subs", "semantic", json!({})),
-            node(N_SUB, NG_SUB, "sub", "concept", coll())],
+            node(N_SUB, NG_SUB, "sub", "concept", coll()),
+            node(NG_SITE, NG_SITE, "sites", "semantic", json!({})),
+            node(N_SITE, NG_SITE, "site", "geojson-feature-collection", json!({}))],
         "nodegroups": [ng(NG_STATE, "1"), ng(NG_MULTI, "n"), ng(NG_LISTS, "1"), ng(NG_EXTRA, "1"),
+                       ng(NG_SITE, "1"),
                        nested(NG_CHILD, "1", NG_MULTI), nested(NG_SUB, "n", NG_STATE)],
         "edges": edges,
     }]})
@@ -273,6 +282,16 @@ fn base() -> BTreeMap<usize, Value> {
             multi(0, 11, 1, GAMMA, "keptlabel", &f1()),
         ]),
     );
+    // Every case resource has a point (the base's alone), inside `BBOX`.
+    for n in CASES {
+        let fc = json!({"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {}, "geometry": {"type": "Point",
+            "coordinates": [n as f64 * 0.001, 0.0]}}]});
+        let site = json!({"tileid": tile_id(0, n, 9), "nodegroup_id": NG_SITE,
+            "parenttile_id": null, "resourceinstance_id": place(n), "sortorder": 0,
+            "provisionaledits": null, "data": {N_SITE: fc}});
+        out.get_mut(&n).unwrap()["tiles"].as_array_mut().unwrap().push(site);
+    }
     for n in [101, 102] {
         out.insert(n, resource(n, &name(n), vec![]));
     }
@@ -601,7 +620,8 @@ fn b_a_second_tile_in_a_cardinality_n_nodegroup_replaces_where_alizarin_appends(
     let s = stack("b");
     // Other tile id: alizarin appends, RM replaces.
     let (rm, az) = (s.rm_tiles(3), s.alizarin_tiles(3));
-    assert_eq!(az.len(), 2, "alizarin: both tiles survive");
+    let multis = |t: &Tiles| t.iter().filter(|x| x.0 == NG_MULTI).count();
+    assert_eq!(multis(&az), 2, "alizarin: both tiles survive");
     assert_eq!(
         held(&az),
         Held {
@@ -610,7 +630,7 @@ fn b_a_second_tile_in_a_cardinality_n_nodegroup_replaces_where_alizarin_appends(
             words: words(&["baselabel", "toplabel"]),
         }
     );
-    assert_eq!(rm.len(), 1, "RM: the overlay's tile only");
+    assert_eq!(multis(&rm), 1, "RM: the overlay's tile only");
     assert_eq!(
         held(&rm),
         Held {
@@ -809,7 +829,12 @@ fn a_contributing_head_declares_its_mode_and_single_nodegroups() {
         c.compose,
         Some(LayerCompose {
             mode: ComposeMode::Contribute,
-            single_nodegroups: vec![NG_STATE.into(), NG_LISTS.into(), NG_EXTRA.into()],
+            single_nodegroups: vec![
+                NG_STATE.into(),
+                NG_SITE.into(),
+                NG_LISTS.into(),
+                NG_EXTRA.into(),
+            ],
             single_nested_nodegroups: vec![NG_CHILD.into()],
         })
     );
@@ -1029,4 +1054,89 @@ fn contributing_keeps_the_topmost_single_tile_where_alizarin_keeps_the_lowest_so
     );
     let rm: Vec<String> = rm.into_iter().filter_map(|t| t.tile_id).collect();
     assert_eq!(rm, ["top-tile"], "RM: the topmost layer's tile");
+}
+
+/// **An offline slice carries each layer's mode.** A slice cut from the
+/// contributing stack records the overlay's declaration in its own manifest
+/// (covered by the slice id), and — opened by its root, by its `layer-<i>`
+/// directories, or rendered with `hydrate_layers` over them — composes as the
+/// stack it was cut from did.
+#[test]
+fn a_slice_of_a_contributing_stack_composes_as_its_sources_did() {
+    let s = stack_as("sl", ComposeMode::Contribute);
+    let out = scratch("sl-slice");
+    let summary = export_offline_layers(
+        &[LayerSpec::Local(s.dirs.0.clone()), LayerSpec::Local(s.dirs.1.clone())],
+        BBOX,
+        100,
+        0,
+        &out,
+    )
+    .expect("export");
+    assert_eq!(summary.seed, CASES.len());
+    let manifest: ros_madair_format::DerivedManifest =
+        serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    assert!(manifest.layers[0].compose.is_none(), "the base declared nothing");
+    assert_eq!(
+        manifest.layers[1].compose.as_ref().map(|c| c.mode),
+        Some(ComposeMode::Contribute)
+    );
+    let layer_dirs: Vec<&std::path::Path> = summary.layer_dirs.iter().map(|p| p.as_path()).collect();
+    for (how, dirs) in [("root", vec![out.as_path()]), ("layer dirs", layer_dirs.clone())] {
+        let sliced = Stack {
+            duck: DuckReader::open_layers(&dirs).expect("open the slice"),
+            graph: graph(),
+            base: s.base.clone(),
+            overlay: s.overlay.clone(),
+            dirs: (summary.layer_dirs[0].clone(), summary.layer_dirs[1].clone()),
+        };
+        for n in CASES {
+            let tiles = sliced.rm_tiles(n);
+            assert_eq!(tiles, s.rm_tiles(n), "{how}: resource {n}: slice == source stack");
+            let want = held(&tiles);
+            assert_eq!(sliced.filtered(n), want, "{how}: resource {n}: filters vs tiles");
+            assert_eq!(sliced.faceted(n).concepts, want.concepts, "{how}: resource {n}");
+            assert_eq!(sliced.hydrated_words(n), want.words, "{how}: resource {n}: hydrate_layers");
+        }
+    }
+    // The same cut of the EDIT stack records nothing and composes as edit.
+    let e = stack("sle");
+    let out = scratch("sle-slice");
+    export_offline_layers(
+        &[LayerSpec::Local(e.dirs.0.clone()), LayerSpec::Local(e.dirs.1.clone())],
+        BBOX,
+        100,
+        0,
+        &out,
+    )
+    .expect("export");
+    assert!(!std::fs::read_to_string(out.join("manifest.json")).unwrap().contains("compose"));
+    let sliced = DuckReader::open_layers(&[out.as_path()]).expect("open the slice");
+    assert_eq!(tile_set(sliced.resource_tiles(&place(3)).unwrap().iter()), e.rm_tiles(3));
+}
+
+#[path = "support/trust_fixture.rs"]
+#[allow(dead_code)]
+mod fixture;
+
+/// The HTTP layered opener composes by the same declarations (read from each
+/// remote head's judged manifest), including the nested cardinality-1 probe.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn http_a_contributing_remote_overlay_composes_as_it_does_locally() {
+    let s = stack_as("ht", ComposeMode::Contribute);
+    let (b, o) = (fixture::Server::start(&s.dirs.0), fixture::Server::start(&s.dirs.1));
+    let remote = Stack {
+        duck: DuckReader::open_http_layers(&[b.url.as_str(), o.url.as_str()]).expect("open_http_layers"),
+        graph: graph(),
+        base: s.base.clone(),
+        overlay: s.overlay.clone(),
+        dirs: s.dirs.clone(),
+    };
+    for n in CASES {
+        let tiles = remote.rm_tiles(n);
+        assert_eq!(tiles, s.rm_tiles(n), "resource {n}: remote == local");
+        assert_eq!(tiles, s.alizarin_tiles(n), "resource {n}: remote == alizarin");
+        assert_eq!(remote.filtered(n), held(&tiles), "resource {n}: filters vs tiles");
+    }
 }
