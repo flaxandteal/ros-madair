@@ -364,6 +364,18 @@ impl Session {
         })
     }
 
+    /// Whether any model or field carries an ontology class or property. When
+    /// none does, `class` / `domain_class` / `property` in a guess have nothing
+    /// to match and the server does not suggest them.
+    pub fn has_ontology(&self) -> bool {
+        self.models.iter().any(|m| {
+            !m.classes.is_empty()
+                || m.fields
+                    .iter()
+                    .any(|f| !f.classes.is_empty() || !f.domain_classes.is_empty() || !f.properties.is_empty())
+        })
+    }
+
     pub fn model_index(&self, graph_id: &str) -> Option<usize> {
         self.models.iter().position(|m| m.graph_id == graph_id)
     }

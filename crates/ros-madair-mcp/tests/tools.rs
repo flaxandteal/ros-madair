@@ -541,3 +541,200 @@ fn the_nearest_broader_term_of_a_shared_concept_is_found_through_either_collecti
     let c = v["empty"]["conditions"].as_array().unwrap();
     assert!(c[0].get("broader").is_none(), "{v}");
 }
+
+/// Blind-test finding 1. A list of alternatives resolves through one name; the
+/// answer says which, which of the others match nothing, and which would on
+/// their own have meant a different term.
+#[test]
+fn a_list_of_alternatives_says_which_name_was_used_and_what_became_of_the_rest() {
+    let s = open(base());
+    let material = |guess: Value| json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": guess}}}});
+    // The first name matches nothing; the second is the answer.
+    let v = ok(&s, "query", material(json!(["zirconium", "silver"])));
+    assert_eq!(ids(&v), [site(3)], "{v}");
+    let slot = &v["resolved_as"]["slots"][0];
+    assert_eq!(slot["id"], SILVER);
+    assert_eq!(slot["used"], "silver");
+    assert_eq!(slot["no_match"], json!(["zirconium"]));
+    assert!(slot.get("other_match").is_none(), "{slot}");
+    // A name that alone would have resolved to a DIFFERENT term is shown with
+    // that term, not swallowed; one that reaches the same term is not listed.
+    let v = ok(&s, "query", material(json!(["argentum", "silver", "white metal"])));
+    let slot = &v["resolved_as"]["slots"][0];
+    assert_eq!(slot["id"], SILVER);
+    assert_eq!(slot["used"], "silver");
+    assert!(slot.get("no_match").is_none(), "{slot}");
+    let other = slot["other_match"].as_array().unwrap();
+    assert_eq!(other.len(), 1, "{slot}");
+    assert_eq!(other[0]["guess"], "white metal");
+    assert_eq!(other[0]["id"], METAL);
+    assert_eq!(other[0]["path"], "Materials > metal");
+    // A name that alone is ambiguous says so, with what it tied between.
+    let v = ok(&s, "query", material(json!(["silver", "gold leaf"])));
+    let slot = &v["resolved_as"]["slots"][0];
+    assert_eq!((&slot["id"], &slot["used"]), (&json!(SILVER), &json!("silver")));
+    let tied: Vec<&Value> = slot["other_match"][0]["ambiguous"].as_array().unwrap().iter().map(|c| &c["id"]).collect();
+    assert_eq!(slot["other_match"][0]["guess"], "gold leaf");
+    assert_eq!(tied, [GOLD_METAL, GOLD_PLASTIC]);
+    // One name: nothing added.
+    let v = ok(&s, "query", material(json!("silver")));
+    let slot = &v["resolved_as"]["slots"][0];
+    assert!(slot.get("used").is_none() && slot.get("no_match").is_none(), "{slot}");
+    // Model and field slots say the same.
+    let v = ok(
+        &s,
+        "query",
+        json!({"model": {"guess": ["qqqq", "site"]},
+               "where": {"concept": {"path": {"guess": ["xyzzy", "surface colour"]}, "value": RED}}}),
+    );
+    let slots = v["resolved_as"]["slots"].as_array().unwrap_or_else(|| panic!("{v}"));
+    let model = slots.iter().find(|x| x["slot"] == "model").unwrap();
+    assert_eq!((&model["used"], &model["no_match"]), (&json!("site"), &json!(["qqqq"])), "{model}");
+    let field = slots.iter().find(|x| x["slot"] == "where.concept.path").unwrap();
+    assert_eq!(field["id"], "finish");
+    assert_eq!((&field["used"], &field["no_match"]), (&json!("surface colour"), &json!(["xyzzy"])), "{field}");
+}
+
+/// Blind-test finding 3. A concept facet rolls up by default; `rollup: false`
+/// counts each record under exactly the term it carries. Either way the facet
+/// says which.
+#[test]
+fn a_concept_facet_counts_own_values_when_asked_and_says_which_it_did() {
+    let s = open(base());
+    let facet = |s: &Session, spec: Value| {
+        ok(s, "query", json!({"model": "site", "count_only": true, "facets": [{"concept": spec}]}))["facets"][0].clone()
+    };
+    let count = |f: &Value, id: &str| f["buckets"].as_array().unwrap().iter().find(|b| b["id"] == id).map(|b| b["count"].clone());
+    let f = facet(&s, json!({"field": "material"}));
+    assert!(f["counts"].as_str().unwrap().starts_with("rollup:"), "{f}");
+    assert_eq!(count(&f, METAL), Some(json!(3)));
+    let f = facet(&s, json!({"field": "material", "rollup": false}));
+    assert!(f["counts"].as_str().unwrap().starts_with("own:"), "{f}");
+    // Old Forge alone carries `metal` itself; the collection is no bucket.
+    assert_eq!(count(&f, METAL), Some(json!(1)));
+    assert_eq!(count(&f, GOLD_METAL), Some(json!(1)));
+    assert_eq!(count(&f, SILVER), Some(json!(1)));
+    assert_eq!(count(&f, GOLD_PLASTIC), Some(json!(1)));
+    assert_eq!(f["buckets"].as_array().unwrap().len(), 4, "{f}");
+    assert_eq!(f["missing"], 1);
+    // No hierarchy in the layers: own values whatever was asked, and it says so.
+    let b = open(bare());
+    let f = facet(&b, json!({"field": "material", "rollup": true}));
+    assert!(f["counts"].as_str().unwrap().starts_with("own:"), "{f}");
+    assert!(f["counts"].as_str().unwrap().contains("no hierarchy"), "{f}");
+    assert_eq!(count(&f, METAL), Some(json!(1)));
+    // The tool description tells the caller the switch exists.
+    let tools = ros_madair_mcp::tools::tool_list(true).to_string();
+    assert!(tools.contains("rollup false counts it under exactly the term it carries"), "{tools}");
+}
+
+/// Blind-test finding 4. `get` returns only the fields asked for (their
+/// nodegroup holds others), takes the id bare, and shows a linked record as
+/// id and name: from the tiles' title cache, or looked up when there is none.
+#[test]
+fn get_returns_only_the_fields_asked_for_takes_a_bare_id_and_names_linked_records() {
+    let s = open(plain());
+    // Everything: three fields of one nodegroup, links named (no title cache
+    // in this head, so the names are looked up); a target with no name keeps
+    // its id alone.
+    let v = ok(&s, "get", json!({"id": building(1)}));
+    let profile = &v["record"]["profile"];
+    assert_eq!(profile["role"], "Depot", "{v}");
+    assert_eq!(profile["floors"], 2, "{v}");
+    assert_eq!(
+        profile["keyholder"],
+        json!([{"id": building(2), "name": "Gate Lodge"}, {"id": building(3)}]),
+        "{v}"
+    );
+    // Two of the three: `floors` shares their nodegroup and is not returned.
+    let v = ok(&s, "get", json!({"id": building(1), "fields": ["role", {"guess": "key holder"}]}));
+    assert_eq!(v["fields"], json!(["role", "keyholder"]));
+    assert_eq!(
+        v["record"],
+        json!({"profile": {"role": "Depot", "keyholder": [{"id": building(2), "name": "Gate Lodge"}, {"id": building(3)}]}}),
+        "{v}"
+    );
+    let v = ok(&s, "get", json!({"id": building(1), "fields": ["floors"]}));
+    assert_eq!(v["record"], json!({"profile": {"floors": 2}}), "{v}");
+    // The id bare, as a result row, and as a URL ending in it.
+    for args in [json!(building(2)), json!({"id": {"id": building(2), "name": "Gate Lodge"}}),
+                 json!({"id": format!("https://example.org/resources/{}", building(2))}),
+                 json!({"id": format!(" {} ", building(2))})] {
+        let v = ok(&s, "get", args.clone());
+        assert_eq!(v["id"], building(2), "{args}");
+        assert_eq!(v["name"], "Gate Lodge", "{args}");
+    }
+    // Over the protocol too: `arguments` may be the id string for `get` only.
+    let line = |tool: &str, args: Value| {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}).to_string()
+    };
+    let reply = ros_madair_mcp::protocol::handle_line(&s, &line("get", json!(building(2)))).unwrap();
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("Gate Lodge"), "{reply}");
+    let reply = ros_madair_mcp::protocol::handle_line(&s, &line("overview", json!("x"))).unwrap();
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    // With a title cache (the fixture head) the link has both id and name, where
+    // hydration alone gives the name only.
+    let b = open(base());
+    let v = ok(&b, "get", json!({"id": site(1), "fields": ["parish"]}));
+    assert_eq!(v["record"]["parish_group"][0]["parish"], json!({"id": parish(1), "name": "Ardmore"}), "{v}");
+}
+
+/// Blind-test finding 2. Candidates of a choice where one is a broader term of
+/// another say so on both, and the slot says what choosing the broader means.
+#[test]
+fn a_choice_between_a_term_and_its_narrower_term_says_one_contains_the_other() {
+    let s = open(base());
+    let v = ok(&s, "query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": ["metal", "silver"]}}}}));
+    let sl = slot(&v, "where.concept.value");
+    assert_eq!(sl["status"], "ambiguous");
+    let cand = |id: &str| sl["candidates"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+    assert_eq!(cand(METAL)["contains"], json!([SILVER]));
+    assert!(cand(METAL).get("within").is_none());
+    assert_eq!(cand(SILVER)["within"], json!([METAL]));
+    assert!(cand(SILVER).get("contains").is_none());
+    assert!(sl["note"].as_str().unwrap().contains("choosing a broader one also matches the records of the narrower ones"), "{sl}");
+    // Siblings: neither contains the other, and nothing is said.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": ["silver", "bronze"]}}}}));
+    let sl = slot(&v, "where.concept.value");
+    assert!(sl["candidates"].as_array().unwrap().iter().all(|c| c.get("contains").is_none() && c.get("within").is_none()), "{sl}");
+    assert!(!sl["note"].as_str().unwrap().contains("broader"), "{sl}");
+}
+
+/// Blind-test finding 7. Ontology terms are suggested only when some model or
+/// field carries one.
+#[test]
+fn ontology_slots_are_suggested_only_when_the_models_carry_ontology_terms() {
+    use ros_madair_mcp::tools::{instructions, tool_list};
+    let with = open(base());
+    assert!(with.has_ontology());
+    let text = instructions(with.has_ontology());
+    assert!(text.contains("Use standard ontology terms"), "{text}");
+    let tools = tool_list(with.has_ontology()).to_string();
+    assert!(tools.contains("domain_class") && tools.contains("ontology classes"), "{tools}");
+    assert!(ok(&with, "overview", json!({})).get("ontology").is_none());
+
+    let without = open(plain());
+    assert!(!without.has_ontology());
+    let text = instructions(without.has_ontology());
+    assert!(!text.contains("Use standard ontology terms") && !text.contains("CIDOC"), "{text}");
+    assert!(text.contains("carry no ontology classes or properties"), "{text}");
+    let tools = tool_list(without.has_ontology()).to_string();
+    for word in ["domain_class", "\"property\"", "\"class\"", "ontology", "P45", "E53"] {
+        assert!(!tools.contains(word), "{word} in {tools}");
+    }
+    let v = ok(&without, "overview", json!({}));
+    assert!(v["ontology"].as_str().unwrap().starts_with("none"), "{v}");
+    // The server says the same over the protocol.
+    let init = ros_madair_mcp::protocol::handle_line(
+        &without,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"#,
+    )
+    .unwrap();
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("carry no ontology"), "{init}");
+    // A guess still works by name, and one sent anyway with a class is told why it fails.
+    let v = ok(&without, "query", json!({"model": {"guess": "buildings"}}));
+    assert_eq!(v["count"], 3, "{v}");
+    let v = ok(&without, "query", json!({"model": {"guess": "buildings", "class": "E22"}}));
+    assert_eq!(slot(&v, "model.class")["status"], "unmatched", "{v}");
+}

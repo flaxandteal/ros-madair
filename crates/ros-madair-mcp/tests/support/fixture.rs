@@ -267,12 +267,27 @@ pub fn emit(tag: &str, tier: Option<ros_madair_emit::TierFilter>, vocab: bool, t
 }
 
 pub fn emit_with(tag: &str, tier: Option<ros_madair_emit::TierFilter>, vocab: Option<Value>, text: bool) -> (PathBuf, PathBuf) {
+    let resources = resources().into_iter().map(|(slug, _, rs)| (slug, rs)).collect();
+    emit_docs(tag, graph_docs(), resources, tier, vocab, text, true)
+}
+
+/// Emit any graphs and resources. `render_cache: false` leaves the linked
+/// records' titles out of the tiles (as a lean head does).
+pub fn emit_docs(
+    tag: &str,
+    graphs: Vec<(&'static str, Value)>,
+    resources: Vec<(&'static str, Vec<Value>)>,
+    tier: Option<ros_madair_emit::TierFilter>,
+    vocab: Option<Value>,
+    text: bool,
+    render_cache: bool,
+) -> (PathBuf, PathBuf) {
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    for (g, v) in graph_docs() {
+    for (g, v) in graphs {
         std::fs::write(dir.join("graphs").join(format!("{g}.json")), serde_json::to_vec(&v).unwrap()).unwrap();
     }
-    for (slug, _, rs) in resources() {
+    for (slug, rs) in resources {
         let rdir = dir.join("resources").join(slug);
         std::fs::create_dir_all(&rdir).unwrap();
         std::fs::write(rdir.join("r.json"), serde_json::to_vec(&json!({"business_data": {"resources": rs}})).unwrap()).unwrap();
@@ -288,6 +303,11 @@ pub fn emit_with(tag: &str, tier: Option<ros_madair_emit::TierFilter>, vocab: Op
     } else {
         std::env::remove_var("ROS_MADAIR_EMIT_TEXT_FIELDS");
     }
+    if render_cache {
+        std::env::remove_var("ROS_MADAIR_EMIT_RENDER_CACHE");
+    } else {
+        std::env::set_var("ROS_MADAIR_EMIT_RENDER_CACHE", "0");
+    }
     let result = ros_madair_emit::emit_parquet_with_progress(
         dir.to_str().unwrap(),
         out.to_str().unwrap(),
@@ -300,8 +320,81 @@ pub fn emit_with(tag: &str, tier: Option<ros_madair_emit::TierFilter>, vocab: Op
         &mut |_| std::ops::ControlFlow::Continue(()),
     );
     std::env::remove_var("ROS_MADAIR_EMIT_TEXT_FIELDS");
+    std::env::remove_var("ROS_MADAIR_EMIT_RENDER_CACHE");
     result.expect("emit");
     (out, dir.join("graphs"))
+}
+
+pub const G_BUILDING: &str = "a4000000-0000-4000-8000-0000000000a0";
+pub fn building(n: u8) -> String {
+    format!("54000000-0000-4000-8000-0000000000{n:02}")
+}
+
+/// A head as plain as they come: one model, **no ontology terms anywhere**, no
+/// vocabulary, no title cache. `Building` has a `label`, and ONE nodegroup
+/// `profile` holding three fields: `role` (string), `floors` (number) and
+/// `keyholder` (links to other buildings).
+///
+/// | building | name      | role   | floors | keyholder |
+/// |----------|-----------|--------|--------|-----------|
+/// | 1        | Depot One | Depot  | 2      | 2, 3      |
+/// | 2        | Gate Lodge| Lodge  | 1      |           |
+/// | 3        | (no name) | Store  | 1      |           |
+pub fn plain() -> &'static (PathBuf, PathBuf) {
+    static HEAD: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    HEAD.get_or_init(|| {
+        let g = G_BUILDING;
+        let root_id = format!("{}f00000-0000-4000-8000-0000000000a1", &g[..2]);
+        let node = |id: String, group: String, name: &str, alias: &str, dt: &str, config: Value| {
+            json!({"nodeid": id, "nodegroup_id": group, "name": name, "alias": alias, "datatype": dt, "graph_id": g,
+                   "istopnode": false, "is_collector": dt == "semantic", "isrequired": false, "issearchable": true,
+                   "exportable": false, "sortorder": 0, "config": config})
+        };
+        let root = json!({"nodeid": root_id, "name": "Building", "alias": "building", "datatype": "semantic",
+                          "graph_id": g, "istopnode": true});
+        let (role, floors, keyholder) = (nid(g, 2), nid(g, 3), nid(g, 4));
+        let nodes = vec![
+            root.clone(),
+            node(ng(g, 0), ng(g, 0), "Label group", "label_group", "semantic", json!({})),
+            node(nid(g, 0), ng(g, 0), "Label", "label", "string", json!({})),
+            node(ng(g, 1), ng(g, 1), "Profile", "profile", "semantic", json!({})),
+            node(role.clone(), ng(g, 1), "Role", "role", "string", json!({})),
+            node(floors.clone(), ng(g, 1), "Floors", "floors", "number", json!({})),
+            node(keyholder.clone(), ng(g, 1), "Keyholder", "keyholder", "resource-instance-list",
+                 json!({"graphs": [{"graphid": g}]})),
+        ];
+        let edge = |n: usize, from: &str, to: &str| json!({"edgeid": format!("e{n}"), "domainnode_id": from, "rangenode_id": to, "graph_id": g});
+        let edges = vec![
+            edge(0, &root_id, &ng(g, 0)), edge(1, &ng(g, 0), &nid(g, 0)), edge(2, &root_id, &ng(g, 1)),
+            edge(3, &ng(g, 1), &role), edge(4, &ng(g, 1), &floors), edge(5, &ng(g, 1), &keyholder),
+        ];
+        let nodegroups = vec![
+            json!({"nodegroupid": ng(g, 0), "cardinality": "n", "parentnodegroup_id": null}),
+            json!({"nodegroupid": ng(g, 1), "cardinality": "1", "parentnodegroup_id": null}),
+        ];
+        let graph = json!({"graph": [{"graphid": g, "name": "Building", "root": root, "nodes": nodes,
+                                      "nodegroups": nodegroups, "edges": edges}]});
+        let one = |n: u8, name: &str, role_v: &str, floors_v: u8, keys: &[String]| {
+            let id = building(n);
+            let text = |t: &str| json!({"en": {"value": t, "direction": "ltr"}});
+            let mut tiles = vec![json!({"tileid": format!("10{}", &id[2..]), "nodegroup_id": ng(g, 1), "parenttile_id": null,
+                "resourceinstance_id": id, "sortorder": 0, "provisionaledits": null,
+                "data": {role.clone(): text(role_v), floors.clone(): floors_v, keyholder.clone(): link(keys)}})];
+            if !name.is_empty() {
+                tiles.push(json!({"tileid": format!("00{}", &id[2..]), "nodegroup_id": ng(g, 0), "parenttile_id": null,
+                    "resourceinstance_id": id, "sortorder": 0, "provisionaledits": null, "data": {nid(g, 0): text(name)}}));
+            }
+            json!({"resourceinstance": {"resourceinstanceid": id, "graph_id": g, "name": name, "legacyid": null,
+                    "descriptors": {"en": {"name": name, "description": "", "map_popup": ""}}},
+                   "tiles": tiles})
+        };
+        let rs = vec![
+            one(1, "Depot One", "Depot", 2, &[building(2), building(3)]),
+            one(2, "Gate Lodge", "Lodge", 1, &[]),
+            one(3, "", "Store", 1, &[]),
+        ];
+        emit_docs("plain", vec![(g, graph)], vec![("building", rs)], None, None, false, false)
+    })
 }
 
 /// The full head (vocabulary and text index), emitted once per test binary.

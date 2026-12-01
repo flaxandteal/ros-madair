@@ -75,6 +75,36 @@ typed query IR takes) or a guess:
   applied to: what the model declares for the field and what its records use.
 - A `class` beside a guess must be carried; a `property` is strong evidence.
   Both take the full IRI, `E53_Place`, `crm:E53_Place`, `E53` or `Place`.
+- A guess given as a list resolves through ONE of its names. The slot in
+  `resolved_as` says which (`used`), which of the others match nothing on
+  their own (`no_match`), and which would on their own have meant something
+  else (`other_match`: that candidate in full, or `ambiguous` with the first
+  three it tied between). A name in none of these reaches the same thing as
+  `used`.
+
+  ```json
+  {"slot": "where.concept.value", "guess": ["perspex", "acrylic", "polymethyl methacrylate"],
+   "id": "300014426", "label": "acrylic", "used": "acrylic", "no_match": ["perspex"],
+   "other_match": [{"guess": "polymethyl methacrylate", "id": "300014431", "label": "polyacrylate",
+                    "path": "Materials > … > thermoplastic > acrylic > polyacrylate", "records": 0}]}
+  ```
+- Candidates of a choice where one is a broader term of another carry
+  `contains` / `within` (the other candidates' ids), and the slot's note says
+  that choosing the broader one includes the narrower one's records.
+- A concept facet rolls up by default where the vocabulary has a hierarchy (a
+  record counts under its term and every broader term, so the top terms lead).
+  `{"concept": {"field": F, "rollup": false}}` counts each record under exactly
+  the term it carries, which is what "the most common values" needs. Every
+  concept facet says which it did in `counts` (`rollup: …` or `own: …`).
+- `get` takes `{"id": …}` or the id alone (also a `query` result row, or a URL
+  ending in the id). With `fields` it returns those fields and nothing else,
+  not the rest of their nodegroup. A linked record is `{"id", "name"}`: the
+  name from the tiles' title cache, or looked up when the head was emitted
+  without one; a target with no name keeps its id alone.
+- The instructions, the tool schemas and `overview` mention ontology terms
+  (`class`, `domain_class`, `property`) only when some model or field carries
+  one. Otherwise the guess schema does not have those keys, the instructions
+  say to guess by name, and `overview` has `"ontology": "none: …"`.
 - An empty result says how many records each condition matches on its own.
 - A field the tier excluded at emit is refused as out of scope. It is absent
   from these layers; the server does not hold it back.

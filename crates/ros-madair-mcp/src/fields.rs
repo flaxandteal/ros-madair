@@ -21,9 +21,9 @@ use ros_madair_resolve::onto::{distinct_matches, label_forms, readable};
 use ros_madair_resolve::text::norm;
 use ros_madair_resolve::{
     decide_ranked, ranked, score, Candidate, Guess, Index, IndexOptions, Item, LabelKind, Params,
-    Status,
+    Scores, Status,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::request::{FieldSlot, GuessKind, GuessSpec, ModelSlot, Slot};
 use crate::session::{Field, Model};
@@ -335,6 +335,10 @@ pub fn resolve_model(
                 matched: matched_text(&index, c, &names),
                 records: model.records,
             });
+            crate::explain::alternatives(
+                log, slot_path, &names, &spec.hints(), c, &index, params, &|i| allowed[i],
+                &|_| {}, &|i| model_candidate(&models[i], "").to_json(),
+            );
             Ok(Pick::Done(ModelPick {
                 models: vec![c.item],
                 reference: ModelRef::Id(model.graph_id.clone()),
@@ -684,6 +688,18 @@ pub fn resolve_field(
     let mut scores = score(&index, &guess, params);
 
     // The property: evidence, not a filter.
+    let bump = |scores: &mut Scores, iri: &str| {
+        for i in 0..index.len() {
+            let Some(f) = field_at(i) else { continue };
+            if !allowed[i] || f.properties.is_empty() {
+                continue;
+            }
+            let carries = f.properties.iter().any(|s| expansion.property_matches(iri, s));
+            let delta = if carries { PROPERTY_EVIDENCE } else { -PROPERTY_EVIDENCE };
+            scores.leaf[i] = (scores.leaf[i] + delta).max(0.0);
+            scores.score[i] = (scores.score[i] + delta).max(0.0);
+        }
+    };
     let mut property_iri: Option<String> = None;
     if let Some(given) = &spec.property {
         let stored: Vec<&str> = (0..index.len())
@@ -699,16 +715,7 @@ pub fn resolve_field(
                 "{slot_path}: \"property\": \"{given}\" is not recorded on any candidate; used as a hint only."
             )),
             Some(iri) => {
-                for i in 0..index.len() {
-                    let Some(f) = field_at(i) else { continue };
-                    if !allowed[i] || f.properties.is_empty() {
-                        continue;
-                    }
-                    let carries = f.properties.iter().any(|s| expansion.property_matches(&iri, s));
-                    let delta = if carries { PROPERTY_EVIDENCE } else { -PROPERTY_EVIDENCE };
-                    scores.leaf[i] = (scores.leaf[i] + delta).max(0.0);
-                    scores.score[i] = (scores.score[i] + delta).max(0.0);
-                }
+                bump(&mut scores, &iri);
                 property_iri = Some(iri);
             }
         }
@@ -792,6 +799,17 @@ pub fn resolve_field(
         matched: matched(&c),
         records: None,
     });
+    crate::explain::alternatives(
+        log, slot_path, &names, &spec.hints(), &c, &index, params,
+        // What a name alone would settle on among the fields present.
+        &|i| allowed[i] && owner[i].is_some_and(|(m, f)| denied(&models[m].fields[f], excluded).is_none()),
+        &|scores| {
+            if let Some(iri) = &property_iri {
+                bump(scores, iri);
+            }
+        },
+        &|i| owner[i].map(|(m, f)| field_candidate(models, scope, m, f, "").to_json()).unwrap_or(Value::Null),
+    );
     // The same field in the other models of a class scope.
     let mut fields = vec![(m, f)];
     for &other in scope {

@@ -73,18 +73,19 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "ros-madair-mcp", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": tools::INSTRUCTIONS,
+                    "instructions": tools::instructions(session.has_ontology()),
                 }),
             )
         }
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, tools::tool_list()),
+        "tools/list" => result(id, tools::tool_list(session.has_ontology())),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, -32602, "invalid params: tools/call needs a string \"name\""));
             };
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-            if !(args.is_null() || args.is_object()) {
+            // `get` also takes the bare record id.
+            if !(args.is_null() || args.is_object() || (name == "get" && args.is_string())) {
                 return Some(error(id, -32602, "invalid params: \"arguments\" must be an object"));
             }
             if !["overview", "query", "browse", "get"].contains(&name) {

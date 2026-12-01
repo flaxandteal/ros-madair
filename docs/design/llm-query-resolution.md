@@ -562,11 +562,13 @@ whole by `get`, which lists its top-level fields instead.
 | `overview` | none | `models` (name, id, slug, classes, records, number of fields), `relationships` (from, field, property, to, links), `vocabularies` (id, label, concepts; or one total where the head has no collections), `text_search`. From the summary and the vocabulary; no record reads |
 | `query` | `model` (required), `where`, `text`, `facets`, `limit`, `offset`, `count_only` | as above |
 | `browse` | `{model}`: its fields (alias, name, path, datatype, which filter it takes, class, property, link targets with counts, and for concept fields the observed and declared scope sizes). `{model, field}`: the top of that field's vocabulary with roll-up counts; `+ concept`: the terms directly beneath it. `{concept}` alone: what is beneath it in the whole vocabulary, without counts. `limit`, `offset` | a page and `more` |
-| `get` | `id`, optional `fields` (aliases or guesses) | the record; with `fields`, only the tiles of those fields' nodegroups are hydrated |
+| `get` | `id` (or the id string alone), optional `fields` (aliases or guesses) | the record; with `fields`, only the tiles of those fields' nodegroups are hydrated and only those fields returned; links as `{"id", "name"}` |
 
 The schemas are in `ros_madair_mcp::tools::tool_list`. The server
-`instructions` are the system prompt above with one line added: when unsure of
-a name, give two or three alternative names.
+`instructions` (`tools::instructions`) are the system prompt above with one
+line added: when unsure of a name, give two or three alternative names. Both
+drop the ontology advice for a head whose models carry no ontology terms (see
+"After the blind test").
 
 Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0, hand-written and
 synchronous (every call is one blocking DuckDB query, so an async SDK would add
@@ -574,6 +576,58 @@ a runtime for nothing): `initialize`, `notifications/initialized`, `ping`,
 `tools/list`, `tools/call`. A refusal or a bad argument is a tool result with
 `isError: true` that the model can read; only a malformed message, an unknown
 method or an unknown tool is a JSON-RPC error. Logs go to stderr.
+
+### After the blind test
+
+A model given only the tools answered 30 questions (`bench/terms/blind/`); five
+of the faults it reported are fixed here. Tests: `ros-madair-mcp/tests/tools.rs`
+(the last five).
+
+- **A list of alternatives no longer substitutes silently.** After a
+  several-name guess resolves, each other name is resolved again ON ITS OWN
+  (same hints, same scope, same property evidence; `explain::alternatives`),
+  and the slot in `resolved_as.slots` (or `resolved_so_far`) gains `used` (the
+  name the resolution went through), `no_match` (names that alone are
+  `unmatched`) and `other_match` (names that alone resolve to a different
+  candidate, given with id, label, path and records; or that alone are
+  ambiguous, given as `ambiguous` with the first three tied and `more`). A name
+  in none of them resolves to the same candidate. This applies to model, field
+  and concept slots. It costs one more scoring pass per extra name, only when a
+  list was given and it resolved. Two names that exactly match two different
+  things were already a tie and still are.
+- **A choice between a term and one beneath it says so.** For an `ambiguous`
+  concept slot, a candidate that is an ancestor of another carries `contains`
+  (the narrower candidates' ids) and the narrower one `within`, and the slot's
+  note says that the broader choice includes the narrower's records unless
+  `op` is `is` (`explain::relate`, from the scope's hierarchy). Only
+  `ambiguous` lists: an `unmatched` or `described` list is a ranking, not a
+  tie, and is left as it was.
+- **Facets.** `rollup` was already in the wire form but not in the tool's
+  description, so a caller could not know to ask. It is described now, and
+  every concept facet answer carries `counts`: `rollup: …` or `own: …`, the
+  latter also saying when a roll-up was asked of layers with no hierarchy.
+- **`get`.** (a) With `fields` the hydrated tree is pruned to those aliases
+  and the nodes above them; before, every field of the same nodegroup came
+  back. (b) `arguments` may be the id string alone (for `get` only; the
+  protocol layer still refuses a non-object for the other tools), a `query`
+  result row as `id`, or a URL ending in the id. (c) A link is `{"id", "name"}`.
+  Hydration gives the title alone when the tiles carry the emitter's `__cache`
+  (the id is lost) and the bare id when they do not; the tool reads the linked
+  ids from the tile data, takes names from the `__cache` and, for the rest,
+  from one `descriptors` read, and rewrites the leaf. A title that two linked
+  records of the same field share cannot be tied to one id and stays a title.
+- **Ontology advice is conditional.** `Session::has_ontology` is true when any
+  model has a class or any field a class, domain class or property. When it is
+  false, `instructions` says to guess by name and to leave `class`,
+  `domain_class` and `property` out, the guess schema in `tools/list` does not
+  list those keys or the typed `{"class"}` / `{"property"}` forms, and
+  `overview` says `"ontology": "none: …"`. The keys are still accepted (and
+  come back `unmatched`, saying no model carries the class).
+
+Not addressed from that list: unmatched candidates are still trigram
+neighbours (finding 5; the vector channel is separate work), field names
+guessed by meaning (6), and a documented "field is empty" filter and the
+repeated boilerplate (8).
 
 ### What the check of the two side findings showed
 

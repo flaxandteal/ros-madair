@@ -225,6 +225,10 @@ impl<'a> Resolver<'a> {
                     matched: format!("{} ({})", matched_text(&scope, c, &names), scope.origin(c.item)),
                     records: Some(scope.records[c.item]),
                 });
+                crate::explain::alternatives(
+                    &mut self.log, path, &names, &hints, c, &scope.index, &self.session.params, &in_scope,
+                    &|_| {}, &|i| concept_candidate(&scope, i, "").to_json(),
+                );
                 Ok(Pick::Done(id))
             }
             Status::Ambiguous => {
@@ -240,6 +244,7 @@ impl<'a> Resolver<'a> {
                                 .collect(),
                         ),
                 );
+                crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
                 Ok(Pick::Pending)
             }
             Status::Unmatched => {
