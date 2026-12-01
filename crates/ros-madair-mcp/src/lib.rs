@@ -13,6 +13,7 @@
 
 pub mod config;
 pub mod describe;
+pub mod explain;
 pub mod fields;
 pub mod protocol;
 pub mod request;

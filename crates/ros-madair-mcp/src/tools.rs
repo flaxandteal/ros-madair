@@ -2,7 +2,7 @@
 //! The four tools: `overview`, `query`, `browse`, `get`. Each returns one
 //! compact JSON object and always carries a `source` block.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ros_madair_duck::SummaryAnswer;
 use ros_madair_query::{Expr, FacetKey, FacetSpec, Measure, ModelRef, Query};
@@ -24,24 +24,41 @@ pub const MAX_PAGE: u32 = 200;
 /// A `get` answer larger than this (JSON characters) is not returned whole.
 pub const MAX_RECORD_CHARS: usize = 24_000;
 
+/// What step 2 of the instructions says about ontology terms when the models
+/// carry some.
+const ONTOLOGY_YES: &str = " Use standard ontology terms (e.g. CIDOC-CRM classes and properties) where \
+you know them.";
+/// And when they carry none.
+const ONTOLOGY_NO: &str = " The models here carry no ontology classes or properties: guess by name only \
+and leave \"class\", \"domain_class\" and \"property\" out.";
+
 /// The server `instructions`: the generic system prompt of the design note.
-pub const INSTRUCTIONS: &str = "You can query a knowledge base through the tools below. You do not know its \
+/// `ontology` = whether any model or field carries an ontology class or
+/// property ([`Session::has_ontology`]); the advice to use ontology terms is
+/// given only then.
+pub fn instructions(ontology: bool) -> String {
+    format!(
+        "You can query a knowledge base through the tools below. You do not know its \
 schema or vocabularies in advance.\n\
 \n\
 1. Call `overview` once to see the kinds of record, how they relate, and counts.\n\
-2. Write your query with your best guess at names, as {\"guess\": \"…\"}. Use standard ontology terms \
-(e.g. CIDOC-CRM classes and properties) where you know them. For a vocabulary term, give the word and, \
-if you can, a broader term it falls under ({\"guess\": \"gold\", \"under\": \"metals\"}).\n\
+2. Write your query with your best guess at names, as {{\"guess\": \"…\"}}.{} For a vocabulary term, give the word and, \
+if you can, a broader term it falls under ({{\"guess\": \"gold\", \"under\": \"metals\"}}).\n\
 3. When unsure of a name, give two or three alternative names for the same thing \
-({\"guess\": [\"quicksilver\", \"mercury\"]}); the best match is used.\n\
+({{\"guess\": [\"quicksilver\", \"mercury\"]}}); the best match is used, and \"resolved_as\" says which \
+name it was and what became of the others.\n\
 4. Call `query`. If it answers, check the \"resolved_as\" section says what you meant. If it returns \
 \"needs_choice\", pick by path and record count, and call again with the ids.\n\
 5. If a result is empty, read the per-condition counts in \"empty\" before rephrasing.\n\
-Never invent ids. Use `browse` to walk a field's vocabulary or a model's fields. Every answer has a \
-\"source\" block saying which layers it came from and whether they are signed; report it if asked.";
+Never invent ids. Use `browse` to walk a field's vocabulary or a model's fields, or with \"describe\" to list \
+the terms or fields nearest a description. Every answer has a \
+\"source\" block saying which layers it came from and whether they are signed; report it if asked.",
+        if ontology { ONTOLOGY_YES } else { ONTOLOGY_NO }
+    )
+}
 
-fn slot_schema(what: &str) -> Value {
-    json!({
+fn slot_schema(what: &str, ontology: bool) -> Value {
+    let mut schema = json!({
         "description": format!("{what}: an exact reference (string) or a guess object."),
         "anyOf": [
             {"type": "string"},
@@ -57,11 +74,25 @@ fn slot_schema(what: &str) -> Value {
             }, "required": ["guess"]},
             {"type": "object", "description": "The typed forms {\"class\": IRI} (model) or {\"property\": IRI} (link field), matched exactly."}
         ]
-    })
+    });
+    if !ontology {
+        // Nothing to match them against: not offered at all.
+        if let Some(any) = schema["anyOf"].as_array_mut() {
+            any.truncate(2);
+            if let Some(props) = any[1]["properties"].as_object_mut() {
+                for k in ["class", "domain_class", "property"] {
+                    props.remove(k);
+                }
+            }
+        }
+    }
+    schema
 }
 
-/// `tools/list`.
-pub fn tool_list() -> Value {
+/// `tools/list`. `ontology` as for [`instructions`]: without it the guess
+/// schema has no `class` / `domain_class` / `property` and nothing mentions them.
+pub fn tool_list(ontology: bool) -> Value {
+    let slot_schema = |what: &str| slot_schema(what, ontology);
     let where_doc = "Filter tree. One of: \
 {\"concept\": {\"path\": FIELD, \"value\": CONCEPT, \"op\": \"descendant_or_self_of\"|\"is\"}} (op defaults to including narrower terms); \
 {\"range\": {\"path\": FIELD, \"from\": \"1850\", \"to\": \"1900-12-31\"}} (dates or numbers; either end optional); \
@@ -73,22 +104,31 @@ pub fn tool_list() -> Value {
 {\"bbox\": {\"path\": FIELD, \"min_lng\":…, \"min_lat\":…, \"max_lng\":…, \"max_lat\":…}}; \
 {\"on_tile\": [FILTER, …]} (all on the same sub-record); \
 {\"all\": [..]}, {\"any\": [..]}, {\"not\": FILTER}. \
-FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"guess\": \"name\" | [\"name\", \"other name\"], \"under\": \"broader term\"}. \
-A field guess may add \"class\" (required) and \"property\" (evidence).";
+FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"guess\": \"name\" | [\"name\", \"other name\"], \"under\": \"broader term\"}.";
+    let where_doc = if ontology {
+        format!("{where_doc} A field guess may add \"class\" (required) and \"property\" (evidence).")
+    } else {
+        where_doc.to_string()
+    };
+    let (overview_classes, browse_classes) = if ontology {
+        (" ontology classes", " ontology class/property,")
+    } else {
+        ("", "")
+    };
     json!({"tools": [
         {
             "name": "overview",
-            "description": "Start here, once. Lists the kinds of record (models) with their names, ids, ontology classes and record counts; the links between models with link counts; the vocabularies with sizes; and whether full-text search is available. Reads no records.",
+            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; and whether full-text search is available. Reads no records."),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
             "name": "query",
-            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name), \"resolved_as\" (the query with real ids, to check and reuse), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
+            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name), \"resolved_as\" (the query with real ids, to check and reuse; for a guess given as a list each slot says which name was \"used\", which have \"no_match\" and which would alone have meant something else, \"other_match\"), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
             "inputSchema": {"type": "object", "properties": {
                 "model": slot_schema("The kind of record to find"),
                 "where": {"type": "object", "description": where_doc},
                 "text": {"type": "string", "description": "Shorthand: records containing all these words (needs a text index; see overview)."},
-                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20}}, {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}}, {\"link\": {\"field\": FIELD}}, or \"model\".", "items": {}},
+                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20, \"rollup\": true|false, \"under\": CONCEPT?}} (rollup true, the default where the vocabulary has a hierarchy, counts a record under its term AND every broader term, so the top terms lead; rollup false counts it under exactly the term it carries: use that for 'the most common values'; each facet answer says which in \"counts\"), {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}}, {\"link\": {\"field\": FIELD}}, or \"model\".", "items": {}},
                 "limit": {"type": "integer", "minimum": 0, "maximum": MAX_LIMIT, "description": format!("Rows to return (default {DEFAULT_LIMIT}). 0 = count only.")},
                 "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip, for the next page."},
                 "count_only": {"type": "boolean", "description": "Return only the count (and facets)."}
@@ -96,7 +136,7 @@ A field guess may add \"class\" (required) and \"property\" (evidence).";
         },
         {
             "name": "browse",
-            "description": "Walk the schema or a vocabulary one level at a time. {\"model\": M} lists that model's fields (alias, datatype, which filter it takes, ontology class/property, link targets, and for concept fields how many terms are in its vocabulary). {\"model\": M, \"field\": F} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {\"concept\": C} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower. Or give \"describe\": free text, to list what is NEAREST it instead of walking: with \"model\" and \"field\" the nearest terms of that field's vocabulary, with \"model\" its nearest fields, alone the nearest terms and fields anywhere. Each entry says what found it (\"match\").",
+            "description": format!("Walk the schema or a vocabulary one level at a time. {{\"model\": M}} lists that model's fields (alias, datatype, which filter it takes,{browse_classes} link targets, and for concept fields how many terms are in its vocabulary). {{\"model\": M, \"field\": F}} lists the top terms of that field's vocabulary with record counts; add \"concept\": C for the terms directly beneath C. {{\"concept\": C}} alone lists what is beneath C in the whole vocabulary. Counts are roll-ups: records carrying the term or anything narrower. Or give \"describe\": free text, to list what is NEAREST it instead of walking: with \"model\" and \"field\" the nearest terms of that field's vocabulary, with \"model\" its nearest fields, alone the nearest terms and fields anywhere. Each entry says what found it (\"match\")."),
             "inputSchema": {"type": "object", "properties": {
                 "model": slot_schema("The model"),
                 "field": slot_schema("A concept field of the model"),
@@ -108,9 +148,9 @@ A field guess may add \"class\" (required) and \"property\" (evidence).";
         },
         {
             "name": "get",
-            "description": "Read one record by id (from `query` results). Give \"fields\" (aliases or guesses) to read only those; without it the whole record is returned, which can be large.",
+            "description": "Read one record by id (from `query` results). Give \"fields\" (aliases or guesses) to read only those; without it the whole record is returned, which can be large. A linked record is shown as {\"id\", \"name\"}.",
             "inputSchema": {"type": "object", "properties": {
-                "id": {"type": "string", "description": "The record id."},
+                "id": {"type": "string", "description": "The record id (the bare id, or a URL ending in it)."},
                 "fields": {"type": "array", "description": "Field aliases (or guess objects) to return.", "items": slot_schema("A field")}
             }, "required": ["id"], "additionalProperties": false}
         }
@@ -132,6 +172,16 @@ pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String>
             browse(session, &req)
         }
         "get" => {
+            // A bare id, or a `query` result row, in place of {"id": …}.
+            let args = match args {
+                Value::String(id) => json!({"id": id}),
+                mut other => {
+                    if let Some(inner) = other.get("id").and_then(|i| i.get("id")).cloned() {
+                        other["id"] = inner;
+                    }
+                    other
+                }
+            };
             let req: GetRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `get`: {e}"))?;
             get(session, &req)
         }
@@ -213,6 +263,9 @@ fn overview(s: &Session) -> Result<Value, String> {
         "vocabularies": vocabularies,
         "text_search": s.reader.has_text_index(),
     });
+    if !s.has_ontology() {
+        out["ontology"] = json!("none: the models carry no ontology classes or properties, so \"class\", \"domain_class\" and \"property\" in a guess have nothing to match; guess by name");
+    }
     if !known {
         out["relationships_note"] = json!("some layers carry no relationship summary: the list and the record counts are incomplete");
     }
@@ -239,7 +292,7 @@ fn choices(s: &Session, log: &Log) -> Value {
     if !log.resolved.is_empty() {
         out.insert(
             "resolved_so_far".into(),
-            Value::Array(log.resolved.iter().map(|r| r.to_json()).collect()),
+            Value::Array(log.resolved_json()),
         );
     }
     out.insert(
@@ -259,7 +312,7 @@ fn resolved_as(plan: &Plan, log: &Log) -> Value {
         o.remove("measures");
         o.remove("limit");
         if !log.resolved.is_empty() {
-            o.insert("slots".into(), Value::Array(log.resolved.iter().map(|r| r.to_json()).collect()));
+            o.insert("slots".into(), Value::Array(log.resolved_json()));
         }
         if !log.names.is_empty() {
             o.insert("names".into(), Value::Object(log.names.clone()));
@@ -375,6 +428,18 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
             FacetSpec::Model => None,
         };
         o.insert("facet".into(), json!(field.unwrap_or_else(|| "model".into())));
+        if let FacetSpec::Concept { rollup, .. } = spec {
+            o.insert(
+                "counts".into(),
+                json!(if *rollup {
+                    "rollup: a record counts under its term and every broader term (\"rollup\": false for own values only)"
+                } else if matches!(asked, GFacet::Concept { rollup: Some(true), .. }) {
+                    "own: records carrying exactly this term (a roll-up was asked for, but these layers carry no hierarchy)"
+                } else {
+                    "own: records carrying exactly this term"
+                }),
+            );
+        }
         let link_ids: Vec<String> = result
             .buckets
             .iter()
@@ -824,11 +889,126 @@ fn drop_nulls(v: &mut Value) {
     }
 }
 
+/// Keep, of a hydrated record, only the values at the `wanted` aliases and the
+/// nodes on the way down to them. `false` = nothing wanted beneath `v`.
+fn keep_fields(v: &mut Value, wanted: &HashSet<&str>) -> bool {
+    match v {
+        Value::Object(o) => {
+            o.retain(|k, x| wanted.contains(k.as_str()) || keep_fields(x, wanted));
+            !o.is_empty()
+        }
+        Value::Array(a) => {
+            a.retain_mut(|x| keep_fields(x, wanted));
+            !a.is_empty()
+        }
+        _ => false,
+    }
+}
+
+/// What a record's link fields point at: alias → the linked ids, and id → name
+/// for every one the tiles' title cache names.
+fn links_of(model: &crate::session::Model, tiles: &[alizarin_core::StaticTile]) -> (HashMap<String, Vec<String>>, HashMap<String, String>) {
+    fn ids_in(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                if let Some(id) = o.get("resourceId").and_then(Value::as_str) {
+                    if !out.iter().any(|x| x == id) {
+                        out.push(id.to_string());
+                    }
+                }
+                o.values().for_each(|x| ids_in(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| ids_in(x, out)),
+            _ => {}
+        }
+    }
+    let mut by_alias: HashMap<String, Vec<String>> = HashMap::new();
+    let mut names: HashMap<String, String> = HashMap::new();
+    for field in model.fields.iter().filter(|f| filter_of(f) == "link") {
+        let ids = by_alias.entry(field.alias.clone()).or_default();
+        for t in tiles {
+            if let Some(v) = t.data.get(&field.node_id) {
+                ids_in(v, ids);
+            }
+            // The emitter's title cache for this node: one entry, or a list under "_".
+            let Some(entry) = t.data.get("__cache").and_then(|c| c.get(&field.node_id)) else { continue };
+            let items: Vec<&Value> = match entry.get("_").and_then(Value::as_array) {
+                Some(list) => list.iter().collect(),
+                None => vec![entry],
+            };
+            for e in items {
+                let title = e
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .or_else(|| e.get("descriptors").and_then(|d| d.get("name")).and_then(Value::as_str));
+                if let (Some(id), Some(title)) = (e.get("id").and_then(Value::as_str), title) {
+                    if !title.is_empty() {
+                        names.insert(id.to_string(), title.to_string());
+                    }
+                }
+            }
+        }
+    }
+    (by_alias, names)
+}
+
+/// Show each linked record of a hydrated tree as `{"id", "name"}`. Hydration
+/// leaves either the bare id (no title cache) or the title alone (the id
+/// lost); `ids` are what the field links to in this record and `names` what
+/// they are called. A value that cannot be tied to one id is left as it is.
+fn name_links(v: &mut Value, links: &HashMap<String, Vec<String>>, names: &HashMap<String, String>) {
+    fn leaf(v: &mut Value, ids: &[String], names: &HashMap<String, String>) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|x| leaf(x, ids, names)),
+            Value::String(text) => {
+                let id = if ids.iter().any(|i| i == text) {
+                    Some(text.clone())
+                } else {
+                    let mut same = ids.iter().filter(|i| names.get(*i).is_some_and(|n| n == text));
+                    match (same.next(), same.next()) {
+                        (Some(one), None) => Some(one.clone()),
+                        _ => None,
+                    }
+                };
+                if let Some(id) = id {
+                    *v = match names.get(&id) {
+                        Some(name) => json!({"id": id, "name": name}),
+                        None => json!({"id": id}),
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                match links.get(k) {
+                    Some(ids) => leaf(x, ids, names),
+                    None => name_links(x, links, names),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| name_links(x, links, names)),
+        _ => {}
+    }
+}
+
 fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
-    let entries = s.reader.resource_entries(std::slice::from_ref(&req.id)).map_err(|e| e.to_string())?;
-    let Some((graph_id, _, name, description)) = entries.get(&req.id) else {
-        return Err(format!("no record with id '{}' in these layers", req.id));
+    let given = req.id.trim();
+    let mut entries = s.reader.resource_entries(&[given.to_string()]).map_err(|e| e.to_string())?;
+    let mut id = given.to_string();
+    if entries.is_empty() {
+        // A URL (or path) ending in the id.
+        if let Some(tail) = given.trim_end_matches('/').rsplit('/').next().filter(|t| !t.is_empty() && *t != given) {
+            entries = s.reader.resource_entries(&[tail.to_string()]).map_err(|e| e.to_string())?;
+            id = tail.to_string();
+        }
+    }
+    let Some((graph_id, _, name, description)) = entries.get(&id) else {
+        return Err(format!("no record with id '{given}' in these layers"));
     };
+    let req = &GetRequest { id, fields: req.fields.clone() };
     let Some(m) = s.model_index(graph_id) else {
         return Err(format!(
             "record '{}' belongs to model {graph_id}, whose graph the server was not given",
@@ -839,6 +1019,7 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     let mut resolver = Resolver::new(s);
     let mut tiles = s.reader.resource_tiles(&req.id).map_err(|e| e.to_string())?;
     let mut wanted: Vec<String> = Vec::new();
+    let mut wanted_aliases: HashSet<&str> = HashSet::new();
     if !req.fields.is_empty() {
         // Only the named fields' nodegroups are hydrated.
         let mut groups: Vec<String> = Vec::new();
@@ -849,6 +1030,7 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
             for (fm, f) in &pick.fields {
                 let field = &s.models[*fm].fields[*f];
                 wanted.push(field.reference.clone());
+                wanted_aliases.insert(field.alias.as_str());
                 // The field's nodegroup and those of the nodes above it.
                 let parts: Vec<&str> = field.path.split('.').collect();
                 for k in 1..=parts.len() {
@@ -875,6 +1057,24 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
         o.remove("resourceinstanceid");
     }
     drop_nulls(&mut tree);
+    if !req.fields.is_empty() {
+        // A nodegroup holds other fields too: only those asked for are returned.
+        if !keep_fields(&mut tree, &wanted_aliases) {
+            tree = json!({});
+        }
+    }
+    let (links, mut link_names) = links_of(model, &tiles);
+    let unnamed: Vec<String> = links
+        .iter()
+        .filter(|(alias, _)| wanted_aliases.is_empty() || wanted_aliases.contains(alias.as_str()))
+        .flat_map(|(_, ids)| ids.iter())
+        .filter(|id| !link_names.contains_key(*id))
+        .cloned()
+        .collect();
+    if !unnamed.is_empty() {
+        link_names.extend(s.reader.descriptors(&unnamed).map_err(|e| e.to_string())?);
+    }
+    name_links(&mut tree, &links, &link_names);
     let mut out = Map::new();
     out.insert("id".into(), json!(req.id));
     out.insert("model".into(), json!(model.name));

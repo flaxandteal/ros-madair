@@ -56,9 +56,10 @@
 //! - **the vocabulary** (`concept_catalog.parquet`, `concept_labels.parquet`):
 //!   kept are (a) every collection a remaining field declares
 //!   (`config.rdmCollection` / `config.controlledList`), whole, and (b) every
-//!   concept the tier's own concept store holds, with its ancestors, in each
-//!   collection it sits in. A collection only excluded fields or models use, or
-//!   that no field uses, is absent unless (b) reaches a concept in it. Surviving
+//!   concept the tier's own concept store holds under a remaining field that
+//!   declares no collection, with its ancestors, in each collection it sits
+//!   in. A collection only excluded fields or models use, or that no field
+//!   uses, is absent unless (b) reaches a concept in it. Surviving
 //!   rows keep the DFS numbers of the full vocabulary. See the `tiervocab`
 //!   module for the rule and for what (b) still carries;
 //! - **the per-resource columns**: `render_fields`, `render_summary`, the

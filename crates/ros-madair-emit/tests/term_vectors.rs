@@ -11,6 +11,11 @@
 //! | Thing  | material | NG        | `rdmCollection` Materials | "What the object is made of." |
 //! | Thing  | finish   | NG_SECRET | `rdmCollection` Finishes  | "Confidential surface treatment." |
 //! | Vessel | glaze    | NG_GLAZE  | `rdmCollection` Glazes    | "The fired coating." |
+//!
+//! Gold is in Materials AND in Finishes (as "gold leaf", under "gilt work"),
+//! and the one record holds it in `material`. When the tier cuts `finish`,
+//! gold's row in Finishes goes with that collection (the kept field has its
+//! own pick-list), so neither "gold leaf" nor "gilt work" may keep a vector.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -47,6 +52,7 @@ const GOLD: &str = "e3000000-0000-4000-8000-000000000002";
 const STONE: &str = "e3000000-0000-4000-8000-000000000003";
 const POLISHED: &str = "e3000000-0000-4000-8000-000000000004";
 const CELADON: &str = "e3000000-0000-4000-8000-000000000005";
+const GILT: &str = "e3000000-0000-4000-8000-000000000006";
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rm-termvec-{tag}-{}", std::process::id()));
@@ -108,7 +114,12 @@ fn write_corpus(dir: &Path) {
             {"id": STONE, "prefLabel": {"en": "stone"}}]}),
         json!({"id": C_FINISHES, "name": "Finishes", "concepts": [
             {"id": POLISHED, "prefLabel": {"en": "polished"}, "altLabels": {"en": ["burnished"]},
-             "scopeNote": {"en": "Rubbed to a shine."}}]}),
+             "scopeNote": {"en": "Rubbed to a shine."}},
+            // A SHARED concept: gold is also in Finishes, under another parent
+            // and another name. The kept field `material` holds it and
+            // declares Materials only.
+            {"id": GILT, "prefLabel": {"en": "gilt work"}},
+            {"id": GOLD, "prefLabel": {"en": "gold leaf"}, "broader": [GILT]}]}),
         json!({"id": C_GLAZES, "name": "Glazes", "concepts": [
             {"id": CELADON, "prefLabel": {"en": "celadon"}, "altLabels": {"en": ["greenware"]},
              "scopeNote": {"en": "Jade-green stoneware glaze."}}]}),
@@ -273,12 +284,14 @@ const VOCAB_KEPT: [&str; 7] = [
     "Thing",
 ];
 const SCHEMA_KEPT: [&str; 3] = ["thing", "Material", "made of"];
-const FINISH_ONLY: [&str; 5] = [
+const FINISH_ONLY: [&str; 7] = [
     "Finishes",
     "polished",
     "burnished",
     "Finish",
     "surface finish",
+    "gilt work",
+    "gold leaf",
 ];
 const VESSEL_ONLY: [&str; 7] = [
     "Glazes",

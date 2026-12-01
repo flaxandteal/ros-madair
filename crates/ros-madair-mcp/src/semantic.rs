@@ -461,5 +461,35 @@ impl SemanticState {
     }
 }
 
+impl SemanticState {
+    /// Resolve ONE guess the way a slot is resolved: scored with the blend
+    /// when the channel is present and `vectors` are given, the same evidence
+    /// added to both rankings (`adjust`), and decided under the rule that
+    /// vectors never grant a resolution. What `explain::alternatives` asks of
+    /// each other name of a list, so that "this name alone would have meant X"
+    /// is the answer the server would really have given.
+    pub fn resolve_alone(
+        &self,
+        index: &Index,
+        vectors: Option<&IndexVectors>,
+        guess: &Guess,
+        lexical: &Params,
+        in_scope: &dyn Fn(usize) -> bool,
+        adjust: &dyn Fn(&mut Scores),
+        limit: usize,
+    ) -> ros_madair_resolve::Outcome {
+        let (mut scores, params) = self.score(index, vectors, guess, lexical);
+        adjust(&mut scores);
+        let all = ros_madair_resolve::ranked(index, &scores, in_scope);
+        let spelt = (self.is_active() && vectors.is_some()).then(|| {
+            let mut s = score(index, guess, lexical);
+            adjust(&mut s);
+            ros_madair_resolve::ranked(index, &s, in_scope)
+        });
+        self.decide(&all, &params, spelt.as_deref(), lexical, guess, limit)
+            .outcome
+    }
+}
+
 /// The note on a slot that is a question because spelling and meaning disagree.
 pub const DISAGREEMENT_NOTE: &str = "spelling and meaning do not single out one candidate (the first is nearest overall; \"match\" says what found each), so none was chosen for you. Choose by path and pass the id.";

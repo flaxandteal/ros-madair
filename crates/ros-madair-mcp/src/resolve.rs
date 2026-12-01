@@ -215,6 +215,7 @@ impl<'a> Resolver<'a> {
                             .collect(),
                     ),
             );
+            crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
             return Ok(Pick::Pending);
         }
         if spec.kind == GuessKind::Description {
@@ -268,6 +269,11 @@ impl<'a> Resolver<'a> {
                     matched: format!("{} ({})", matched_text(&scope, c, &names), scope.origin(c.item)),
                     records: Some(scope.records[c.item]),
                 });
+                crate::explain::alternatives(
+                    &mut self.log, path, &names, &hints, c, &scope.index, &self.session.params,
+                    Some(semantic), vectors.as_deref(), &in_scope,
+                    &|_| {}, &|i| concept_candidate(&scope, i, "").to_json(),
+                );
                 Ok(Pick::Done(id))
             }
             Status::Ambiguous => {
@@ -293,6 +299,7 @@ impl<'a> Resolver<'a> {
                                 .collect(),
                         ),
                 );
+                crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
                 Ok(Pick::Pending)
             }
             Status::Unmatched => {
@@ -364,7 +371,12 @@ impl<'a> Resolver<'a> {
                         "{elsewhere} concept(s) with this name exist in the head's vocabulary but outside this field's scope; they are not offered."
                     ));
                 }
+                let by_meaning = offers.is_some();
                 self.log.pending.push(report.candidates(list));
+                if by_meaning {
+                    // A list by meaning often holds a term and its broader term.
+                    crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
+                }
                 Ok(Pick::Pending)
             }
         }

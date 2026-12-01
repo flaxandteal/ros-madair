@@ -13,22 +13,27 @@
 //!          `tag` holds its values): craft -> { bronze }           (bronze is in BOTH)
 //! ```
 //!
-//! | site | period   | tag    | head A | head B |
-//! |------|----------|--------|--------|--------|
-//! | 1    | early    | oak    | yes    |        |
-//! | 2    | late     | fauna  |        | yes    |
-//! | 3    | medieval | craft  |        | yes    |
-//! | 4    | bronze   |        | yes    |        |
-//! | 5    |          | bronze |        |        |
-//! | 6    | prehist  | flora  |        | yes    |
-//! | 7    |          | nature | yes    |        |
+//! | site | period   | tag    | head A | head B | head C |
+//! |------|----------|--------|--------|--------|--------|
+//! | 1    | early    | oak    | yes    |        |        |
+//! | 2    | late     | fauna  |        | yes    |        |
+//! | 3    | medieval | craft  |        | yes    |        |
+//! | 4    | bronze   |        | yes    |        |        |
+//! | 5    |          | bronze |        |        | yes    |
+//! | 6    | prehist  | flora  |        | yes    |        |
+//! | 7    |          | nature | yes    |        |        |
 //!
-//! Head A's Tags are `nature, flora, oak, craft, bronze` (no `fauna`); head B's
-//! are `nature, flora, fauna, craft` (no `oak`, and no `bronze` under `craft`:
-//! B keeps bronze's Periods row only, the collection being declared, so B has
-//! ONE of bronze's two rows and A has both). FULL is every site, untiered.
+//! Periods is whole in every head (declared). Of Tags a head keeps what its
+//! `tag` values need: A `nature, flora, oak`; B `nature, flora, fauna, craft`;
+//! C `craft, bronze`. So A and B hold ONE of bronze's two rows (Periods; A's
+//! site 4 has bronze as a `period`, and a field with a pick-list keeps nothing
+//! outside declared collections) and C holds both. FULL is every site, untiered.
 //!
-//! Every expectation is computed from the tables above, never from intervals.
+//! Every expectation is computed from the tables above, never from intervals:
+//! the rows a head keeps by the emitter's rule ([`kept_rows`]), and hierarchy
+//! through the rows the stack holds between its layers. Where no layer holds
+//! bronze's Tags row (A and B without C or FULL), `period` under `craft` does
+//! not reach site 4; where one does, it does.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -93,6 +98,39 @@ const SITES: [(usize, Option<&str>, Option<&str>); 7] = [
 const ALL: [usize; 7] = [1, 2, 3, 4, 5, 6, 7];
 const IN_A: [usize; 3] = [1, 4, 7];
 const IN_B: [usize; 3] = [2, 3, 6];
+const IN_C: [usize; 1] = [5];
+
+/// One layer of a stack: its directory and the sites its tier includes
+/// (`None` = the untiered head).
+type Layer<'a> = (&'a Path, Option<&'a [usize]>);
+/// `(collection, concept)`.
+type Rows = BTreeSet<(&'static str, &'static str)>;
+
+/// The catalogue rows a head keeps, by the emitter's rule and the tables:
+/// all of Periods (declared by `period`); and for each `tag` value of an
+/// included site (`tag` declares nothing) the value's row and chain of parents
+/// in every collection that lists it. Untiered: everything.
+fn kept_rows(include: Option<&[usize]>) -> Rows {
+    let Some(sites) = include else {
+        return VOCABULARY.iter().map(|v| (v.0, v.1)).collect();
+    };
+    let mut rows: Rows = VOCABULARY.iter().filter(|v| v.0 == C_PERIODS).map(|v| (v.0, v.1)).collect();
+    for s in SITES.iter().filter(|s| sites.contains(&s.0)) {
+        let Some(tag) = s.2 else { continue };
+        for start in VOCABULARY.iter().filter(|v| v.1 == tag) {
+            let mut at = Some(start);
+            while let Some(v) = at {
+                rows.insert((v.0, v.1));
+                at = v.3.and_then(|p| VOCABULARY.iter().find(|x| x.0 == v.0 && x.1 == p));
+            }
+        }
+    }
+    rows
+}
+
+fn rows_of(stack: &[Layer]) -> Rows {
+    stack.iter().flat_map(|l| kept_rows(l.1)).collect()
+}
 
 fn site(n: usize) -> String {
     format!("e5000000-0000-4000-8000-{n:012x}")
@@ -230,13 +268,15 @@ fn catalogue(head: &Path) -> BTreeSet<(String, i64, i64)> {
         .collect()
 }
 
-/// `concept` and everything above it, through every collection that lists it.
-fn ancestors_or_self(concept: &str) -> BTreeSet<&'static str> {
+/// `concept` and everything above it, through every row in `rows` that lists it.
+fn ancestors_or_self(concept: &str, rows: &Rows) -> BTreeSet<&'static str> {
     let mut out = BTreeSet::new();
     let mut open: Vec<&str> = CONCEPTS.iter().copied().filter(|c| *c == concept).collect();
     while let Some(c) = open.pop() {
         if out.insert(c) {
-            open.extend(VOCABULARY.iter().filter(|v| v.1 == c).filter_map(|v| v.3));
+            open.extend(
+                VOCABULARY.iter().filter(|v| v.1 == c && rows.contains(&(v.0, v.1))).filter_map(|v| v.3),
+            );
         }
     }
     out
@@ -261,18 +301,18 @@ fn expect_ids(field: &str, sites: &[usize], keep: impl Fn(&str) -> bool) -> Vec<
     v
 }
 
-fn expect_rollup(field: &str, sites: &[usize], under: Option<&str>) -> BTreeMap<String, u64> {
+fn expect_rollup(field: &str, sites: &[usize], under: Option<&str>, rows: &Rows) -> BTreeMap<String, u64> {
     let mut by_key: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for s in SITES.iter().filter(|s| sites.contains(&s.0)) {
         if let Some(v) = value(s, field) {
-            for k in ancestors_or_self(v) {
+            for k in ancestors_or_self(v, rows) {
                 by_key.entry(k).or_default().insert(s.0);
             }
         }
     }
     by_key
         .into_iter()
-        .filter(|(k, _)| under.is_none_or(|u| ancestors_or_self(k).contains(u)))
+        .filter(|(k, _)| under.is_none_or(|u| ancestors_or_self(k, rows).contains(u)))
         .map(|(k, v)| (k.to_string(), v.len() as u64))
         .collect()
 }
@@ -312,12 +352,22 @@ fn rollup(
 }
 
 /// Every check, for a stack whose composed records are `sites`.
-fn check(what: &str, stack: &[&Path], sites: &[usize]) {
-    check_reader(&DuckReader::open_layers(stack).unwrap(), what, stack, sites);
+fn check(what: &str, stack: &[Layer], sites: &[usize]) {
+    let dirs: Vec<&Path> = stack.iter().map(|l| l.0).collect();
+    check_reader(&DuckReader::open_layers(&dirs).unwrap(), what, stack, sites);
 }
 
 /// [`check`] on a reader already open over `stack` (however it was opened).
-fn check_reader(duck: &DuckReader, what: &str, stack: &[&Path], sites: &[usize]) {
+fn check_reader(duck: &DuckReader, what: &str, stack: &[Layer], sites: &[usize]) {
+    let rows = &rows_of(stack);
+    // The model of the rule agrees with what the emitter wrote.
+    for (dir, include) in stack {
+        let mut want: Vec<&str> = kept_rows(*include).into_iter().map(|r| r.1).collect();
+        want.sort_unstable();
+        let mut got: Vec<String> = catalogue(dir).into_iter().map(|r| r.0).collect();
+        got.sort_unstable();
+        assert_eq!(got, want, "{what}: the rows of {}", dir.display());
+    }
     for field in ["period", "tag"] {
         // `is`, and `descendant_or_self_of`, for EVERY concept: roots (medieval,
         // prehist, nature, craft), mids (flora), leaves (oak, fauna, early, late)
@@ -330,27 +380,35 @@ fn check_reader(duck: &DuckReader, what: &str, stack: &[&Path], sites: &[usize])
             );
             assert_eq!(
                 ids(duck, field, ConceptOp::DescendantOrSelfOf, c),
-                expect_ids(field, sites, |v| ancestors_or_self(v).contains(c)),
+                expect_ids(field, sites, |v| ancestors_or_self(v, rows).contains(c)),
                 "{what}: {field} descendant_or_self_of {c}"
             );
         }
         let (counts, labels) = rollup(duck, field, None);
-        assert_eq!(counts, expect_rollup(field, sites, None), "{what}: roll-up of {field}");
+        assert_eq!(counts, expect_rollup(field, sites, None, rows), "{what}: roll-up of {field}");
         for (id, label) in &labels {
             let want = VOCABULARY.iter().find(|v| v.1 == id).map(|v| v.2.to_string());
             assert_eq!(*label, want, "{what}: the label of {id}");
         }
         for under in [NATURE, FLORA, CRAFT, PREHIST, MED, BRONZE] {
+            if !rows.iter().any(|r| r.1 == under) {
+                // A term no layer of the stack lists (head A alone has no
+                // `craft`): the facet refuses it by name, as it always has.
+                let spec = FacetSpec::Concept { field: field.into(), limit: None, rollup: true, under: Some(under.to_string()) };
+                let err = duck.facet_counts(&query(None), &graph(), &default_registry(), &[spec]).unwrap_err();
+                assert!(err.to_string().contains("is not in the concept catalog"), "{what}: {err}");
+                continue;
+            }
             assert_eq!(
                 rollup(duck, field, Some(under)).0,
-                expect_rollup(field, sites, Some(under)),
+                expect_rollup(field, sites, Some(under), rows),
                 "{what}: roll-up of {field} under {under}"
             );
         }
     }
     // The composed catalogue view: the UNION of the layers' rows, each once, in
     // the numbering they were written with (one vocabulary, one numbering).
-    let want: BTreeSet<(String, i64, i64)> = stack.iter().flat_map(|h| catalogue(h)).collect();
+    let want: BTreeSet<(String, i64, i64)> = stack.iter().flat_map(|h| catalogue(h.0)).collect();
     let got: Vec<(String, i64, i64)> = duck
         .vocabulary()
         .unwrap()
@@ -377,46 +435,89 @@ fn union(a: &[usize], b: &[usize]) -> Vec<usize> {
 
 /// What each head keeps, so the stacks below test what they claim to.
 #[test]
-fn the_two_tiers_keep_different_parts_of_one_collection() {
-    let (a, b, full) = (emit("parts-a", Some(&IN_A)), emit("parts-b", Some(&IN_B)), emit("parts-full", None));
-    let (ca, cb, cf) = (catalogue(&a), catalogue(&b), catalogue(&full));
-    assert!(ca.is_subset(&cf) && cb.is_subset(&cf), "not renumbered: row-subsets of the full one");
+fn the_tiers_keep_different_parts_of_one_collection() {
+    let (a, b, c, full) = (
+        emit("parts-a", Some(&IN_A)),
+        emit("parts-b", Some(&IN_B)),
+        emit("parts-c", Some(&IN_C)),
+        emit("parts-full", None),
+    );
+    let (ca, cb, cc, cf) = (catalogue(&a), catalogue(&b), catalogue(&c), catalogue(&full));
+    assert!(ca.is_subset(&cf) && cb.is_subset(&cf) && cc.is_subset(&cf), "not renumbered: row-subsets of the full one");
     let has = |c: &BTreeSet<(String, i64, i64)>, id: &str| c.iter().filter(|r| r.0 == id).count();
     assert_eq!((has(&ca, OAK), has(&cb, OAK)), (1, 0));
     assert_eq!((has(&ca, FAUNA), has(&cb, FAUNA)), (0, 1));
     assert_eq!((has(&ca, NATURE), has(&cb, NATURE)), (1, 1), "the root is in both");
-    assert_eq!((has(&ca, BRONZE), has(&cb, BRONZE), has(&cf, BRONZE)), (2, 1, 2));
+    // A holds bronze as a `period` (a field with a pick-list): its Periods row
+    // only. C holds it as a `tag`: every row.
+    assert_eq!((has(&ca, BRONZE), has(&cb, BRONZE), has(&cc, BRONZE), has(&cf, BRONZE)), (1, 1, 2, 2));
+    assert_eq!((has(&ca, CRAFT), has(&cb, CRAFT), has(&cc, CRAFT)), (0, 1, 1));
 }
 
 /// Two tiered heads that share a collection partially, in both orders. The
 /// root `nature` comes from whichever head is on top; `oak` is only in A and
-/// `fauna` only in B, and both are below it.
+/// `fauna` only in B, and both are below it. Neither holds bronze's Tags row,
+/// so the stack does not place bronze under `craft` (the model in `check`
+/// says so; the next test adds the head that does).
 #[test]
 fn two_tiered_heads_of_one_vocabulary_compose_in_both_orders() {
     let (a, b) = (emit("two-a", Some(&IN_A)), emit("two-b", Some(&IN_B)));
+    let (la, lb): (Layer, Layer) = ((a.as_path(), Some(&IN_A)), (b.as_path(), Some(&IN_B)));
     let sites = union(&IN_A, &IN_B);
-    check("A under B", &[a.as_path(), b.as_path()], &sites);
-    check("B under A", &[b.as_path(), a.as_path()], &sites);
+    check("A under B", &[la, lb], &sites);
+    check("B under A", &[lb, la], &sites);
+    let duck = DuckReader::open_layers(&[a.as_path(), b.as_path()]).unwrap();
+    assert!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT).is_empty());
+    assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, PREHIST), vec![site(4), site(6)]);
+}
+
+/// A head with BOTH of a shared concept's rows over heads with one: the rows
+/// are a superset in the same numbering, so they compose, and a record another
+/// head holds (site 4, `period` bronze, in A) is found under the ancestor only
+/// C's row supplies (`craft`).
+#[test]
+fn a_head_with_more_rows_of_a_shared_concept_composes_with_one_with_fewer() {
+    let (a, b, c) = (emit("more-a", Some(&IN_A)), emit("more-b", Some(&IN_B)), emit("more-c", Some(&IN_C)));
+    let (la, lb, lc): (Layer, Layer, Layer) =
+        ((a.as_path(), Some(&IN_A)), (b.as_path(), Some(&IN_B)), (c.as_path(), Some(&IN_C)));
+    check("A under C", &[la, lc], &union(&IN_A, &IN_C));
+    check("C under A", &[lc, la], &union(&IN_A, &IN_C));
+    check("A, B, C", &[la, lb, lc], &ALL);
+    check("C, B, A", &[lc, lb, la], &ALL);
+    let duck = DuckReader::open_layers(&[a.as_path(), c.as_path()]).unwrap();
+    assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT), vec![site(4)]);
+    assert_eq!(ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST), vec![site(5)]);
 }
 
 /// A full head with a tiered head of the same vocabulary, in both orders.
 #[test]
 fn a_full_head_and_a_tiered_head_compose_in_both_orders() {
     let (a, b, full) = (emit("ft-a", Some(&IN_A)), emit("ft-b", Some(&IN_B)), emit("ft-full", None));
-    check("full under A", &[full.as_path(), a.as_path()], &ALL);
-    check("A under full", &[a.as_path(), full.as_path()], &ALL);
-    check("full under B", &[full.as_path(), b.as_path()], &ALL);
-    check("B under full", &[b.as_path(), full.as_path()], &ALL);
-    check("A, full, B", &[a.as_path(), full.as_path(), b.as_path()], &ALL);
+    let (la, lb, lf): (Layer, Layer, Layer) =
+        ((a.as_path(), Some(&IN_A)), (b.as_path(), Some(&IN_B)), (full.as_path(), None));
+    check("full under A", &[lf, la], &ALL);
+    check("A under full", &[la, lf], &ALL);
+    check("full under B", &[lf, lb], &ALL);
+    check("B under full", &[lb, lf], &ALL);
+    check("A, full, B", &[la, lf, lb], &ALL);
+    // With the full head anywhere in the stack, every answer is the full one's.
+    let duck = DuckReader::open_layers(&[full.as_path(), a.as_path()]).unwrap();
+    assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT), vec![site(4)]);
 }
 
-/// Each head alone is unchanged by any of this.
+/// Each head alone.
 #[test]
 fn each_head_alone() {
-    let (a, b, full) = (emit("one-a", Some(&IN_A)), emit("one-b", Some(&IN_B)), emit("one-full", None));
-    check("A", &[a.as_path()], &IN_A);
-    check("B", &[b.as_path()], &IN_B);
-    check("full", &[full.as_path()], &ALL);
+    let (a, b, c, full) = (
+        emit("one-a", Some(&IN_A)),
+        emit("one-b", Some(&IN_B)),
+        emit("one-c", Some(&IN_C)),
+        emit("one-full", None),
+    );
+    check("A", &[(a.as_path(), Some(&IN_A))], &IN_A);
+    check("B", &[(b.as_path(), Some(&IN_B))], &IN_B);
+    check("C", &[(c.as_path(), Some(&IN_C))], &IN_C);
+    check("full", &[(full.as_path(), None)], &ALL);
 }
 
 /// The same stacks read over HTTP (`open_http_layers` composes the `concepts`
@@ -442,7 +543,7 @@ fn http_two_tiered_heads_of_one_vocabulary_compose() {
             t.elapsed(),
             catalogue_requests(&one)
         );
-        check_reader(&duck, "A over HTTP", &[a.as_path()], &IN_A);
+        check_reader(&duck, "A over HTTP", &[(a.as_path(), Some(&IN_A))], &IN_A);
     }
     for (what, lower, upper) in [("A under B", &a, &b), ("B under A", &b, &a)] {
         let (sl, su) = (trust_fixture::Server::start(lower), trust_fixture::Server::start(upper));
@@ -454,6 +555,12 @@ fn http_two_tiered_heads_of_one_vocabulary_compose() {
             catalogue_requests(&sl),
             catalogue_requests(&su)
         );
-        check_reader(&duck, &format!("{what} over HTTP"), &[lower.as_path(), upper.as_path()], &sites);
+        let tier = |h: &PathBuf| -> Option<&[usize]> { Some(if h == &a { &IN_A } else { &IN_B }) };
+        check_reader(
+            &duck,
+            &format!("{what} over HTTP"),
+            &[(lower.as_path(), tier(lower)), (upper.as_path(), tier(upper))],
+            &sites,
+        );
     }
 }

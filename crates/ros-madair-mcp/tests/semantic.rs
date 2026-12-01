@@ -256,6 +256,58 @@ fn spelling_still_decides_what_resolves() {
 }
 
 #[test]
+fn a_list_of_names_is_explained_by_the_same_rule_and_a_shortlist_says_what_contains_what() {
+    let s = with_vectors();
+    // "bullion" means gold to the model and is the label of nothing; "silver"
+    // is a label. The list resolves through silver, and bullion ALONE is
+    // reported as matching nothing: a vector does not make it "another match".
+    let v = ok(
+        &s,
+        "query",
+        material(json!({"guess": ["bullion", "silver"]})),
+    );
+    assert_eq!(v["resolved_as"]["where"]["concept"]["value"], SILVER, "{v}");
+    let slot_out = v["resolved_as"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["slot"] == "where.concept.value")
+        .unwrap();
+    assert_eq!(slot_out["used"], "silver", "{slot_out}");
+    assert_eq!(slot_out["no_match"], json!(["bullion"]), "{slot_out}");
+    assert!(slot_out.get("other_match").is_none(), "{slot_out}");
+
+    // A list by meaning that holds a term and its broader term says so.
+    let v = ok(&s, "query", material(json!({"guess": "metallic bullion"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    let c = pending["candidates"].as_array().unwrap();
+    let metal = c
+        .iter()
+        .find(|x| x["id"] == METAL)
+        .unwrap_or_else(|| panic!("metal is listed: {pending}"));
+    let gold = c
+        .iter()
+        .find(|x| x["id"] == GOLD_METAL)
+        .unwrap_or_else(|| panic!("gold is listed: {pending}"));
+    assert!(
+        metal["contains"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(GOLD_METAL)),
+        "{metal}"
+    );
+    assert!(
+        gold["within"].as_array().unwrap().contains(&json!(METAL)),
+        "{gold}"
+    );
+    assert!(pending["note"]
+        .as_str()
+        .unwrap()
+        .contains("broader terms of others"));
+}
+
+#[test]
 fn a_field_named_by_meaning_is_offered_not_taken() {
     let s = with_vectors();
     // "hue" is no field's name or alias; "Surface Colour" means it.

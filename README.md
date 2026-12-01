@@ -248,13 +248,19 @@ excluded record or model is not emitted. The cut also reaches
 
 - the **vocabulary** — `concept_catalog.parquet` and `concept_labels.parquet`
   keep (a) every collection a remaining field declares (`rdmCollection` /
-  `controlledList`), whole, and (b) every concept the tier's own records hold,
-  with its ancestors, in each collection it sits in. A collection only excluded
-  fields or models use, or that no field uses, is otherwise absent — labels,
-  alternative labels, scope notes and its own name included. DFS intervals are
-  not renumbered, so hierarchy filters and roll-ups answer as on the full
-  vocabulary. By (b), a concept the tier's records use keeps its rows in every
-  collection that holds it, including one only an excluded field declares;
+  `controlledList`), whole, and (b) every concept the tier's own records hold
+  under a remaining field that declares NO collection, with its ancestors, in
+  each collection it sits in. A collection only excluded fields or models use,
+  or that no field uses, is otherwise absent — labels, alternative labels,
+  scope notes and its own name included. A concept held by a field that has a
+  pick-list keeps no row outside the declared collections, even when it also
+  sits in another one. DFS intervals are not renumbered, so hierarchy filters
+  and roll-ups answer as on the full vocabulary through every collection the
+  tier kept (not through one it dropped), and a tiered head stacked with its
+  full head answers as the full head. What remains by (b): a concept held by a
+  field with no declared collection keeps its rows in every collection that
+  lists it, including one only an excluded field declares. Declare a
+  collection on the field to close that;
 - the **per-resource columns** — `render_fields`, `render_summary`, the
   representative point and grid cells take nothing from an excluded nodegroup,
   and a kept link to a dropped record carries its id but not its title.
@@ -322,6 +328,18 @@ This section is deliberately blunt: the spatial layer and the Aonach Mór
 "Responder" enrichment were explored iteratively and are **not settled**. Read
 this before building on either.
 
+- **Layer precedence is positional, not by authority.** In a stack the topmost
+  layer holding any tile for a `(resource_id, nodegroup_id)` pair hides every
+  lower layer's tiles for that pair: the whole nodegroup of that resource, all of
+  its tiles, with no merge of individual fields or values. The order is the order
+  the reader was opened with, one order for the whole stack. There is no rule of
+  the form "layer F is authoritative for cost, layer O for status". Two owners
+  can therefore share a resource only if their facts sit in *different
+  nodegroups*; if both write the same nodegroup, whichever is higher in the stack
+  replaces the other entirely. This is a modelling constraint to settle when the
+  models are cut, not something the reader can resolve later. (Models and
+  resources themselves do compose across layers: each is the union of the
+  nodegroups and tiles the stacked layers hold.)
 - **Spatial ownership is UNDECIDED — and the shipped code conflicts with the
   recorded decision.** An earlier decision (memory `spatial-via-flatbush-not-
   geoclustering`) said spatial is *not* RM's job: a standalone R-tree (flatbush)
