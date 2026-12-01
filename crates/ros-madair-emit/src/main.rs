@@ -17,7 +17,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI] \
-                     [--partition-by-nodegroup] [--no-render-cache] [--no-concept-labels] \
+                     [--partition-by-nodegroup] [--no-render-cache] [--zstd] [--no-concept-labels] \
                      [--memory-limit SIZE] \
                      [--vectors-model MODEL_DIR [--vectors-threads N]] \
                      [--text-index] [--text-fields ALIAS,ALIAS...] [--text-all-strings] \
@@ -505,6 +505,11 @@ fn main() -> ExitCode {
             "--closed-friction-reason" => closed_friction_reason = true,
             "--closed-friction-hold" => closed_friction_hold = true,
             "--no-render-cache" => std::env::set_var("ROS_MADAIR_EMIT_RENDER_CACHE", "0"),
+            // The per-model stores (tiles, edges, entry table, grid, …) are written
+            // with DuckDB's default codec (snappy); this writes them as zstd, which
+            // about halves a head that carries the render cache. Same schema, same
+            // row groups; different bytes, so a different snapshot id.
+            "--zstd" => std::env::set_var("ROS_MADAIR_EMIT_COMPRESSION", "zstd"),
             // `concept_labels.parquet` (collection membership, every label in every
             // language, scope notes) is written beside the concept catalogue by
             // default; this omits it, giving the head an emitter without the file

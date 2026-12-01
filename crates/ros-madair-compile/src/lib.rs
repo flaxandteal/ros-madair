@@ -363,6 +363,7 @@ fn check_tier(
         }
         Expr::Not(inner) => check_tier(inner, graph, excluded, graphs, registry, expansion)?,
         Expr::Concept { path, .. }
+        | Expr::HasValue { path }
         | Expr::Range { path, .. }
         | Expr::Before { path, .. }
         | Expr::After { path, .. }
@@ -1148,6 +1149,32 @@ impl<'a> Lowering<'a> {
                     "SELECT DISTINCT resource_id FROM grid WHERE cell IN ({list})"
                 )))
             }
+            // Presence: the cheapest store that holds a row for EVERY value of the
+            // node. The melt writes one concept row per concept value (an
+            // uncontrolled value under its raw key) and one edge row per link, so
+            // those stores are exact for presence; the ordered store is not (a date
+            // alizarin cannot read has no row), so everything else reads the tile.
+            Expr::HasValue { path } => {
+                let (node, ng) = resolve(graph, path)?;
+                match index_class(node, registry) {
+                    IndexClass::ConceptHierarchical { .. } if self.has_concept_index => {
+                        Ok(Frag::sql(format!(
+                            "SELECT DISTINCT resource_id FROM concept_index WHERE node_id = '{}'",
+                            sql_lit(&node.nodeid)
+                        )))
+                    }
+                    IndexClass::Link if self.has_edges => Ok(Frag::sql(format!(
+                        "SELECT DISTINCT src_resource AS resource_id FROM edges \
+                         WHERE src_node = '{}'",
+                        sql_lit(&node.nodeid)
+                    ))),
+                    _ => Ok(Frag::sql(format!(
+                        "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '{}' AND {}",
+                        sql_lit(&ng),
+                        has_value_predicate("", &node.nodeid)
+                    ))),
+                }
+            }
             Expr::HasLink { path, target } => {
                 let path = link_alias(path)?;
                 if !self.has_edges {
@@ -1572,6 +1599,11 @@ impl<'a> Lowering<'a> {
                 }
                 Ok(Frag::sql(format!("t.resource_id {}", id_list_cond(ids))))
             }
+            // The SAME tile stores a value at the node (whatever its datatype).
+            Expr::HasValue { path } => {
+                let (node, _) = resolve(graph, path)?;
+                Ok(Frag::sql(has_value_predicate("t.", &node.nodeid)))
+            }
             Expr::OnTile(_) => Err(CompileError(
                 "nested on_tile is not supported; flatten the conditions into one on_tile"
                     .to_string(),
@@ -1631,6 +1663,7 @@ fn tile_nodegroup(
             )))
         }
         Expr::Concept { .. }
+        | Expr::HasValue { .. }
         | Expr::Range { .. }
         | Expr::Before { .. }
         | Expr::After { .. }
@@ -1639,6 +1672,7 @@ fn tile_nodegroup(
         | Expr::OnLink { .. } => {
             let path: &str = match expr {
                 Expr::Concept { path, .. }
+                | Expr::HasValue { path }
                 | Expr::Range { path, .. }
                 | Expr::Before { path, .. }
                 | Expr::After { path, .. }
@@ -2001,6 +2035,7 @@ fn is_typed(expr: &Expr) -> bool {
         Expr::Any(children) => children.iter().all(is_typed),
         Expr::Not(_)
         | Expr::Concept { .. }
+        | Expr::HasValue { .. }
         | Expr::HasLink { .. }
         | Expr::Range { .. }
         | Expr::Before { .. }
@@ -2088,6 +2123,7 @@ fn first_coarse_path(expr: &Expr, spatial: bool) -> Option<&str> {
             first_coarse_path(r#where, spatial)
         }
         Expr::Concept { .. }
+        | Expr::HasValue { .. }
         | Expr::Range { .. }
         | Expr::Before { .. }
         | Expr::After { .. }
@@ -2179,6 +2215,25 @@ fn node_config_value(node: &StaticNode) -> Option<serde_json::Value> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
     ))
+}
+
+/// The node's index class, as the emitter classified it.
+fn index_class(node: &StaticNode, registry: &ExtensionTypeRegistry) -> IndexClass {
+    datatype_index_spec(
+        &node.datatype,
+        &serde_json::Value::Null,
+        node_config_value(node).as_ref(),
+        Some(registry),
+    )
+    .class
+}
+
+/// SQL boolean: the tile row (columns prefixed `p`: `""` for a bare `FROM tiles`,
+/// `"t."` inside an `on_tile`) stores a value at `node_id`. JSON `null`, an empty
+/// string, an empty list and an empty object are "no value", as is an absent key.
+pub fn has_value_predicate(p: &str, node_id: &str) -> String {
+    let v = format!("json_extract({p}data, '$.\"{}\"')", sql_lit(node_id));
+    format!("({v} IS NOT NULL AND CAST({v} AS VARCHAR) NOT IN ('null', '\"\"', '[]', '{{}}'))")
 }
 
 /// Assert the node's index class matches the predicate, or a typed error (same
@@ -2534,6 +2589,82 @@ mod tests {
             "{alone}"
         );
         assert_eq!(alone, relative);
+    }
+
+    #[test]
+    fn has_value_reads_the_store_that_holds_every_value_of_the_field() {
+        let has = |path: &str| Expr::HasValue { path: path.into() };
+        let tile_scan = |ng: &str, node: &str| {
+            format!(
+                "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = '{ng}' AND \
+                 (json_extract(data, '$.\"{node}\"') IS NOT NULL AND \
+                 CAST(json_extract(data, '$.\"{node}\"') AS VARCHAR) NOT IN ('null', '\"\"', '[]', '{{}}'))"
+            )
+        };
+        // A link field, with the edge table: one edge row per link.
+        assert_eq!(
+            lower(&has("related")),
+            "SELECT DISTINCT src_resource AS resource_id FROM edges WHERE src_node = 'n-link'"
+        );
+        // A string field has no derived store: the tile rows, null and empty left out.
+        assert_eq!(lower(&has("label")), tile_scan(NG_NAME, "n-name"));
+        // "Has no value" is the complement within the model, and negates soundly.
+        assert_eq!(
+            lower(&Expr::Not(Box::new(has("label")))),
+            format!("{UNIVERSE} EXCEPT ({})", tile_scan(NG_NAME, "n-name"))
+        );
+        // Without the edge table the link field falls back to the tile rows
+        // rather than failing: presence needs no index.
+        let g = graph();
+        let registry = ros_madair_handlers::default_registry();
+        let bare = |e: &Expr| compile_expr(e, &g, &[&g], &registry, false, false, false, false, false, false);
+        assert_eq!(bare(&has("related")).unwrap(), tile_scan(NG_LINK, "n-link"));
+        // An unknown path is the usual path error.
+        assert!(bare(&has("nope")).unwrap_err().0.contains("unknown path alias 'nope'"));
+        // Inside on_tile: the SAME tile holds the value (correlated on `t`).
+        let on_tile = lower(&Expr::OnTile(vec![has("related"), links_to("x")]));
+        assert!(
+            on_tile.contains("FROM tiles t WHERE t.nodegroup_id = 'ng-link' AND ((json_extract(t.data, '$.\"n-link\"') IS NOT NULL"),
+            "{on_tile}"
+        );
+        // …and two fields of different nodegroups cannot share a tile.
+        let e = compile_expr(
+            &Expr::OnTile(vec![has("related"), has("label")]),
+            &g, &[&g], &registry, false, true, false, false, false, false,
+        )
+        .unwrap_err();
+        assert!(e.0.contains("on_tile children must share one nodegroup"), "{e}");
+    }
+
+    #[test]
+    fn has_value_on_an_excluded_field_is_denied_not_answered_as_missing() {
+        // The tier's field cut: a presence test would otherwise read "no record
+        // has a value" off the absent rows, which is a lie about the record.
+        let g = graph();
+        let cut: HashSet<String> = [NG_NAME.to_string()].into();
+        let q = |w: Expr| Query {
+            model: "g".into(),
+            r#where: Some(w),
+            measures: vec![],
+            limit: None,
+        };
+        let compile = |w: Expr| {
+            compile_query(&q(w), &g, &[&g], &ros_madair_handlers::default_registry(), false, true, false, false, false, false, &cut)
+        };
+        let has = Expr::HasValue { path: "label".into() };
+        for w in [has.clone(), Expr::Not(Box::new(has.clone())), Expr::All(vec![links_to("x"), Expr::Not(Box::new(has))])] {
+            let e = compile(w).unwrap_err();
+            assert!(e.0.starts_with("denied: 'label' is out of scope for this tier"), "{e}");
+        }
+        // A field the tier keeps still compiles.
+        assert!(compile(Expr::HasValue { path: "related".into() }).is_ok());
+    }
+
+    #[test]
+    fn has_value_round_trips_through_json() {
+        let e: Expr = serde_json::from_str(r#"{"not": {"has_value": {"path": "label"}}}"#).unwrap();
+        assert!(matches!(&e, Expr::Not(inner) if matches!(&**inner, Expr::HasValue { path } if path == "label")));
+        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"not":{"has_value":{"path":"label"}}}"#);
     }
 
     #[test]

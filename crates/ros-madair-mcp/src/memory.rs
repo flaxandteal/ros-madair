@@ -27,11 +27,17 @@
 //!
 //! It **adds**. A remembered tile of a list-valued field group sits beside
 //! the base's tiles; a remembered tile of a single-valued field group stands
-//! in for the base's (`"replace": true` is required to say so). It can
+//! in for the base's (`"replace": true` is required to say so; on a
+//! list-valued group the same flag replaces the layer's OWN earlier tiles of
+//! that group on the record, and the answer says what it did, by field name,
+//! including that the base's entries stay). It can
 //! **correct or forget its own facts** (`"replaces"`, `"forget"`: the journal
 //! drops them and the overlay is re-emitted without them). It **cannot
 //! retract a base fact**: a contributing layer removes nothing below it, and
 //! `forget` refuses a tile id that is not its own, saying so.
+//!
+//! `"list": true` writes nothing: it pages through the layer's own facts
+//! (tile id, record, fields, note, when), oldest first.
 //!
 //! # The tier
 //!
@@ -457,6 +463,94 @@ pub struct RememberRequest {
     pub forget: Vec<String>,
     #[serde(default)]
     pub dry_run: bool,
+    /// Read back what the layer holds instead of writing: one page of facts.
+    #[serde(default)]
+    pub list: bool,
+    /// `list`: facts per page (default [`LIST_PAGE`], at most [`MAX_FACTS`]).
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// `list`: facts to skip.
+    #[serde(default)]
+    pub offset: Option<u32>,
+}
+
+/// Facts a `list` page holds when `limit` is not given.
+pub const LIST_PAGE: usize = 20;
+/// Terms a refusal of an out-of-vocabulary term names.
+const NEAREST_NAMED: usize = 3;
+
+/// Seconds since 1970 as `YYYY-MM-DDTHH:MM:SSZ`.
+fn iso_utc(at: u64) -> String {
+    let (days, rest) = ((at / 86_400) as i64, at % 86_400);
+    // Civil date from a day count (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3_600, rest % 3_600 / 60, rest % 60)
+}
+
+/// `remember` with `"list": true`: what the memory layer holds, the layer's
+/// own facts only, in the order they were remembered, one page at a time.
+fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
+    let mem = s.memory.as_ref().ok_or("no memory directory")?;
+    if !req.facts.is_empty() || !req.forget.is_empty() || req.dry_run {
+        return Err("remember: \"list\" reads what is remembered and writes nothing: give it without \"facts\", \"forget\" or \"dry_run\"".into());
+    }
+    let limit = req.limit.map(|l| l as usize).unwrap_or(LIST_PAGE).clamp(1, MAX_FACTS);
+    let offset = req.offset.unwrap_or(0) as usize;
+    let total = mem.facts.len();
+    let page: Vec<Value> = mem
+        .facts
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|f| {
+            let mut about = Map::new();
+            about.insert("id".into(), json!(f.resource_id));
+            if let Some(n) = &f.header.name {
+                about.insert("name".into(), json!(n));
+            }
+            about.insert(
+                "model".into(),
+                json!(s.model_index(&f.graph_id).map(|m| s.models[m].name.clone()).unwrap_or_else(|| f.graph_id.clone())),
+            );
+            if f.header.created {
+                about.insert("new_record".into(), json!(true));
+            }
+            let mut o = Map::new();
+            o.insert("tile".into(), json!(f.tile_id));
+            o.insert("about".into(), Value::Object(about));
+            o.insert("fields".into(), Value::Object(f.shown.clone()));
+            if let Some(n) = &f.note {
+                o.insert("note".into(), json!(n));
+            }
+            o.insert("at".into(), json!(iso_utc(f.at)));
+            Value::Object(o)
+        })
+        .collect();
+    let shown = offset.min(total) + page.len();
+    let mut out = Map::new();
+    out.insert("facts".into(), Value::Array(page));
+    out.insert("total".into(), json!(total));
+    if total > shown {
+        out.insert("more".into(), json!(total - shown));
+        out.insert("next_offset".into(), json!(shown));
+    }
+    out.insert(
+        "note".into(),
+        json!("your own remembered facts only, oldest first (none of the base's). \"tile\" is what \"forget\" and \"replaces\" take; \"at\" is when it was remembered (UTC)."),
+    );
+    if !mem.signed() {
+        out.insert("unsigned".into(), json!("the memory layer is not signed (no --memory-key)"));
+    }
+    out.insert("source".into(), s.source(false));
+    Ok(Value::Object(out))
 }
 
 /// A value that names something: a plain string, or a guess object.
@@ -608,7 +702,28 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                             labels.push(json!(s.vocab()?.label(&id).unwrap_or(&id)));
                             ids.push(json!(id));
                         }
-                        Pick::Pending => pending = true,
+                        Pick::Pending => {
+                            // Not in the vocabulary at all: a refusal that names
+                            // the nearest few terms, not a choice among every
+                            // term (which invites picking a wrong one). A tie
+                            // between terms that DO match stays a choice.
+                            if resolver.log.pending.last().is_some_and(|r| r.status == crate::slots::SlotStatus::Unmatched) {
+                                let report = resolver.log.pending.pop().expect("just checked");
+                                let nearest: Vec<String> = report
+                                    .candidates
+                                    .iter()
+                                    .take(NEAREST_NAMED)
+                                    .map(|c| if c.label.is_empty() || c.label == c.id { c.id.clone() } else { format!("{} ({})", c.label, c.id) })
+                                    .collect();
+                                let terms = s.scope(&[(m, f)]).map(|sc| (0..sc.index.len()).filter(|&i| sc.in_scope(i)).count()).unwrap_or(0);
+                                return Err(format!(
+                                    "{path}: {item} is not a term of the vocabulary of '{}' ({terms} terms), and a term outside the vocabulary cannot be remembered. The nearest it has: {}. If one of those is what you mean, pass its id; if none is, say it in a text field or the note instead (`browse` with the model and this field lists every term). Nothing was written",
+                                    field.reference,
+                                    if nearest.is_empty() { "none".to_string() } else { nearest.join("; ") }
+                                ));
+                            }
+                            pending = true
+                        }
                     }
                 }
                 if ids.is_empty() && !pending {
@@ -693,6 +808,36 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     for (ng, data, shown) in groups {
         let single = model.graph.get_nodegroup_by_id(&ng).is_none_or(|n| n.cardinality.as_deref() != Some("n"));
         let tile_id = mem.tile_id(&id, &ng, (!single).then_some(&data));
+        // What `"replace": true` did here, said by field name in the answer:
+        // an instruction is honoured or flagged, never dropped.
+        let mut replace_said: Option<String> = None;
+        if fact.replace && !single {
+            // A list-valued group: the layer's OWN earlier entries of it on
+            // this record are replaced; the base's cannot be retracted.
+            let own: Vec<String> = mem
+                .facts
+                .iter()
+                .filter(|f| f.resource_id == id && f.nodegroup_id == ng && f.tile_id != tile_id)
+                .map(|f| f.tile_id.clone())
+                .collect();
+            let base = existing
+                .iter()
+                .filter(|t| t.nodegroup_id == ng && !mem.facts.iter().any(|f| t.tileid.as_deref() == Some(f.tile_id.as_str())))
+                .count();
+            let names: Vec<&str> = shown.keys().map(String::as_str).collect();
+            let names = names.join(", ");
+            replace_said = Some(match (own.len(), base) {
+                (0, 0) => format!("nothing to replace: '{names}' holds a list and had no entry on this record; yours was added"),
+                (0, b) => format!("NOT applied: '{names}' holds a list, and the {b} entr{} already there {} the base's, which cannot be retracted; yours was added beside {}", if b == 1 { "y" } else { "ies" }, if b == 1 { "is" } else { "are" }, if b == 1 { "it" } else { "them" }),
+                (o, 0) => format!("'{names}' holds a list: your {o} earlier entr{} here {} replaced (see \"replaced\")", if o == 1 { "y" } else { "ies" }, if o == 1 { "was" } else { "were" }),
+                (o, b) => format!("'{names}' holds a list: your {o} earlier entr{} here {} replaced (see \"replaced\"); the base's {b} cannot be retracted and still stand{} beside yours", if o == 1 { "y" } else { "ies" }, if o == 1 { "was" } else { "were" }, if b == 1 { "s" } else { "" }),
+            });
+            for t in own {
+                if !forget.contains(&t) {
+                    forget.push(t);
+                }
+            }
+        }
         if single {
             let held = existing.iter().any(|t| t.nodegroup_id == ng) || so_far.iter().any(|f| f.resource_id == id && f.nodegroup_id == ng);
             if held && !fact.replace {
@@ -700,6 +845,10 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                 return Err(format!(
                     "{at}: {fields:?} is single-valued and this record already has a value. Pass \"replace\": true to have the remembered value stand in for it in your view (the base keeps its own; forgetting the fact brings it back)"
                 ));
+            }
+            if fact.replace && !held {
+                let names: Vec<&str> = shown.keys().map(String::as_str).collect();
+                replace_said = Some(format!("nothing to replace: '{}' had no value on this record", names.join(", ")));
             }
         }
         // A single-valued group is one tile, and the remembered tile stands
@@ -722,6 +871,9 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         let mut tile = json!({"tile": tile_id, "fields": shown});
         if !carried.is_empty() {
             tile["carried_over"] = json!(carried);
+        }
+        if let Some(said) = replace_said {
+            tile["replace"] = json!(said);
         }
         tiles.push(tile);
         out.push(Fact {
@@ -757,8 +909,14 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
     if s.memory.is_none() {
         return Err("this server has no memory directory (--memory): it is read-only".into());
     }
+    if req.list {
+        return list(s, req);
+    }
+    if req.limit.is_some() || req.offset.is_some() {
+        return Err("remember: \"limit\" and \"offset\" page a \"list\": true; they mean nothing when writing".into());
+    }
     if req.facts.is_empty() && req.forget.is_empty() {
-        return Err("remember: give \"facts\" to remember, or \"forget\" (tile ids of remembered facts)".into());
+        return Err("remember: give \"facts\" to remember, \"forget\" (tile ids of remembered facts), or \"list\": true to see what is remembered".into());
     }
     if req.facts.len() > MAX_FACTS {
         return Err(format!("remember: at most {MAX_FACTS} facts per call"));

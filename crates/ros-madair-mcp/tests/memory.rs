@@ -111,7 +111,10 @@ fn a_server_without_a_memory_directory_has_no_remember_tool() {
     let list = tool_list_for(&s);
     let tools = list["tools"].as_array().unwrap();
     assert_eq!(tools.last().unwrap()["name"], "remember");
-    assert!(tools[3]["description"].as_str().unwrap().contains("remembered"));
+    // …said once, on `remember` itself, not repeated on every read tool.
+    let said = tools.last().unwrap()["description"].as_str().unwrap();
+    assert!(said.contains("Every read marks what came from here \"remembered\""), "{said}");
+    assert!(said.contains("\"list\": true") && said.contains("your OWN earlier entries"), "{said}");
     assert!(ros_madair_mcp::tools::instructions_for(&s).contains("cannot retract"));
 }
 
@@ -331,10 +334,18 @@ fn what_does_not_fit_the_models_or_the_vocabulary_is_refused_and_nothing_is_writ
         let e = refused(&mut s, args.clone());
         assert!(e.contains(want), "{args}: {e}");
     }
-    // A term that is not in the field's vocabulary, and a field that is not
-    // one: a question, and nothing written.
+    // A term that is not in the field's vocabulary is REFUSED, naming the
+    // nearest few terms it has (blind game set: it came back as a choice among
+    // every term, an invitation to pick a wrong one).
+    for value in [json!("Wedding"), json!({"guess": "Smuggling"}), json!(["Battle", "Wedding"])] {
+        let args = json!({"facts": [{"about": event(1), "set": {"kind": value}}]});
+        let e = refused(&mut s, args.clone());
+        assert!(e.contains("is not a term of the vocabulary of 'kind' (3 terms)") && e.contains("Nothing was written"), "{args}: {e}");
+        assert!(e.contains("The nearest it has:") && e.contains(&concept(BATTLE)), "it names terms with their ids: {e}");
+        assert!(!e.contains("needs_choice"), "{e}");
+    }
+    // A field that is not one stays a question, and nothing is written.
     for args in [
-        json!({"facts": [{"about": event(1), "set": {"kind": "Wedding"}}]}),
         json!({"facts": [{"about": event(1), "set": {"colour of the sky": "red"}}]}),
     ] {
         let before = journal_len(&s);
@@ -404,7 +415,11 @@ fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
     assert_eq!(e["id"], person(1), "{sc}");
     assert_eq!(group(e, "links", "handler")["to"], json!([{"id": informant(1), "unreadable": true}]), "{sc}");
     assert!(e["fields"].get("secret_notes").is_none(), "{sc}");
-    assert_eq!(e["fields"]["epithet"], json!(["Old Bran", "the Landlord"]), "{sc}");
+    // Both, in the order of their tiles; the remembered tile's id is of the
+    // layer's own (random) namespace, so which comes first is not fixed.
+    let mut epithets: Vec<&str> = e["fields"]["epithet"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    epithets.sort_unstable();
+    assert_eq!(epithets, ["Old Bran", "the Landlord"], "{sc}");
     let layer = s.memory.as_ref().unwrap().layer().unwrap();
     let mut bytes = Vec::new();
     for entry in std::fs::read_dir(&layer).unwrap() {
@@ -483,6 +498,165 @@ fn the_memory_layer_is_signed_when_a_key_is_given_and_no_policy_is_weakened() {
     s.attach_memory(&dir.join("memory"), Some(&dir.join("player.key"))).unwrap();
     remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
     assert_eq!(trust(&s), ["verified", "verified"]);
+    // On the wire the block goes out whole once, then as an id and the trust:
+    // "verified" only when EVERY layer is.
+    let line = |id: u32, tool: &str, args: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": tool, "arguments": args}}).to_string()
+    };
+    let answer = |reply: Value| -> Value { serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap() };
+    let count = json!({"model": "person", "count_only": true});
+    let first = answer(handle_line(&s, &line(1, "query", count.clone())).unwrap());
+    assert_eq!(first["source"]["layers"].as_array().map(Vec::len), Some(2), "not yet sent in this session: {first}");
+    let v = answer(handle_line(&s, &line(2, "query", count.clone())).unwrap());
+    assert_eq!(v["source"], json!({"id": first["source"]["id"], "trust": "verified"}), "{v}");
+    // A write restacks the layers: the block CHANGED, so the write's own
+    // answer carries it whole again, under a new id; then brief.
+    let w = answer(handle_line_mut(&mut s, &line(3, "remember", json!({"facts": [{"about": person(5), "set": {"epithet": "the Quiet"}}]}))).unwrap());
+    assert!(w["source"]["layers"].is_array() && w["source"]["id"] != first["source"]["id"], "{w}");
+    let v = answer(handle_line(&s, &line(4, "query", count.clone())).unwrap());
+    assert_eq!(v["source"], json!({"id": w["source"]["id"], "trust": "verified"}), "{v}");
+    // A stack that is not all verified (an unsigned base under a signed
+    // memory layer) is never abbreviated: every answer carries the block
+    // whole, with the state of each layer.
+    let dir = fixture::scratch("mem-wire-mixed");
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    s.attach_memory(&dir.join("memory"), Some(&dir.join("player.key"))).unwrap();
+    remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
+    for id in 1..4 {
+        let v = answer(handle_line(&s, &line(id, "find", json!({"name": "the Hammer"}))).unwrap());
+        let states: Vec<&str> = v["source"]["layers"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(|l| l["trust"].as_str().unwrap()).collect();
+        assert_eq!(states, ["unsigned", "verified"], "{v}");
+        assert!(v["source"].get("trust").is_none(), "{v}");
+    }
+}
+
+/// Blind game set: all three players sent `"replace": true` for a move of
+/// house; the field holds a list, the flag did nothing and the answer did not
+/// mention it. On a list field it now replaces the layer's OWN earlier entries
+/// and says, by field name, what it did and what it could not do.
+#[test]
+fn replace_on_a_list_field_replaces_ones_own_entries_and_says_what_it_did() {
+    let (mut s, _) = gm("mem-replace-list");
+    // (Sorted: remembered tiles have ids of the layer's own random namespace,
+    // and the order of a link list follows the tiles'.)
+    let homes = |s: &Session| {
+        let mut h = names(&group(&ok(s, "scene", json!({"about": [person(4)]}))["entities"][0], "links", "lives_in")["to"]);
+        h.sort();
+        h
+    };
+    assert_eq!(homes(&s), ["Marrow Ford"]);
+    // The base's entry cannot be retracted: said, and the value is added.
+    let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Greywatch"}, "replace": true}]}));
+    let first = v["remembered"][0]["tiles"][0].clone();
+    let said = first["replace"].as_str().unwrap_or_else(|| panic!("the flag is answered: {v}"));
+    assert!(said.contains("NOT applied") && said.contains("'lives_in' holds a list") && said.contains("cannot be retracted"), "{said}");
+    assert!(v["remembered"][0].get("replaced").is_none(), "{v}");
+    assert_eq!(homes(&s), ["Greywatch", "Marrow Ford"]);
+    // A second move: one's own Greywatch goes, the base's Marrow Ford stays.
+    let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Hollowmere"}, "replace": true}]}));
+    let said = v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap();
+    assert!(said.contains("your 1 earlier entry here was replaced") && said.contains("the base's 1 cannot be retracted"), "{said}");
+    assert_eq!(v["remembered"][0]["replaced"], json!([first["tile"]]), "{v}");
+    assert_eq!(v["memory"]["facts"], 1, "{v}");
+    assert_eq!(homes(&s), ["Hollowmere", "Marrow Ford"]);
+    // Without the flag a list field gains the value, as before, and says nothing.
+    let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Cael Tower"}}]}));
+    assert!(v["remembered"][0]["tiles"][0].get("replace").is_none(), "{v}");
+    assert_eq!(homes(&s).len(), 3);
+    // On a record with no entry at all, and on a new record: nothing to replace, said so.
+    let v = remember(&mut s, json!({"facts": [{"about": person(3), "set": {"member_of": "The Ferrymen"}, "replace": true}]}));
+    assert!(v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap().starts_with("nothing to replace"), "{v}");
+    // A dry run says the same and writes nothing.
+    let before = journal_len(&s);
+    let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Greywatch"}, "replace": true}], "dry_run": true}));
+    assert!(v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap().contains("your 2 earlier entries here were replaced"), "{v}");
+    assert_eq!(journal_len(&s), before);
+    assert_eq!(homes(&s).len(), 3);
+}
+
+/// Blind game set R8: there was no way to see what the memory layer holds.
+/// `"list": true` reads it back: own facts only, oldest first, with tile ids,
+/// notes and dates, a page at a time, and it writes nothing.
+#[test]
+fn list_reads_back_what_was_remembered_a_page_at_a_time() {
+    let (mut s, _) = gm("mem-listing");
+    let v = remember(&mut s, json!({"list": true}));
+    assert_eq!((&v["facts"], &v["total"]), (&json!([]), &json!(0)), "{v}");
+    let a = remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}, "note": "Ysolde said so"}]}));
+    let b = remember(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "The Night Crossing"}},
+        "set": {"when": "0812-04", "took_place_at": "Marrow Ford"}}]}));
+    let before = journal_len(&s);
+    let v = remember(&mut s, json!({"list": true}));
+    let facts = v["facts"].as_array().unwrap();
+    assert_eq!((facts.len(), &v["total"]), (3, &json!(3)), "{v}");
+    assert!(v.get("more").is_none(), "{v}");
+    // Oldest first; each with what `forget` takes, whose it is about, and when.
+    assert_eq!(facts[0]["tile"], a["remembered"][0]["tiles"][0]["tile"], "{v}");
+    assert_eq!(facts[0]["about"], json!({"id": person(3), "name": "Maera Tolland", "model": "Person"}), "{v}");
+    assert_eq!((&facts[0]["fields"], &facts[0]["note"]), (&json!({"epithet": "the Hammer"}), &json!("Ysolde said so")), "{v}");
+    let at = facts[0]["at"].as_str().unwrap();
+    assert!(at.len() == 20 && at.ends_with('Z') && at.as_bytes()[10] == b'T' && at > "2025-01-01T00:00:00Z", "an ISO date-time: {at}");
+    assert_eq!(facts[1]["about"]["new_record"], true, "{v}");
+    assert_eq!(facts[1]["about"]["id"], b["remembered"][0]["id"], "{v}");
+    let fields: Vec<Value> = facts[1..].iter().map(|f| f["fields"].clone()).collect();
+    assert!(fields.contains(&json!({"when": "0812-04"})), "{v}");
+    assert!(fields.iter().any(|f| f["took_place_at"]["name"] == "Marrow Ford"), "{v}");
+    // Nothing of the base is listed, and nothing was written.
+    assert!(!v["facts"].to_string().contains("Old Bran"), "{v}");
+    assert_eq!(journal_len(&s), before);
+    // Paged.
+    let v = remember(&mut s, json!({"list": true, "limit": 2}));
+    assert_eq!((v["facts"].as_array().unwrap().len(), &v["more"], &v["next_offset"]), (2, &json!(1), &json!(2)), "{v}");
+    let v = remember(&mut s, json!({"list": true, "limit": 2, "offset": 2}));
+    assert_eq!(v["facts"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["facts"][0]["tile"], facts[2]["tile"], "{v}");
+    assert!(v.get("more").is_none(), "{v}");
+    assert_eq!(remember(&mut s, json!({"list": true, "offset": 9}))["facts"], json!([]));
+    // A forgotten fact is gone from the list.
+    remember(&mut s, json!({"forget": [facts[0]["tile"]]}));
+    assert_eq!(remember(&mut s, json!({"list": true}))["total"], 2);
+    // It is a read: not to be mixed with a write, and paging means nothing to a write.
+    assert!(refused(&mut s, json!({"list": true, "forget": [facts[1]["tile"]]})).contains("writes nothing"));
+    assert!(refused(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "x"}}], "limit": 3})).contains("page a \"list\""));
+}
+
+/// `missing` reads the layers as they compose: a value remembered on a base
+/// record means the record is no longer missing it, and forgetting brings
+/// that back; a player's tier refuses the field it excludes.
+#[test]
+fn missing_sees_remembered_values_and_respects_the_tier() {
+    let (mut s, _) = gm("mem-missing");
+    let missing = |s: &Session, field: &str| ids(&ok(s, "query", json!({"model": "person", "where": {"missing": {"path": field}}})));
+    assert_eq!(missing(&s, "epithet"), [person(2), person(3), person(5)]);
+    assert_eq!(missing(&s, "born"), [person(3), person(5)]);
+    assert_eq!(missing(&s, "member_of"), [person(2), person(3), person(5)]);
+    let v = remember(&mut s, json!({"facts": [
+        {"about": person(3), "set": {"epithet": "the Hammer", "born": "0780", "member_of": "The Ferrymen"}}]}));
+    assert_eq!(missing(&s, "epithet"), [person(2), person(5)]);
+    assert_eq!(missing(&s, "born"), [person(5)]);
+    assert_eq!(missing(&s, "member_of"), [person(2), person(5)]);
+    let tiles: Vec<Value> = v["remembered"][0]["tiles"].as_array().unwrap().iter().map(|t| t["tile"].clone()).collect();
+    remember(&mut s, json!({"forget": tiles}));
+    assert_eq!(missing(&s, "epithet"), [person(2), person(3), person(5)]);
+    assert_eq!(missing(&s, "born"), [person(3), person(5)]);
+    // An event with no kind (a term field) and a date that could not be
+    // indexed: the record HAS a value there, whatever a date condition sees.
+    let q = ok(&s, "query", json!({"model": "event", "where": {"missing": {"path": "kind"}}}));
+    assert_eq!(ids(&q), [event(6)], "{q}");
+    let q = ok(&s, "query", json!({"model": "event", "count_only": true, "where": {"missing": {"path": "when"}}}));
+    assert_eq!(q["count"], 0, "'some night after rain' is a value: {q}");
+    // The player: the excluded field is refused (not "everyone is missing it"),
+    // and only one person shows as having no handler... which is also refused
+    // nowhere: `handler` is kept, its target model is what is excluded.
+    let mut p = player_with(&fixture::scratch("mem-missing-tier"));
+    for kind in ["missing", "has_value"] {
+        let e = call(&p, "query", json!({"model": "person", "count_only": true, "where": {kind: {"path": "secret_notes"}}})).unwrap_err();
+        assert!(e.contains("denied: 'secret_notes' is out of scope for this tier"), "{e}");
+        assert!(!e.to_lowercase().contains("saltpetre"), "{e}");
+    }
+    assert_eq!(missing(&p, "epithet"), [person(2), person(3), person(5)]);
+    remember(&mut p, json!({"facts": [{"about": person(5), "set": {"epithet": "the Quiet"}}]}));
+    assert_eq!(missing(&p, "epithet"), [person(2), person(3)]);
 }
 
 /// Over the protocol: listed, callable, and the same session reads its write.

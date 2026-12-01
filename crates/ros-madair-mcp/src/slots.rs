@@ -220,6 +220,9 @@ pub struct Log {
     /// Slot path → what the other names of a several-name guess do on their
     /// own (`used`, `no_match`, `other_match`); see `explain::alternatives`.
     pub alternatives: Map<String, Value>,
+    /// Slot path → more keys for a resolved slot (a resolved term's `broader`
+    /// term and `narrower` count; see `Resolver::concept`).
+    pub extras: Map<String, Value>,
 }
 
 impl Log {
@@ -229,8 +232,10 @@ impl Log {
             .iter()
             .map(|r| {
                 let mut v = r.to_json();
-                if let (Some(o), Some(Value::Object(alt))) = (v.as_object_mut(), self.alternatives.get(&r.slot)) {
-                    o.extend(alt.clone());
+                for more in [&self.extras, &self.alternatives] {
+                    if let (Some(o), Some(Value::Object(m))) = (v.as_object_mut(), more.get(&r.slot)) {
+                        o.extend(m.clone());
+                    }
                 }
                 v
             })

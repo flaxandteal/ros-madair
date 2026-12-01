@@ -7,6 +7,10 @@
 //! its candidates), the answer holds, per record:
 //!
 //! - `fields`: its own values, by field alias, links left out;
+//! - `groups`: the entries of a list-valued field group that has two or more
+//!   value fields (a tie: its kind and whom it is with), one object per
+//!   entry, so that what one tile holds stays together. Such a group's fields
+//!   and links are NOT also listed flat. See [`paired_groups`];
 //! - `links`: what it points at, grouped by field, each target `{id, name, model}`;
 //! - `linked_from`: what points at it, grouped by the other model's field;
 //!
@@ -25,7 +29,8 @@
 //! **Bounded, and it says where.** The answer (without `source`) is cut to
 //! `budget` characters. What is cut goes in this order: `nearby` records, the
 //! OLDEST timeline entries (down to three), candidates of unresolved names
-//! beyond two, link targets beyond two per group, long text, the rest of the
+//! beyond two, link targets beyond two per group, entries of a paired group
+//! beyond two (whole entries, counted in `groups_more`), long text, the rest of the
 //! timeline, fields, the remaining link targets, whole records. Every cut is counted in `truncated`, a shortened list says
 //! `more`, and `complete` is `false` whenever anything at all was left out or
 //! could not be read.
@@ -392,6 +397,54 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
     Ok(Err(Value::Object(o)))
 }
 
+/// The record `id` at one end of the link `from —node→ to`, as a link shows
+/// it, marked when the link (or the record) is one the caller remembered.
+fn shown_target(s: &Session, entries: &HashMap<String, Entry>, id: &str, from: &str, node: &str, to: &str) -> Value {
+    let mut v = target_json(s, id, entries);
+    if let Some(mem) = &s.memory {
+        // Whose word this is: a link you remembered, or a base link to a
+        // record that exists only because you remembered it.
+        if mem.links(from, node, to) {
+            v["remembered"] = json!("link");
+        } else if mem.mark(id) == Some("record") {
+            v["remembered"] = json!("record");
+        }
+    }
+    v
+}
+
+/// The field groups of `model` whose entries must be kept together: a
+/// list-valued group (one tile per entry) with two or more value fields the
+/// caller may read. Flattened into per-field lists, "Enemy, Friend" and
+/// "Hroth, Alder" no longer say which goes with which. `(nodegroup, key)`:
+/// the key is the alias of the node the fields hang under, or the fields'
+/// own aliases joined when they hang under the root.
+fn paired_groups(s: &Session, model: &Model, tiles: &[StaticTile]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for ng in model.graph.nodegroups_slice() {
+        let id = ng.nodegroupid.as_str();
+        let held = tiles.iter().filter(|t| t.nodegroup_id == id).count();
+        if held == 0 || (ng.cardinality.as_deref() != Some("n") && held < 2) {
+            continue;
+        }
+        let fields: Vec<&Field> = model
+            .fields
+            .iter()
+            .filter(|f| f.nodegroup.as_deref() == Some(id) && f.datatype != "semantic" && s.denied(f).is_none())
+            .collect();
+        if fields.len() < 2 {
+            continue;
+        }
+        let parents: Vec<&str> = fields.iter().filter_map(|f| f.path.rsplit_once('.').map(|(up, _)| up.rsplit('.').next().unwrap_or(up))).collect();
+        let key = match parents.first() {
+            Some(first) if parents.len() == fields.len() && parents.iter().all(|p| p == first) => first.to_string(),
+            _ => fields.iter().map(|f| f.alias.as_str()).collect::<Vec<_>>().join("+"),
+        };
+        out.push((id.to_string(), key));
+    }
+    out
+}
+
 /// The `links` and `linked_from` groups of one record.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn links_json(
@@ -409,17 +462,7 @@ fn links_json(
         if brief {
             return json!(name_or_id(id, entries));
         }
-        let mut v = target_json(s, id, entries);
-        if let Some(mem) = &s.memory {
-            // Whose word this is: a link you remembered, or a base link to a
-            // record that exists only because you remembered it.
-            if mem.links(from, node, to) {
-                v["remembered"] = json!("link");
-            } else if mem.mark(id) == Some("record") {
-                v["remembered"] = json!("record");
-            }
-        }
-        v
+        shown_target(s, entries, id, from, node, to)
     };
     let mut links = Vec::new();
     for (f, ids) in out_links {
@@ -489,6 +532,7 @@ struct Cut {
     link_groups: usize,
     entities: usize,
     candidates: usize,
+    group_entries: usize,
 }
 
 /// The longest list under `entities[*].(links|linked_from)[*].(to|from)` with
@@ -525,6 +569,35 @@ fn cut_target(out: &mut Value, cut: &mut Cut, floor: usize) -> bool {
         group.remove(list);
         cut.link_groups += 1;
     }
+    true
+}
+
+/// Pop one entry off the longest paired group that has more than `floor`,
+/// counting it in the record's `groups_more`.
+fn cut_group_entry(out: &mut Value, cut: &mut Cut, floor: usize) -> bool {
+    let mut best: Option<(usize, usize, String)> = None;
+    for (e, entity) in out["entities"].as_array().into_iter().flatten().enumerate() {
+        for (key, list) in entity["groups"].as_object().into_iter().flatten() {
+            let n = list.as_array().map_or(0, Vec::len);
+            if n > floor && best.as_ref().is_none_or(|b| n >= b.0) {
+                best = Some((n, e, key.clone()));
+            }
+        }
+    }
+    let Some((n, e, key)) = best else { return false };
+    let entity = out["entities"][e].as_object_mut().unwrap();
+    let groups = entity.get_mut("groups").and_then(Value::as_object_mut).unwrap();
+    if n == 1 {
+        groups.remove(&key);
+    } else {
+        groups.get_mut(&key).and_then(Value::as_array_mut).unwrap().pop();
+    }
+    if groups.is_empty() {
+        entity.remove("groups");
+    }
+    let more = entity.entry("groups_more").or_insert_with(|| json!({}));
+    more[&key] = json!(more[&key].as_u64().unwrap_or(0) + 1);
+    cut.group_entries += 1;
     true
 }
 
@@ -592,8 +665,9 @@ fn cut_once(out: &mut Value, cut: &mut Cut) -> bool {
             return true;
         }
     }
-    // Link targets beyond two per group, then long text.
-    if cut_target(out, cut, 2) || cut_text(out, cut) {
+    // Link targets beyond two per group, entries of a paired group beyond
+    // two, then long text.
+    if cut_target(out, cut, 2) || cut_group_entry(out, cut, 2) || cut_text(out, cut) {
         return true;
     }
     // The rest of the timeline.
@@ -626,8 +700,9 @@ fn cut_once(out: &mut Value, cut: &mut Cut) -> bool {
         }
         return true;
     }
-    // The remaining link targets: a group is left as a count.
-    if cut_target(out, cut, 0) {
+    // The remaining link targets (a group is left as a count), then the
+    // remaining entries of paired groups.
+    if cut_target(out, cut, 0) || cut_group_entry(out, cut, 0) {
         return true;
     }
     // Whole records, last first; the first is never dropped.
@@ -824,7 +899,45 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
     let no_skip = HashSet::new();
     for (i, x) in subjects.iter().enumerate() {
         let model = &s.models[x.model];
-        let mut tree = ros_madair_duck::hydrate_tiles_with_labels(&x.tiles, &x.id, &model.graph, s.labels()?, &langs)
+        // Entries of a paired group stay whole (one object per tile); every
+        // other tile is flattened into per-field lists as before.
+        let paired = paired_groups(s, model, &x.tiles);
+        let (grouped, rest): (Vec<StaticTile>, Vec<StaticTile>) =
+            x.tiles.iter().cloned().partition(|t| paired.iter().any(|(ng, _)| *ng == t.nodegroup_id));
+        let mut groups: Map<String, Value> = Map::new();
+        let mut groups_more: Map<String, Value> = Map::new();
+        for (ng, key) in &paired {
+            let mut list: Vec<Value> = Vec::new();
+            let of_group: Vec<&StaticTile> = grouped.iter().filter(|t| t.nodegroup_id == *ng).collect();
+            for t in of_group.iter().take(MAX_TARGETS) {
+                let one = std::slice::from_ref(*t);
+                let mut tree = ros_madair_duck::hydrate_tiles_with_labels(one, &x.id, &model.graph, s.labels()?, &langs)
+                    .map_err(|e| format!("hydrate: {e}"))?;
+                crate::tools::drop_nulls(&mut tree);
+                let mut values: Vec<(String, Vec<Value>)> = Vec::new();
+                flatten(&tree, model, &mut values, &mut clipped);
+                let mut entry: Map<String, Value> = values
+                    .into_iter()
+                    .map(|(k, mut v)| (k, if v.len() == 1 { v.remove(0) } else { Value::Array(v) }))
+                    .collect();
+                for (f, ids) in outgoing(s, model, one) {
+                    let field = &model.fields[f];
+                    let mut targets: Vec<Value> =
+                        ids.iter().map(|id| shown_target(s, &entries, id, &x.id, &field.node_id, id)).collect();
+                    entry.insert(field.reference.clone(), if targets.len() == 1 { targets.remove(0) } else { Value::Array(targets) });
+                }
+                if !entry.is_empty() {
+                    list.push(Value::Object(entry));
+                }
+            }
+            if of_group.len() > MAX_TARGETS {
+                groups_more.insert(key.clone(), json!(of_group.len() - MAX_TARGETS));
+            }
+            if !list.is_empty() {
+                groups.insert(key.clone(), Value::Array(list));
+            }
+        }
+        let mut tree = ros_madair_duck::hydrate_tiles_with_labels(&rest, &x.id, &model.graph, s.labels()?, &langs)
             .map_err(|e| format!("hydrate: {e}"))?;
         crate::tools::drop_nulls(&mut tree);
         let mut fields: Vec<(String, Vec<Value>)> = Vec::new();
@@ -860,9 +973,17 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 .collect();
             o.insert("fields".into(), Value::Object(map));
         }
+        if !groups.is_empty() {
+            o.insert("groups".into(), Value::Object(groups));
+        }
+        if !groups_more.is_empty() {
+            o.insert("groups_more".into(), Value::Object(groups_more));
+        }
         let none = Vec::new();
+        // The links of a paired group are in its entries, beside what they go with.
+        let shown_links = if paired.is_empty() { out_links[i].clone() } else { outgoing(s, model, &rest) };
         let (links, linked_from) =
-            links_json(s, &x.id, x.model, &out_links[i], in_groups.get(&x.id).unwrap_or(&none), &entries, false, &no_skip);
+            links_json(s, &x.id, x.model, &shown_links, in_groups.get(&x.id).unwrap_or(&none), &entries, false, &no_skip);
         if !links.is_empty() {
             o.insert("links".into(), Value::Array(links));
         }
@@ -1004,6 +1125,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             ("link_targets", cut.link_targets),
             ("text_cut", cut.text),
             ("fields", cut.fields),
+            ("group_entries", cut.group_entries),
             ("entities", cut.entities),
             ("text_clipped", clipped),
         ] {
@@ -1018,7 +1140,16 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             .flatten()
             .flat_map(|e| ["links", "linked_from"].into_iter().flat_map(|k| e[k].as_array().into_iter().flatten()))
             .filter_map(|g| g["more"].as_u64())
-            .sum();
+            .sum::<u64>()
+            // Paired groups capped before any budget cut (a budget cut is
+            // counted in `truncated.group_entries` as well).
+            + out["entities"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|e| e["groups_more"].as_object().into_iter().flatten())
+                .filter_map(|(_, n)| n.as_u64())
+                .sum::<u64>();
         let unreadable = out["entities"].to_string().matches("\"unreadable\":true").count();
         // A value that could not be placed in the timeline is not "left out",
         // but an answer that holds one is not the whole ordered story either.

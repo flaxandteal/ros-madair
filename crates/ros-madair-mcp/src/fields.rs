@@ -594,10 +594,10 @@ pub fn resolve_field_with(
                 if ok.is_empty() {
                     let f = &models[found[0].0].fields[found[0].1];
                     return Err(format!(
-                        "{slot_path}: '{s}' is a {} field ({}); this condition needs {}. Fields of {scope_names} that fit: {}",
+                        "{slot_path}: '{s}' is a {} field ({}); this condition needs {}. Fields of {scope_names} that fit: {}. To ask only whether '{s}' has a value, use {{\"has_value\": {{\"path\": \"{s}\"}}}} or {{\"missing\": {{\"path\": \"{s}\"}}}} (any field type)",
                         f.datatype,
                         match filter_of(f) {
-                            "none" => "not filterable; read it with `get`".to_string(),
+                            "none" => "not filterable by value; read it with `get`".to_string(),
                             k => format!("it takes a `{k}` condition"),
                         },
                         want.describe(),
