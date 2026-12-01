@@ -1,0 +1,5425 @@
+{
+ "label": "facet-default-tiles",
+ "when": "2026-12-01T09:25:39.396Z",
+ "versions": {
+  "duckdb_wasm": "1.33.1-dev57.0",
+  "ros_madair_pkg": "0.1.0-alpha.34",
+  "ros_madair_wasm_bytes": 1970403,
+  "duckdb_eh_wasm_bytes": 35913747,
+  "playwright": "1.64.0",
+  "browser": "chromium",
+  "files": "register",
+  "http": "range",
+  "facet_base": "tiles",
+  "browser_version": "156.0.8078.4",
+  "page": {
+   "tokenizer": "rm-fold-1",
+   "tokens": [
+    "ogseth",
+    "fodi",
+    "rath",
+    "mor"
+   ]
+  },
+  "duckdb": "v1.5.4"
+ },
+ "extensionsFetched": [],
+ "engineBytesOnce": {
+  "/duckdb/": 36686970,
+  "/pkg/": 1970403,
+  "/ext/": 3218307
+ },
+ "layers": {
+  "zipf": [
+   {
+    "path": "concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 2677148
+   },
+   {
+    "path": "edges_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 263
+   },
+   {
+    "path": "redges_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 7082549
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 1940
+   },
+   {
+    "path": "text_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 69536855
+   },
+   {
+    "path": "tiles_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 68734026
+   }
+  ],
+  "aat": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 510834
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 686120
+   },
+   {
+    "path": "concepts_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 72485
+   },
+   {
+    "path": "edges_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 263
+   },
+   {
+    "path": "redges_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 41816
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 1940
+   },
+   {
+    "path": "tiles_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 268204
+   }
+  ],
+  "aat-synonyms": [
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 11002
+   }
+  ],
+  "mixed-base": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3945
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 753360
+   },
+   {
+    "path": "concepts_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 192
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709
+   },
+   {
+    "path": "edges_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "grid_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1492620
+   },
+   {
+    "path": "ordered_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 263
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709
+   },
+   {
+    "path": "redges_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 118455
+   },
+   {
+    "path": "resources_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1995
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2856
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 443910
+   },
+   {
+    "path": "text_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1984
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4532214
+   },
+   {
+    "path": "tiles_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4955
+   }
+  ],
+  "mixed-overlay": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3945
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 21453
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 5944
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 63184
+   }
+  ],
+  "mixed-overlay-notext": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3945
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 21453
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 63184
+   }
+  ],
+  "mixed-overlay-notes": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3945
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 21453
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11420
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 63184
+   }
+  ]
+ },
+ "results": [
+  {
+   "id": "zipf/text-stats",
+   "dataset": "zipf",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 250000; 3 fields; gaps []",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 2186.8000000715256,
+   "coldMs": 1.2000000476837158,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search rare (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "3 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000008be0 @ 8.667354",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1949,
+   "coldMs": 121.79999995231628,
+   "warmMs": 33.10000002384186,
+   "warmRuns": [
+    36.59999990463257,
+    33.10000002384186,
+    34.10000002384186
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search medium (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-00000002abc3 @ 13.224066",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 2126.6999999284744,
+   "coldMs": 315.09999990463257,
+   "warmMs": 34.799999952316284,
+   "warmRuns": [
+    35.200000047683716,
+    45.60000002384186,
+    34.799999952316284
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 425984,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 425984,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search common (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-0000000383a5 @ 5.802403",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 2163,
+   "coldMs": 209.39999997615814,
+   "warmMs": 89.60000002384186,
+   "warmRuns": [
+    114.29999995231628,
+    93.20000004768372,
+    89.60000002384186
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 1392640,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 1392640,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search 2 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000037a40 @ 13.490399",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1788.5,
+   "coldMs": 409.2999999523163,
+   "warmMs": 57.700000047683716,
+   "warmRuns": [
+    62.699999928474426,
+    75.70000004768372,
+    57.700000047683716
+   ],
+   "cold": {
+    "requests": 12,
+    "head": 0,
+    "bytes": 1818624,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 12,
+      "head": 0,
+      "bytes": 1818624,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search 3 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000037a40 @ 13.616484",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1742.7000000476837,
+   "coldMs": 645.5,
+   "warmMs": 184.5,
+   "warmRuns": [
+    196.39999997615814,
+    184.5,
+    186.60000002384186
+   ],
+   "cold": {
+    "requests": 17,
+    "head": 0,
+    "bytes": 7405568,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 17,
+      "head": 0,
+      "bytes": 7405568,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search prefix (as-you-type)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000039494 @ 14.69074",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1769.5999999046326,
+   "coldMs": 425.10000002384186,
+   "warmMs": 66.29999995231628,
+   "warmRuns": [
+    94.19999992847443,
+    69.60000002384186,
+    66.29999995231628
+   ],
+   "cold": {
+    "requests": 12,
+    "head": 0,
+    "bytes": 1818624,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 12,
+      "head": 0,
+      "bytes": 1818624,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=title",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000032fc5 @ 5.731984",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1811.1000000238419,
+   "coldMs": 205,
+   "warmMs": 32,
+   "warmRuns": [
+    40.60000002384186,
+    50,
+    32
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 1556480,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 1556480,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor name",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "8 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-0000000310b9 @ 10.475329",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1779.5999999046326,
+   "coldMs": 514.8000000715256,
+   "warmMs": 45.200000047683716,
+   "warmRuns": [
+    45.200000047683716,
+    46.09999990463257,
+    47.60000002384186
+   ],
+   "cold": {
+    "requests": 18,
+    "head": 0,
+    "bytes": 2064384,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 18,
+      "head": 0,
+      "bytes": 2064384,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search with concept filter",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-0000000075b7 @ 11.576397",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1792,
+   "coldMs": 712.7000000476837,
+   "warmMs": 45.39999997615814,
+   "warmRuns": [
+    50.10000002384186,
+    54.89999997615814,
+    45.39999997615814
+   ],
+   "cold": {
+    "requests": 23,
+    "head": 0,
+    "bytes": 1015808,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 425984,
+      "size": 69536855
+     },
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 15,
+      "head": 0,
+      "bytes": 589824,
+      "size": 2677148
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/ids text filter",
+   "dataset": "zipf",
+   "kind": "ids",
+   "pass": true,
+   "why": "2501 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1763.1000000238419,
+   "coldMs": 352.39999997615814,
+   "warmMs": 18.800000071525574,
+   "warmRuns": [
+    20.5,
+    18.800000071525574,
+    20.199999928474426
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 442368,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 9,
+      "head": 0,
+      "bytes": 442368,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/ids text AND concept",
+   "dataset": "zipf",
+   "kind": "ids",
+   "pass": true,
+   "why": "509 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1836.1000000238419,
+   "coldMs": 727.3000000715256,
+   "warmMs": 31.399999976158142,
+   "warmRuns": [
+    34.5,
+    44,
+    31.399999976158142
+   ],
+   "cold": {
+    "requests": 24,
+    "head": 0,
+    "bytes": 1032192,
+    "errors": 0,
+    "files": {
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 15,
+      "head": 0,
+      "bytes": 589824,
+      "size": 2677148
+     },
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 9,
+      "head": 0,
+      "bytes": 442368,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/facet concept own-values, all docs",
+   "dataset": "zipf",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 250000; 5 of 5 buckets (top 50000, missing 0)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1821.7999999523163,
+   "coldMs": 9885.800000071526,
+   "warmMs": 214.60000002384186,
+   "warmRuns": [
+    229.20000004768372,
+    214.60000002384186,
+    228.59999990463257
+   ],
+   "cold": {
+    "requests": 339,
+    "head": 0,
+    "bytes": 11649024,
+    "errors": 0,
+    "files": {
+     "zipf/tiles_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 277,
+      "head": 0,
+      "bytes": 9109504,
+      "size": 68734026
+     },
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 62,
+      "head": 0,
+      "bytes": 2539520,
+      "size": 2677148
+     }
+    },
+    "whole": [
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "339 requests"
+   ],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/facet concept + text filter",
+   "dataset": "zipf",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2501; 5 of 5 buckets (top 514, missing 0)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1970.2999999523163,
+   "coldMs": 1861.8999999761581,
+   "warmMs": 66.5,
+   "warmRuns": [
+    87.70000004768372,
+    66.5,
+    67.29999995231628
+   ],
+   "cold": {
+    "requests": 71,
+    "head": 0,
+    "bytes": 2981888,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 9,
+      "head": 0,
+      "bytes": 442368,
+      "size": 69536855
+     },
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 62,
+      "head": 0,
+      "bytes": 2539520,
+      "size": 2677148
+     }
+    },
+    "whole": [
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "71 requests"
+   ],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/facet model + text filter",
+   "dataset": "zipf",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 62645; 1 of 1 buckets (top 62645, missing 0)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1881.5999999046326,
+   "coldMs": 1771.7999999523163,
+   "warmMs": 82.10000002384186,
+   "warmRuns": [
+    93.79999995231628,
+    91.80000007152557,
+    82.10000002384186
+   ],
+   "cold": {
+    "requests": 68,
+    "head": 0,
+    "bytes": 3964928,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 1425408,
+      "size": 69536855
+     },
+     "zipf/resources_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 62,
+      "head": 0,
+      "bytes": 2539520,
+      "size": 7082549
+     }
+    },
+    "whole": []
+   },
+   "flags": [
+    "68 requests"
+   ],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/facet concept roll-up (material)",
+   "dataset": "aat",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 20 of 4015 buckets (top 2000, missing 0)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582287,
+   "openMs": 2167.1999999284744,
+   "coldMs": 818.7000000476837,
+   "warmMs": 325.60000002384186,
+   "warmRuns": [
+    357.89999997615814,
+    358.89999997615814,
+    325.60000002384186
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 489034,
+    "errors": 0,
+    "files": {
+     "aat/tiles_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 268204
+     },
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 510834
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40260,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/facet concept own-values (material)",
+   "dataset": "aat",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 20 of 3540 buckets (top 2, missing 0)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582287,
+   "openMs": 2193.899999976158,
+   "coldMs": 473.40000009536743,
+   "warmMs": 23.100000023841858,
+   "warmRuns": [
+    26.199999928474426,
+    27,
+    23.100000023841858
+   ],
+   "cold": {
+    "requests": 11,
+    "head": 0,
+    "bytes": 570954,
+    "errors": 0,
+    "files": {
+     "aat/tiles_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 268204
+     },
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 425984,
+      "size": 510834
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40260,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/facet concept roll-up (colour)",
+   "dataset": "aat",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 594 of 594 buckets (top 1333, missing 667)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582287,
+   "openMs": 1827,
+   "coldMs": 384.10000002384186,
+   "warmMs": 36.89999997615814,
+   "warmRuns": [
+    37,
+    36.89999997615814,
+    50.60000002384186
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 489034,
+    "errors": 0,
+    "files": {
+     "aat/tiles_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 268204
+     },
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 510834
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40260,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/labels of one concept",
+   "dataset": "aat",
+   "kind": "labels",
+   "pass": true,
+   "why": "6 rows; languages en; kinds alt, note, pref",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582287,
+   "openMs": 1937.1000000238419,
+   "coldMs": 100.20000004768372,
+   "warmMs": 7.100000023841858,
+   "warmRuns": [
+    7.5,
+    7.100000023841858,
+    7.300000071525574
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "aat/concept_labels.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 686120
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40260,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/search refused (no text index)",
+   "dataset": "aat",
+   "kind": "search",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search needs the native text index — this reader has no text_*.parquet in any layer (emit with --text-index, or use the sidecar search this head was built for)",
+   "browserError": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582287,
+   "openMs": 1790.5,
+   "coldMs": 0.5,
+   "warmMs": 0,
+   "warmRuns": [
+    0.09999990463256836,
+    0.10000002384185791,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40260,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/text-stats (no index)",
+   "dataset": "aat",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index false; docs 0; 0 fields; gaps [{\"layer\":0,\"store\":\"aa700000-0000-4000-8000-000000000001\"}]",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582287,
+   "openMs": 1732,
+   "coldMs": 0.30000007152557373,
+   "warmMs": 0,
+   "warmRuns": [
+    0.10000002384185791,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40260,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat+synonyms/labels, preferred label replaced by the overlay",
+   "dataset": "aat2",
+   "kind": "labels",
+   "pass": true,
+   "why": "6 rows; languages en; kinds alt, note, pref",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1593289,
+   "openMs": 2005.1000000238419,
+   "coldMs": 116.30000007152557,
+   "warmMs": 13.399999976158142,
+   "warmRuns": [
+    14.799999952316284,
+    13.399999976158142,
+    21.200000047683716
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "aat/concept_labels.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 686120
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 30,
+    "head": 10,
+    "bytes": 51263,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat+synonyms/labels, hidden label added by the overlay",
+   "dataset": "aat2",
+   "kind": "labels",
+   "pass": true,
+   "why": "12 rows; languages en; kinds alt, hidden, note, pref",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1593289,
+   "openMs": 1914.8999999761581,
+   "coldMs": 132.09999990463257,
+   "warmMs": 15.600000023841858,
+   "warmRuns": [
+    16.799999952316284,
+    15.600000023841858,
+    23.600000023841858
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "aat/concept_labels.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 686120
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 30,
+    "head": 10,
+    "bytes": 51263,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat+synonyms/facet concept roll-up (2 layers)",
+   "dataset": "aat2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 20 of 4015 buckets (top 2000, missing 0)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1593289,
+   "openMs": 1977,
+   "coldMs": 540.2999999523163,
+   "warmMs": 195.89999997615814,
+   "warmRuns": [
+    195.89999997615814,
+    200.29999995231628,
+    214.39999997615814
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 489034,
+    "errors": 0,
+    "files": {
+     "aat/tiles_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 268204
+     },
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 510834
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 30,
+    "head": 10,
+    "bytes": 51263,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/text-stats",
+   "dataset": "mixed",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 20040; 2 fields; gaps []",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2779.2000000476837,
+   "coldMs": 0.10000002384185791,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0.10000002384185791,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search 2 terms",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 10.007579",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2700.899999976158,
+   "coldMs": 125.39999997615814,
+   "warmMs": 16,
+   "warmRuns": [
+    29.100000023841858,
+    36,
+    16
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 443910,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 443910,
+      "size": 443910
+     }
+    },
+    "whole": [
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+   ],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search field=title, model",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000000f @ 2.50291",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2674.600000023842,
+   "coldMs": 166.10000002384186,
+   "warmMs": 12.200000047683716,
+   "warmRuns": [
+    12.200000047683716,
+    14,
+    20.200000047683716
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 230918,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 230918,
+      "size": 443910
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search overlay-only term",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "0 hits, same order, max score difference 0",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2680.899999976158,
+   "coldMs": 104.60000002384186,
+   "warmMs": 11.100000023841858,
+   "warmRuns": [
+    14.599999904632568,
+    12.600000023841858,
+    11.100000023841858
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 443910
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 8 of 8 buckets (top 6818, missing 1819)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2910.2999999523163,
+   "coldMs": 1442.3999999761581,
+   "warmMs": 33.5,
+   "warmRuns": [
+    45.40000009536743,
+    49.09999990463257,
+    33.5
+   ],
+   "cold": {
+    "requests": 34,
+    "head": 0,
+    "bytes": 704512,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept own-values",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 8 of 8 buckets (top 2273, missing 1819)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2941.7000000476837,
+   "coldMs": 1599.8000000715256,
+   "warmMs": 49.5,
+   "warmRuns": [
+    58.699999928474426,
+    51.300000071525574,
+    49.5
+   ],
+   "cold": {
+    "requests": 34,
+    "head": 0,
+    "bytes": 704512,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up under Medieval",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 3 of 3 buckets (top 6817, missing 1819)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 4100.5,
+   "coldMs": 1595.5,
+   "warmMs": 57.799999952316284,
+   "warmRuns": [
+    82.10000002384186,
+    87.70000004768372,
+    57.799999952316284
+   ],
+   "cold": {
+    "requests": 34,
+    "head": 0,
+    "bytes": 704512,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet ordered (date boundaries)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 5 of 5 buckets (top 3685, missing 2858); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3400.2999999523163,
+   "coldMs": 1580.7000000476837,
+   "warmMs": 44,
+   "warmRuns": [
+    44.89999997615814,
+    44,
+    64.29999995231628
+   ],
+   "cold": {
+    "requests": 36,
+    "head": 0,
+    "bytes": 786432,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet link (parish, top 10)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 10 of 32 buckets (top 4038, missing 4000)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 4293.399999976158,
+   "coldMs": 1545.2999999523163,
+   "warmMs": 22.700000047683716,
+   "warmRuns": [
+    24.399999976158142,
+    25.100000023841858,
+    22.700000047683716
+   ],
+   "cold": {
+    "requests": 36,
+    "head": 0,
+    "bytes": 737280,
+    "errors": 0,
+    "files": {
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 212992,
+      "size": 712709
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet model",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 1 of 1 buckets (top 20000, missing 0)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2692.7000000476837,
+   "coldMs": 1426.6000000238419,
+   "warmMs": 41.5,
+   "warmRuns": [
+    41.5,
+    63.799999952316284,
+    48.5
+   ],
+   "cold": {
+    "requests": 32,
+    "head": 0,
+    "bytes": 642743,
+    "errors": 0,
+    "files": {
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 118455,
+      "size": 118455
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up + text filter",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2309; 8 of 8 buckets (top 788, missing 209)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2689.5,
+   "coldMs": 297.60000002384186,
+   "warmMs": 26.799999952316284,
+   "warmRuns": [
+    26.899999976158142,
+    41.700000047683716,
+    26.799999952316284
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 540672,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 360448,
+      "size": 443910
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/4 facets + text AND concept filter, one request",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 786; 5 of 5 buckets (top 124, missing 115); 3 of 3 buckets (top 786, missing 0); 5 of 6 buckets (top 144, missing 155); 1 of 1 buckets (top 786, missing 0); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3099.5,
+   "coldMs": 758.7999999523163,
+   "warmMs": 48.700000047683716,
+   "warmRuns": [
+    48.700000047683716,
+    91.5,
+    101
+   ],
+   "cold": {
+    "requests": 22,
+    "head": 0,
+    "bytes": 822967,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 81920,
+      "size": 443910
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 712709
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 118455,
+      "size": 118455
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/labels in two languages",
+   "dataset": "mixed",
+   "kind": "labels",
+   "pass": true,
+   "why": "3 rows; languages en, ga; kinds alt, pref",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3273.7000000476837,
+   "coldMs": 49.799999952316284,
+   "warmMs": 4.599999904632568,
+   "warmRuns": [
+    5,
+    4.600000023841858,
+    4.599999904632568
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/text-stats",
+   "dataset": "mixed2",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 20290; 2 fields; gaps []",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 4103.699999928474,
+   "coldMs": 0.10000002384185791,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/search 2 terms",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000004e @ 10.067043",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3831.3000000715256,
+   "coldMs": 168.5,
+   "warmMs": 56,
+   "warmRuns": [
+    65,
+    56,
+    56.200000047683716
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 460294,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 443910,
+      "size": 443910
+     }
+    },
+    "whole": [
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+   ],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/search field=title, model",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000000f @ 2.509015",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3850.2999999523163,
+   "coldMs": 205.69999992847443,
+   "warmMs": 21.399999976158142,
+   "warmRuns": [
+    21.399999976158142,
+    42.10000002384186,
+    24.59999990463257
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 247302,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 230918,
+      "size": 443910
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/search overlay-only term",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 8.8024",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3737.100000023842,
+   "coldMs": 139.70000004768372,
+   "warmMs": 16.299999952316284,
+   "warmRuns": [
+    26,
+    29.800000071525574,
+    16.299999952316284
+   ],
+   "cold": {
+    "requests": 2,
+    "head": 0,
+    "bytes": 32768,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 443910
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 8 of 8 buckets (top 6881, missing 1823)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 4413,
+   "coldMs": 1572,
+   "warmMs": 57.59999990463257,
+   "warmRuns": [
+    69.90000009536743,
+    58,
+    57.59999990463257
+   ],
+   "cold": {
+    "requests": 35,
+    "head": 0,
+    "bytes": 720896,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept own-values",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 8 of 8 buckets (top 2324, missing 1823)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3624.5,
+   "coldMs": 1764.6000000238419,
+   "warmMs": 84,
+   "warmRuns": [
+    109.29999995231628,
+    109,
+    84
+   ],
+   "cold": {
+    "requests": 35,
+    "head": 0,
+    "bytes": 720896,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up under Medieval",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 3 of 3 buckets (top 6790, missing 1823)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 4118.399999976158,
+   "coldMs": 1536.8999999761581,
+   "warmMs": 64.20000004768372,
+   "warmRuns": [
+    64.20000004768372,
+    64.69999992847443,
+    65.5
+   ],
+   "cold": {
+    "requests": 35,
+    "head": 0,
+    "bytes": 720896,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (date boundaries)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 5 of 5 buckets (top 3694, missing 2865); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3729,
+   "coldMs": 1634.2000000476837,
+   "warmMs": 78.60000002384186,
+   "warmRuns": [
+    83.89999997615814,
+    78.60000002384186,
+    121.59999990463257
+   ],
+   "cold": {
+    "requests": 38,
+    "head": 0,
+    "bytes": 819200,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet link (parish, top 10)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 10 of 33 buckets (top 4048, missing 4010)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3879.6999999284744,
+   "coldMs": 1589,
+   "warmMs": 48.89999997615814,
+   "warmRuns": [
+    48.89999997615814,
+    48.89999997615814,
+    49.10000002384186
+   ],
+   "cold": {
+    "requests": 37,
+    "head": 0,
+    "bytes": 753664,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     },
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 212992,
+      "size": 712709
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet model",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 1 of 1 buckets (top 20050, missing 0)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3569.600000023842,
+   "coldMs": 1502.2000000476837,
+   "warmMs": 54.5,
+   "warmRuns": [
+    59.799999952316284,
+    64.70000004768372,
+    54.5
+   ],
+   "cold": {
+    "requests": 33,
+    "head": 0,
+    "bytes": 659127,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 118455,
+      "size": 118455
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up + text filter",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2300; 8 of 8 buckets (top 789, missing 207)",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3720.600000023842,
+   "coldMs": 368,
+   "warmMs": 45.5,
+   "warmRuns": [
+    45.5,
+    54.89999997615814,
+    53.89999997615814
+   ],
+   "cold": {
+    "requests": 10,
+    "head": 0,
+    "bytes": 557056,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 360448,
+      "size": 443910
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/4 facets + text AND concept filter, one request",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 789; 5 of 5 buckets (top 122, missing 115); 3 of 3 buckets (top 789, missing 0); 5 of 6 buckets (top 144, missing 157); 1 of 1 buckets (top 789, missing 0); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3716.600000023842,
+   "coldMs": 848.2000000476837,
+   "warmMs": 71.5,
+   "warmRuns": [
+    126.79999995231628,
+    79.5,
+    71.5
+   ],
+   "cold": {
+    "requests": 24,
+    "head": 0,
+    "bytes": 855735,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 81920,
+      "size": 443910
+     },
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 118455,
+      "size": 118455
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     },
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 712709
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/labels in two languages",
+   "dataset": "mixed2",
+   "kind": "labels",
+   "pass": true,
+   "why": "3 rows; languages en, ga; kinds alt, pref",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3880.7000000476837,
+   "coldMs": 51.5,
+   "warmMs": 9.100000023841858,
+   "warmRuns": [
+    9.100000023841858,
+    13.100000023841858,
+    13.899999976158142
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search field=notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "browserError": "text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2900.600000023842,
+   "coldMs": 0.40000009536743164,
+   "warmMs": 0,
+   "warmRuns": [
+    0.10000002384185791,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search fields=title+notes (notes not indexed): answered, gap reported",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 2.501907; field gaps [{\"field\":\"notes\",\"layer\":0,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2979,
+   "coldMs": 210.60000002384186,
+   "warmMs": 32.10000002384186,
+   "warmRuns": [
+    39.700000047683716,
+    40.89999997615814,
+    32.10000002384186
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 360448,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 360448,
+      "size": 443910
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/ids text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "browserError": "text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3370.7999999523163,
+   "coldMs": 0.7000000476837158,
+   "warmMs": 0.10000002384185791,
+   "warmRuns": [
+    0.20000004768371582,
+    0.10000002384185791,
+    0.10000002384185791
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet + NOT text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "browserError": "text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3293.7999999523163,
+   "coldMs": 0.30000007152557373,
+   "warmMs": 0,
+   "warmRuns": [
+    0.19999992847442627,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search field=nonesuch (no such field): its own error",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: search: unknown field alias 'nonesuch'",
+   "browserError": "search: unknown field alias 'nonesuch'",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3686.600000023842,
+   "coldMs": 0.2999999523162842,
+   "warmMs": 0.10000002384185791,
+   "warmRuns": [
+    0.3999999761581421,
+    0.10000002384185791,
+    0.10000002384185791
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+notes overlay/search field=notes: overlay answers, base is a gap",
+   "dataset": "mixed-notes",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000001518 @ 6.427278; field gaps [{\"field\":\"notes\",\"layer\":0,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8915704,
+   "openMs": 4262.700000047684,
+   "coldMs": 133.19999992847443,
+   "warmMs": 21,
+   "warmRuns": [
+    27.199999928474426,
+    44.90000009536743,
+    21
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-overlay-notes/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 217375,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=body (store written before rm.text.fields)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-00000002f48f @ 7.906268",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 2481.600000023842,
+   "coldMs": 440.1999999284744,
+   "warmMs": 44,
+   "warmRuns": [
+    59.299999952316284,
+    78,
+    44
+   ],
+   "cold": {
+    "requests": 10,
+    "head": 0,
+    "bytes": 507904,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 10,
+      "head": 0,
+      "bytes": 507904,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor description (no value anywhere; old store): no hits, not refused",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "0 hits, same order, max score difference 0",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 2434.4000000953674,
+   "coldMs": 336.60000002384186,
+   "warmMs": 22.699999928474426,
+   "warmRuns": [
+    24.399999976158142,
+    22.699999928474426,
+    23.5
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 180224,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 180224,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+unindexed overlay/text-stats (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 20040; 2 fields; gaps [{\"layer\":1,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8904284,
+   "openMs": 3785.3000000715256,
+   "coldMs": 0.10000002384185791,
+   "warmMs": 0,
+   "warmRuns": [
+    0.10000002384185791,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 83,
+    "head": 26,
+    "bytes": 205954,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+unindexed overlay/search 2 terms (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000004e @ 10.054975; gaps [{\"layer\":1,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8904284,
+   "openMs": 3527.2000000476837,
+   "coldMs": 140.5,
+   "warmMs": 21.399999976158142,
+   "warmRuns": [
+    31.59999990463257,
+    40.10000002384186,
+    21.399999976158142
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 460294,
+    "errors": 0,
+    "files": {
+     "mixed-overlay-notext/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 443910,
+      "size": 443910
+     }
+    },
+    "whole": [
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+   ],
+   "open": {
+    "requests": 83,
+    "head": 26,
+    "bytes": 205954,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range, overlap (March to June 1200: years, seasons and intervals that cover it)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "443 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2644.5,
+   "coldMs": 166.09999990463257,
+   "warmMs": 8.899999976158142,
+   "warmRuns": [
+    8.899999976158142,
+    9.100000023841858,
+    9.5
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 114688,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date in one year (1450)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "310 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2693.1999999284744,
+   "coldMs": 125.79999995231628,
+   "warmMs": 8.5,
+   "warmRuns": [
+    8.5,
+    10.400000095367432,
+    13.5
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 98304,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range before every closed value (0300 to 0400: only open starts match)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "444 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2767.8000000715256,
+   "coldMs": 82.10000002384186,
+   "warmMs": 7,
+   "warmRuns": [
+    8.600000023841858,
+    7,
+    9
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range after every closed value (2100: only open ends match)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "223 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2792.899999976158,
+   "coldMs": 78.90000009536743,
+   "warmMs": 7.100000023841858,
+   "warmRuns": [
+    7.100000023841858,
+    10.399999976158142,
+    9.700000047683716
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range, an interval as the endpoint (1000/1100)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "1598 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2735.2000000476837,
+   "coldMs": 184.80000007152557,
+   "warmMs": 10.5,
+   "warmRuns": [
+    14.100000023841858,
+    12.099999904632568,
+    10.5
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 114688,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date before 0700 (wholly before; no open end)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "1200 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2803.7000000476837,
+   "coldMs": 126.10000002384186,
+   "warmMs": 8.399999976158142,
+   "warmRuns": [
+    8.399999976158142,
+    8.800000071525574,
+    9.399999976158142
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 98304,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date after 1900 (wholly after; no open start)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "1156 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 2872.399999976158,
+   "coldMs": 150.89999997615814,
+   "warmMs": 8.799999952316284,
+   "warmRuns": [
+    9.200000047683716,
+    8.799999952316284,
+    10.900000095367432
+   ],
+   "cold": {
+    "requests": 2,
+    "head": 0,
+    "bytes": 32768,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet ordered (dated by century: a value counts in every bucket it overlaps)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 14 of 14 buckets (top 1777, missing 2312); keys -463858,-427334,-390809,-354285,-317761,-281237,-244712,-208188,-171664,-135140,-98615,-62091,-25567",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3371.100000023842,
+   "coldMs": 1523.5999999046326,
+   "warmMs": 41,
+   "warmRuns": [
+    41.200000047683716,
+    41,
+    41.799999952316284
+   ],
+   "cold": {
+    "requests": 35,
+    "head": 0,
+    "bytes": 770048,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet ordered (dated, quarter centuries) + date filter",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 6818; 6 of 6 buckets (top 1939, missing 800); keys -354285,-345154,-336023,-326892,-317761",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786189,
+   "openMs": 3115,
+   "coldMs": 391,
+   "warmMs": 32.10000002384186,
+   "warmRuns": [
+    43.89999997615814,
+    32.10000002384186,
+    37.39999997615814
+   ],
+   "cold": {
+    "requests": 11,
+    "head": 0,
+    "bytes": 425984,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159213,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range, overlap (March to June 1200: years, seasons and intervals that cover it)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "445 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 4207.799999952316,
+   "coldMs": 299.39999997615814,
+   "warmMs": 29.700000047683716,
+   "warmRuns": [
+    33.60000002384186,
+    57.60000002384186,
+    29.700000047683716
+   ],
+   "cold": {
+    "requests": 6,
+    "head": 0,
+    "bytes": 147456,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date in one year (1450)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "310 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 4072.5,
+   "coldMs": 261.7000000476837,
+   "warmMs": 22.200000047683716,
+   "warmRuns": [
+    23.799999952316284,
+    22.200000047683716,
+    23
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 131072,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range before every closed value (0300 to 0400: only open starts match)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "446 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 4064.5,
+   "coldMs": 194.70000004768372,
+   "warmMs": 17.399999976158142,
+   "warmRuns": [
+    20.600000023841858,
+    17.399999976158142,
+    19.399999976158142
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 49152,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range after every closed value (2100: only open ends match)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "223 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3480.7999999523163,
+   "coldMs": 178.5,
+   "warmMs": 12,
+   "warmRuns": [
+    12,
+    12,
+    16.399999976158142
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 49152,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range, an interval as the endpoint (1000/1100)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "1602 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3559.2000000476837,
+   "coldMs": 298.39999997615814,
+   "warmMs": 18.300000071525574,
+   "warmRuns": [
+    29.199999928474426,
+    31,
+    18.300000071525574
+   ],
+   "cold": {
+    "requests": 6,
+    "head": 0,
+    "bytes": 147456,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date before 0700 (wholly before; no open end)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "1116 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3557.600000023842,
+   "coldMs": 219.90000009536743,
+   "warmMs": 10.100000023841858,
+   "warmRuns": [
+    10.100000023841858,
+    14.5,
+    11.600000023841858
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 131072,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date after 1900 (wholly after; no open start)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "1158 ids",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3593.7999999523163,
+   "coldMs": 219,
+   "warmMs": 13.200000047683716,
+   "warmRuns": [
+    15.100000023841858,
+    14.099999904632568,
+    13.200000047683716
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 65536,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (dated by century: a value counts in every bucket it overlaps)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 14 of 14 buckets (top 1694, missing 2318); keys -463858,-427334,-390809,-354285,-317761,-281237,-244712,-208188,-171664,-135140,-98615,-62091,-25567",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3541.600000023842,
+   "coldMs": 1616.1000000238419,
+   "warmMs": 67.10000002384186,
+   "warmRuns": [
+    67.10000002384186,
+    81,
+    80.09999990463257
+   ],
+   "cold": {
+    "requests": 37,
+    "head": 0,
+    "bytes": 802816,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-base/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 29,
+      "head": 0,
+      "bytes": 524288,
+      "size": 4532214
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (dated, quarter centuries) + date filter",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 6881; 6 of 6 buckets (top 1944, missing 804); keys -354285,-345154,-336023,-326892,-317761",
+   "refusal": null,
+   "entryUniverse": false,
+   "entryUniverseRefusal": "the layer stack was not given (Compiler.setLayers)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910228,
+   "openMs": 3548.399999976158,
+   "coldMs": 472,
+   "warmMs": 56.799999952316284,
+   "warmRuns": [
+    56.799999952316284,
+    63,
+    57.39999997615814
+   ],
+   "cold": {
+    "requests": 13,
+    "head": 0,
+    "bytes": 458752,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211899,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  }
+ ]
+}

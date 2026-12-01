@@ -6,7 +6,8 @@ against the native reader's for the same head.
 
 What it covers: `Compiler.compile` with a `text` filter, `Compiler.compileSearch`,
 `TextIndex` (`viewSql`, `footerSql`, `addFooters`, `gaps`, `refusal`, `require`, `stats`),
-`Compiler.compileFacets` / `FacetPlan.sql` / `FacetPlan.assemble`, `Compiler.quantizeOrdered`
+`Compiler.compileFacets` / `FacetPlan.sql` / `FacetPlan.assemble`, `Compiler.setLayers` /
+`entryRowsSql` (the base set of an unfiltered facet), `Compiler.quantizeOrdered`
 (with its format 8 `end`), date `range` / `before` / `after` conditions,
 `conceptLabelsViewSql`, `tokenize`, `textTokenizerId`.
 
@@ -64,8 +65,9 @@ included: 3 to 9 extra requests per search here, where the registered name
 | `mixed-gap` | `mixed-base` + `mixed-overlay-notext` | | the same overlay emitted without a text index |
 | `mixed-notes` | `mixed-base` + `mixed-overlay-notes` | | the same overlay with `notes` indexed too, over a base that indexes `title` only |
 
-The first two come from `rm-bench-data` (`bench/text`, `bench/terms`); `gen_mixed.py` makes the
-rest.
+The first two come from `rm-bench-data` (`bench/text`, `bench/terms`; the AAT head's input is
+written by `bench/terms/aat_to_head_input.py`); `gen_mixed.py` makes the rest. Both write their
+vocabulary as `SkosCollection` JSON.
 
 ## Running it
 
@@ -106,9 +108,18 @@ node bench/wasm-browser/run.mjs --site $WORK/site --tools $TOOLS --duckdb-wasm $
 
 `run.mjs` exits 1 if any case disagrees. Options: `--only <text>` (cases whose id contains it),
 `--http default` (duckdb-wasm's own HTTP settings instead of `forceFullHTTPReads: false`),
-`--files url` (name files to DuckDB by URL instead of `registerFileURL`), `--entry-universe`
-(`compileFacets(…, entry_universe = true)`: an unfiltered facet takes its base set from the entry
-table), `--no-metadata-cache`, `--port`, `--browser`.
+`--files url` (name files to DuckDB by URL instead of `registerFileURL`), `--facet-base
+auto|tiles|entry` (where an unfiltered facet takes its base set from; below),
+`--no-metadata-cache`, `--port`, `--browser`.
+
+`--facet-base auto` is the default and is what a page should do: after building its views the
+page fetches each layer's `manifest.json`, counts the layer's entry rows
+(`entryRowsSql(files)`, one `count(*)` answered from the Parquet footers) and hands both to
+`Compiler.setLayers`; `compileFacets` is then called with its trailing `entry_universe` omitted
+and the compiler decides — the entry table for a stack of full heads, the tiles otherwise. Those
+requests are in the case's `open` phase. `tiles` and `entry` skip `setLayers` and pass
+`entry_universe` as `false` / `true`: the two overrides, and `tiles` is what every run before
+this flag existed measured. (`--entry-universe` is still accepted, as `--facet-base entry`.)
 
 DuckDB's Parquet reader is an extension in duckdb-wasm. The page looks for it under
 `<site>/ext`; if it is not there `run.mjs` fetches it once from `extensions.duckdb.org` into
@@ -148,6 +159,69 @@ two-layer dataset it uses its own port of the native reader's `shadow_set_union`
 `shadow_set_union_under`, because the package has no export for them; and it reads the topmost
 layer's concept catalogue, which is only right because the two mixed layers' catalogues are
 identical.
+
+## Results, fourth pass: the entry table is the default for a full head
+
+`results/facet-default/`. An unfiltered facet now takes its base set from the entry table
+without being asked, wherever the stack is made of full heads (`docs/design/facets.md` has the
+rule; `--facet-base` above is how the harness exercises it). Same browser and duckdb-wasm
+(1.33.1-dev57.0 = DuckDB v1.5.4), range reads, files registered by name, the 78 cases of the
+format 8 pass, format 8 heads re-emitted by this tree (the Zipf head as it was; the AAT and mixed
+heads from `SkosCollection` JSON input, which changes one `concept_labels` row per collection and
+nothing a case reads).
+
+| run | `--facet-base` | what the page does | cases agreeing with native |
+|---|---|---|--:|
+| `results-facet-default-tiles` | `tiles` | `compileFacets(…, false)`: every run before this pass | 78 of 78 |
+| `results-facet-default-auto` | `auto` (the default) | `setLayers`, then `compileFacets(…)` with the argument omitted | 78 of 78 |
+| `results-facet-default-entry` | `entry` | `compileFacets(…, true)`: the override | 78 of 78 |
+
+In `auto` the compiler chose the entry table for all seven datasets, including `aat2`, whose
+second layer is a labels-only overlay with no manifest (left out of the rule: it holds none of
+the stores a facet reads). Cold, from the server log (ms on a laptop that other builds were
+using; requests and bytes are exact):
+
+| unfiltered facet | `tiles` (before): ms, requests, KiB | `auto` (after): ms, requests, KiB |
+|---|--:|--:|
+| zipf / concept facet, all 250,000 documents | 9886, 339, 11376 | 3023, 95, 3056 |
+| mixed / concept facet, roll-up | 1442, 34, 688 | 294, 7, 208 |
+| mixed / concept facet, own values | 1600, 34, 688 | 291, 7, 208 |
+| mixed / concept facet, roll-up under Medieval | 1596, 34, 688 | 319, 7, 208 |
+| mixed / ordered facet (`built`) | 1581, 36, 768 | 340, 9, 288 |
+| mixed / ordered facet (`dated`, by century) | 1524, 35, 752 | 306, 8, 272 |
+| mixed / link facet, top 10 | 1545, 36, 720 | 364, 9, 240 |
+| mixed / model facet | 1427, 32, 628 | 202, 5, 196 |
+| mixed + overlay / concept facet, roll-up | 1572, 35, 704 | 411, 11, 388 |
+| mixed + overlay / ordered facet (`dated`, by century) | 1616, 37, 784 | 459, 13, 468 |
+| mixed + overlay / link facet, top 10 | 1589, 37, 736 | 529, 13, 420 |
+| mixed + overlay / model facet | 1502, 33, 644 | 213, 5, 196 |
+| aat / concept facet, roll-up (1.5 MiB head) | 819, 9, 478 | 574, 8, 462 |
+| aat + synonyms / concept facet, roll-up | 540, 9, 478 | 561, 8, 462 |
+
+- `auto` and `entry` issue the same requests and bytes for every case: the default now is what
+  the override was.
+- A facet with a `where` is the same statement in all three runs (zipf concept + text filter:
+  71 requests, 2912 KiB; mixed 4 facets + filters: 22, 804).
+- What `auto` costs at open: one request per layer for `manifest.json` (a page that verifies its
+  heads has it already) and no further one for the entry-row counts, whose footers the view
+  creation had read: zipf 34 → 35 requests (547 → 549 KiB), mixed 59 → 60, mixed + overlay 86 → 88.
+
+Natively (`facet_bench`, 8 threads, p50 of 20 warm runs, best of 2 runs at 1M and 3 at 10M,
+on format 8 heads of the two multihop corpora; other builds were running, and single runs of
+the 10M cases varied by up to 40%; `results/facet-default/facet_bench-*.txt`):
+
+| unfiltered case | 1M: reference / tiles base (before) / default (after) ms | 10M: reference / tiles base (before) / default (after) ms |
+|---|--:|--:|
+| role / all Buildings | 26.3 / 14.0 / 11.0 | 152.3 / 100.5 / 75.1 |
+| keyholder top 10 / all Buildings | 41.2 / 35.5 / 32.4 | 350.5 / 298.1 / 271.8 |
+| member_of top 10 / all Persons | 24.0 / 17.5 / 15.9 | 215.4 / 153.0 / 120.1 |
+| role + keyholder top 10, one request | 51.4 / 41.2 / 37.6 | 459.7 / 375.1 / 349.4 |
+
+"tiles base" is `DuckReader::facet_counts_from_tiles`, which is what `facet_counts` ran before
+this pass; "default" is `facet_counts` now (the reader chose the entry table on both heads);
+"reference" is `facet_counts_reference_plan`. All gave the same answers. The filtered cases are
+one statement under every plan and did not move (role in a bbox of 10,000 Buildings at 10M:
+37.7 / 38.5 / 37.9).
 
 ## Results, third pass: format 8 (dates as intervals)
 
@@ -357,7 +431,13 @@ No warm run made a request.
    pass: it is refused, naming what is indexed.
 4. duckdb-wasm's default HTTP mode downloads every file whole (top of this file).
 5. An unfiltered facet over a large model is hundreds of requests. The second pass's
-   `entry_universe` takes it from 339 to 95 on the Zipf head, where the caller can assert it.
+   `entry_universe` takes it from 339 to 95 on the Zipf head, where the caller can assert it;
+   from the fourth pass the compiler decides it from the layers (`Compiler.setLayers`), and a
+   stack of full heads gets it without asking.
+6. Not covered here: an offline slice in the browser. Natively, an unfiltered link facet over a
+   slice counted the links of its reference-grade resources (which have no tiles); fixed in the
+   fourth pass where the reader knows it has a slice, and a page must call `setLayers` to get
+   the same (`docs/design/facets.md`).
 
 ## Format 6 vs 7
 

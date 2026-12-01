@@ -1,0 +1,14 @@
+corpus <rm-bench-data>/facet-default/1M | layers 1 | threads 8 | 20 warm runs
+unfiltered base set: the entry table (a stack of full heads)
+case                                                           total  count p50  count p95  facet p50  facet p95  tiles p50    ref p50  entry p50     buckets
+role / all Buildings                                           76760       5.35       5.99      12.34      13.03      16.01      29.01      16.38  =  5 of 5 (top 45924, missing 0)
+role / Buildings in bbox F2@10                                    10       6.22       7.96      14.18      15.56      14.42      15.16      13.44  =  3 of 3 (top 7, missing 0)
+role / Buildings in bbox F2@100                                  100       5.71       6.91      13.39      16.81      12.26      12.03      10.99  =  5 of 5 (top 57, missing 0)
+role / Buildings in bbox F2@1000                                1000       4.57       4.91      11.08      14.47      14.14      11.74      11.20  =  5 of 5 (top 607, missing 0)
+role / Buildings in bbox F2@10000                              10001       5.59       5.92      14.10      20.63      12.42      12.55      12.45  =  5 of 5 (top 5958, missing 0)
+role / Buildings -keyholder-> Person -member_of-> seed Org      2986      11.37      12.59      19.99      22.44      19.64      19.11      19.61  =  5 of 5 (top 1806, missing 0)
+keyholder top 10 / all Buildings                               76760       5.09       5.27      32.59      36.42      35.74      42.42      34.56  =  10 of 57138 (top 1640, missing 19234)
+member_of top 10 / all Persons                                 76760       6.51       7.34      16.13      17.70      20.03      24.00      14.44  =  10 of 7675 (top 2112, missing 25671)
+role + keyholder top 10 / all Buildings (one request)          76760       4.73       4.95      37.58      45.17      41.23      51.35      37.49  =  5 of 5 (top 45924, missing 0); 10 of 57138 (top 1640, missing 19234)
+role / C1 (role = Shelter in the C1 bbox)                        805       6.97       7.43      12.48      13.61      12.11      12.32      12.55  =  1 of 1 (top 805, missing 0)
+wrote <rm-bench-data>/facet-default/facet_bench-1M-run1.json

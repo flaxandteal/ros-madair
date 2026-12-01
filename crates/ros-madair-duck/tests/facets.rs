@@ -49,6 +49,7 @@ const HEIGHT: u8 = 3; // Site.height — number
 const PARISH: u8 = 4; // Site.parish — link to Parish, P_WITHIN
 const SECRET: u8 = 5; // Site.secret — reference; the nodegroup a tier cuts
 const DATED: u8 = 6; // Site.dated — edtf: years, intervals, open ends (format 8)
+const PLACE: u8 = 7; // Site.place — geometry; only the slice test's head sets it
 const SITES: u8 = 1; // Parish.sites — link to Site, P_CONTAINS
 
 const MED: &str = "c0000000-0000-4000-8000-000000000001";
@@ -167,6 +168,7 @@ fn graph_docs() -> Vec<(&'static str, Value)> {
                     ("parish", "resource-instance-list", Some(P_WITHIN)),
                     ("secret", "reference", None),
                     ("dated", "edtf", None),
+                    ("place", "geojson-feature-collection", None),
                 ],
             ),
         ),
@@ -1580,9 +1582,24 @@ fn every_spec() -> Vec<FacetSpec> {
     ]
 }
 
-/// The three plans for `q`, which must agree: the default one (semijoin dropped
-/// when there is no `where`), the entry-table one, and the reference plan (the
-/// statement as it was: base set from the query lowering, always semijoined).
+/// Whether the DEFAULT plan for `q` takes its base set from the entry table.
+fn default_reads_entry_table(duck: &DuckReader, q: &Query, specs: &[FacetSpec]) -> bool {
+    let models = Models::load();
+    let (root, linked) = models.around(G_SITE);
+    let mut expansion = OntologyExpansion::default();
+    expansion
+        .inverse_properties
+        .insert(P_WITHIN.into(), P_CONTAINS.into());
+    duck.facet_statement(q, root, &linked, &default_registry(), &expansion, specs)
+        .expect("statement")
+        .contains("_rm_base AS NOT MATERIALIZED (SELECT resource_id FROM resources WHERE")
+}
+
+/// The plans for `q`, which must agree: the default one (the entry table as the
+/// base set where the stack is known to allow it, else the tiles; the semijoin
+/// dropped when there is no `where`), the two overrides (base set forced to the
+/// tiles, forced to the entry table), and the reference plan (the statement as
+/// it was: base set from the query lowering, always semijoined).
 fn assert_plans_agree(
     duck: &DuckReader,
     q: &Query,
@@ -1605,11 +1622,44 @@ fn assert_plans_agree(
     let entry = duck
         .facet_counts_from_entry_table(q, root, &linked, &registry, &expansion, specs)
         .unwrap_or_else(|e| panic!("{what}: entry-table plan: {e}"));
+    let tiles = duck
+        .facet_counts_from_tiles(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: tiles plan: {e}"));
     assert_eq!(default, reference, "{what}: default plan vs reference plan");
+    assert_eq!(tiles, reference, "{what}: tiles plan vs reference plan");
     assert_eq!(
         entry, reference,
         "{what}: entry-table plan vs reference plan"
     );
+    reference
+}
+
+/// [`assert_plans_agree`] without the forced entry-table plan, for a stack on
+/// which that one is NOT expected to agree (the default must not have chosen it).
+fn assert_default_agrees(
+    duck: &DuckReader,
+    q: &Query,
+    specs: &[FacetSpec],
+    what: &str,
+) -> FacetResults {
+    let models = Models::load();
+    let (root, linked) = models.around(G_SITE);
+    let registry = default_registry();
+    let mut expansion = OntologyExpansion::default();
+    expansion
+        .inverse_properties
+        .insert(P_WITHIN.into(), P_CONTAINS.into());
+    let reference = duck
+        .facet_counts_reference_plan(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: reference plan: {e}"));
+    let default = duck
+        .facet_counts_linked_expanding(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: default plan: {e}"));
+    let tiles = duck
+        .facet_counts_from_tiles(q, root, &linked, &registry, &expansion, specs)
+        .unwrap_or_else(|e| panic!("{what}: tiles plan: {e}"));
+    assert_eq!(default, reference, "{what}: default plan vs reference plan");
+    assert_eq!(tiles, reference, "{what}: tiles plan vs reference plan");
     reference
 }
 
@@ -1650,7 +1700,15 @@ fn the_shorter_plans_answer_as_the_reference_plan_on_one_layer() {
     let head = base_head();
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
     let specs = every_spec();
+    // A full head: the default takes the unfiltered base set from the entry table.
+    assert_eq!(duck.entry_table_is_universe(), Ok(()));
     for (name, q) in plan_queries() {
+        let unfiltered = matches!(name, "no where" | "empty all" | "class, no where");
+        assert_eq!(
+            default_reads_entry_table(&duck, &q, &specs),
+            unfiltered,
+            "{name}: the entry table is the base set exactly when there is no `where`"
+        );
         let r = assert_plans_agree(&duck, &q, &specs, name);
         if name == "no where" {
             assert_eq!(r.total, 8);
@@ -1711,6 +1769,10 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
     let over = emit("plans-over", &overlay, None, false);
     let duck = DuckReader::open_layers(&[base.as_path(), over.as_path()]).unwrap();
     let specs = every_spec();
+    // Two full heads: still the entry table, composed across the layers (site 9
+    // and wreck 4 are entry rows of the overlay only).
+    assert_eq!(duck.entry_table_is_universe(), Ok(()));
+    assert!(default_reads_entry_table(&duck, &query(G_SITE, None), &specs));
     let mut unfiltered = None;
     for (name, q) in plan_queries() {
         let r = assert_plans_agree(&duck, &q, &specs, name);
@@ -1755,7 +1817,9 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
 /// The one way the entry-table plan differs: a resource the entry table lists
 /// but that has NO TILE. The tiles-based plans (and `resolve_ids` /
 /// `count_records`) do not see it; the entry-table plan counts it in `total`
-/// and as `missing` a value. That is why it is the caller's choice.
+/// and as `missing` a value. So the default does not choose the entry table
+/// for this head — its entry table has one row more than its manifest counts
+/// resources with tiles — and only the override shows the difference.
 #[test]
 fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
     let bare = site(10);
@@ -1778,6 +1842,13 @@ fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
     let expansion = OntologyExpansion::default();
     let q = query(G_SITE, None);
     let specs = [concept("period"), FacetSpec::Model];
+    let why = duck.entry_table_is_universe().unwrap_err();
+    // 8 + 1 sites, 3 wrecks, 3 parishes in the entry tables; 14 with tiles.
+    assert!(
+        why.contains("the entry table has 15 rows") && why.contains("14 resources with tiles"),
+        "{why}"
+    );
+    assert!(!default_reads_entry_table(&duck, &q, &specs));
     let ids = duck
         .resolve_ids_linked_expanding(&q, root, &linked, &registry, &expansion)
         .unwrap();
@@ -1848,6 +1919,10 @@ fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
     );
     let duck = DuckReader::open_layers(&[full.as_path(), tiered.as_path()]).unwrap();
     assert!(duck.excluded_nodegroups().contains(&ng(G_SITE, SECRET)));
+    // One tiered layer in the stack: the default keeps the tile-based base set.
+    let why = duck.entry_table_is_universe().unwrap_err();
+    assert!(why.contains("layer 1 is a tiered head"), "{why}");
+    assert!(!default_reads_entry_table(&duck, &query(G_SITE, None), &[concept("period")]));
     let models = Models::load();
     let (root, linked) = models.around(G_SITE);
     let registry = default_registry();
@@ -1889,8 +1964,9 @@ fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
         &OntologyExpansion,
         &[FacetSpec],
     ) -> Result<FacetResults, ros_madair_duck::DuckError>;
-    let plans: [(&str, Plan); 3] = [
+    let plans: [(&str, Plan); 4] = [
         ("default", DuckReader::facet_counts_linked_expanding),
+        ("tiles", DuckReader::facet_counts_from_tiles),
         ("entry table", DuckReader::facet_counts_from_entry_table),
         ("reference", DuckReader::facet_counts_reference_plan),
     ];
@@ -1915,4 +1991,211 @@ fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
             .unwrap_or_else(|e| panic!("{plan}: {e}"));
         assert_eq!(got(&r.facets[0]), (vec![(G_SITE.to_string(), 8)], 1, 0), "{plan}");
     }
+}
+
+/// A TIERED head on its own. A field cut can leave an entry row with no tile:
+/// sites 5 and 8 have only a label and a period, so cutting both nodegroups
+/// leaves them in the entry table and out of the tiles. The default keeps the
+/// tile-based set for any tiered head. (The forced entry-table plan agrees here
+/// only because the compiler ignores the flag under a field cut.)
+#[test]
+fn a_tiered_head_keeps_the_tile_based_total() {
+    let tiered = emit(
+        "tiered-alone",
+        &base_recs(),
+        Some(ros_madair_emit::TierFilter {
+            name: "public".into(),
+            exclude_nodegroups: HashSet::from([ng(G_SITE, 0), ng(G_SITE, PERIOD)]),
+            ..Default::default()
+        }),
+        false,
+    );
+    let duck = DuckReader::open_layers(&[tiered.as_path()]).unwrap();
+    let why = duck.entry_table_is_universe().unwrap_err();
+    assert!(why.contains("layer 0 is a tiered head"), "{why}");
+    let specs = [
+        FacetSpec::Ordered {
+            field: "height".into(),
+            boundaries: vec![quantize_number(10.0, 6).unwrap()],
+        },
+        link("parish", None),
+        FacetSpec::Model,
+    ];
+    let q = query(G_SITE, None);
+    assert!(!default_reads_entry_table(&duck, &q, &specs));
+    let r = assert_plans_agree(&duck, &q, &specs, "tiered alone");
+    // Sites 5 and 8 had nothing but the cut fields; site 7 keeps `built`.
+    let ids = Run::new(&duck).ids(&q);
+    assert_eq!(ids.len(), 6, "{ids:?}");
+    assert_eq!(r.total, 6, "the total is the matching set, not the entry rows");
+    assert_eq!(duck.entry_resource_ids().unwrap().len(), 14, "every record has an entry row");
+
+    // A tier with a MODEL cut only (no field cut, so the compiler would honour
+    // the flag): still tiered, still the tiles.
+    let model_cut = emit(
+        "tiered-model",
+        &base_recs(),
+        Some(ros_madair_emit::TierFilter {
+            name: "no-wrecks".into(),
+            exclude_models: HashSet::from([G_WRECK.to_string()]),
+            ..Default::default()
+        }),
+        false,
+    );
+    let duck = DuckReader::open_layers(&[model_cut.as_path()]).unwrap();
+    assert!(duck.entry_table_is_universe().unwrap_err().contains("tiered head"));
+    assert!(!default_reads_entry_table(&duck, &q, &specs));
+    assert_eq!(assert_plans_agree(&duck, &q, &specs, "model cut").total, 8);
+    assert_eq!(duck.entry_resource_ids().unwrap().len(), 11, "the wrecks have no entry row");
+}
+
+/// An OFFLINE SLICE: its entry table also lists the reference-grade resources
+/// (the 2-hop targets), which have no tiles. Seeded on site 4 (the only site
+/// with a geometry): parish 2 comes in full grade (site 4 links to it), and
+/// sites 3 and 5 as references (site 3 links to parish 2, parish 2 to site 5).
+/// The default keeps the tile-based base set for a slice, so its total is the
+/// matching set; the forced entry-table plan counts the two references.
+#[test]
+fn a_slice_keeps_the_tile_based_total() {
+    use ros_madair_duck::{export_offline_layers, LayerSpec};
+    let mut recs = base_recs();
+    let at = |lng: f64, lat: f64| {
+        json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+               "geometry": {"type": "Point", "coordinates": [lng, lat]}}]})
+    };
+    recs.iter_mut()
+        .find(|r| r.id == site(4))
+        .unwrap()
+        .fields
+        .insert(PLACE, vec![at(0.0, 0.0)]);
+    let head = emit("slice-src", &recs, None, false);
+    // The source is a full head: the entry table.
+    let full = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    assert_eq!(full.entry_table_is_universe(), Ok(()));
+
+    let out = scratch("slice-out");
+    let cut = export_offline_layers(
+        &[LayerSpec::Local(head.clone())],
+        [-1.0, -1.0, 1.0, 1.0],
+        100,
+        100,
+        &out,
+    )
+    .expect("export");
+    assert_eq!((cut.seed, cut.hop1, cut.refs), (1, 1, 2), "site 4; parish 2; sites 3 and 5");
+
+    let specs = [
+        concept("period"),
+        FacetSpec::Ordered {
+            field: "height".into(),
+            boundaries: vec![quantize_number(10.0, 6).unwrap()],
+        },
+        link("parish", None),
+        link(by_property(P_WITHIN), None),
+        FacetSpec::Model,
+    ];
+    let layer_dirs: Vec<&std::path::Path> = cut.layer_dirs.iter().map(|p| p.as_path()).collect();
+    // Named by its root, and by its layer directory.
+    for (how, dirs) in [("root", vec![out.as_path()]), ("layer dir", layer_dirs)] {
+        let duck = DuckReader::open_layers(&dirs).unwrap();
+        let why = duck.entry_table_is_universe().unwrap_err();
+        assert!(why.contains("layer 0 is an offline slice"), "{how}: {why}");
+        for (name, q) in plan_queries() {
+            if name == "concept filter" {
+                continue; // needs the catalog, which this head does not carry
+            }
+            assert!(!default_reads_entry_table(&duck, &q, &specs), "{how}: {name}");
+            let r = assert_default_agrees(&duck, &q, &specs, &format!("{how}: {name}"));
+            if name == "no where" {
+                assert_eq!(Run::new(&duck).ids(&q), vec![site(4)], "{how}");
+                assert_eq!(r.total, 1, "{how}: site 4 is the one Site with tiles");
+                assert_eq!(got(&r.facets[4]), (vec![(G_SITE.to_string(), 1)], 1, 0), "{how}");
+                // What the default would have said from the entry table.
+                let models = Models::load();
+                let (root, linked) = models.around(G_SITE);
+                let entry = duck
+                    .facet_counts_from_entry_table(
+                        &q,
+                        root,
+                        &linked,
+                        &default_registry(),
+                        &OntologyExpansion::default(),
+                        &specs[..3],
+                    )
+                    .unwrap();
+                assert_eq!(entry.total, 3, "{how}: site 4 and the two references");
+            }
+        }
+    }
+
+    // A full head UNDER the slice: one slice layer is enough to fall back.
+    let duck = DuckReader::open_layers(&[head.as_path(), out.as_path()]).unwrap();
+    let why = duck.entry_table_is_universe().unwrap_err();
+    assert!(why.contains("layer 1 is an offline slice"), "{why}");
+    let q = query(G_SITE, None);
+    assert!(!default_reads_entry_table(&duck, &q, &specs));
+    assert_eq!(assert_plans_agree(&duck, &q, &specs, "full under slice").total, 8);
+}
+
+/// A reader opened from a bare glob read no manifest: the default is the
+/// tile-based base set, and the entry table is there for the caller who knows.
+#[test]
+fn a_glob_opened_reader_keeps_the_tile_based_total() {
+    let head = base_head();
+    let glob = format!("{}/tiles_*.parquet", head.display());
+    let duck = DuckReader::open_with(&glob, ros_madair_duck::SpatialSource::None).unwrap();
+    let why = duck.entry_table_is_universe().unwrap_err();
+    assert!(why.contains("no layer with a judged manifest"), "{why}");
+    let specs = [concept("period"), FacetSpec::Model];
+    let q = query(G_SITE, None);
+    assert!(!default_reads_entry_table(&duck, &q, &specs));
+    assert_eq!(assert_plans_agree(&duck, &q, &specs, "glob").total, 8);
+}
+
+/// The same rule over HTTP: a full head and a full overlay take the entry
+/// table, a tiered layer in the stack does not, and every plan agrees with the
+/// reference plan either way. Needs `python3` and DuckDB's `httpfs` extension:
+/// `cargo test --release -p ros-madair-duck --test facets -- --ignored`.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn http_the_default_base_set_follows_the_judged_manifests() {
+    let overlay = vec![
+        rec(G_SITE, site(2), &[(PERIOD, vec![refs(&[])])]),
+        rec(G_SITE, site(9), &[(PERIOD, vec![refs(&[BRONZE])])]),
+    ];
+    let tier = ros_madair_emit::TierFilter {
+        name: "public".into(),
+        exclude_models: HashSet::from([G_WRECK.to_string()]),
+        ..Default::default()
+    };
+    let base = trust_fixture::Server::start(&emit("http-u-base", &base_recs(), None, false));
+    let over = trust_fixture::Server::start(&emit("http-u-over", &overlay, None, false));
+    let tiered = trust_fixture::Server::start(&emit("http-u-tier", &base_recs(), Some(tier), false));
+    let specs = [
+        concept("period"),
+        link("parish", None),
+        link(by_property(P_WITHIN), None),
+        FacetSpec::Model,
+    ];
+    let q = query(G_SITE, None);
+
+    let one = DuckReader::open_http(&base.url).unwrap();
+    assert_eq!(one.entry_table_is_universe(), Ok(()));
+    assert!(default_reads_entry_table(&one, &q, &specs));
+    assert_eq!(assert_plans_agree(&one, &q, &specs, "http, one head").total, 8);
+
+    let two = DuckReader::open_http_layers(&[base.url.as_str(), over.url.as_str()]).unwrap();
+    assert_eq!(two.entry_table_is_universe(), Ok(()));
+    assert!(default_reads_entry_table(&two, &q, &specs));
+    assert_eq!(assert_plans_agree(&two, &q, &specs, "http, base + overlay").total, 9);
+
+    let alone = DuckReader::open_http(&tiered.url).unwrap();
+    assert!(alone.entry_table_is_universe().unwrap_err().contains("layer 0 is a tiered head"));
+    assert!(!default_reads_entry_table(&alone, &q, &specs));
+    assert_eq!(assert_plans_agree(&alone, &q, &specs, "http, tiered").total, 8);
+
+    let stacked = DuckReader::open_http_layers(&[base.url.as_str(), tiered.url.as_str()]).unwrap();
+    assert!(stacked.entry_table_is_universe().unwrap_err().contains("layer 1 is a tiered head"));
+    assert!(!default_reads_entry_table(&stacked, &q, &specs));
+    assert_eq!(assert_plans_agree(&stacked, &q, &specs, "http, full under tiered").total, 8);
 }

@@ -47,6 +47,67 @@ One call takes any number of specs. It is ONE statement: the matching set is a m
 CTE that every facet reads, so the query is evaluated once. (A temp table for the base was
 tried and was slower: 190 ms against 142 ms for the role facet over all Buildings at 10M.)
 
+### A query with no `where`: where the base set comes from
+
+When the matching set is "every resource of the model" the statement is shorter in two ways
+(`compile` crate, `facet.rs`, module docs):
+
+1. the facet stores are read without the semijoin to the base set;
+2. the base set itself — the `total`, a `model` facet, an inverse link facet — comes from the
+   **entry table** (`resources_*.parquet`, one row per resource) instead of from `tiles`. Over
+   HTTP that is one small column against two columns of every tile row group.
+
+Both are only right when the stores and the entry table hold nothing beyond what the tiles hold,
+so the readers decide from what they judged at open. One rule, in `ros-madair-compile`
+(`entry_universe`, `reference_grade`, over `EntryLayer`), used by the native reader, the HTTP
+openers and the browser alike:
+
+| the stack | base set (2) | semijoin dropped (1) |
+|---|---|---|
+| every layer a **full head** whose entry table has as many rows as its manifest counts resources with tiles | entry table | yes |
+| a full head with a tile-less resource, or a repeated entry row (the two counts differ) | tiles | yes |
+| any layer a **tiered** head (`manifest.tier`) | tiles | yes |
+| any layer of an **offline slice** | tiles | **no** |
+| any layer with no judged manifest (a glob-opened reader, a directory without a manifest) | tiles | **no** |
+
+Why each line:
+
+- *Full head.* The emitter writes an entry row for every resource it is given, tiles or not,
+  and counts `models[].resource_count` over the tile rows (distinct resources). Every resource
+  with a tile has an entry row, so `rows(entry table) == Σ resource_count` holds exactly when no
+  entry row is tile-less and none is repeated. The left side is one `count(*)` per layer, answered
+  from the Parquet footers, taken on the first facet call and kept.
+- *Tiered.* A field cut can remove every tile of a resource and leave its entry row. (With a field
+  cut the compiler ignores the flag anyway; a model-only tier is treated the same, to keep the
+  rule one line.)
+- *Slice.* A slice's entry table lists its reference-grade resources (the 2-hop targets), which
+  have no tiles; and its **edge** store keeps their edges. The second is why the semijoin stays:
+  without it an unfiltered link facet counted a reference-grade resource's link. That was a bug
+  in the shorter plan as first built (always dropping the semijoin), found by the slice test
+  here; it is fixed where the reader can know, which is the last two lines of the table.
+- *No manifest.* Nothing is known, so nothing is assumed. The exception is a manifest-less layer
+  that holds none of the stores a facet reads (a labels-only synonym overlay): it cannot change
+  the entry table or the stores, so it is left out of the rule.
+- *Stacks.* The composed `resources` view keeps one layer's rows per resource id and the composed
+  `tiles` at least one tile of every resource any layer has a tile for: both are the union over
+  the layers, so the rule is per layer. Assumed, not checked: a resource id is of the same model
+  in every layer.
+
+The overrides stay: `DuckReader::facet_counts_from_entry_table` (the caller knows every entry row
+has tiles where the reader cannot tell, or wants the entry table's count),
+`facet_counts_from_tiles` (the tile base, for measuring), and
+`facet_counts_reference_plan` (the statement with neither shortcut: the oracle the tests compare
+against). `DuckReader::entry_table_is_universe()` says what the default will do, and why not.
+In the browser: `Compiler.setLayers(layersJson)` gives the compiler each layer's manifest and
+entry-row count (`entryRowsSql` writes the count), after which `compileFacets` with its trailing
+`entry_universe` omitted follows the table; `true` / `false` override it. A `Compiler` that was
+never given its layers behaves as before this rule existed (tiles, semijoin dropped), so **a page
+that registers an offline slice must call `setLayers`**.
+
+Tests: `crates/ros-madair-duck/tests/facets.rs` holds the default against the reference plan on a
+full head, base + overlay, a tiered head alone and stacked, a slice (by root, by layer directory,
+and under a full head), a glob-opened reader, and over HTTP.
+
 ## Semantics
 
 - **Counts are distinct resources.** A bucket's count is the number of matching resources

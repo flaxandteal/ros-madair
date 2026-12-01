@@ -1,0 +1,15 @@
+corpus <rm-bench-data>/facet-default/10M | layers 1 | threads 8 | 20 warm runs
+unfiltered base set: the entry table (a stack of full heads)
+case                                                           total  count p50  count p95  facet p50  facet p95  tiles p50    ref p50  entry p50     buckets
+role / all Buildings                                          767760      31.55      39.16      75.13      79.96     100.55     152.27      69.43  =  5 of 5 (top 460657, missing 0)
+role / Buildings in bbox F2@10                                    10      20.88      22.30      36.36      38.74      35.83      35.67      37.79  =  2 of 2 (top 8, missing 0)
+role / Buildings in bbox F2@100                                  100     147.82     158.19     282.27     290.35     276.15     282.39     278.46  =  5 of 5 (top 65, missing 0)
+role / Buildings in bbox F2@1000                                1002      20.62     161.07      40.33      42.26      39.17      39.03      39.47  =  5 of 5 (top 620, missing 0)
+role / Buildings in bbox F2@10000                              10001      21.80      22.81      40.95      43.17      41.05      41.36      41.76  =  5 of 5 (top 6051, missing 0)
+role / Buildings in bbox F2@100000                            100004      23.71      26.32      54.34      56.78      55.74      54.61      58.29  =  5 of 5 (top 59886, missing 0)
+role / Buildings -keyholder-> Person -member_of-> seed Org     17226      37.83      40.66      77.31      85.57      79.24      83.36      80.30  =  5 of 5 (top 10208, missing 0)
+keyholder top 10 / all Buildings                              767760      33.45      35.78     271.83     290.92     298.12     355.85     268.01  =  10 of 570768 (top 9639, missing 192010)
+member_of top 10 / all Persons                                767760      33.87      36.61     122.19     129.42     152.97     215.37     814.53  =  10 of 76763 (top 11853, missing 255181)
+role + keyholder top 10 / all Buildings (one request)         767760     212.06     221.34     382.64     413.58     375.05     459.66     371.62  =  5 of 5 (top 460657, missing 0); 10 of 570768 (top 9639, missing 192010)
+role / C1 (role = Shelter in the C1 bbox)                       7967      33.91      35.81      52.74      60.31      56.98      52.41      53.41  =  1 of 1 (top 7967, missing 0)
+wrote <rm-bench-data>/facet-default/facet_bench-10M-run1.json

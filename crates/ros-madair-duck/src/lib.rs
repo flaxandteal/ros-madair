@@ -783,6 +783,11 @@ pub struct DuckReader {
     layer_trust: Vec<LayerTrust>,
     /// See [`date_coverage`](Self::date_coverage).
     date_coverage: Vec<ros_madair_format::DateCoverage>,
+    /// Per layer, what decides whether an unfiltered facet takes its base set
+    /// from the entry table — see
+    /// [`entry_table_is_universe`](Self::entry_table_is_universe). Empty for the
+    /// glob openers (no manifest read: never).
+    entry_universe: facet::EntryUniverse,
 }
 
 /// Where DuckDB's spatial extension comes from. `json` is statically bundled
@@ -953,6 +958,7 @@ impl DuckReader {
             text,
             layer_trust: Vec::new(),
             date_coverage: Vec::new(),
+            entry_universe: facet::EntryUniverse::default(),
         })
     }
 
@@ -1054,6 +1060,10 @@ impl DuckReader {
             text,
             layer_trust: vec![head.trust.clone()],
             date_coverage,
+            entry_universe: facet::EntryUniverse::of(vec![facet::EntryLayerSource {
+                entry_table: (!s.resources.is_empty()).then(|| url_src(&s.resources, false)),
+                ..facet::EntryLayerSource::head(Some(&head.manifest))
+            }]),
         })
     }
 
@@ -1233,6 +1243,19 @@ impl DuckReader {
             summary,
             text,
             layer_trust: heads.iter().map(|h| h.trust.clone()).collect(),
+            entry_universe: facet::EntryUniverse::of(
+                heads
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| facet::EntryLayerSource {
+                        entry_table: resources
+                            .iter()
+                            .find(|(rank, _)| *rank == i)
+                            .map(|(_, src)| src.clone()),
+                        ..facet::EntryLayerSource::head(Some(&h.manifest))
+                    })
+                    .collect(),
+            ),
         })
     }
 
@@ -1800,6 +1823,8 @@ impl DuckReader {
         // The directories actually read, in stack order: a head is itself; a slice
         // ROOT expands to its `layer-<i>` directories.
         let mut stack: Vec<std::path::PathBuf> = Vec::with_capacity(dirs.len());
+        // Per entry of `stack`: what its manifest says about its entry table.
+        let mut entry_layers: Vec<facet::EntryLayerSource> = Vec::with_capacity(dirs.len());
         // Each slice is judged ONCE, as a whole, however many of its layers are named.
         let mut slices: HashMap<std::path::PathBuf, ros_madair_format::verify::SliceCheck> =
             HashMap::new();
@@ -1816,6 +1841,7 @@ impl DuckReader {
                         excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                     }
                     layer_manifests.extend(check.manifest.clone());
+                    entry_layers.push(facet::EntryLayerSource::head(check.manifest.as_ref()));
                     layer_trust.push(LayerTrust::of(label, &check));
                     stack.push(dir.to_path_buf());
                     continue;
@@ -1857,6 +1883,7 @@ impl DuckReader {
                     manifest_bytes: None,
                     attestations_bytes: None,
                 });
+                entry_layers.push(facet::EntryLayerSource::slice());
                 stack.push(path);
             }
         }
@@ -2047,6 +2074,24 @@ impl DuckReader {
             summary,
             text,
             layer_trust,
+            entry_universe: {
+                for (rank, src) in &resource_layers {
+                    entry_layers[*rank].entry_table = Some(src.clone());
+                }
+                for (rank, layer) in entry_layers.iter_mut().enumerate() {
+                    layer.has_stores = [
+                        &tile_layers,
+                        &edge_layers,
+                        &rev_layers,
+                        &concept_layers,
+                        &ordered_layers,
+                        &resource_layers,
+                    ]
+                    .iter()
+                    .any(|stores| stores.iter().any(|(r, _)| *r == rank));
+                }
+                facet::EntryUniverse::of(entry_layers)
+            },
         })
     }
 

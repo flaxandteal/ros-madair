@@ -15,7 +15,12 @@
 //! - `count`: `count_records_linked` of the query — what resolving the matching
 //!   set costs on its own;
 //! - `facet`: `facet_counts_linked` of the query with the case's facet(s) — the
-//!   matching set plus the grouped counts, in one statement;
+//!   matching set plus the grouped counts, in one statement. For a query with
+//!   no `where` its base set is the entry table when the reader says the head
+//!   allows it (`entry_table_is_universe`, printed first), else the tiles;
+//! - `tiles`: the same through `facet_counts_from_tiles` — the base set forced
+//!   to the tiles, which is what `facet` was before the entry table became the
+//!   default for a full head. Its answer must equal `facet`'s;
 //! - `ref`: the same through `facet_counts_reference_plan` — the statement as it
 //!   was before a query with no `where` was special-cased (base set from the
 //!   tiles, every facet store semijoined to it). Its answer must equal `facet`'s;
@@ -275,14 +280,19 @@ fn main() {
         ));
     }
 
+    match reader.entry_table_is_universe() {
+        Ok(()) => println!("unfiltered base set: the entry table (a stack of full heads)"),
+        Err(why) => println!("unfiltered base set: the tiles ({why})"),
+    }
     println!(
-        "{:<58} {:>9} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>2}  buckets",
+        "{:<58} {:>9} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>2}  buckets",
         "case",
         "total",
         "count p50",
         "count p95",
         "facet p50",
         "facet p95",
+        "tiles p50",
         "ref p50",
         "entry p50",
         ""
@@ -307,6 +317,14 @@ fn main() {
                 "{label}: facet total {} != count_records {n}",
                 r.total
             ));
+        }
+        let (t50, _, tiles) = timed(|| {
+            reader
+                .facet_counts_from_tiles(&q, root, &linked, &corpus.registry, &expansion, &specs)
+                .unwrap_or_else(|e| die(format!("{label}: tiles plan: {e}")))
+        });
+        if tiles != r {
+            die(format!("{label}: the tiles plan answers differently"));
         }
         let (r50, _, reference) = timed(|| {
             reader
@@ -350,13 +368,15 @@ fn main() {
             })
             .collect();
         println!(
-            "{label:<58} {n:>9} {c50:>10.2} {c95:>10.2} {f50:>10.2} {f95:>10.2} {r50:>10.2} {e50:>10.2} {entry_same:>2}  {}",
+            "{label:<58} {n:>9} {c50:>10.2} {c95:>10.2} {f50:>10.2} {f95:>10.2} {t50:>10.2} {r50:>10.2} {e50:>10.2} {entry_same:>2}  {}",
             shape.join("; ")
         );
         records.push(json!({
             "case": label, "total": n, "threads": threads, "layers": layers.len(),
             "count_p50_ms": (c50 * 100.0).round() / 100.0, "count_p95_ms": (c95 * 100.0).round() / 100.0,
             "facet_p50_ms": (f50 * 100.0).round() / 100.0, "facet_p95_ms": (f95 * 100.0).round() / 100.0,
+            "tiles_base_p50_ms": (t50 * 100.0).round() / 100.0,
+            "entry_table_is_universe": reader.entry_table_is_universe().is_ok(),
             "reference_plan_p50_ms": (r50 * 100.0).round() / 100.0,
             "entry_table_p50_ms": (e50 * 100.0).round() / 100.0,
             "entry_table_total": entry.total, "entry_table_same_answer": entry == r,

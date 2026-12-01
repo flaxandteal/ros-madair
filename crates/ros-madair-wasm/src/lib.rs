@@ -58,6 +58,13 @@ use wasm_bindgen::prelude::*;
 pub struct Compiler {
     graphs: Vec<StaticGraph>,
     registry: ExtensionTypeRegistry,
+    /// Whether an unfiltered facet takes its base set from the entry table —
+    /// decided by [`Compiler::set_layers`]; "no" until that is called.
+    entry_universe: Result<(), String>,
+    /// `ros_madair_compile::reference_grade` of the layers given to
+    /// [`Compiler::set_layers`]; `false` until then (the statement as it always
+    /// was).
+    reference_grade: bool,
 }
 
 #[wasm_bindgen]
@@ -71,7 +78,62 @@ impl Compiler {
         Ok(Compiler {
             graphs,
             registry: ros_madair_handlers::default_registry(),
+            entry_universe: Err(NO_LAYERS.to_string()),
+            reference_grade: false,
         })
+    }
+
+    /// Tell the compiler what the page's layer stack is, so
+    /// [`compileFacets`](Compiler::compile_facets) can choose the base set of an
+    /// unfiltered facet as the native reader does
+    /// (`ros_madair_compile::entry_universe`, the one rule both use).
+    ///
+    /// `layers_json`: a JSON array, base first, one element per registered
+    /// layer: `{"manifest": <the layer's manifest.json, as an object or as its
+    /// text; null if none was read>, "entryRows": <the number of rows in that
+    /// layer's resources_*.parquet files; 0 if it has none; null if not
+    /// counted>}`. Pass the manifest the page has JUDGED (hashes / signature),
+    /// and for a slice the slice root's manifest. Leave OUT a layer that
+    /// registers none of the stores a facet reads (no `tiles_*`, `resources_*`,
+    /// `edges_*`, `concepts_*` or `ordered_*` file: a labels-only overlay); it
+    /// cannot change the answer, and the native reader ignores it too.
+    /// `entryRows` is one
+    /// `SELECT count(*)` per layer — [`entry_rows_sql`] writes it — which
+    /// duckdb-wasm answers from the Parquet footers.
+    ///
+    /// Returns `undefined` when the entry table will be used, else the reason it
+    /// will not (also [`entryUniverseRefusal`](Compiler::entry_universe_refusal)):
+    /// a layer with no manifest, a slice, a tiered head, or an entry table whose
+    /// row count is not the manifest's count of resources with tiles. Until this
+    /// is called the answer is "no": the tile-based plan, as before.
+    ///
+    /// It also tells the compiler when the stack has an offline slice (or a
+    /// layer with no manifest): an unfiltered facet is then compiled like a
+    /// filtered one, every store semijoined to the base set, because a slice's
+    /// edge store holds rows of resources that have no tile. WITHOUT this call
+    /// the compiler assumes there is no such layer — so a page that registers a
+    /// slice must call it, or its unfiltered link facets over-count.
+    #[wasm_bindgen(js_name = setLayers)]
+    pub fn set_layers(&mut self, layers_json: &str) -> Result<Option<String>, JsError> {
+        let (entry_universe, reference_grade) =
+            entry_universe_of(layers_json).map_err(|e| JsError::new(&e))?;
+        self.entry_universe = entry_universe;
+        self.reference_grade = reference_grade;
+        Ok(self.entry_universe.clone().err())
+    }
+
+    /// Whether `compileFacets` takes an unfiltered facet's base set from the
+    /// entry table when its `entry_universe` argument is omitted.
+    #[wasm_bindgen(getter, js_name = entryUniverse)]
+    pub fn entry_universe(&self) -> bool {
+        self.entry_universe.is_ok()
+    }
+
+    /// Why [`entryUniverse`](Compiler::entry_universe) is `false`; `undefined`
+    /// when it is `true`.
+    #[wasm_bindgen(getter, js_name = entryUniverseRefusal)]
+    pub fn entry_universe_refusal(&self) -> Option<String> {
+        self.entry_universe.clone().err()
     }
 
     /// Lower one `Query` IR to a `SELECT DISTINCT resource_id` DuckDB SQL string,
@@ -112,14 +174,17 @@ impl Compiler {
     /// [`FacetPlan::assemble`]. Same refusals as the native reader: an unknown or
     /// unindexed field, a missing store, rollup without the catalog.
     ///
-    /// `entry_universe` (optional, default `false`): for a query with no `where`,
-    /// take "every resource of the model" from the `resources` view (the entry
-    /// table, one row per resource) instead of from `tiles`. Over HTTP that is
-    /// the difference between reading one small column and reading two columns
-    /// of every tile row group. Pass `true` only when every row of the entry
-    /// table is a resource with tiles: `total` and `missing` otherwise count
-    /// rows that `Compiler.compile` would not return (an offline slice's
-    /// reference-grade resources; a resource with no tiles). Needs
+    /// `entry_universe` (optional): for a query with no `where`, take "every
+    /// resource of the model" from the `resources` view (the entry table, one
+    /// row per resource) instead of from `tiles`. Over HTTP that is the
+    /// difference between reading one small column and reading two columns of
+    /// every tile row group. OMIT it and the compiler decides from the layers
+    /// given to [`setLayers`](Compiler::set_layers) — yes for a stack of full
+    /// heads, no for anything else, and no if `setLayers` was never called.
+    /// `true` / `false` override that: pass `true` only when every row of the
+    /// entry table is a resource with tiles, since `total` and `missing`
+    /// otherwise count rows that `Compiler.compile` would not return (an offline
+    /// slice's reference-grade resources; a resource with no tiles). Needs
     /// `has_resources`.
     #[wasm_bindgen(js_name = compileFacets)]
     #[allow(clippy::too_many_arguments)]
@@ -147,7 +212,10 @@ impl Compiler {
                 has_grid,
                 has_resources,
                 spatial,
-                entry_universe: entry_universe.unwrap_or(false),
+                entry_universe: entry_universe.unwrap_or(self.entry_universe.is_ok()),
+                // An explicit `true` is the caller saying every entry row has
+                // tiles, which a slice's reference-grade rows would contradict.
+                reference_grade: self.reference_grade && entry_universe != Some(true),
             },
         )
         .map_err(|e| JsError::new(&e))
@@ -240,6 +308,59 @@ impl Compiler {
         self.quantize(model, alias, raw, end.as_deref())
             .map_err(|e| JsError::new(&e))
     }
+}
+
+const NO_LAYERS: &str = "the layer stack was not given (Compiler.setLayers)";
+
+/// [`Compiler::set_layers`]'s decision, natively testable: `Err` for malformed
+/// input, else the rule's verdict and `reference_grade` of the stack.
+fn entry_universe_of(layers_json: &str) -> Result<(Result<(), String>, bool), String> {
+    use ros_madair_compile::EntryLayer;
+    let val: serde_json::Value =
+        serde_json::from_str(layers_json).map_err(|e| format!("layers JSON: {e}"))?;
+    let arr = val
+        .as_array()
+        .ok_or("layers JSON: expected an array of layer objects")?;
+    let mut layers = Vec::with_capacity(arr.len());
+    for (i, layer) in arr.iter().enumerate() {
+        let entry_rows = match layer.get("entryRows") {
+            None | Some(serde_json::Value::Null) => None,
+            // A BigInt count arrives as a string from some JSON encoders.
+            Some(v) => Some(
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                    .ok_or_else(|| format!("layers JSON: layer {i}: `entryRows` must be a count"))?,
+            ),
+        };
+        let manifest = match layer.get("manifest") {
+            None | Some(serde_json::Value::Null) => serde_json::Value::Null,
+            Some(serde_json::Value::String(text)) => serde_json::from_str(text)
+                .map_err(|e| format!("layers JSON: layer {i}: manifest text: {e}"))?,
+            Some(v) => v.clone(),
+        };
+        layers.push(EntryLayer::from_manifest_json(&manifest, entry_rows));
+    }
+    Ok((
+        ros_madair_compile::entry_universe(&layers),
+        ros_madair_compile::reference_grade(&layers),
+    ))
+}
+
+/// `SELECT count(*)` over one layer's entry-table files (`files_json`: a JSON
+/// array of the `resources_*.parquet` URLs / registered names): the `entryRows`
+/// [`Compiler::set_layers`] wants, as column `n`. duckdb-wasm answers it from
+/// the Parquet footers. `undefined` for an empty list (the count is then 0).
+#[wasm_bindgen(js_name = entryRowsSql)]
+pub fn entry_rows_sql(files_json: &str) -> Result<Option<String>, JsError> {
+    let files: Vec<String> = serde_json::from_str(files_json)
+        .map_err(|e| JsError::new(&format!("files JSON: {e}")))?;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "SELECT count(*)::BIGINT AS n FROM read_parquet({}, union_by_name=true)",
+        ros_madair_compile::text_search::file_list(&files)
+    )))
 }
 
 /// Split text exactly as the text index does (case and diacritics folded, no
@@ -1045,7 +1166,93 @@ mod tests {
         has_resources: false,
         spatial: false,
         entry_universe: false,
+        reference_grade: false,
     };
+
+    #[test]
+    fn the_facet_base_follows_the_layers_unless_overridden() {
+        let head = |tiled: u64| {
+            json!({"format_version": 8, "base_uri": "x", "handlers": [], "artifacts": [],
+                   "models": [{"slug": "test-g", "graph_id": "test-g",
+                               "spine_table": "tiles_test_g", "resource_count": tiled}]})
+        };
+        let layers = |v: serde_json::Value| entry_universe_of(&v.to_string()).unwrap().0;
+        assert_eq!(layers(json!([{"manifest": head(5), "entryRows": 5}])), Ok(()));
+        // The manifest as text, the count as a string (a BigInt).
+        assert_eq!(
+            layers(json!([{"manifest": head(5).to_string(), "entryRows": "5"}])),
+            Ok(())
+        );
+        assert_eq!(
+            layers(json!([{"manifest": head(5), "entryRows": 5}, {"manifest": head(2), "entryRows": 2}])),
+            Ok(())
+        );
+        for (stack, why) in [
+            (json!([{"manifest": head(5), "entryRows": 6}]), "6 rows"),
+            (json!([{"manifest": head(5)}]), "not known"),
+            (json!([{"manifest": null, "entryRows": 5}]), "without a judged manifest"),
+            (
+                json!([{"manifest": head(5), "entryRows": 5},
+                       {"manifest": {"kind": "offline-slice", "layers": []}, "entryRows": 9}]),
+                "layer 1 is an offline slice",
+            ),
+            (
+                json!([{"manifest": {"tier": {"name": "public"}, "models": []}, "entryRows": 0}]),
+                "tiered head",
+            ),
+            (json!([]), "no layer"),
+        ] {
+            let e = layers(stack).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        assert!(entry_universe_of("{}").is_err(), "not an array");
+
+        // And what the compiler does with it: the statement's base set.
+        let query = json!({ "model": "test-g", "measures": [] }).to_string();
+        let facets = json!([{ "concept": { "field": "category" } }]).to_string();
+        let caps = |entry_universe| ros_madair_compile::facet::Capabilities {
+            has_resources: true,
+            entry_universe,
+            ..CAPS
+        };
+        let mut c = Compiler::new(&graph_json()).unwrap();
+        let from_entry = |c: &Compiler, explicit: Option<bool>| {
+            // What `compileFacets` passes for its trailing argument.
+            let flag = explicit.unwrap_or(c.entry_universe.is_ok());
+            c.lower_facets(&query, &facets, caps(flag))
+                .unwrap()
+                .sql()
+                .contains("FROM resources WHERE")
+        };
+        assert!(!c.entry_universe(), "nothing known until setLayers");
+        assert!(c.entry_universe_refusal().unwrap().contains("setLayers"));
+        assert!(!from_entry(&c, None));
+        assert!(from_entry(&c, Some(true)), "the override");
+        (c.entry_universe, c.reference_grade) =
+            entry_universe_of(&json!([{"manifest": head(5), "entryRows": 5}]).to_string()).unwrap();
+        assert!(!c.reference_grade);
+        assert!(c.entry_universe() && c.entry_universe_refusal().is_none());
+        assert!(from_entry(&c, None), "a full head: the entry table");
+        assert!(!from_entry(&c, Some(false)), "the override");
+
+        // A slice in the stack: the unfiltered statement is the filtered one's
+        // (the store semijoined to the base set), unless the caller overrides.
+        let slice = json!([{"manifest": head(5), "entryRows": 5},
+                           {"manifest": {"kind": "offline-slice", "layers": []}, "entryRows": 9}]);
+        let (verdict, reference_grade) = entry_universe_of(&slice.to_string()).unwrap();
+        assert!(verdict.is_err() && reference_grade);
+        let semijoined = |reference_grade| {
+            c.lower_facets(
+                &query,
+                &facets,
+                ros_madair_compile::facet::Capabilities { reference_grade, ..caps(false) },
+            )
+            .unwrap()
+            .sql()
+            .contains("FROM _rm_base)")
+        };
+        assert!(semijoined(true) && !semijoined(false));
+    }
 
     #[test]
     fn a_concept_facet_compiles_and_its_rows_decode() {

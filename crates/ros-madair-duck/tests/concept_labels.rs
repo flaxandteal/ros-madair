@@ -267,6 +267,10 @@ fn a_synonym_overlay_adds_labels_without_restating_the_vocabulary() {
 
     let duck = DuckReader::open_layers(&[base.as_path(), synonyms.as_path()]).unwrap();
     assert!(duck.has_concept_labels());
+    // A labels-only layer has no manifest here and none of the stores a facet
+    // reads, so it does not stop an unfiltered facet taking its base set from
+    // the full head's entry table.
+    assert_eq!(duck.entry_table_is_universe(), Ok(()));
     assert_eq!(
         labels_of(&duck, C_MATERIALS, GOLD),
         triples(&[
