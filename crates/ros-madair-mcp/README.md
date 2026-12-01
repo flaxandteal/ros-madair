@@ -3,7 +3,9 @@
 An MCP server over a Rós Madair head. A model that has never seen the head
 queries it by guessing names; the server resolves the guesses or asks.
 
-Four tools: `overview`, `query`, `browse`, `get`. Design, wire forms and
+Six tools. `overview`, `query`, `browse`, `get` start from a kind of record
+and a filter; `find` and `scene` start from a record's NAME, for a caller that
+uses the head as a memory (see "By name" below). Design, wire forms and
 measurements: `docs/design/llm-query-resolution.md`.
 
 ## Run
@@ -118,10 +120,37 @@ typed query IR takes) or a guess:
 - A field the tier excluded at emit is refused as out of scope. It is absent
   from these layers; the server does not hold it back.
 
+## By name: `find` and `scene`
+
+```json
+{"name": "find", "arguments": {"name": "the innkeeper"}}
+```
+
+lists the records the words may mean, across every model, each saying what
+found it (`match`: `name`, `name-part`, `alias`, `concept`, `description`,
+`text`, `concept-vector`). `status` is `unique` only when exactly one record's
+name or alias is the words given; otherwise `candidates` (nothing is chosen)
+or `unmatched`.
+
+```json
+{"name": "scene", "arguments": {"about": ["Brannoc Reed", "62000000-…-02"], "before": "0811", "budget": 4000}}
+```
+
+returns one bounded bundle: each record's fields, its links both ways with the
+predicate and the target's name, and a timeline of its own dates and those of
+the events linked to it, optionally cut to a date window. The answer is cut to
+`budget` characters; `complete`, `truncated` and each list's `more` say what
+was left out. A name that is not `unique` is not packed: it comes back under
+`unresolved` with its candidates.
+
+Both apply the tier exactly as the other tools do. Module docs:
+`src/entity.rs`, `src/scene.rs`. A scripted twelve-turn replay with call
+counts, bytes and latencies: `bench/mcp-scene/`.
+
 ## Tests
 
 ```bash
-cargo test --release -j2 -p ros-madair-mcp --lib --test fields --test tools --test stdio
+cargo test --release -j2 -p ros-madair-mcp --lib --test fields --test tools --test stdio --test scene
 ```
 
 `tests/stdio.rs` spawns the binary against a head emitted in the test and
