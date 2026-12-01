@@ -269,8 +269,8 @@ pub fn text_tokenizer_id() -> String {
 /// `compose` is how the layer composes with those below it (absent = edit).
 /// Under a CONTRIBUTING layer the postings below it are hidden tile by tile,
 /// which needs their `tile_id` column: run `tileIdSql(i)` for each layer with a
-/// text store and pass the answer to `setTileId(i, …)` before reading
-/// `viewSql`. A layer not so marked is treated as lacking the column (its
+/// text store and pass its two answers to `setTileId(i, hasColumn, anySet)`
+/// before reading `viewSql` or compiling a search. A layer not so marked is treated as lacking the column (its
 /// postings are then hidden by `(resource, nodegroup)`, as under an edit
 /// layer). If `prepareSql` is not empty, run its statements before the view.
 #[wasm_bindgen]
@@ -311,20 +311,25 @@ impl TextIndex {
         serde_json::to_string(&statements).unwrap_or_else(|_| "[]".to_string())
     }
 
-    /// The statement that says whether layer `layer`'s text files carry the
-    /// `tile_id` column (one row, one boolean), or `undefined` for a layer with
-    /// no text store. Pass the answer to `setTileId`.
+    /// The statement that says what layer `layer`'s text files hold of the
+    /// `tile_id` column, from their footers — one row, two booleans:
+    /// `has_column`, `any_set` — or `undefined` for a layer with no text store.
+    /// Pass both to `setTileId`.
     #[wasm_bindgen(js_name = tileIdSql)]
     pub fn tile_id_sql(&self, layer: usize) -> Option<String> {
         let files = &self.layers.get(layer)?.text_files;
         (!files.is_empty()).then(|| ros_madair_compile::text_search::has_tile_id_sql(files))
     }
 
-    /// Record whether layer `layer`'s text files carry `tile_id`.
+    /// Record what `tileIdSql(layer)` answered: whether the layer's text files
+    /// carry `tile_id` (`has_column`: what a contributing layer above hides its
+    /// postings by) and whether any posting has one (`any_set`: a field may then
+    /// have a posting per tile, and `compileSearch` sums them).
     #[wasm_bindgen(js_name = setTileId)]
-    pub fn set_tile_id(&mut self, layer: usize, has: bool) {
+    pub fn set_tile_id(&mut self, layer: usize, has_column: bool, any_set: bool) {
         if let Some(l) = self.layers.get_mut(layer) {
-            l.has_tile_id = has;
+            l.has_tile_id = has_column;
+            l.tile_ids_set = has_column && any_set;
         }
     }
 
@@ -444,6 +449,7 @@ impl TextIndex {
                 stores,
                 compose: layer_compose(layer)?,
                 has_tile_id: false,
+                tile_ids_set: false,
             });
         }
         Ok(TextIndex {
@@ -768,6 +774,7 @@ impl Compiler {
             filter_select: filter_select.as_deref(),
             stats: &index.stats,
             excluded_nodegroups: &std::collections::HashSet::new(),
+            split_postings: ros_madair_compile::text_search::split_postings(&index.layers),
         })
         .map(|sql| (sql, gaps))
         .map_err(|e| e.0)
@@ -1369,11 +1376,11 @@ mod tests {
         ])
         .to_string();
         let mut index = TextIndex::parse(&layers).unwrap();
-        assert!(index.tile_id_sql(0).unwrap().contains("parquet_schema"));
+        assert!(index.tile_id_sql(0).unwrap().contains("parquet_metadata"));
         let by_pair = index.view_sql().unwrap();
         assert!(!by_pair.contains("_rm_t"), "unmarked: hidden by pair: {by_pair}");
-        index.set_tile_id(0, true);
-        index.set_tile_id(1, true);
+        index.set_tile_id(0, true, true);
+        index.set_tile_id(1, true, false);
         let by_tile = index.view_sql().unwrap();
         assert!(by_tile.contains("ht._rm_t = base.tile_id"), "{by_tile}");
         assert_eq!(index.prepare_sql(), "[]");

@@ -10,9 +10,14 @@
 //! # Layers
 //!
 //! `text_index` is the layers' postings unioned, each layer minus what a HIGHER
-//! layer supersedes. A posting of `(resource, nodegroup)` is hidden when a higher
-//! layer carries a TILE of that `(resource, nodegroup)`; a descriptor posting is
-//! hidden when a higher layer carries the resource's entry row (`resources_*`).
+//! layer supersedes. Under an EDIT layer (the default) a posting of
+//! `(resource, nodegroup)` is hidden when that layer carries a TILE of the
+//! pair; under a CONTRIBUTING layer (`manifest.compose`) a posting is hidden
+//! when that layer restates its tile (`tile_id`), or holds a tile of its pair
+//! and the nodegroup is cardinality-1 or the posting has no tile id
+//! (`ros_madair_compile::text_search::text_index_select`). A descriptor posting
+//! is hidden when a higher layer carries the resource's entry row
+//! (`resources_*`), whatever the mode.
 //! The test is against the higher layers' `tiles` / `resources` keys — NOT their
 //! text stores — so an overlay that clears a field, re-emits it with different
 //! words, or has no text index at all still hides the base's stale tokens. It is
@@ -85,6 +90,9 @@ pub(crate) struct TextState {
     coverage: TextCoverage,
     /// Every layer's text files carry `tile_id` (see [`TextLayer::has_tile_id`]).
     all_tile_ids: bool,
+    /// A field may have several postings per term (per tile, or per layer under
+    /// a contributing one): the ranked search sums them.
+    split_postings: bool,
 }
 
 fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
@@ -109,6 +117,7 @@ impl LayerText {
             resources_src: self.resources_src.clone(),
             compose: self.compose.clone(),
             has_tile_id: false,
+            tile_ids_set: false,
         }
     }
 
@@ -211,11 +220,14 @@ impl TextState {
         // Whether each layer's postings carry the tile id (a footer read).
         state.all_tile_ids = true;
         for layer in layers.iter_mut().filter(|l| !l.text_files.is_empty()) {
-            layer.has_tile_id = conn
-                .query_row(&has_tile_id_sql(&layer.text_files), [], |r| r.get::<_, bool>(0))
-                .unwrap_or(false);
+            (layer.has_tile_id, layer.tile_ids_set) = conn
+                .query_row(&has_tile_id_sql(&layer.text_files), [], |r| {
+                    Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?))
+                })
+                .unwrap_or((false, false));
             state.all_tile_ids &= layer.has_tile_id;
         }
+        state.split_postings = ros_madair_compile::text_search::split_postings(&layers);
         // Which layers hold resources no text store covers.
         state.gaps = text_gaps(&layers);
         for (i, layer) in layers.iter().enumerate() {
@@ -567,6 +579,7 @@ impl DuckReader {
             filter_select: filter_select.as_deref(),
             stats: &self.text.stats,
             excluded_nodegroups: &self.excluded_nodegroups,
+            split_postings: self.text.split_postings,
         })?;
         let Some(sql) = sql else {
             return Ok(SearchAnswer {

@@ -36,10 +36,12 @@
 //!
 //! # Multi-writer nodegroups
 //!
-//! Layer precedence is per `(resource, nodegroup)`: where two layers hold a
-//! tile for one pair the upper replaces the lower whole
-//! (`docs/design/layer-composition.md`). A consumer whose rule is "each field
-//! group has one writer" can check it:
+//! Where two layers hold a tile for one `(resource, nodegroup)` pair, the
+//! upper composes with the lower as it DECLARES (`manifest.compose`): an edit
+//! layer (the default) replaces the lower one's tiles for the pair whole, a
+//! contributing layer adds to them by tile
+//! (`docs/design/layer-composition.md`, `ros_madair_compile::layering`). A
+//! consumer whose rule is "each field group has one writer" can check it:
 //! [`multi_writer_nodegroups`](DuckReader::multi_writer_nodegroups) lists the
 //! nodegroups for which that happens, and
 //! [`require_single_writer`](DuckReader::require_single_writer) makes any an

@@ -1140,3 +1140,26 @@ fn http_a_contributing_remote_overlay_composes_as_it_does_locally() {
         assert_eq!(remote.filtered(n), held(&tiles), "resource {n}: filters vs tiles");
     }
 }
+
+/// The text postings of a cardinality-n field are one per TILE (that is what a
+/// contributing layer hides them by), and the ranked search still scores the
+/// FIELD: a word in two tiles of one resource counts twice in one posting list,
+/// not as two documents. Resource 9 has `baselabel` in two `multi` tiles,
+/// resource 11 in one of its two.
+#[test]
+fn ranked_search_sums_a_fields_postings_over_its_tiles() {
+    let base = emit("rs-base", &base());
+    let duck = DuckReader::open_layers(&[base.as_path()]).expect("open");
+    let hits = duck
+        .search("baselabel", &ros_madair_duck::SearchOptions::default())
+        .expect("search")
+        .hits;
+    let score = |n: usize| -> f64 {
+        let mine: Vec<f64> =
+            hits.iter().filter(|h| h.resource_id == place(n)).map(|h| h.score).collect();
+        assert_eq!(mine.len(), 1, "resource {n} is one hit");
+        mine[0]
+    };
+    assert!(score(9) > score(11), "tf 2 outranks tf 1 at the same field length");
+    assert_eq!(score(3), score(4), "one tile each: the same score");
+}

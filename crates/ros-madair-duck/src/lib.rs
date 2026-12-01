@@ -2062,6 +2062,15 @@ impl DuckReader {
         })
     }
 
+    /// How each layer composes with the layers below it, one entry per layer in
+    /// stack order (base first): its manifest's `compose` declaration, edit when
+    /// it declares nothing (`docs/design/layer-composition.md`; PROVISIONAL).
+    /// Empty for the glob openers, which read no manifest. The base's own entry
+    /// is recorded but has nothing below it to apply to.
+    pub fn layer_compose(&self) -> &[ros_madair_format::LayerCompose] {
+        &self.layer_compose
+    }
+
     /// What was established about each layer at open, one entry per layer in stack
     /// order (base first) — trust state, signer keys / key ids, the `snapshot_id`,
     /// and whether there was a manifest to check at all. Filled by the GATED

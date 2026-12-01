@@ -50,16 +50,34 @@ pub struct TextLayer {
     /// the column existed does not). Without it the layer's postings cannot be
     /// hidden tile by tile: a contributing layer above hides them by pair.
     pub has_tile_id: bool,
+    /// Some posting of the layer HAS a tile id, i.e. a field may have several
+    /// postings per term (one per tile). `false` when the column is absent or
+    /// all NULL. See [`split_postings`].
+    pub tile_ids_set: bool,
 }
 
-/// The statement that says whether the text files `files` carry the `tile_id`
-/// column: one row, one BOOLEAN. Run it once per layer that has text files and
-/// set [`TextLayer::has_tile_id`].
+/// The statement that says what the text files `files` hold of the `tile_id`
+/// column, from their footers: one row, two BOOLEANs — `has_column` (some file
+/// has the column: [`TextLayer::has_tile_id`]) and `any_set` (some posting has
+/// a value, or a file does not say: [`TextLayer::tile_ids_set`]). Run it once
+/// per layer that has text files.
 pub fn has_tile_id_sql(files: &[String]) -> String {
     format!(
-        "SELECT count(*) > 0 FROM parquet_schema({}) WHERE name = 'tile_id'",
+        "SELECT count(*) > 0 AS has_column, \
+                coalesce(bool_or(stats_null_count IS NULL OR stats_null_count < num_values), \
+                         false) AS any_set \
+         FROM parquet_metadata({}) WHERE path_in_schema = 'tile_id'",
         file_list(files)
     )
+}
+
+/// Whether a field can have MORE THAN ONE posting per term in the composed
+/// `text_index` of `layers`: some layer writes postings per tile, or a
+/// contributing layer adds its postings of a field to a lower layer's. The
+/// ranked search then sums them per field ([`SearchSpec::split_postings`]);
+/// otherwise it reads each posting as the field's, as it always did.
+pub fn split_postings(layers: &[TextLayer]) -> bool {
+    layers.iter().any(|l| l.tile_ids_set) || layers.iter().skip(1).any(|l| l.compose.contributes())
 }
 
 /// A layer's resources that no text store covers: layer `layer` (stack index,
@@ -707,6 +725,9 @@ pub struct SearchSpec<'a> {
     pub stats: &'a TextStats,
     /// The reader's tier field cut: naming one of these fields is refused.
     pub excluded_nodegroups: &'a HashSet<String>,
+    /// A field may have several postings per term ([`split_postings`]): sum
+    /// them per (resource, field) before scoring.
+    pub split_postings: bool,
 }
 
 /// The ranked search statement: the resources in which EVERY term occurs, best
@@ -789,16 +810,26 @@ pub fn search_sql(spec: &SearchSpec<'_>) -> Result<Option<String>, CompileError>
         }
         let ti = arms.len();
         let cond = term_cond(term, prefix);
-        // One row per (resource, field): a field's postings are per TILE (and,
-        // under a contributing layer, may come from more than one layer), and a
-        // prefix term matches several tokens. `tf` is summed; `dl` is the
-        // largest length any contributing layer recorded for the field.
-        arms.push(format!(
-            "SELECT {ti} AS ti, resource_id, any_value(graph_id) AS graph_id, node_id, \
-             sum(tf)::DOUBLE AS tf, max(dl)::DOUBLE AS dl \
-             FROM text_index WHERE {scope}{cond} \
-             GROUP BY resource_id, nodegroup_id, node_id"
-        ));
+        // One row per (resource, field). A prefix term matches several tokens,
+        // and with `split_postings` a field's postings are per TILE (and, under
+        // a contributing layer, may come from more than one layer): `tf` is
+        // summed, `dl` is the largest length a layer recorded for the field.
+        // Otherwise a posting IS the field's and is read as it stands.
+        arms.push(if prefix || spec.split_postings {
+            format!(
+                "SELECT {ti} AS ti, resource_id, any_value(graph_id) AS graph_id, node_id, \
+                 sum(tf)::DOUBLE AS tf, {dl}(dl)::DOUBLE AS dl \
+                 FROM text_index WHERE {scope}{cond} \
+                 GROUP BY resource_id, nodegroup_id, node_id",
+                dl = if spec.split_postings { "max" } else { "any_value" }
+            )
+        } else {
+            format!(
+                "SELECT {ti} AS ti, resource_id, graph_id, node_id, \
+                 tf::DOUBLE AS tf, dl::DOUBLE AS dl \
+                 FROM text_index WHERE {scope}{cond}"
+            )
+        });
     }
     let filter = match spec.filter_select {
         Some(select) => format!(" WHERE resource_id IN ({select})"),
@@ -865,6 +896,7 @@ mod tests {
             resources_src: res.map(str::to_string),
             compose: Default::default(),
             has_tile_id: true,
+            tile_ids_set: false,
         }
     }
 
@@ -1244,6 +1276,7 @@ mod tests {
             filter_select: Some("SELECT resource_id FROM x"),
             stats: &stats,
             excluded_nodegroups: &none,
+            split_postings: false,
         };
         assert_eq!(search_sql(&spec("  ,, ", false, 5)).unwrap(), None);
         assert_eq!(search_sql(&spec("mor", false, 0)).unwrap(), None);
@@ -1255,6 +1288,35 @@ mod tests {
         assert!(sql.contains("2.5::DOUBLE"), "avgdl inline: {sql}");
         assert!(sql.contains("greatest(10.0, df.df)"), "{sql}");
         assert!(sql.trim_end().ends_with("LIMIT 5"), "{sql}");
+        // An exact term reads each posting as the field's; only the prefix arm
+        // is grouped …
+        assert_eq!(sql.matches("GROUP BY resource_id, nodegroup_id, node_id").count(), 1, "{sql}");
+        assert!(sql.contains("tf::DOUBLE AS tf, dl::DOUBLE AS dl"), "{sql}");
+        // … unless a field may have several postings per term (per tile, or per
+        // layer under a contributing one): then every arm sums them.
+        let split = SearchSpec { split_postings: true, ..spec("Aonach Mó", true, 5) };
+        let sql = search_sql(&split).unwrap().unwrap();
+        assert_eq!(sql.matches("GROUP BY resource_id, nodegroup_id, node_id").count(), 2, "{sql}");
+        assert_eq!(sql.matches("sum(tf)::DOUBLE AS tf, max(dl)::DOUBLE AS dl").count(), 2, "{sql}");
+    }
+
+    #[test]
+    fn postings_are_split_per_tile_or_by_a_contributing_layer() {
+        use ros_madair_handlers::compose::ComposeMode;
+        let mut layers = [
+            layer(&["b/text_g.parquet"], &["g"], Some("T0"), None),
+            layer(&["o/text_g.parquet"], &["g"], Some("T1"), None),
+        ];
+        assert!(!split_postings(&layers), "no tile ids, edit layers: one posting per field");
+        layers[0].tile_ids_set = true;
+        assert!(split_postings(&layers), "a layer writes postings per tile");
+        layers[0].tile_ids_set = false;
+        layers[1].compose.mode = ComposeMode::Contribute;
+        assert!(split_postings(&layers), "a contributing layer adds postings to a field");
+        // The base's own declaration has nothing below it to add to.
+        layers[1].compose.mode = ComposeMode::Edit;
+        layers[0].compose.mode = ComposeMode::Contribute;
+        assert!(!split_postings(&layers));
     }
 
     #[test]
@@ -1271,6 +1333,7 @@ mod tests {
             filter_select: None,
             stats: &stats,
             excluded_nodegroups: &none,
+            split_postings: false,
         })
         .unwrap_err();
         assert!(err.0.contains("set `model`"), "{}", err.0);
