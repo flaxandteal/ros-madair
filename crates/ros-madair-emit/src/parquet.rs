@@ -1866,11 +1866,16 @@ ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 /// Both reach the VOCABULARY: `concept_catalog.parquet` and
 /// `concept_labels.parquet` hold only the collections the remaining fields
 /// declare and the concepts (with ancestors) the tier's own concept store holds
-/// under fields that declare none — see [`crate::tiervocab`] for the rule. The match on a nodegroup is by exact
-/// id: a child nodegroup of an excluded one is excluded only if listed.
+/// under fields that declare none — see [`crate::tiervocab`] for the rule.
 ///
-/// `None` tier = a normal full head. The filter is recorded verbatim into
-/// [`ros_madair_format::TierManifest`] so the head self-declares its scope.
+/// A listed nodegroup is excluded WITH every nodegroup below it, and a
+/// descriptor (name, description, map popup, slug, point) rendered from an
+/// excluded field is dropped — see [`crate::tiercut`].
+///
+/// `None` tier = a normal full head. The filter as applied (the excluded
+/// nodegroups with their descendants, the excluded models; never
+/// `include_resources`) is recorded into [`ros_madair_format::TierManifest`] so
+/// the head self-declares its scope: ids only.
 #[derive(Debug, Clone, Default)]
 pub struct TierFilter {
     /// The tier name (e.g. `"insurer-book"`), surfaced in the manifest + the UI.
@@ -1943,10 +1948,7 @@ pub fn emit_parquet_with_progress(
     layer: Option<&ros_madair_format::LayerPairing>,
     on_progress: &mut dyn FnMut(crate::EmitProgress) -> std::ops::ControlFlow<()>,
 ) -> Result<Vec<ParquetModelSummary>, EmitError> {
-    // The field cut: nodegroups whose tiles are dropped from every per-node store.
-    // Empty when untiered, so `append_resource`'s membership check is a cheap no-op.
     let empty_ngs = std::collections::HashSet::new();
-    let exclude_ngs = tier.map(|t| &t.exclude_nodegroups).unwrap_or(&empty_ngs);
     let data_dir = Path::new(data_dir);
     let out = Path::new(out_dir);
     fs::create_dir_all(out)?;
@@ -1987,6 +1989,20 @@ pub fn emit_parquet_with_progress(
     }
 
     let models = crate::input::load_graphs(data_dir)?;
+    // The tier as APPLIED from here on: its listed nodegroups plus every
+    // nodegroup below one (`crate::tiercut`). This is what cuts every store and
+    // what the manifest records.
+    let applied_tier = tier.map(|t| crate::tiercut::with_descendants(t, &models));
+    let tier = applied_tier.as_ref();
+    // The field cut: nodegroups whose tiles are dropped from every per-node store.
+    // Empty when untiered, so `append_resource`'s membership check is a cheap no-op.
+    let exclude_ngs = tier.map(|t| &t.exclude_nodegroups).unwrap_or(&empty_ngs);
+    // The descriptors each model's resources lose to the field cut (all-false
+    // when untiered, and for a model whose templates draw on kept fields only).
+    let descriptor_cuts: Vec<crate::tiercut::DescriptorCut> = models
+        .iter()
+        .map(|m| crate::tiercut::DescriptorCut::of(&m.graph, exclude_ngs, registry))
+        .collect();
     let by_graph: HashMap<&str, usize> = models
         .iter()
         .enumerate()
@@ -2039,9 +2055,24 @@ pub fn emit_parquet_with_progress(
             text_cfg.validate(&m.graph)?;
         }
     }
+    // Over the nodegroups the head carries: a tiered head numbers (and lists, in
+    // the interval sidecar) only what remains, so neither the ids nor the count
+    // of the excluded nodegroups can be read from it.
     let ng_intervals: Vec<HashMap<String, (i64, i64)>> = models
         .iter()
-        .map(|m| nodegroup_dfs_intervals(m.graph.nodegroups_slice()))
+        .map(|m| {
+            if exclude_ngs.is_empty() {
+                return nodegroup_dfs_intervals(m.graph.nodegroups_slice());
+            }
+            let remaining: Vec<StaticNodegroup> = m
+                .graph
+                .nodegroups_slice()
+                .iter()
+                .filter(|ng| !exclude_ngs.contains(ng.nodegroupid.as_str()))
+                .cloned()
+                .collect();
+            nodegroup_dfs_intervals(&remaining)
+        })
         .collect();
 
     // STREAM: one shared file-backed stage; parse each business-data file and
@@ -2082,13 +2113,18 @@ pub fn emit_parquet_with_progress(
         for path in crate::input::business_data_files(data_dir)? {
             let file = fs::File::open(&path)?;
             let _ = alizarin_core::stream_business_data_resources(file, |_offset, bytes| {
-                if let Ok(r) = alizarin_core::parse_business_data_resource_bytes(bytes) {
+                if let Ok(mut r) = alizarin_core::parse_business_data_resource_bytes(bytes) {
                     // The tier's ROW cut applies here too: a record the tier does
                     // not carry is not a title source, so a kept link to it
                     // resolves to nothing in `__cache` / `render_summary` (the
                     // link's target id stays — it is the kept field's value).
                     if tier.is_some_and(|t| !t.carries(&r)) {
                         return Ok(());
+                    }
+                    // …and the FIELD cut: a title rendered from an excluded field
+                    // is not a title source either.
+                    if let Some(&gi) = by_graph.get(r.resourceinstance.graph_id.as_str()) {
+                        descriptor_cuts[gi].apply(&mut r);
                     }
                     summary_registry.insert_summary(r.to_summary());
                 }
@@ -2122,6 +2158,10 @@ pub fn emit_parquet_with_progress(
                 return Ok(());
             }
             if let Some(&gi) = by_graph.get(r.resourceinstance.graph_id.as_str()) {
+                // A descriptor rendered from an excluded field is dropped before
+                // anything reads it (entry table, tile rows, grid, text index,
+                // cluster key) — see `crate::tiercut`.
+                descriptor_cuts[gi].apply(&mut r);
                 // PASS 2: fill `r.cache` (__cache) with each linked target's title +
                 // descriptors from the pass-1 summary registry. enrich/recompute are
                 // OFF — we only want the cache (hydrate re-derives descriptors from
