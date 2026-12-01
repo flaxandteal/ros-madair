@@ -203,6 +203,22 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
         "note".into(),
         json!("nearest first; \"match\" says which evidence found each. Nothing is resolved here: pass the id you choose."),
     );
+    // With a similarity floor the lists hold only what is near, and may be empty.
+    if s.semantic.is_active() && !s.semantic.floor.is_none() {
+        let listed = |k: &str| out.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        let floor = s.semantic.floor;
+        out.insert(
+            "nothing_close".into(),
+            json!(!listed("concepts") && !listed("fields")),
+        );
+        out.insert(
+            "floor".into(),
+            json!(format!(
+                "only what is near is listed (label similarity {:.2}, note similarity {:.2}, spelling {:.2} or more); an empty list means nothing is close to this description, not that the nearest were hidden by a limit",
+                floor.label, floor.note, floor.lexical
+            )),
+        );
+    }
     if !resolver.log.notes.is_empty() {
         out.insert("notes".into(), json!(resolver.log.notes));
     }

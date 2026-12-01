@@ -452,3 +452,245 @@ fn overview_says_whether_the_channel_is_there() {
     let v = ok(&without_model(), "overview", json!({}));
     assert!(v["semantic"].as_str().unwrap().starts_with("absent: "));
 }
+
+// ------------------------------------------------------------ nothing close
+
+/// The thesaurus with the fault of a real model built in: a word it does not
+/// know is SPELT OUT. `redolence` is cut into `red` + `olence` and lands on
+/// the axis of `red`, so its nearest label is its lookalike, as `perspex`
+/// lands on `perspiration` under a WordPiece model. It says how it cuts a
+/// text (`pieces`) and where its similarities stop meaning anything
+/// (`floors`), each of which can be switched off to show what it is for.
+struct Speller {
+    space: TermVectorSpace,
+    says_pieces: bool,
+    says_floors: bool,
+}
+
+impl Speller {
+    fn new(says_pieces: bool, says_floors: bool) -> Self {
+        Speller {
+            space: TermVectorSpace::new("speller-1", DIM),
+            says_pieces,
+            says_floors,
+        }
+    }
+
+    /// A word as the model reads it: itself when it knows it, else the known
+    /// word it starts with and the rest, else three letters at a time.
+    fn cut(word: &str) -> Vec<String> {
+        if ROWS.iter().any(|row| row.contains(&word)) {
+            return vec![word.to_string()];
+        }
+        let known = ROWS
+            .iter()
+            .flat_map(|row| row.iter())
+            .filter(|k| k.len() >= 3 && word.starts_with(**k))
+            .max_by_key(|k| k.len());
+        match known {
+            Some(k) => vec![k.to_string(), word[k.len()..].to_string()],
+            None => word
+                .as_bytes()
+                .chunks(3)
+                .map(|c| String::from_utf8_lossy(c).into_owned())
+                .collect(),
+        }
+    }
+
+    fn words(text: &str) -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+            .collect()
+    }
+}
+
+impl Embedder for Speller {
+    fn space(&self) -> &TermVectorSpace {
+        &self.space
+    }
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        // Each word stands for its first piece: a known word for itself, a
+        // lookalike for the word it starts with.
+        let spelt: Vec<String> = texts
+            .iter()
+            .map(|t| {
+                Self::words(t)
+                    .iter()
+                    .map(|w| Self::cut(w)[0].clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let refs: Vec<&str> = spelt.iter().map(String::as_str).collect();
+        Thesaurus::new("speller-1").embed(&refs)
+    }
+    fn pieces(&self, text: &str) -> Option<Vec<Vec<String>>> {
+        self.says_pieces
+            .then(|| Self::words(text).iter().map(|w| Self::cut(w)).collect())
+    }
+    fn floors(&self) -> Option<(f32, f32)> {
+        self.says_floors.then_some((0.7, 0.7))
+    }
+}
+
+fn speller_head() -> &'static (std::path::PathBuf, std::path::PathBuf) {
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> =
+        std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let head = emit("semantic-floor", None, true, false);
+        let input = head.1.parent().unwrap().to_path_buf();
+        add_term_vectors(&head.0, Some(&input), &Speller::new(true, true)).unwrap();
+        head
+    })
+}
+
+fn speller(says_pieces: bool, says_floors: bool) -> Session {
+    let mut s = Session::open(&config(speller_head())).expect("open");
+    assert!(s
+        .enable_vectors(Box::new(Speller::new(says_pieces, says_floors)))
+        .unwrap());
+    s
+}
+
+fn finish(value: Value) -> Value {
+    json!({"model": "Site", "where": {"concept": {"path": "finish", "value": value}}})
+}
+
+fn ids(pending: &Value) -> Vec<&str> {
+    pending["candidates"]
+        .as_array()
+        .map(|a| a.iter().map(|c| c["id"].as_str().unwrap()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_lookalike_of_a_word_the_model_does_not_know_is_not_offered_as_a_match_by_meaning() {
+    // The fault: with no floor and no word pieces, `redolence` comes back
+    // with `red` as a match by MEANING (its vector is red's, by spelling).
+    let before = speller(false, false);
+    let v = ok(&before, "query", finish(json!({"guess": "redolence"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    assert_eq!(pending["candidates"][0]["id"], RED, "{pending}");
+    assert_eq!(
+        pending["candidates"][0]["match"], "label-vector",
+        "{pending}"
+    );
+    assert!(before.semantic.status_json()["floor"]
+        .as_str()
+        .unwrap()
+        .starts_with("none"));
+
+    // A floor alone does not help: the lookalike's similarity is as high as
+    // a synonym's. That is what makes it a fault and not noise.
+    let floored = speller(false, true);
+    let v = ok(&floored, "query", finish(json!({"guess": "redolence"})));
+    assert_eq!(
+        slot(&v, "where.concept.value")["candidates"][0]["id"],
+        RED,
+        "{v}"
+    );
+
+    // With the pieces: `red` accounts for the guess by a shared piece of a
+    // word the model had to cut up, so its similarity is no evidence of
+    // meaning, and nothing else is near. The answer says so and lists nothing.
+    let s = speller(true, true);
+    let v = ok(&s, "query", finish(json!({"guess": "redolence"})));
+    assert_eq!(v["status"], "needs_choice", "{v}");
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    assert!(ids(pending).is_empty(), "{pending}");
+    let note = pending["note"].as_str().unwrap();
+    assert!(
+        note.contains("NOTHING CLOSE") && note.contains("other names"),
+        "{note}"
+    );
+    assert_eq!(v["semantic"]["floor"]["label"], json!(0.7f32), "{v}");
+
+    // What the model DOES know is offered as before: a synonym above the
+    // floor, by meaning, and still never resolved.
+    let v = ok(&s, "query", finish(json!({"guess": "scarlet"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    assert_eq!(ids(pending), [RED], "{pending}");
+    assert_eq!(pending["candidates"][0]["match"], "label-vector");
+    assert!(
+        pending["note"]
+            .as_str()
+            .unwrap()
+            .contains("none was chosen"),
+        "{pending}"
+    );
+    // … and a misspelling resolves on its spelling, as it always did.
+    let v = ok(&s, "query", material(json!({"guess": "sliver"})));
+    assert_eq!(v["resolved_as"]["where"]["concept"]["value"], SILVER, "{v}");
+}
+
+#[test]
+fn a_guess_near_nothing_is_answered_nothing_close_on_every_path() {
+    let s = speller(true, true);
+    // Words the model knows nothing about and that look like nothing here.
+    let v = ok(&s, "query", material(json!({"guess": "Sable Wren"})));
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    assert!(ids(pending).is_empty(), "{pending}");
+    assert!(
+        pending["note"].as_str().unwrap().contains("NOTHING CLOSE"),
+        "{pending}"
+    );
+    // Called a description: unmatched, not an empty `described`.
+    let v = ok(
+        &s,
+        "query",
+        material(json!({"guess": "a treaty signed after the war", "kind": "description"})),
+    );
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    assert!(ids(pending).is_empty(), "{pending}");
+    assert!(
+        pending["note"]
+            .as_str()
+            .unwrap()
+            .contains("nothing is listed"),
+        "{pending}"
+    );
+    // A description that IS near a scope note is listed as before.
+    let v = ok(
+        &s,
+        "query",
+        material(json!({"guess": "alloy of copper and tin", "kind": "description"})),
+    );
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(pending["status"], "described", "{pending}");
+    assert_eq!(pending["candidates"][0]["id"], BRONZE, "{pending}");
+    // A field nobody modelled.
+    let v = ok(
+        &s,
+        "query",
+        json!({"model": "Site", "where": {"concept": {"path": {"guess": "horoscope"}, "value": "red"}}}),
+    );
+    let pending = slot(&v, "where.concept.path");
+    assert_eq!(pending["status"], "unmatched", "{pending}");
+    assert!(ids(pending).is_empty(), "{pending}");
+    assert!(
+        pending["note"].as_str().unwrap().contains("NOTHING CLOSE"),
+        "{pending}"
+    );
+    // `browse` by description: empty lists, and it says that is the answer.
+    let v = ok(
+        &s,
+        "browse",
+        json!({"model": "Site", "field": "material", "describe": "Sable Wren"}),
+    );
+    assert!(v["concepts"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(v["nothing_close"], true, "{v}");
+    let v = ok(
+        &s,
+        "browse",
+        json!({"model": "Site", "field": "material", "describe": "masonry"}),
+    );
+    assert_eq!(v["concepts"][0]["id"], STONE, "{v}");
+    assert_eq!(v["nothing_close"], false, "{v}");
+}

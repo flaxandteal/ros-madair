@@ -144,7 +144,11 @@ reader opened over HTTP reports no vector files.
 `ros-madair-mcp` (off by default). ONNX Runtime through `ort` plus the Hugging
 Face `tokenizers` crate, running a model from a directory the caller names:
 `model.onnx`, `tokenizer.json` and `rm-embed.json` (`{"model": id, "pooling":
-"cls"|"mean", "query_prefix_note": …}`). Nothing is downloaded at run time.
+"cls"|"mean", "query_prefix_note": …, "floor_label": …, "floor_note": …}`;
+the floors are optional, see "Saying nothing close"). Nothing is downloaded
+at run time. Besides vectors the supplier says how its tokenizer cuts a text
+into word pieces (`Embedder::pieces`), which is what the subword-artefact
+check reads.
 Anything implementing `ros_madair_format::term_vectors::Embedder` can write a
 vector file (`ros_madair_emit::vectors::add_term_vectors`); the tests use a
 hashing one.
@@ -286,15 +290,320 @@ Unchanged: hierarchy and `under` (query time, both channels), the class
 constraints on model and field guesses, and scope: a concept is a candidate
 only inside its field's declared ∪ observed vocabulary, whatever its vector.
 
+## Saying nothing close
+
+*Added 2026-12-01, after the blind re-run. Measurements:
+`bench/terms/results/vectors.md`, "Saying nothing close".*
+
+Any two texts have some cosine, so "the nearest twenty" is always a full
+list. For a word the model does not know it is a list of lookalikes: the
+re-run's bare guess `perspex` against the AAT head came back with 14
+`label-vector` and 6 `note-vector` candidates (perspiration, peroba,
+perfluoropolyether, pepper, persimmon, perlite) and no acrylic. The cause is
+the tokenizer. `bge-small-en-v1.5` has no entry for `perspex`: WordPiece cuts
+it into `per`, `sp`, `ex`, and `perspiration` into `per`, `sp`, `ira`, `tion`.
+The vector of a cut-up word is composed from its pieces, so its neighbours
+are the strings that share them. Vectors may withhold or shortlist, never
+grant; twenty lookalikes presented as matches by meaning is not a shortlist.
+
+Three things now stand between a candidate and the list of an `unmatched`
+guess (`ros_madair_resolve::{Floor, sift, sift_notes, subword_artefact}`).
+None of them touches what resolves, ties or is asked about: every count of
+right, silently wrong and tied resolutions is what it was.
+
+1. **A floor per kind of evidence.** A candidate found by its label's vector
+   needs cosine ≥ `floor.label`; by its note's vector, ≥ `floor.note`; by
+   spelling, lexical evidence ≥ `floor.lexical` (0.55, just under `accept`).
+   One that passes on spelling only is scored and labelled on spelling only.
+   The cosine floors belong to the MODEL (unrelated short strings sit near
+   0.5 under bge-small; another model has another scale): the supplier may
+   give them (`rm-embed.json`: `floor_label`, `floor_note`), else
+   `Floor::for_model` has the measured ones, else there is no floor and
+   `semantic.floor` in every answer says so. bge-small: **0.74 / 0.64**.
+
+2. **The subword-artefact check.** The supplier says how its tokenizer cuts a
+   text (`Embedder::pieces`: per word, the pieces as written). A guess word in
+   one piece is a word the model has; a word in several is spelt out to it.
+   `piece_share(guess, label)` is the share of the guess's letters (content
+   words) lying in pieces of CUT words that the label also has as pieces:
+   `perspex`/`perspiration` 5 of 7, `plumbago`/`plum` 4 of 8,
+   `quicksilver`/`quicklime` 5 of 11. At 0.3 or more (`ARTEFACT_SHARE`) the
+   label's vector similarity is discounted to nothing: the candidate can
+   still be listed on its spelling, not as a match by meaning. Not counted: a
+   guess word in one piece; a piece of one letter; a stop word; and a cut
+   word the label contains whole (`polyester` in a guess of three words
+   against the label `polyester` is the word itself). The same test is put to
+   a note candidate through its term's label (a note defining
+   `perfluoropolyether` is near `perspex` for the reason the label is).
+
+3. **The answer says it.** With nothing left the slot comes back `unmatched`
+   with no candidates and the note *"Meaning-search found NOTHING CLOSE either
+   (nearest label similarity 0.73, nearest note 0.63; this model's floors are
+   0.74 and 0.64), so nothing is listed. Do not take a lookalike for it: try
+   other names for the same thing (a generic term for a trade name; several
+   at once as a list)."* With only near spellings left it says those are
+   spellings. A `"kind": "description"` guess near no note is `unmatched`,
+   not an empty `described`. `browse … describe` lists only what is near and
+   carries `nothing_close`.
+
+### What it costs and buys (bge-small, floors 0.74 / 0.64 / 0.55)
+
+Guesses that HAVE a right answer. offered@10 = resolved right, or the right
+term within the first 10 listed. "Junk only" = a list was sent and the right
+term is not in it (within 20). The classes are the spike's; the head has
+alternative labels unless said.
+
+| set (n) | | offered@10 | silent wrong | unmatched | of them: right term listed / junk only / nothing listed | mean listed |
+|---|---|---:|---:|---:|---|---:|
+| all concept queries (328) | before | 0.90 (294) | 13 | 78 | 68 / 10 / 0 | 20.0 |
+| | after | 0.89 (293) | 13 | 78 | 67 / 10 / 1 | 17.8 |
+| blind descriptions (74) | before | 0.69 (51) | 4 | 66 | 58 / 8 / 0 | 20.0 |
+| | after | 0.68 (50) | 4 | 66 | 57 / 9 / 0 | 18.8 |
+| unstored synonyms, NO alternative labels in the head (18) | before | 0.17 (3) | 4 | 12 | 3 / 9 / 0 | 20.0 |
+| | after | 0.11 (2) | 4 | 12 | 2 / 5 / 5 | 3.1 |
+| all schema queries (128) | before | 0.81 (104) | 0 | 54 | 44 / 10 / 0 | 20.0 |
+| | after | 0.83 (106) | 0 | 54 | 39 / 13 / 2 | 9.6 |
+| fields by meaning (40) | before | 0.65 (26) | 0 | 36 | 30 / 6 / 0 | 20.0 |
+| | after | 0.65 (26) | 0 | 36 | 25 / 9 / 2 | 8.3 |
+
+Guesses with NO right answer (`bench/terms/queries/negatives.psv`: 44 against
+the vocabulary, 20 against the schema; names, made-up words shaped like
+trade names, real words outside the domain, descriptions of things that are
+not materials). **These were written after the fault was known, by the
+author of the floor: read them as "does it do what it was built for".**
+
+| set | unmatched | before: nothing close / junk-only list | after | mean listed, before → after |
+|---|---:|---|---|---|
+| vocabulary (44) | 39 | 0 / 39 | **30 / 9** | 20.0 → 0.6 |
+| … made-up words (11) | 8 | 0 / 8 | 5 / 3 | 20.0 → 1.2 |
+| … real words outside the domain (19) | 17 | 0 / 17 | 13 / 4 | 20.0 → 0.4 |
+| … names, descriptions (14) | 14 | 0 / 14 | 12 / 2 | 20.0 → 0.5 |
+| schema (20) | 20 | 0 / 20 | **14 / 6** | 20.0 → 1.4 |
+
+(The other five of the 44 are taken on SPELLING, wrongly, floor or no floor:
+`glaxomite` resolves to glauconite, `trennalite` ties tremolite with
+tennantite. A made-up word one edit from a label is a misspelling as far as
+the lexical matcher can tell. Not this change's doing, and not fixed by it.)
+
+What got worse, in full (`results/vectors.md` lists every right answer that
+moved):
+
+- one concept query in 328 leaves the first ten on balance: a paraphrase
+  whose target was listed on a note at 0.63, just under the note floor;
+- **`catgut` → gut** is no longer offered (unstored synonyms 3 → 2 of 18).
+  Its label cosine is 0.738 against a floor of 0.74, and at lexical 0.45 it
+  is under the spelling floor too. A lower label floor would not have saved
+  it: `gut` is a piece of `catgut`, a word the model has no entry for, so the
+  piece check discounts it as well. The one real synonym in this set that is
+  indistinguishable from a lookalike by anything measured here;
+- **schema: six right answers are no longer listed**, three of which were in
+  the first ten (`which device took the reading` → Made by sensor, listed
+  2nd; `flood extent polygon` → HazardFootprint, 4th; `kind of disaster` →
+  Hazard type, 9th) and three at 12–18. Each was found on a note or a label
+  just under its floor. Five others move INTO the first ten as the weak
+  candidates above them go (`monitoring device` → Sensor 15th → 4th;
+  `underlying rock at the site` → Geology 18th → 6th), so offered@10 on
+  schema goes up, 104 → 106, while junk-only lists among fields by meaning go
+  6 → 9 and two guesses get nothing. A net gain made of real losses;
+- lists for guesses that do have an answer are shorter (20 → 17.8 for
+  concepts, 20 → 9.6 for schema): fewer second choices to read.
+
+### The curve, and the point taken
+
+offered@10 as counts over the four sets with a right answer, against the
+unmatched no-answer guesses answered "nothing close" (vocabulary of 39 +
+schema of 20). Piece check on, lexical floor 0.55.
+
+| note floor (label 0.74) | concepts (328) | descriptions (74) | schema (128) | fields by meaning (40) | nothing close |
+|---|---:|---:|---:|---:|---|
+| no floor at all | 294 | 51 | 104 | 26 | 0 + 0 |
+| 0.58 | 294 | 51 | 111 | 30 | 13 + 7 |
+| 0.60 | 294 | 51 | 110 | 29 | 21 + 8 |
+| 0.62 | 294 | 51 | 110 | 29 | 24 + 14 |
+| **0.64** | 293 | 50 | 106 | 26 | **30 + 14** |
+| 0.66 | 293 | 50 | 102 | 22 | 31 + 17 |
+| 0.68 | 292 | 49 | 99 | 20 | 32 + 17 |
+| 0.70 | 289 | 46 | 96 | 18 | 32 + 18 |
+| 0.74 | 277 | 34 | 94 | 17 | 32 + 18 |
+
+| label floor (note 0.64) | concepts | descriptions | schema | fields by meaning | nothing close |
+|---|---:|---:|---:|---:|---|
+| 0.64 | 292 | 50 | 106 | 29 | 7 + 6 |
+| 0.70 | 293 | 50 | 106 | 27 | 17 + 11 |
+| 0.72 | 293 | 50 | 106 | 27 | 23 + 13 |
+| **0.74** | 293 | 50 | 106 | 26 | **30 + 14** |
+| 0.76 | 296 | 53 | 103 | 24 | 33 + 14 |
+| 0.80 | 296 | 54 | 101 | 24 | 33 + 14 |
+
+The rule the point was taken by (`bench/terms/floor.py`, so that another
+model's floor is chosen the same way): the pair with the most no-answer
+guesses answered "nothing close" among those where offered@10 is at most ONE
+query under the unfloored figure on each of the four sets; on a tie the lower
+floors. The description gain the channel exists for is kept (0.69 → 0.68 on
+blind descriptions, from 0.10 without vectors; fields by meaning 0.65 →
+0.65). The note floor is the one with a real trade: 0.62 keeps everything
+(and gains 6 schema hits over no floor) and answers 38 of 59 "nothing close";
+0.64 gives 44 of 59 for one concept and four schema hits; past 0.66 the
+description channel starts to go (0.70: 46 of 74). The label floor is flat for
+right answers from 0.64 to 0.84, because a label reached by meaning with a
+right answer is either well above it or was not in the first ten anyway; it
+is set where "nothing close" stops rising.
+
+The point the rule does NOT take, and the owner may prefer: **0.76 / 0.62**
+loses nothing anywhere (concepts 297, descriptions 54, schema 108, fields by
+meaning 28: each ABOVE the unfloored figure) and answers 40 of 59 "nothing
+close" instead of 44. It is the choice if no right answer may be traded.
+Its price is the headline case: `perspex` then lists at least one stray term
+(flyspeck, on its note at 0.63). Both are a line in `rm-embed.json`.
+
+Rejected: a floor RELATIVE to the guess's own distribution (z-score of a
+candidate's cosine over the whole vocabulary), tried in a simulation of the
+shortlist before the absolute floor was built. At the setting that answered
+14 of 39 "nothing close" it had lost 11 concept hits; the absolute floor
+answers 30 for 1. The dev and test halves agree (concepts 147 / 146
+against 147 / 147 unfloored; schema 46 / 60 against 47 / 57).
+
+The piece check on top of the floor: "nothing close" 28 → 30 of 39; junk-only
+lists for unstored synonyms 7 → 5; it moved no right answer into or out of
+the first ten or a list (`catgut` was already under the floor). Most of the perspex-shaped junk is already under 0.74
+(perspiration 0.73, perlite 0.72); the check is for the lookalikes that are
+not (`plumbago` → plum 0.80, `limewood` → lancewood 0.80, `perdantex` →
+mordant 0.79, `trennalite` → tremolite 0.88), which no floor a synonym can
+clear would stop. An earlier form of the check ("shares any piece") took
+`polyester` out of the list for `polyester plastic resin` and `volcanic
+glass` out of the list for a seven-word description containing `glassy`;
+hence the share of the WHOLE guess and the whole-word exemption.
+
+### `find`
+
+A name that nothing spells came back `candidates`, made of records reached
+through a term NEAR the words: in the game runs, `Sable Wren` → Brannoc Vale
+(via the term Warden), `the Anvil` → four records via Warden, Smith and
+Tower, `spell` → Dual Weapons via Combat. Now:
+
+- a record reached only by meaning is never a candidate. It is listed apart,
+  under `related_by_meaning` ("NOT matches for the name…"), and counts for
+  nothing in `status`: a name nothing spells is `unmatched`;
+- a term is tried by meaning only above the model's floor and never as a
+  subword artefact, so on those calls the list is in fact empty.
+
+Replayed against the same heads with the old and the new binary: the three
+calls above go from `candidates` to `unmatched` with nothing listed; `Sable
+Wren` on the full head stays `unique` (it is a record's name) and loses its
+unrelated companion; every other `find` is unchanged. The museum run's 40
+calls are unchanged but for `perspex` (20 candidates → none).
+
+## A larger model
+
+*2026-12-01. Three other models through the same emit, the same queries and
+the same floor rule. The default was NOT changed. Model files were fetched
+from Hugging Face into `rm-bench-data/term-vectors/model/` (outside the
+repository); per-model reports were written by `vectors_eval.sh` with
+`OUT=`/`FLOOR=` and are not committed.*
+
+| | bge-small-en-v1.5 (default) | bge-base-en-v1.5 | gte-base | multilingual-e5-small |
+|---|---:|---:|---:|---:|
+| dimension, pooling | 384, cls | 768, cls | 768, mean | 384, mean |
+| `model.onnx` (+ tokenizer) | 133 MB (0.7) | 436 MB (0.7) | 436 MB (0.7) | 470 MB (17) |
+| `terms_vectors.parquet`, AAT head (21,239 strings) | 6.44 MB | 11.29 MB | 10.81 MB | 5.94 MB |
+| the head (1.58 MB without vectors) | 8.03 MB | 12.88 MB | 12.39 MB | 7.52 MB |
+| emit of the vectors (20 cores) | 71 s | 311 s | 310 s | 118 s |
+| server: model load / reading the vectors | 0.54 s / 70 ms | 2.0 s / 130 ms | 2.3 s / 190 ms | 2.6 s / 80 ms |
+| one text embedded | 3.8 ms | 11.3 ms | 11–17 ms (machine busy) | 4.7 ms |
+| matcher, score + rank one guess, median | 12 ms | 25 ms | 26 ms | — |
+| server time per call, the re-run's 40 calls, median | 16 ms | 30 ms | 30–44 ms | 22 ms |
+| floor by the rule (label / note) | 0.74 / 0.64 | 0.76 / 0.52 | 0.84 / 0.82 | 0.84 / 0.82 |
+
+The binary is the same for every model (`ros-madair-mcp` 37.4 MB, 61.9 MB
+with `--features vectors`).
+
+offered@10, no floor → with that model's floor:
+
+| set (n) | bge-small | bge-base | gte-base | multilingual-e5-small |
+|---|---|---|---|---|
+| all concept queries (328) | 294 → 293 | 299 → 299 | 301 → 302 | 294 → 293 |
+| blind descriptions (74) | 51 → 50 | 57 → 57 | 58 → 59 | 52 → 51 |
+| unstored synonyms, no alternative labels (18) | 3 → 2 | 5 → 4 | 4 → 3 | 3 → 2 |
+| all schema queries (128) | 104 → 106 | 109 → 110 | 102 → 104 | 94 → 98 |
+| fields by meaning (40) | 26 → 26 | 28 → 28 | 25 → 25 | 18 → 21 |
+| no right answer, answered "nothing close" (vocabulary + schema) | 30 of 39 + 14 of 20 | 26 of 39 + 9 of 20 | 25 of 38 + 12 of 20 | 6 of 38 + 3 of 20 |
+
+Ranking alone (top-1 / top-5 / top-10 of the right term, pessimistic):
+
+| | bge-small | bge-base | gte-base | multilingual-e5-small |
+|---|---|---|---|---|
+| descriptions, routed (74) | 0.39 / 0.65 / 0.81 | 0.45 / 0.77 / 0.84 | 0.36 / 0.72 / 0.82 | 0.42 / 0.68 / 0.73 |
+| unstored synonyms by LABEL blend (18) | 0.11 / 0.11 / 0.17 | 0.06 / 0.11 / 0.22 | 0.06 / 0.11 / 0.17 | 0.11 / 0.11 / 0.11 |
+| unstored synonyms by NOTE vector (18) | 0.11 / 0.17 / 0.22 | 0.11 / 0.39 / 0.50 | 0.11 / 0.39 / 0.44 | 0.11 / 0.22 / 0.39 |
+| misspellings, label blend, top-1 (22) | 0.95 | 0.77 | 0.95 | 1.00 |
+| fields by meaning, note vectors (40) | 0.42 / 0.60 / 0.72 | 0.47 / 0.75 / 0.82 | 0.53 / 0.62 / 0.78 | 0.35 / 0.45 / 0.60 |
+
+What it says:
+
+- **A base model is better at descriptions, by 6 to 7 of 74 at ten, and at
+  nothing else by much.** Concepts overall +5 to +7 of 328; schema +5
+  (bge-base) or −2 (gte-base).
+- **No model finds trade names.** `perspex` → polymethyl methacrylate is in
+  no model's first ten by label (cosine 0.54 under bge-small, against 0.73
+  for perspiration). The best is 5 of 18 offered (bge-base). The larger
+  models do rank the synonym's SCOPE NOTE better (top-10 0.50 against 0.22):
+  a note often names the synonym. A single-word guess is name-led, so little
+  of that reaches the list.
+- **`perspex` after the floor**: bge-small and gte-base answer nothing close.
+  bge-base lists five unrelated terms on their notes at 0.52–0.53, because
+  the rule puts its note floor at 0.52 (its description gains sit low on its
+  scale, and the rule protects them); multilingual-e5-small lists two. A
+  larger model does not make the answer more honest: by the same rule the
+  default says "nothing close" to 44 of 59 no-answer guesses, bge-base to 35,
+  gte-base to 37 of 58.
+- bge-base ranks a misspelling's target first less often (0.77 against 0.95)
+  because its lookalike similarities are higher; resolution is on spelling
+  and is not affected, the order of a list is.
+- multilingual-e5-small is no better in English and its similarities are too
+  compressed to floor (9 of 58). It was run with `query: ` on guesses and
+  NOTHING on the stored strings (the file format has one prefix per query
+  channel and none for what is stored; e5 wants `passage: ` there), so this
+  is not a fair run of e5, only of e5 as this format can use it. Irish
+  labels were not measured with any model.
+
+**The cheap fix for trade names is not a model.** The caller's own other
+names, measured on the same 18 with NO alternative labels in the head
+(`resolve_eval`, `queries/synonym_alternates.psv`, lexical matcher only):
+
+| | resolved right | resolved wrong | right term in the first 5 |
+|---|---:|---:|---:|
+| the guess as written, no vectors | 0 | 7 | 1 of 18 |
+| the guess as written, best model (bge-base), offered | 0 | not counted | 5 of 18 within ten |
+| with the caller's alternates (`["perspex", "acrylic", "polymethyl methacrylate"]`) | 12 | 0 | 18 of 18 (6 as ties to choose from) |
+| alternative labels stored in the head | 15 | 1 | 15 of 18 |
+
+In the blind re-run the model did exactly this unprompted on its next call
+and got its answer. The "nothing close" note now asks for it.
+
+**Recommendation: keep bge-small as the default.** A base model costs 3.3×
+the model file, 1.7× the vector file (the head goes 8.0 → 12.9 MB), 4.4× the
+emit, 4× the start and about 2× per call, for 6 or 7 more of 74 descriptions
+found and nothing for trade names; and its floor separates worse. If a
+deployment lives on descriptions (a vocabulary with good scope notes, callers
+that describe rather than name) bge-base is the one to opt into: best on
+descriptions, synonyms by note and schema. It needs its floors in
+`rm-embed.json` (`"floor_label": 0.76, "floor_note": 0.52`, or a higher note
+floor if junk matters more than description recall: 0.56 answers 44 of 59
+"nothing close" and costs 6 of its 28 fields by meaning, 8 of 110 schema
+hits and 2 of its 4 synonyms). Synonyms are better bought with alternative
+labels in the head, or the caller's alternates, than with dimensions.
+
 ## In the MCP server
 
 `ros-madair-mcp --vectors-model <dir>` (`RM_MCP_VECTORS_MODEL`), in a build
 with `--features vectors`. Asking for a model in a build without the feature
 is an error at start, not a silent lexical server.
 
-- **Concept, field and model guesses** that come back `unmatched` list up to
-  20 candidates ranked as above, each with its path (so `Materials > metal >
-  gold` and `Materials > plastic > gold` are told apart), `matched` (which
+- **Concept and field guesses** that come back `unmatched` list up to 20
+  candidates ABOVE THE FLOOR ("Saying nothing close"; possibly none), ranked
+  as above; a model guess lists every model, nearest first. Each candidate
+  comes with its path (so `Materials > metal > gold` and `Materials > plastic >
+  gold` are told apart), `matched` (which
   label, or `scope note`) and `match`: `lexical`, `label-vector` or
   `note-vector`. Tied candidates carry `match` too.
 - **`"kind": "description"`** ranks by note vector (a term with no note stands
@@ -304,9 +613,12 @@ is an error at start, not a silent lexical server.
   nearest fields; alone the nearest terms anywhere and the nearest fields of
   every model. It resolves nothing. Without vectors it answers by spelling
   and BM25 over notes (`lexical`, `note-bm25`).
+- **`find`** lists records that carry a term near the words by meaning under
+  `related_by_meaning`, apart from `candidates` and outside `status`.
 - **Every reply that lists candidates, and `overview`, carry `semantic`**: the
-  model and vector counts, any layer ignored and why, or `"absent: <reason>.
-  Names are matched by spelling only."` Without a model or a usable file the
+  model and vector counts, the similarity `floor` in force (or that the model
+  has none), any layer ignored and why, or `"absent: <reason>. Names are
+  matched by spelling only."` Without a model or a usable file the
   server's answers are otherwise what they were (the fixture tests pass
   unchanged).
 
@@ -353,9 +665,18 @@ does not carry, were embedded directly and quantised the same way.
 - **Other languages.** Every label in every language gets a vector from an
   English model. Irish labels were not evaluated; the vectors of non-English
   strings from `bge-small-en` should not be trusted.
-- **Other models.** One model. The format takes any; mean pooling is
-  implemented and was not exercised with a real model. A larger model might
-  lift the description channel.
+- **Other models**: three were run ("A larger model"); none became the
+  default, and their floors are not compiled in (`Floor::for_model` knows
+  bge-small only; another model needs `floor_label` / `floor_note` in its
+  `rm-embed.json`, or runs unfloored and says so). e5-style models cannot be
+  given their passage prefix.
+- **The floor on other data.** It was read from one vocabulary (AAT materials
+  and colours), one schema set, and no-answer guesses written by its author
+  after the fault was known. Whether 0.74 / 0.64 is right for a vocabulary
+  of place names or people is not known. Scope notes of another style
+  (terse, or none) move the note scale.
+- **A model chooses from the shorter lists** no better or worse than from the
+  long ones: not measured. The blind test was replayed, not rerun.
 - **Real Arches data**, and a vocabulary without scope notes. The gain is
   mostly the note channel: a head whose vocabulary has no notes gets the
   label channel only (paraphrases: top-10 17%).
@@ -385,7 +706,14 @@ does not carry, were embedded directly and quantised the same way.
 - Raw cosine as hierarchy context: unrelated texts sit near 0.5, so a hint
   moves an unmatched list less than it should (`perspex` under `plastics`
   still lists perspiration second).
-- A lookalike of an unknown word is labelled `label-vector`: the model's
-  vector for `perspex` is its word pieces, which is spelling by another route.
+- (Fixed since: a lookalike of an unknown word was labelled `label-vector`.
+  See "Saying nothing close".)
+- A made-up or foreign word one edit from a label RESOLVES to it on spelling
+  (`glaxomite` → glauconite): the lexical matcher cannot tell a misspelling
+  from another word. Five of the 44 no-answer guesses.
+- The lexical-only server (no model) still fills an unmatched list with the
+  nearest trigram matches and the most used terms ("recall first"): `perspex`
+  there still lists pepper and persimmon, labelled as nothing. The floor is
+  applied only where the vector channel is on.
 - `SkosConcept` in alizarin still drops alternative labels and scope notes, so
   a SKOS-sourced head has neither and the note channel has nothing to read.

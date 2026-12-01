@@ -508,12 +508,356 @@ pub fn shortlist(
     out
 }
 
+// ---------------------------------------------------------------- the floor
+
+/// The least evidence a candidate needs to be OFFERED for a guess that did not
+/// resolve. Any two texts have some cosine, so a list of "the nearest twenty"
+/// is always full, of whatever happens to be nearest: for a word the model
+/// does not know (`perspex`) that is its spelling lookalikes (perspiration,
+/// peroba, persimmon). Below the floor a candidate is withheld, and a guess
+/// with nothing above it is answered "nothing close".
+///
+/// The two cosine floors belong to a MODEL: its similarities have their own
+/// scale (unrelated short strings sit near 0.5 under `bge-small-en-v1.5`, near
+/// 0.75 under `e5-base-v2`). [`Floor::for_model`] has the calibrated ones;
+/// `docs/design/term-vectors.md`, "Saying nothing close", has the curve each
+/// was read from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Floor {
+    /// Least cosine with a LABEL for a candidate found by meaning.
+    pub label: f32,
+    /// Least cosine with a NOTE (scope note, description).
+    pub note: f32,
+    /// Least lexical evidence for a candidate found by spelling. Not a
+    /// property of the model.
+    pub lexical: f32,
+}
+
+/// The lexical floor that goes with any calibrated model: just under
+/// [`Params::accept`](crate::Params::accept) (0.6), so a near miss in
+/// spelling is offered and a shared trigram is not.
+pub const LEXICAL_FLOOR: f32 = 0.55;
+
+impl Floor {
+    /// No floor: every candidate is offered, as before there was one.
+    pub const NONE: Floor = Floor {
+        label: 0.0,
+        note: 0.0,
+        lexical: 0.0,
+    };
+
+    pub fn new(label: f32, note: f32) -> Self {
+        Floor {
+            label,
+            note,
+            lexical: LEXICAL_FLOOR,
+        }
+    }
+
+    /// The floor measured for a model, by the id its vector files carry.
+    /// `None` for a model nobody calibrated: its candidates cannot be floored
+    /// (a floor borrowed from another model's scale would withhold everything
+    /// or nothing), and a caller should say so.
+    pub fn for_model(model: &str) -> Option<Floor> {
+        match model {
+            "BAAI/bge-small-en-v1.5" => Some(Floor::new(0.74, 0.64)),
+            _ => None,
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        *self == Floor::NONE
+    }
+}
+
+/// The share of a guess's letters that a label accounts for by SHARED WORD
+/// PIECES alone, at which the label's vector similarity is called a subword
+/// artefact ([`subword_artefact`]).
+pub const ARTEFACT_SHARE: f32 = 0.3;
+
+/// How much of a guess a label accounts for through the word pieces of words
+/// the tokenizer had to cut up: the letters of those shared pieces over the
+/// letters of the guess's content words, in `[0, 1]`. `guess` and `label` are
+/// the tokenizer's pieces per word (`Embedder::pieces`): `perspex` is
+/// `[["per", "sp", "ex"]]`, `perspiration` `[["per", "sp", "ira", "tion"]]`,
+/// and the share is 5 of 7.
+///
+/// Not counted: a guess word the model has whole (one piece); a stop word; a
+/// piece of one letter; and a cut guess word that the label CONTAINS WHOLE
+/// (`polyester` in `polyester resin` is the word itself, not a lookalike).
+pub fn piece_share(guess: &[Vec<String>], label: &[Vec<String>]) -> f32 {
+    let lower = |w: &Vec<String>| -> String { w.concat().to_lowercase() };
+    let label_words: HashSet<String> = label.iter().map(lower).collect();
+    let label_pieces: HashSet<String> = label
+        .iter()
+        .flatten()
+        .map(|p| p.to_lowercase())
+        .filter(|p| p.chars().count() >= 2)
+        .collect();
+    let (mut shared, mut total) = (0usize, 0usize);
+    for w in guess {
+        let word = lower(w);
+        if crate::text::is_stop(crate::text::stem(&word))
+            || !word.chars().any(char::is_alphanumeric)
+        {
+            continue;
+        }
+        total += word.chars().count();
+        if w.len() < 2 || label_words.contains(&word) {
+            continue;
+        }
+        shared += w
+            .iter()
+            .filter(|p| label_pieces.contains(&p.to_lowercase()))
+            .map(|p| p.chars().count())
+            .sum::<usize>();
+    }
+    if total == 0 {
+        0.0
+    } else {
+        shared as f32 / total as f32
+    }
+}
+
+/// Whether a label's vector similarity to a guess is a SUBWORD ARTEFACT: the
+/// label accounts for [`ARTEFACT_SHARE`] or more of the guess by shared word
+/// pieces ([`piece_share`]).
+///
+/// A word in one piece has an entry of its own in the model. A word in
+/// several has none: its vector is composed from its pieces, and its nearest
+/// neighbours are then the strings that share them, which is spelling by
+/// another route and no evidence of meaning. Such a candidate has its vector
+/// similarity discounted to nothing; it may still be offered on its spelling.
+pub fn subword_artefact(guess: &[Vec<String>], label: &[Vec<String>]) -> bool {
+    piece_share(guess, label) >= ARTEFACT_SHARE
+}
+
+/// What [`sift`] and [`sift_notes`] held back, for the answer to say.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Withheld {
+    /// Name candidates under both the label floor and the lexical floor.
+    pub names: usize,
+    /// Of the name candidates offered or withheld, those whose vector
+    /// similarity was discounted as a subword artefact.
+    pub artefacts: usize,
+    /// Note candidates under the note floor.
+    pub notes: usize,
+    /// The best label cosine seen among the candidates that had no better
+    /// claim (0 when there was none): what "nothing close" was measured as.
+    pub nearest_label: f32,
+    /// The best note cosine seen.
+    pub nearest_note: f32,
+}
+
+/// Apply the floor to a NAME ranking (best first, from [`crate::ranked`] on
+/// blended scores). A candidate is kept when its vector similarity reaches
+/// `floor.label` and is not a subword artefact (`artefact(candidate)`), or its
+/// lexical evidence reaches `floor.lexical`. One kept on spelling alone has
+/// its vector part taken out of its score (`alpha` is the
+/// [`Params::alpha`](crate::Params::alpha) it was scored with) and of
+/// `semantic`, so it is ordered and labelled as what it is. The result is best
+/// first again.
+pub fn sift(
+    names: &[Candidate],
+    floor: &Floor,
+    alpha: f32,
+    artefact: &dyn Fn(&Candidate) -> bool,
+    withheld: &mut Withheld,
+) -> Vec<Candidate> {
+    if floor.is_none() {
+        return names.to_vec();
+    }
+    let mut out: Vec<Candidate> = Vec::new();
+    for c in names {
+        let near = c.semantic >= floor.label && c.semantic > c.lexical;
+        let spelt = c.lexical >= floor.lexical;
+        // Only ask about pieces where the answer changes something.
+        let vector = near && {
+            let art = artefact(c);
+            withheld.artefacts += art as usize;
+            !art
+        };
+        if vector {
+            out.push(*c);
+        } else if spelt {
+            let part = (1.0 - alpha) * c.semantic;
+            out.push(Candidate {
+                score: c.score - part,
+                leaf: c.leaf - part,
+                semantic: 0.0,
+                ..*c
+            });
+        } else {
+            withheld.names += 1;
+            if !near && c.semantic > withheld.nearest_label {
+                withheld.nearest_label = c.semantic;
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.item.cmp(&b.item))
+    });
+    out
+}
+
+/// Apply the floor to a NOTE ranking (from [`describe_by_vector`]): a
+/// candidate is kept when its cosine reaches `floor.note` and it is not a
+/// subword artefact (`artefact(candidate)`, asked of the item's own label: a
+/// note that defines `perfluoropolyether` is near `perspex` for the same
+/// reason the label is).
+pub fn sift_notes(
+    notes: &[Candidate],
+    floor: &Floor,
+    artefact: &dyn Fn(&Candidate) -> bool,
+    withheld: &mut Withheld,
+) -> Vec<Candidate> {
+    if floor.is_none() {
+        return notes.to_vec();
+    }
+    let mut out = Vec::with_capacity(notes.len());
+    for c in notes {
+        if c.score >= floor.note {
+            if artefact(c) {
+                withheld.artefacts += 1;
+                withheld.notes += 1;
+            } else {
+                out.push(*c);
+            }
+        } else {
+            withheld.notes += 1;
+            if c.score > withheld.nearest_note {
+                withheld.nearest_note = c.score;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         decide_ranked, ranked, score, score_with, IndexOptions, Item, LabelKind, Params, Status,
     };
+
+    #[test]
+    fn a_cut_word_is_accounted_for_by_its_lookalikes_and_a_known_word_by_nothing() {
+        let p = |words: &[&[&str]]| -> Vec<Vec<String>> {
+            words
+                .iter()
+                .map(|w| w.iter().map(|x| x.to_string()).collect())
+                .collect()
+        };
+        // bge-small's WordPiece, as measured.
+        let perspex = p(&[&["per", "sp", "ex"]]);
+        let perspiration = p(&[&["per", "sp", "ira", "tion"]]);
+        assert!((piece_share(&perspex, &perspiration) - 5.0 / 7.0).abs() < 1e-6);
+        assert!(subword_artefact(&perspex, &perspiration));
+        assert!(subword_artefact(&perspex, &p(&[&["Per", "lite"]])));
+        assert!(!subword_artefact(&perspex, &p(&[&["pepper"]])));
+        assert!(!subword_artefact(
+            &perspex,
+            &p(&[&["poly", "met", "hyl"], &["met", "ha", "cr", "yla", "te"]])
+        ));
+        // A word the model has whole is never an artefact, whatever it shares.
+        assert_eq!(
+            piece_share(&p(&[&["petrol"]]), &p(&[&["petrol", "eum"]])),
+            0.0
+        );
+        // One letter is not a piece worth the name; nor is a stop word's.
+        assert_eq!(piece_share(&p(&[&["PV", "C"]]), &p(&[&["c", "oal"]])), 0.0);
+        assert_eq!(
+            piece_share(
+                &p(&[&["the", "se"], &["gold"]]),
+                &p(&[&["the", "rm", "al"]])
+            ),
+            0.0
+        );
+        // A cut word the label contains whole is the word, not a lookalike.
+        let guess = p(&[&["poly", "ester"], &["plastic"], &["resin"]]);
+        assert_eq!(piece_share(&guess, &p(&[&["poly", "ester"]])), 0.0);
+        assert!(subword_artefact(&guess, &p(&[&["poly", "ester", "s"]])));
+        // One cut word in a long guess does not explain the whole guess.
+        let guess = p(&[&["black"], &["glass", "y"], &["volcanic"], &["stone"]]);
+        assert!(piece_share(&guess, &p(&[&["volcanic"], &["glass"]])) < ARTEFACT_SHARE);
+        assert_eq!(piece_share(&[], &perspiration), 0.0);
+    }
+
+    #[test]
+    fn the_floor_withholds_weak_candidates_and_discounts_artefacts() {
+        let floor = Floor::new(0.74, 0.64);
+        let c = |item: usize, lexical: f32, semantic: f32| Candidate {
+            item,
+            score: 0.5 * lexical + 0.5 * semantic,
+            leaf: 0.5 * lexical + 0.5 * semantic,
+            context: 0.0,
+            via: None,
+            alternative: 0,
+            lexical,
+            semantic,
+        };
+        // perspex, as bge-small scores it: perspiration, perlite, pepper,
+        // and a real neighbour by meaning that shares nothing.
+        let names = [
+            c(1, 0.38, 0.78), // lookalike over the floor: an artefact
+            c(2, 0.00, 0.80), // by meaning
+            c(3, 0.26, 0.72), // under the floor
+            c(4, 0.58, 0.54), // a near spelling
+            c(5, 0.51, 0.54), // neither
+        ];
+        let mut w = Withheld::default();
+        let kept = sift(&names, &floor, 0.5, &|c| c.item == 1, &mut w);
+        let got: Vec<(usize, Evidence)> = kept
+            .iter()
+            .map(|c| (c.item, Evidence::of_name(c, 0.5)))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(2, Evidence::LabelVector), (4, Evidence::Lexical)]
+        );
+        // The near spelling is scored on its spelling alone.
+        assert!((kept[1].score - 0.29).abs() < 1e-6 && kept[1].semantic == 0.0);
+        assert_eq!((w.names, w.artefacts), (3, 1));
+        assert!((w.nearest_label - 0.72).abs() < 1e-6);
+        // With every candidate an artefact or weak: nothing.
+        let mut w = Withheld::default();
+        assert!(sift(&names[..1], &floor, 0.5, &|_| true, &mut w).is_empty());
+        // No floor: untouched, and nobody is asked about pieces.
+        let mut w = Withheld::default();
+        let all = sift(&names, &Floor::NONE, 0.5, &|_| panic!("not asked"), &mut w);
+        assert_eq!(all.len(), 5);
+        assert_eq!(w, Withheld::default());
+        // Notes: the floor, nothing else.
+        let notes = [c(7, 0.0, 0.0), c(8, 0.0, 0.0)];
+        let notes = [
+            Candidate {
+                score: 0.70,
+                ..notes[0]
+            },
+            Candidate {
+                score: 0.61,
+                ..notes[1]
+            },
+        ];
+        let mut w = Withheld::default();
+        let kept = sift_notes(&notes, &floor, &|_| false, &mut w);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(w.notes, 1);
+        assert!((w.nearest_note - 0.61).abs() < 1e-6);
+        // A note over the floor whose term is a lookalike is withheld too.
+        let mut w = Withheld::default();
+        assert!(sift_notes(&notes, &floor, &|c| c.item == 7, &mut w).is_empty());
+        assert_eq!((w.notes, w.artefacts), (2, 1));
+        assert_eq!(
+            sift_notes(&notes, &Floor::NONE, &|_| panic!("not asked"), &mut w).len(),
+            2
+        );
+        assert!(Floor::for_model("BAAI/bge-small-en-v1.5").is_some());
+        assert!(Floor::for_model("somebody/else").is_none());
+    }
 
     /// Toy 4-d space, axes: metal, colour, stone, glassy.
     fn v(x: [f32; 4]) -> Vec<i8> {

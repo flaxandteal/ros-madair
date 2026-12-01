@@ -247,6 +247,22 @@ pub trait Embedder {
     /// One L2-normalised vector of `space().dim` per text, in order. The texts
     /// are embedded AS GIVEN: a caller that wants a query prefix adds it.
     fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String>;
+    /// How the supplier's tokenizer reads `text`: per word, the pieces it was
+    /// cut into, as they are written in the text (`perspex` → `[["per", "sp",
+    /// "ex"]]`). A word in ONE piece is a word the model has an entry for; a
+    /// word in several is spelt out to it, and its vector is then partly a
+    /// function of its letters. `None` (the default) when the supplier cannot
+    /// say; a resolver then makes no such distinction.
+    fn pieces(&self, _text: &str) -> Option<Vec<Vec<String>>> {
+        None
+    }
+    /// The least cosine at which this model's similarity to a label, and to a
+    /// note, is worth offering as a match by meaning, when the supplier's
+    /// configuration says (`(label, note)`). `None` (the default) leaves it to
+    /// the resolver, which knows the models it was measured with.
+    fn floors(&self) -> Option<(f32, f32)> {
+        None
+    }
 }
 
 /// A deterministic, model-free [`Embedder`]: a hashed bag of the text's

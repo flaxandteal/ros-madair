@@ -43,8 +43,9 @@ use base::{
 };
 use ros_madair_resolve::{
     decide_blended, decide_ranked, describe, describe_by_vector, is_description_like, query_texts,
-    ranked, score, score_with, shortlist, Candidate, Index, IndexVectors, LabelKind, Params,
-    QueryVectors, Scores, Semantic, Shortlist, Status,
+    ranked, score, score_with, shortlist, sift, sift_notes, subword_artefact, Candidate, Floor,
+    Index, IndexVectors, LabelKind, Params, QueryVectors, Scores, Semantic, Shortlist, Status,
+    Withheld,
 };
 
 /// How many candidates an unmatched slot lists (the server's cap).
@@ -64,6 +65,22 @@ fn flat_of(q: &Query) -> String {
     }
 }
 
+/// The guesses with no right answer (`queries/negatives.psv`): the schema's
+/// (`s-none-*`) or the vocabulary's (`none-*`). No targets.
+fn negative_queries(dir: &Path, schema: bool) -> Vec<Query> {
+    base::load_queries(&dir.join("queries/negatives.psv"))
+        .into_iter()
+        .filter(|(cls, ..)| cls.starts_with("s-") == schema)
+        .map(|(cls, q, ctx, _)| Query {
+            dev: base::is_dev(&cls, &q, &ctx),
+            cls,
+            q,
+            ctx,
+            targets: Vec::new(),
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- step 1
 
 fn write_texts(out: &Path) {
@@ -77,11 +94,13 @@ fn write_texts(out: &Path) {
     let rows = load_concepts(&dir);
     let plain = build(&rows, false, false, LabelKind::Alternative);
     let alt = build(&rows, true, false, LabelKind::Alternative);
-    let queries = concept_queries(&dir, &rows, &plain);
+    let mut queries = concept_queries(&dir, &rows, &plain);
+    queries.extend(negative_queries(&dir, false));
     let srows = load_schema(&dir);
     let s_plain = build(&srows, false, false, LabelKind::Alias);
     let s_full = build(&srows, true, true, LabelKind::Alias);
-    let squeries = schema_queries(&dir, &srows, &s_plain);
+    let mut squeries = schema_queries(&dir, &srows, &s_plain);
+    squeries.extend(negative_queries(&dir, true));
     for (indexes, rows, queries) in [
         (vec![&plain, &alt], &rows, &queries),
         (vec![&s_plain, &s_full], &srows, &squeries),
@@ -130,6 +149,9 @@ struct Dump {
     d: HashMap<String, Vec<f32>>,
     header: Vec<String>,
     dim: usize,
+    /// Per label string and label-channel query text: the tokenizer's pieces
+    /// per word (`P` lines). Empty when the dump was made without them.
+    pieces: HashMap<String, Vec<Vec<String>>>,
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -152,6 +174,11 @@ fn load_dump(path: &Path) -> Dump {
             continue;
         };
         let text: String = serde_json::from_str(text).expect("json text");
+        if kind == "P" {
+            dump.pieces
+                .insert(text, serde_json::from_str(hex).expect("json pieces"));
+            continue;
+        }
         let bytes = unhex(hex);
         match kind {
             "L" | "N" => {
@@ -184,6 +211,18 @@ struct World<'a> {
     vectors: IndexVectors,
     queries: &'a [Query],
     dump: &'a Dump,
+    /// The shipped decision per query (by address), made once: the floor
+    /// curves ask for it some hundreds of times.
+    shipped: std::cell::RefCell<HashMap<usize, std::rc::Rc<Shipped>>>,
+    /// [`artefact`](Self::artefact) per (query, item, label), for the same reason.
+    artefacts: std::cell::RefCell<HashMap<(usize, usize, Option<usize>), bool>>,
+}
+
+/// What the shipped server computes for one guess before any floor.
+struct Shipped {
+    outcome: ros_madair_resolve::Outcome,
+    names: Vec<Candidate>,
+    notes: Vec<Candidate>,
 }
 
 impl<'a> World<'a> {
@@ -199,7 +238,25 @@ impl<'a> World<'a> {
             vectors,
             queries,
             dump,
+            shipped: Default::default(),
+            artefacts: Default::default(),
         }
+    }
+
+    fn shipped(&self, q: &Query, lexical: &Params, hybrid: &Params) -> std::rc::Rc<Shipped> {
+        let key = q as *const Query as usize;
+        if let Some(s) = self.shipped.borrow().get(&key) {
+            return s.clone();
+        }
+        let names = ranked(self.index, &self.hybrid(q, hybrid), &|_| true);
+        let spelt = ranked(self.index, &self.lexical(q, lexical), &|_| true);
+        let made = std::rc::Rc::new(Shipped {
+            outcome: decide_blended(&spelt, &names, lexical, hybrid, CAP),
+            notes: self.note_vector(q, CAP),
+            names,
+        });
+        self.shipped.borrow_mut().insert(key, made.clone());
+        made
     }
 
     fn query_vectors(&self, q: &Query) -> QueryVectors {
@@ -230,6 +287,34 @@ impl<'a> World<'a> {
             Some(v) => describe_by_vector(self.index, &self.vectors, v, &|_| true, limit),
             None => Vec::new(),
         }
+    }
+
+    /// Whether `c`'s vector similarity to the guess is a subword artefact:
+    /// the label that matched shares a word piece of a word of the guess the
+    /// tokenizer cut up. `false` when the dump carries no pieces.
+    fn artefact(&self, q: &Query, c: &Candidate) -> bool {
+        let key = (q as *const Query as usize, c.item, c.via);
+        if let Some(known) = self.artefacts.borrow().get(&key) {
+            return *known;
+        }
+        let guess = guess_of(q);
+        let label = c
+            .via
+            .and_then(|v| self.index.item(c.item).labels.get(v))
+            .map(|l| l.text.as_str())
+            .unwrap_or_else(|| self.index.label(c.item));
+        let is = match (
+            guess
+                .texts
+                .get(c.alternative)
+                .and_then(|t| self.dump.pieces.get(t)),
+            self.dump.pieces.get(label),
+        ) {
+            (Some(g), Some(l)) => subword_artefact(g, l),
+            _ => false,
+        };
+        self.artefacts.borrow_mut().insert(key, is);
+        is
     }
 
     fn note_bm25(&self, q: &Query, limit: usize) -> Vec<Candidate> {
@@ -401,6 +486,10 @@ struct Mode {
     accept_vector: Option<f32>,
     /// Resolve only where spelling alone agrees (`decide_blended`).
     agree: bool,
+    /// Withhold what is under this floor from an unmatched slot's list.
+    floor: Option<Floor>,
+    /// With a floor: discount subword artefacts (`subword_artefact`).
+    pieces: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -419,6 +508,14 @@ struct Offered {
     ambiguous_with: usize,
     ambiguous_without: usize,
     unmatched: usize,
+    /// Of the unmatched: the right item is in the list (within the cap).
+    listed: usize,
+    /// Of the unmatched: a list was sent and the right item is not in it.
+    junk: usize,
+    /// Of the unmatched: nothing was listed ("nothing close").
+    nothing: usize,
+    /// Candidates listed over the unmatched.
+    length: usize,
     at1: usize,
     at5: usize,
     at10: usize,
@@ -432,6 +529,14 @@ fn offer(
     lexical: &Params,
     hybrid: &Params,
 ) -> (Status, Vec<usize>) {
+    if mode.hybrid_decision
+        && mode.agree
+        && mode.accept_vector.is_none()
+        && mode.list == Some(ListHow::RoutedMixed)
+        && mode.floor.is_some()
+    {
+        return offer_shipped(w, q, mode, lexical, hybrid);
+    }
     let (decide_scores, decide_params) = if mode.hybrid_decision {
         (
             w.hybrid(q, hybrid),
@@ -471,6 +576,17 @@ fn offer(
             let notes = w.note_vector(q, CAP);
             let description =
                 is_description_like(&flat_of(q), names.first().map_or(0.0, |c| c.lexical), TAU);
+            let (names, notes) = match &mode.floor {
+                Some(floor) => {
+                    let mut held = Withheld::default();
+                    let artefact = |c: &Candidate| mode.pieces && w.artefact(q, c);
+                    (
+                        sift(&names, floor, hybrid.alpha, &artefact, &mut held),
+                        sift_notes(&notes, floor, &artefact, &mut held),
+                    )
+                }
+                None => (names, notes),
+            };
             let policy = match how {
                 ListHow::Name => Shortlist::Name,
                 ListHow::Interleave => Shortlist::Interleave,
@@ -490,6 +606,44 @@ fn offer(
             )
         }
     }
+}
+
+/// [`offer`] for the shipped decision and list under a floor, from the cache.
+fn offer_shipped(
+    w: &World,
+    q: &Query,
+    mode: &Mode,
+    lexical: &Params,
+    hybrid: &Params,
+) -> (Status, Vec<usize>) {
+    let pre = w.shipped(q, lexical, hybrid);
+    if pre.outcome.status != Status::Unmatched {
+        return (
+            pre.outcome.status,
+            pre.outcome.candidates.iter().map(|c| c.item).collect(),
+        );
+    }
+    let description = is_description_like(
+        &flat_of(q),
+        pre.names.first().map_or(0.0, |c| c.lexical),
+        TAU,
+    );
+    let floor = mode.floor.unwrap_or(Floor::NONE);
+    let mut held = Withheld::default();
+    let artefact = |c: &Candidate| mode.pieces && w.artefact(q, c);
+    let names = sift(&pre.names, &floor, hybrid.alpha, &artefact, &mut held);
+    let notes = sift_notes(&pre.notes, &floor, &artefact, &mut held);
+    let list = shortlist(
+        &names,
+        &notes,
+        Shortlist::Routed { description },
+        hybrid.alpha,
+        CAP,
+    );
+    (
+        Status::Unmatched,
+        list.iter().map(|o| o.candidate.item).collect(),
+    )
 }
 
 fn tally(
@@ -534,7 +688,17 @@ fn tally(
                     o.ambiguous_without += 1;
                 }
             }
-            Status::Unmatched => o.unmatched += 1,
+            Status::Unmatched => {
+                o.unmatched += 1;
+                o.length += list.len();
+                if list.is_empty() {
+                    o.nothing += 1;
+                } else if rank == usize::MAX {
+                    o.junk += 1;
+                } else {
+                    o.listed += 1;
+                }
+            }
         }
         o.at1 += (credit <= 1) as usize;
         o.at5 += (credit <= 5) as usize;
@@ -935,18 +1099,94 @@ fn main() {
             let out = args.get(1).expect("texts <out.tsv>");
             write_texts(Path::new(out));
         }
+        Some("floor") => {
+            let path = args
+                .get(1)
+                .expect("floor <vectors.tsv> [--floor <label>,<note>]");
+            floor_only(Path::new(path), floor_arg(&args));
+        }
+        Some("grid") => {
+            let path = args.get(1).expect("grid <vectors.tsv>");
+            grid(Path::new(path));
+        }
         Some("run") => {
-            let path = args.get(1).expect("run <vectors.tsv>");
-            run(Path::new(path));
+            let path = args
+                .get(1)
+                .expect("run <vectors.tsv> [--floor <label>,<note>]");
+            let floor = floor_arg(&args);
+            run(Path::new(path), floor);
         }
         _ => {
-            eprintln!("usage: vector_eval texts <out.tsv> | vector_eval run <vectors.tsv>");
+            eprintln!("usage: vector_eval texts <out.tsv> | vector_eval run <vectors.tsv> [--floor <label>,<note>] | vector_eval floor <vectors.tsv> [--floor <label>,<note>] | vector_eval grid <vectors.tsv>");
             std::process::exit(2);
         }
     }
 }
 
-fn run(path: &Path) {
+fn floor_arg(args: &[String]) -> Option<Floor> {
+    args.iter().position(|a| a == "--floor").map(|i| {
+        let (l, n) = args
+            .get(i + 1)
+            .and_then(|v| v.split_once(','))
+            .expect("--floor <label>,<note>");
+        Floor::new(
+            l.parse().expect("label floor"),
+            n.parse().expect("note floor"),
+        )
+    })
+}
+
+fn model_of(dump: &Dump) -> String {
+    dump.header
+        .first()
+        .and_then(|h| h.strip_prefix("model "))
+        .and_then(|h| h.split(" (").next())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The floor section alone (`run` ends with it).
+fn floor_only(path: &Path, floor: Option<Floor>) {
+    let dir = bench_dir();
+    let dump = load_dump(path);
+    let rows: Vec<Row> = load_concepts(&dir);
+    let plain = build(&rows, false, false, LabelKind::Alternative);
+    let alt = build(&rows, true, false, LabelKind::Alternative);
+    let mut queries = concept_queries(&dir, &rows, &plain);
+    queries.extend(negative_queries(&dir, false));
+    let srows = load_schema(&dir);
+    let s_plain = build(&srows, false, false, LabelKind::Alias);
+    let s_full = build(&srows, true, true, LabelKind::Alias);
+    let mut squeries = schema_queries(&dir, &srows, &s_plain);
+    squeries.extend(negative_queries(&dir, true));
+    let model = model_of(&dump);
+    floor_or_not(
+        &model,
+        floor,
+        &World::new(&alt, &queries, &dump),
+        &World::new(&plain, &queries, &dump),
+        &World::new(&s_full, &squeries, &dump),
+    );
+}
+
+fn floor_or_not(model: &str, floor: Option<Floor>, n_alt: &World, n_plain: &World, ns: &World) {
+    match floor.or_else(|| Floor::for_model(model)) {
+        Some(floor) => floor_section(
+            model,
+            floor,
+            n_alt,
+            n_plain,
+            ns,
+            &Params::default(),
+            &Params::hybrid(),
+        ),
+        None => println!(
+            "## Saying nothing close\n\nNo floor is calibrated for `{model}` (`Floor::for_model`) and none was given (`--floor <label>,<note>`): not measured.\n"
+        ),
+    }
+}
+
+fn run(path: &Path, floor: Option<Floor>) {
     let dir = bench_dir();
     let dump = load_dump(path);
     println!("# The vector channel on the spike's queries\n");
@@ -973,6 +1213,10 @@ fn run(path: &Path) {
     let plain = build(&rows, false, false, LabelKind::Alternative);
     let alt = build(&rows, true, false, LabelKind::Alternative);
     let queries = concept_queries(&dir, &rows, &plain);
+    let mut with_none = concept_queries(&dir, &rows, &plain);
+    with_none.extend(negative_queries(&dir, false));
+    let n_alt = World::new(&alt, &with_none, &dump);
+    let n_plain = World::new(&plain, &with_none, &dump);
     let w_alt = World::new(&alt, &queries, &dump);
     let w_plain = World::new(&plain, &queries, &dump);
     let (have, of) = w_alt.vectors.label_coverage();
@@ -1032,6 +1276,8 @@ fn run(path: &Path) {
         list: None,
         accept_vector: None,
         agree: false,
+        floor: None,
+        pieces: false,
     };
     let lex_then = |name: &'static str, how: ListHow| Mode {
         name,
@@ -1039,6 +1285,8 @@ fn run(path: &Path) {
         list: Some(how),
         accept_vector: None,
         agree: false,
+        floor: None,
+        pieces: false,
     };
     let hyb = |name: &'static str, how: ListHow, accept_vector: Option<f32>| Mode {
         name,
@@ -1046,6 +1294,8 @@ fn run(path: &Path) {
         list: Some(how),
         accept_vector,
         agree: false,
+        floor: None,
+        pieces: false,
     };
     let agreed = |name: &'static str, how: ListHow| Mode {
         name,
@@ -1053,6 +1303,8 @@ fn run(path: &Path) {
         list: Some(how),
         accept_vector: None,
         agree: true,
+        floor: None,
+        pieces: false,
     };
     let decisions = [
         today,
@@ -1206,6 +1458,9 @@ fn run(path: &Path) {
     let s_plain = build(&srows, false, false, LabelKind::Alias);
     let s_full = build(&srows, true, true, LabelKind::Alias);
     let squeries = schema_queries(&dir, &srows, &s_plain);
+    let mut s_with_none = schema_queries(&dir, &srows, &s_plain);
+    s_with_none.extend(negative_queries(&dir, true));
+    let ns = World::new(&s_full, &s_with_none, &dump);
     let ws = World::new(&s_full, &squeries, &dump);
     let (have, of) = ws.vectors.label_coverage();
     let (notes, items) = ws.vectors.note_coverage();
@@ -1252,4 +1507,516 @@ fn run(path: &Path) {
         &by_class,
         Half::All,
     );
+
+    // -------- the floor
+    floor_or_not(&model_of(&dump), floor, &n_alt, &n_plain, &ns);
+}
+
+// ---------------------------------------------------------------- the floor
+
+/// The shipped decision with the shipped list, under `floor`.
+fn shipped(name: &'static str, floor: Option<Floor>, pieces: bool) -> Mode {
+    Mode {
+        name,
+        hybrid_decision: true,
+        list: Some(ListHow::RoutedMixed),
+        accept_vector: None,
+        agree: true,
+        floor,
+        pieces,
+    }
+}
+
+fn is_none(q: &Query) -> bool {
+    q.cls.contains("none-")
+}
+
+/// One measured set: a world and which of its queries.
+struct Set<'a> {
+    name: &'static str,
+    w: &'a World<'a>,
+    keep: Box<dyn Fn(&Query) -> bool + 'a>,
+}
+
+fn tally_set(set: &Set, mode: &Mode, lexical: &Params, hybrid: &Params, half: Half) -> Offered {
+    let mut o = Offered::default();
+    let (_, by) = tally(
+        set.w,
+        mode,
+        lexical,
+        hybrid,
+        &|q: &Query| {
+            if (set.keep)(q) {
+                "in".into()
+            } else {
+                "out".into()
+            }
+        },
+        half,
+    );
+    if let Some(t) = by.get("in") {
+        o = *t;
+    }
+    o
+}
+
+fn floor_section(
+    model: &str,
+    floor: Floor,
+    n_alt: &World,
+    n_plain: &World,
+    ns: &World,
+    lexical: &Params,
+    hybrid: &Params,
+) {
+    println!("## Saying nothing close\n");
+    println!(
+        "Model `{model}`. Floor: label cosine {:.2}, note cosine {:.2}, lexical evidence {:.2}; a label sharing a word piece of a cut-up guess word has its vector similarity discounted (`subword_artefact`). {} of {} label strings and query texts have their word pieces in the dump.\n",
+        floor.label,
+        floor.note,
+        floor.lexical,
+        n_alt.dump.pieces.len(),
+        n_alt.dump.label.len() + n_alt.dump.q.len(),
+    );
+    println!("The floor touches only the list an `unmatched` guess comes back with: what resolves, ties or resolves wrongly is the same in every column. `none-*` rows are `queries/negatives.psv`: guesses with no right answer, written after the fault was known.\n");
+    let before = shipped("before: no floor", Some(Floor::NONE), false);
+    let only_floor = shipped("floor, no piece check", Some(floor), false);
+    let after = shipped("AFTER: floor + piece check", Some(floor), true);
+    // Decided on spelling alone and listed on spelling alone, floored or not:
+    // what the list is without a model.
+    let positives: Vec<Set> = vec![
+        Set {
+            name: "concepts, all (alternative labels in the head)",
+            w: n_alt,
+            keep: Box::new(|q| !is_none(q)),
+        },
+        Set {
+            name: "blind descriptions (para, homo-para, gold-para)",
+            w: n_alt,
+            keep: Box::new(|q| !is_none(q) && q.cls.ends_with("para")),
+        },
+        Set {
+            name: "unstored synonyms (alt; NO alternative labels in the head)",
+            w: n_plain,
+            keep: Box::new(|q| q.cls == "alt"),
+        },
+        Set {
+            name: "concepts, all (NO alternative labels in the head)",
+            w: n_plain,
+            keep: Box::new(|q| !is_none(q)),
+        },
+        Set {
+            name: "schema, all",
+            w: ns,
+            keep: Box::new(|q| !is_none(q)),
+        },
+        Set {
+            name: "fields by meaning (s-para)",
+            w: ns,
+            keep: Box::new(|q| q.cls == "s-para"),
+        },
+    ];
+    let negatives: Vec<Set> = vec![
+        Set {
+            name: "no right answer: vocabulary (none-*)",
+            w: n_alt,
+            keep: Box::new(is_none),
+        },
+        Set {
+            name: "… of which made-up words (none-coined)",
+            w: n_alt,
+            keep: Box::new(|q| q.cls == "none-coined"),
+        },
+        Set {
+            name: "… real words outside the domain (none-word)",
+            w: n_alt,
+            keep: Box::new(|q| q.cls == "none-word"),
+        },
+        Set {
+            name: "… names and descriptions (none-name, none-para)",
+            w: n_alt,
+            keep: Box::new(|q| q.cls == "none-name" || q.cls == "none-para"),
+        },
+        Set {
+            name: "no right answer: schema (s-none-*)",
+            w: ns,
+            keep: Box::new(is_none),
+        },
+    ];
+
+    println!("### Before and after: guesses that have a right answer\n");
+    println!("Per cell: offered@10 (the right item resolved, or within the first 10 listed), silent wrong; then the `unmatched` guesses: how many, and of them the right item listed / a list WITHOUT it (junk only) / nothing listed; mean candidates listed.\n");
+    let modes = [before, only_floor, after];
+    print!("| set (n) |");
+    for m in &modes {
+        print!(" {} |", m.name);
+    }
+    println!("\n|---|---|---|---|");
+    for set in &positives {
+        let cells: Vec<Offered> = modes
+            .iter()
+            .map(|m| tally_set(set, m, lexical, hybrid, Half::All))
+            .collect();
+        print!("| {} ({}) |", set.name, cells[0].n);
+        for o in &cells {
+            print!(
+                " {:.2} ({}), {} wrong; {} unmatched: {} / **{}** / {}; {:.1} |",
+                o.at10 as f64 / o.n.max(1) as f64,
+                o.at10,
+                o.resolved_wrong,
+                o.unmatched,
+                o.listed,
+                o.junk,
+                o.nothing,
+                o.length as f64 / o.unmatched.max(1) as f64
+            );
+        }
+        println!();
+    }
+    println!();
+    println!("### Before and after: guesses with NO right answer\n");
+    println!("Per cell: resolved or tied on spelling (wrong, and not the floor's doing); then the `unmatched`: how many, and of them answered **nothing close** (no candidate) / a junk-only list; mean candidates listed.\n");
+    print!("| set (n) |");
+    for m in &modes {
+        print!(" {} |", m.name);
+    }
+    println!("\n|---|---|---|---|");
+    for set in &negatives {
+        let cells: Vec<Offered> = modes
+            .iter()
+            .map(|m| tally_set(set, m, lexical, hybrid, Half::All))
+            .collect();
+        print!("| {} ({}) |", set.name, cells[0].n);
+        for o in &cells {
+            print!(
+                " {} taken; {} unmatched: **{}** / {}; {:.1} |",
+                o.n - o.unmatched,
+                o.unmatched,
+                o.nothing,
+                o.junk,
+                o.length as f64 / o.unmatched.max(1) as f64
+            );
+        }
+        println!();
+    }
+    println!();
+
+    // The curves the floor was read from.
+    let curve = |title: &str, floors: Vec<(String, Floor)>| {
+        println!("### {title}\n");
+        println!("offered@10 as a count (dev half / test half / all); junk-only and wrongly-nothing over the unmatched guesses that HAVE a right answer; nothing-close over the unmatched guesses that have none. The chosen row is in bold.\n");
+        println!("| floor | concepts @10 (328) | descriptions @10 (74) | synonyms, no alt labels @10 (18) | schema @10 (128) | fields by meaning @10 (40) | junk-only lists: concepts / schema | nothing listed, wrongly: concepts / schema | nothing close, rightly: vocabulary / schema |");
+        println!("|---|---|---|---:|---|---|---|---|---|");
+        for (label, f) in floors {
+            let mode = shipped("", Some(f), true);
+            let halves = |set: &Set| {
+                let d = tally_set(set, &mode, lexical, hybrid, Half::Dev);
+                let t = tally_set(set, &mode, lexical, hybrid, Half::Test);
+                (d, t)
+            };
+            let cell = |set: &Set| {
+                let (d, t) = halves(set);
+                format!("{} / {} / {}", d.at10, t.at10, d.at10 + t.at10)
+            };
+            let all = |set: &Set| tally_set(set, &mode, lexical, hybrid, Half::All);
+            let (c, sc) = (all(&positives[0]), all(&positives[4]));
+            let (nv, nsch) = (all(&negatives[0]), all(&negatives[4]));
+            let bold = if f == floor { "**" } else { "" };
+            println!(
+                "| {bold}{label}{bold} | {} | {} | {} | {} | {} | {} / {} | {} / {} | {} of {} / {} of {} |",
+                cell(&positives[0]),
+                cell(&positives[1]),
+                all(&positives[2]).at10,
+                cell(&positives[4]),
+                cell(&positives[5]),
+                c.junk,
+                sc.junk,
+                c.nothing,
+                sc.nothing,
+                nv.nothing,
+                nv.unmatched,
+                nsch.nothing,
+                nsch.unmatched,
+            );
+        }
+        println!();
+    };
+    let steps = |centre: f32| -> Vec<f32> {
+        (-5..=5)
+            .map(|k| ((centre + 0.02 * k as f32) * 100.0).round() / 100.0)
+            .collect()
+    };
+    let mut rows = vec![("no floor".to_string(), Floor::NONE)];
+    rows.extend(
+        steps(floor.note)
+            .into_iter()
+            .map(|n| (format!("note {n:.2}"), Floor { note: n, ..floor })),
+    );
+    curve(
+        &format!(
+            "The note floor (label floor {:.2}, lexical {:.2})",
+            floor.label, floor.lexical
+        ),
+        rows,
+    );
+    curve(
+        &format!(
+            "The label floor (note floor {:.2}, lexical {:.2})",
+            floor.note, floor.lexical
+        ),
+        steps(floor.label)
+            .into_iter()
+            .map(|l| (format!("label {l:.2}"), Floor { label: l, ..floor }))
+            .collect(),
+    );
+    curve(
+        &format!(
+            "The lexical floor (label {:.2}, note {:.2})",
+            floor.label, floor.note
+        ),
+        [0.0, 0.3, 0.4, 0.45, 0.5, 0.55, 0.6]
+            .into_iter()
+            .map(|x| {
+                (
+                    format!("lexical {x:.2}"),
+                    Floor {
+                        lexical: x,
+                        ..floor
+                    },
+                )
+            })
+            .collect(),
+    );
+
+    // Every right answer the floor, and then the piece check, moved into or
+    // out of the first ten or the list.
+    let moved = |title: &str, intro: &str, from: &Mode, to: &Mode| {
+        println!("### {title}\n");
+        println!("{intro}\n");
+        let mut any = false;
+        for (world, w) in [
+            ("alternative labels", n_alt),
+            ("no alternative labels", n_plain),
+            ("schema", ns),
+        ] {
+            for q in w.queries.iter().filter(|q| !is_none(q)) {
+                let (sa, a) = offer(w, q, from, lexical, hybrid);
+                let (_, b) = offer(w, q, to, lexical, hybrid);
+                if sa != Status::Unmatched {
+                    continue;
+                }
+                let (ra, rb) = (list_rank(&a, &q.targets), list_rank(&b, &q.targets));
+                if (ra <= 10) != (rb <= 10) || (ra == usize::MAX) != (rb == usize::MAX) {
+                    any = true;
+                    let show = |r: usize| {
+                        if r == usize::MAX {
+                            "not listed".to_string()
+                        } else {
+                            format!("listed {r}")
+                        }
+                    };
+                    println!(
+                        "- [{world}] `{}` ({}) → {}: {} → {}",
+                        q.q,
+                        q.cls,
+                        q.targets
+                            .iter()
+                            .map(|t| w.index.label(*t))
+                            .collect::<Vec<_>>()
+                            .join(" | "),
+                        show(ra),
+                        show(rb)
+                    );
+                }
+            }
+        }
+        if !any {
+            println!("None.");
+        }
+        println!();
+    };
+    moved(
+        "Right answers the floor moved",
+        "Guesses with a right answer whose right item entered or left the first ten, or the list, between no floor and the floor (no piece check). A query asked of both vocabularies is listed for each.",
+        &before,
+        &only_floor,
+    );
+    moved(
+        "Right answers the piece check moved",
+        "The same, between the floor alone and the floor with the piece check.",
+        &only_floor,
+        &after,
+    );
+
+    println!("### Examples\n");
+    let example = |w: &World, cls: &str, text: &str| {
+        let Some(q) = w.queries.iter().find(|q| q.cls == cls && q.q == text) else {
+            return;
+        };
+        let names = ranked(w.index, &w.hybrid(q, hybrid), &|_| true);
+        let notes = w.note_vector(q, CAP);
+        let description =
+            is_description_like(&flat_of(q), names.first().map_or(0.0, |c| c.lexical), TAU);
+        let line = |names: &[Candidate], notes: &[Candidate]| {
+            let list = shortlist(
+                names,
+                notes,
+                Shortlist::Routed { description },
+                hybrid.alpha,
+                8,
+            );
+            if list.is_empty() {
+                return "nothing close".to_string();
+            }
+            list.iter()
+                .map(|o| {
+                    format!(
+                        "{} [{} {:.2}]",
+                        w.index.label(o.candidate.item),
+                        o.evidence.as_str(),
+                        match o.evidence {
+                            ros_madair_resolve::Evidence::Lexical => o.candidate.lexical,
+                            ros_madair_resolve::Evidence::LabelVector => o.candidate.semantic,
+                            ros_madair_resolve::Evidence::NoteVector => o.candidate.score,
+                        }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut held = Withheld::default();
+        let kept = sift(
+            &names,
+            &floor,
+            hybrid.alpha,
+            &|c| w.artefact(q, c),
+            &mut held,
+        );
+        let kept_notes = sift_notes(&notes, &floor, &|c| w.artefact(q, c), &mut held);
+        println!(
+            "`{}` ({}), pieces {:?}\n\n- before: {}\n- after: {} (withheld: {} names of which {} discounted as artefacts, {} notes; nearest withheld label {:.2}, note {:.2})\n",
+            q.q,
+            if q.targets.is_empty() { "no right answer".to_string() } else { format!("→ {}", q.targets.iter().map(|t| w.index.label(*t)).collect::<Vec<_>>().join(" | ")) },
+            w.dump.pieces.get(&guess_of(q).texts[0]).cloned().unwrap_or_default(),
+            line(&names[..names.len().min(CAP)], &notes),
+            line(&kept, &kept_notes),
+            names.len().min(300).saturating_sub(kept.len()).min(held.names),
+            held.artefacts,
+            held.notes,
+            held.nearest_label,
+            held.nearest_note,
+        );
+    };
+    println!("No alternative labels in the head:\n");
+    for (cls, text) in [
+        ("alt", "perspex"),
+        ("alt", "quicksilver"),
+        ("alt", "PVC"),
+        ("alt", "catgut"),
+        ("none-name", "Sable Wren"),
+        ("none-coined", "perdantex"),
+        ("none-word", "telescope"),
+    ] {
+        example(n_plain, cls, text);
+    }
+    println!("Alternative labels in the head:\n");
+    for (cls, text) in [
+        (
+            "para",
+            "black glassy volcanic stone knapped into arrowheads",
+        ),
+        ("alt", "perspex"),
+    ] {
+        example(n_alt, cls, text);
+    }
+}
+
+// ---------------------------------------------------------------- choosing a floor
+
+/// Every (label floor, note floor) pair on a grid, one TSV line each: what
+/// `floor_section` tabulates for one pair. For choosing the floor of a model
+/// that has none (`bench/terms/floor.py` reads it and applies the rule the
+/// shipped floor was chosen by).
+fn grid(path: &Path) {
+    let dir = bench_dir();
+    let dump = load_dump(path);
+    let (lexical, hybrid) = (Params::default(), Params::hybrid());
+    let rows: Vec<Row> = load_concepts(&dir);
+    let plain = build(&rows, false, false, LabelKind::Alternative);
+    let alt = build(&rows, true, false, LabelKind::Alternative);
+    let mut queries = concept_queries(&dir, &rows, &plain);
+    queries.extend(negative_queries(&dir, false));
+    let srows = load_schema(&dir);
+    let s_plain = build(&srows, false, false, LabelKind::Alias);
+    let s_full = build(&srows, true, true, LabelKind::Alias);
+    let mut squeries = schema_queries(&dir, &srows, &s_plain);
+    squeries.extend(negative_queries(&dir, true));
+    let (n_alt, n_plain, ns) = (
+        World::new(&alt, &queries, &dump),
+        World::new(&plain, &queries, &dump),
+        World::new(&s_full, &squeries, &dump),
+    );
+    // (name, world, which of its queries)
+    type Keep = fn(&Query) -> bool;
+    let sets: [(&str, usize, Keep); 7] = [
+        ("concepts", 0, |q| !is_none(q)),
+        ("descriptions", 0, |q| {
+            !is_none(q) && q.cls.ends_with("para")
+        }),
+        ("synonyms", 1, |q| q.cls == "alt"),
+        ("schema", 2, |q| !is_none(q)),
+        ("fields", 2, |q| q.cls == "s-para"),
+        ("none", 0, is_none),
+        ("s_none", 2, is_none),
+    ];
+    let worlds = [&n_alt, &n_plain, &ns];
+    println!("# model {}", model_of(&dump));
+    print!("label\tnote");
+    for (name, ..) in &sets {
+        print!("\t{name}_n\t{name}_at10\t{name}_unmatched\t{name}_junk\t{name}_nothing");
+    }
+    println!();
+    let mut pairs: Vec<Floor> = vec![Floor::NONE];
+    for l in (50..=94).step_by(2) {
+        for n in (40..=90).step_by(2) {
+            pairs.push(Floor::new(l as f32 / 100.0, n as f32 / 100.0));
+        }
+    }
+    for floor in pairs {
+        let mode = shipped("", Some(floor), true);
+        // n, at10, unmatched, junk, nothing
+        let mut out = [[0usize; 5]; 7];
+        for (wi, w) in worlds.iter().enumerate() {
+            for q in w.queries {
+                if !sets.iter().any(|(_, at, keep)| *at == wi && keep(q)) {
+                    continue;
+                }
+                let (status, list) = offer(w, q, &mode, &lexical, &hybrid);
+                let rank = list_rank(&list, &q.targets);
+                let bare = is_bare(&q.cls);
+                let hit = match status {
+                    Status::Resolved => rank == 1 && !bare,
+                    Status::Ambiguous => rank != usize::MAX && (bare || rank <= 10),
+                    Status::Unmatched => rank <= 10,
+                };
+                for (k, (_, at, keep)) in sets.iter().enumerate() {
+                    if *at != wi || !keep(q) {
+                        continue;
+                    }
+                    out[k][0] += 1;
+                    out[k][1] += hit as usize;
+                    if status == Status::Unmatched {
+                        out[k][2] += 1;
+                        out[k][3] += (!list.is_empty() && rank == usize::MAX) as usize;
+                        out[k][4] += list.is_empty() as usize;
+                    }
+                }
+            }
+        }
+        print!("{:.2}\t{:.2}", floor.label, floor.note);
+        for o in &out {
+            print!("\t{}\t{}\t{}\t{}\t{}", o[0], o[1], o[2], o[3], o[4]);
+        }
+        println!();
+    }
 }

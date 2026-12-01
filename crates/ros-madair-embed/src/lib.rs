@@ -14,7 +14,7 @@
 //! |---|---|
 //! | `model.onnx` | the exported model (inputs `input_ids`, `attention_mask` and, if it takes them, `token_type_ids`; first output the token embeddings `[batch, tokens, dim]`) |
 //! | `tokenizer.json` | the Hugging Face tokenizer |
-//! | `rm-embed.json` | [`ModelConfig`]: the model id, pooling and query instruction |
+//! | `rm-embed.json` | [`ModelConfig`]: the model id, pooling, query instruction and, optionally, the model's similarity floors |
 //!
 //! Nothing is ever downloaded by this crate. For development the two model
 //! files come from the model's Hugging Face repository (for
@@ -55,6 +55,16 @@ pub struct ModelConfig {
     /// Longest input in tokens; longer text is truncated. Default 512.
     #[serde(default = "default_max_tokens")]
     pub max_tokens: usize,
+    /// The least cosine with a LABEL at which a resolver offers a candidate
+    /// found by meaning, for this model (its similarities have their own
+    /// scale). Give both floors or neither; without them a resolver uses the
+    /// floor it has measured for the model id, if any
+    /// (`ros_madair_resolve::Floor::for_model`).
+    #[serde(default)]
+    pub floor_label: Option<f32>,
+    /// The same against a NOTE (scope note, description).
+    #[serde(default)]
+    pub floor_note: Option<f32>,
 }
 
 fn default_max_tokens() -> usize {
@@ -80,6 +90,12 @@ mod tests {
         assert_eq!(c.pooling, Pooling::Cls);
         assert_eq!(c.max_tokens, 512);
         assert_eq!(c.query_prefix_label, "");
+        assert_eq!((c.floor_label, c.floor_note), (None, None));
+        let c: ModelConfig = serde_json::from_str(
+            r#"{"model": "m", "pooling": "mean", "floor_label": 0.8, "floor_note": 0.7}"#,
+        )
+        .unwrap();
+        assert_eq!((c.floor_label, c.floor_note), (Some(0.8), Some(0.7)));
         assert!(serde_json::from_str::<ModelConfig>(
             r#"{"model": "m", "pooling": "cls", "download": true}"#
         )

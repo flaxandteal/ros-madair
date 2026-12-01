@@ -390,6 +390,10 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
     if found.more > 0 {
         o.insert("more".into(), json!(found.more));
     }
+    if !found.related.is_empty() {
+        // Not matches for the name: records of a related kind, by meaning.
+        o.insert("related_by_meaning".into(), Value::Array(found.related.iter().map(|f| f.to_json(s)).collect()));
+    }
     Ok(Err(Value::Object(o)))
 }
 

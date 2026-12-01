@@ -12,6 +12,11 @@
 //! | `alias` | a name-like text field of the record (`matched` gives the text) |
 //! | `concept` | a vocabulary term the words name, which the record carries (`matched` = the term, `field` = where) |
 //! | `description` / `text` | the words occur in the record's description / somewhere in its indexed text |
+//!
+//! and, apart from the candidates, under `related_by_meaning`:
+//!
+//! | `match` | found by |
+//! |---|---|
 //! | `concept-vector` | as `concept`, but the term was reached by MEANING (term vectors), not spelling |
 //!
 //! **Nothing is settled silently.** The answer is `unique` only when exactly
@@ -19,9 +24,17 @@
 //! punctuation and stop words aside); anything else is `candidates` (choose
 //! one) or `unmatched`. A near spelling, however close and however alone, and
 //! a record found through a term, a description or other text are always
-//! candidates, never the answer. Term vectors add candidates to the END of the
-//! list and change nothing else: they never make an answer `unique`
-//! (`docs/design/term-vectors.md`, "What a vector match licenses").
+//! candidates, never the answer.
+//!
+//! **A match by meaning is not a match by name.** A record reached only
+//! through a term NEAR the words (`the barkeep` → the term Innkeeper → the two
+//! innkeepers) was not found by anything the caller said: it is listed apart,
+//! under `related_by_meaning`, and counts for nothing. A name that nothing
+//! spells is `unmatched` whatever is related to it, and term vectors never
+//! make an answer `unique` or `candidates`. A term is tried by meaning only
+//! above the model's similarity floor and never as a spelling lookalike of a
+//! word the model does not know (`docs/design/term-vectors.md`, "Saying
+//! nothing close" and "What a vector match licenses").
 //!
 //! **Tier.** A record of a model some layer's tier excludes is never listed,
 //! by any channel, and neither is a match through a field in an excluded
@@ -49,7 +62,9 @@ const PROBE: usize = 25;
 const TERMS_TRIED: usize = 3;
 /// Records listed for one term on one field.
 const PER_TERM_FIELD: usize = 6;
-/// The least vector similarity for a term reached by meaning to be tried.
+/// The least vector similarity for a term reached by meaning to be tried, on
+/// top of the model's own floor (`SemanticState::floor`, applied by `nearest`);
+/// the only bar when the model has no calibrated floor.
 const VECTOR_TERM_FLOOR: f32 = 0.6;
 /// Characters of a description shown with a candidate.
 const SNIPPET: usize = 160;
@@ -178,6 +193,9 @@ pub struct Lookup {
     pub candidates: Vec<Found>,
     /// Candidates beyond the limit.
     pub more: usize,
+    /// Records reached only through a term near the words by MEANING: not
+    /// candidates, and no part of `status`. At most the limit.
+    pub related: Vec<Found>,
     pub notes: Vec<String>,
     pub text_used: bool,
 }
@@ -624,7 +642,10 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
             .then(b.lexical.total_cmp(&a.lexical))
             .then(i.cmp(j))
     });
-    let mut out: Vec<Found> = keyed.into_iter().map(|(_, f)| f).collect();
+    // Reached by meaning only: not found by the name, listed apart.
+    let (mut related, mut out): (Vec<Found>, Vec<Found>) =
+        keyed.into_iter().map(|(_, f)| f).partition(|f| f.how == How::ConceptVector);
+    related.truncate(limit);
 
     // Unique: exactly one record whose name or alias IS the guess, word for
     // word. A near spelling is never taken for the name, however close and
@@ -641,14 +662,15 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
     };
     let more = out.len().saturating_sub(limit);
     out.truncate(limit);
-    Ok(Lookup { status, candidates: out, more, notes: g.notes, text_used: g.text_used })
+    Ok(Lookup { status, candidates: out, more, related, notes: g.notes, text_used: g.text_used })
 }
 
 /// A vocabulary term a name was read as: `(concept id, label, by vector)`.
 type Term = (String, String, bool);
 
-/// The vocabulary terms `names` spell, then those they MEAN (term vectors),
-/// as `(concept id, label, by vector)`: at most [`TERMS_TRIED`].
+/// The vocabulary terms `names` spell, then those they MEAN (term vectors,
+/// above the similarity floor and not as spelling lookalikes), as
+/// `(concept id, label, by vector)`: at most [`TERMS_TRIED`].
 fn terms_named(s: &Session, names: &[String]) -> Result<Vec<Term>, String> {
     if !s.reader.has_concept_store() {
         return Ok(Vec::new());
@@ -776,12 +798,23 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
     if found.more > 0 {
         out.insert("more".into(), json!(found.more));
     }
+    let any_related = !found.related.is_empty();
+    if any_related {
+        out.insert(
+            "related_by_meaning".into(),
+            json!({
+                "note": "NOT matches for the name: records that carry a vocabulary term near the words by meaning (\"matched\" is the term). They may have nothing to do with what you meant; they count for nothing in \"status\".",
+                "records": found.related.iter().map(|f| f.to_json(s)).collect::<Vec<_>>(),
+            }),
+        );
+    }
     out.insert(
         "next".into(),
-        json!(match found.status {
-            LookupStatus::Unique => "one record has exactly this name: `scene` or `get` it by id.",
-            LookupStatus::Candidates => "nothing was chosen. \"match\" says what found each record; pick an id, or give a fuller name.",
-            LookupStatus::Unmatched => "no record was found by name, term or text. This is not proof that none exists: try another name, or `query` a model.",
+        json!(match (found.status, any_related) {
+            (LookupStatus::Unique, _) => "one record has exactly this name: `scene` or `get` it by id.",
+            (LookupStatus::Candidates, _) => "nothing was chosen. \"match\" says what found each record; pick an id, or give a fuller name.",
+            (LookupStatus::Unmatched, false) => "no record was found by name, term or text. This is not proof that none exists: try another name, or `query` a model.",
+            (LookupStatus::Unmatched, true) => "no record was found by name, term or text; \"related_by_meaning\" lists records of a related KIND only, not this name. This is not proof that none exists: try another name, or `query` a model.",
         }),
     );
     let mut notes = found.notes;

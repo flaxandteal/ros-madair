@@ -200,7 +200,20 @@ impl<'a> Resolver<'a> {
         if let (GuessKind::Description, Some(iv)) = (spec.kind, vectors.as_deref()) {
             // By meaning, against scope notes (a term with none stands in
             // with its label). Still never resolved: a list to choose from.
-            let found = semantic.notes(&scope.index, Some(iv), &names, &in_scope, CANDIDATE_CAP);
+            let found = semantic.described(&scope.index, Some(iv), &names, &in_scope, CANDIDATE_CAP);
+            if found.offers.is_empty() && !found.floor.is_none() {
+                // Nothing over the floor: say so, list nothing.
+                self.log.pending.push(
+                    SlotReport::new(path, SlotStatus::Unmatched)
+                        .guess(&names, &hints)
+                        .note(format!(
+                            "no scope note in the vocabulary of {field_names} ({scope_size} concepts) is close to this description (nearest similarity {:.2}; this model's floor is {:.2}), so nothing is listed and nothing was guessed. Describe it another way, or give a name. {browse_hint}",
+                            found.withheld.nearest_note, found.floor.note
+                        )),
+                );
+                return Ok(Pick::Pending);
+            }
+            let found: Vec<Candidate> = found.offers.iter().map(|o| o.candidate).collect();
             self.log.pending.push(
                 SlotReport::new(path, SlotStatus::Described)
                     .guess(&names, &hints)
@@ -344,7 +357,8 @@ impl<'a> Resolver<'a> {
                 // meaning, merged by rank, each saying which found it.
                 let offers = semantic.offers(&scope.index, vectors.as_deref(), &all, &names, &hints, &in_scope, CANDIDATE_CAP);
                 let mut list: Vec<CandidateOut> = match &offers {
-                    Some(offers) => offers
+                    Some(offered) => offered
+                        .offers
                         .iter()
                         .map(|o| {
                             let how = if o.evidence == ros_madair_resolve::Evidence::NoteVector {
@@ -364,9 +378,10 @@ impl<'a> Resolver<'a> {
                         .collect(),
                 };
                 let mut report = SlotReport::new(path, SlotStatus::Unmatched).guess(&names, &hints);
-                if offers.is_some() && scope_size > 0 {
+                if let (Some(offered), true) = (&offers, scope_size > 0) {
                     report = report.note(format!(
-                        "nothing in the vocabulary of {field_names} ({scope_size} concepts) matches by spelling. Listed: the nearest by spelling and by meaning (\"match\" says which found each: its label or its scope note); none was chosen for you. Pick by path and records, or try other names. {browse_hint}"
+                        "nothing in the vocabulary of {field_names} ({scope_size} concepts) matches by spelling. {} {browse_hint}",
+                        offered.note()
                     ));
                 } else if scope_size == 0 {
                     report = report.note(format!(

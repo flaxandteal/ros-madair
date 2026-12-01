@@ -18,6 +18,12 @@
 //! - it can WITHHOLD a resolution: when the blended ranking and spelling
 //!   alone point at different candidates, the slot comes back as a question
 //!   with both ([`SemanticState::decide`]);
+//! - it says NOTHING CLOSE when that is the case: a candidate found by meaning
+//!   is offered only above the model's similarity floor, one found by spelling
+//!   only above the lexical floor, and a lookalike of a word the model had to
+//!   spell out (`perspex` → perspiration) is not taken for a match by meaning
+//!   ([`SemanticState::offers`], `ros_madair_resolve::Floor`). A list of the
+//!   nearest twenty whatever their distance is not a shortlist;
 //! - it NEVER grants one. A guess resolves only with lexical evidence of at
 //!   least `Params::accept` on the candidate that spelling alone would also
 //!   have resolved to. A lexical tie stays a tie; a candidate found by vector
@@ -36,8 +42,9 @@ use std::rc::Rc;
 use ros_madair_duck::{DuckReader, LayerVectorStatus, LayerVectors, TermVectors};
 use ros_madair_format::term_vectors::Embedder;
 use ros_madair_resolve::{
-    describe_by_vector, is_description_like, query_texts, score, score_with, shortlist, Candidate,
-    Evidence, Guess, Index, IndexVectors, Offer, Params, QueryVectors, Scores, Semantic, Shortlist,
+    describe_by_vector, is_description_like, query_texts, score, score_with, shortlist, sift,
+    sift_notes, subword_artefact, Candidate, Evidence, Floor, Guess, Index, IndexVectors, Offer,
+    Params, QueryVectors, Scores, Semantic, Shortlist, Withheld,
 };
 use serde_json::{json, Value};
 
@@ -57,6 +64,11 @@ pub struct SemanticState {
     absent: Option<String>,
     /// The parameters names are scored with when the channel is present.
     pub params: Params,
+    /// The least evidence a candidate needs to be offered. [`Floor::NONE`]
+    /// when the channel is absent, or the model has no calibrated floor.
+    pub floor: Floor,
+    /// How the model's tokenizer cuts a text into word pieces, per text.
+    pieces: RefCell<HashMap<String, Option<Rc<Vec<Vec<String>>>>>>,
     /// Stored vectors matched to a long-lived index, by the index's address.
     index_cache: RefCell<HashMap<usize, Rc<IndexVectors>>>,
     label_queries: RefCell<HashMap<String, Vec<f32>>>,
@@ -72,6 +84,8 @@ impl SemanticState {
             layers: Vec::new(),
             absent: Some(reason.into()),
             params: Params::hybrid(),
+            floor: Floor::NONE,
+            pieces: RefCell::new(HashMap::new()),
             index_cache: RefCell::new(HashMap::new()),
             label_queries: RefCell::new(HashMap::new()),
             note_queries: RefCell::new(HashMap::new()),
@@ -99,6 +113,13 @@ impl SemanticState {
         match load.vectors {
             Some(v) => {
                 state.absent = None;
+                // The supplier's own floors, else the ones measured for the
+                // model; a model nobody measured has none.
+                state.floor = embedder
+                    .floors()
+                    .map(|(label, note)| Floor::new(label, note))
+                    .or_else(|| Floor::for_model(&v.space.model))
+                    .unwrap_or(Floor::NONE);
                 state.vectors = Some(v);
                 state.embedder = Some(embedder);
             }
@@ -156,6 +177,16 @@ impl SemanticState {
                     "note_vectors": v.notes(),
                     "note": "candidates are ranked by spelling and by meaning; \"match\" says which found each. A guess is only ever RESOLVED on its spelling.",
                 });
+                o["floor"] = if self.floor.is_none() {
+                    json!("none: no similarity floor is calibrated for this model, so a list is the nearest whatever their distance")
+                } else {
+                    json!({
+                        "label": self.floor.label,
+                        "note": self.floor.note,
+                        "lexical": self.floor.lexical,
+                        "meaning": "a candidate is listed only when its similarity reaches the floor for the evidence that found it; with none above it the answer is that nothing is close",
+                    })
+                };
                 if !ignored.is_empty() {
                     o["ignored_layers"] = Value::Array(ignored);
                     o["ignored_note"] = json!("vectors of different models are never compared: these layers' strings are matched by spelling only");
@@ -316,13 +347,81 @@ impl SemanticState {
         out
     }
 
+    /// The model's word pieces for `text`, kept for the session.
+    fn pieces(&self, text: &str) -> Option<Rc<Vec<Vec<String>>>> {
+        if let Some(p) = self.pieces.borrow().get(text) {
+            return p.clone();
+        }
+        let p = self.embedder.as_ref()?.pieces(text).map(Rc::new);
+        let mut have = self.pieces.borrow_mut();
+        if have.len() >= QUERY_CACHE_CAP {
+            have.clear();
+        }
+        have.insert(text.to_string(), p.clone());
+        p
+    }
+
+    /// Whether candidate `c`'s vector similarity to the guess is a subword
+    /// artefact (`ros_madair_resolve::subword_artefact`): the label that
+    /// matched (its display label, for a note) accounts for the guess by
+    /// shared pieces of a word the tokenizer had to cut up. `false` when the
+    /// supplier cannot say how it cuts a text.
+    fn artefact(&self, index: &Index, texts: &[String], c: &Candidate) -> bool {
+        let Some(guess) = texts.get(c.alternative).or(texts.first()) else {
+            return false;
+        };
+        let label = c
+            .via
+            .and_then(|v| index.item(c.item).labels.get(v))
+            .map(|l| l.text.as_str())
+            .unwrap_or_else(|| index.label(c.item));
+        match (self.pieces(guess), self.pieces(label)) {
+            (Some(g), Some(l)) => subword_artefact(&g, &l),
+            _ => false,
+        }
+    }
+
+    /// The candidates nearest `texts` by NOTE vector ([`notes`](Self::notes))
+    /// that reach the note floor and are not subword artefacts, and what was
+    /// held back. For a guess the caller called a description.
+    pub fn described(
+        &self,
+        index: &Index,
+        vectors: Option<&IndexVectors>,
+        texts: &[String],
+        in_scope: &dyn Fn(usize) -> bool,
+        limit: usize,
+    ) -> Offered {
+        let notes = self.notes(index, vectors, texts, in_scope, limit);
+        let mut withheld = Withheld::default();
+        let kept = sift_notes(
+            &notes,
+            &self.floor,
+            &|c| self.artefact(index, texts, c),
+            &mut withheld,
+        );
+        Offered {
+            offers: kept
+                .into_iter()
+                .map(|candidate| Offer {
+                    candidate,
+                    evidence: Evidence::NoteVector,
+                })
+                .collect(),
+            withheld,
+            floor: self.floor,
+        }
+    }
+
     /// The list for a guess that did not resolve: the name ranking (`names`,
     /// best first, as scored by [`score`](Self::score)) and the note ranking,
-    /// merged by rank. Which channel leads is the router's call: a guess of
-    /// three or more content words with weak spelling evidence reads as a
-    /// description, so notes lead two to one; otherwise names do. Neither is
-    /// ever shut out. `None` when the channel is absent (the caller then lists
-    /// what it always did).
+    /// each cut at the floor ([`Floor`]; a subword artefact is not a match by
+    /// meaning), then merged by rank. Which channel leads is the router's
+    /// call: a guess of three or more content words with weak spelling
+    /// evidence reads as a description, so notes lead two to one; otherwise
+    /// names do. Neither is ever shut out. The list may be EMPTY: nothing is
+    /// close, and [`Offered::note`] says so. `None` when the channel is absent
+    /// (the caller then lists what it always did).
     #[allow(clippy::too_many_arguments)]
     pub fn offers(
         &self,
@@ -333,7 +432,7 @@ impl SemanticState {
         hints: &[String],
         in_scope: &dyn Fn(usize) -> bool,
         limit: usize,
-    ) -> Option<Vec<Offer>> {
+    ) -> Option<Offered> {
         let (true, Some(iv)) = (self.is_active(), vectors) else {
             return None;
         };
@@ -354,13 +453,27 @@ impl SemanticState {
         let description = wholes
             .iter()
             .any(|t| is_description_like(t, top_lexical, ROUTER_TAU));
-        Some(shortlist(
+        let mut withheld = Withheld::default();
+        let artefact = |c: &Candidate| self.artefact(index, texts, c);
+        let names = sift(
             names,
-            &notes,
-            Shortlist::Routed { description },
+            &self.floor,
             self.params.alpha,
-            limit,
-        ))
+            &artefact,
+            &mut withheld,
+        );
+        let notes = sift_notes(&notes, &self.floor, &artefact, &mut withheld);
+        Some(Offered {
+            offers: shortlist(
+                &names,
+                &notes,
+                Shortlist::Routed { description },
+                self.params.alpha,
+                limit,
+            ),
+            withheld,
+            floor: self.floor,
+        })
     }
 
     /// The `match` wording of a name-channel candidate.
@@ -375,7 +488,8 @@ impl SemanticState {
     /// With the channel present the names are ranked by the blend and the
     /// notes by vector; without it, by spelling and by BM25 over the notes
     /// (`"lexical"`, `"note-bm25"`), which is all a head without vectors can
-    /// say. Nothing here resolves anything.
+    /// say. Nothing here resolves anything. With the channel present the list
+    /// is cut at the floor and may be empty: nothing is close.
     pub fn nearest(
         &self,
         index: &Index,
@@ -389,8 +503,9 @@ impl SemanticState {
         let (scores, params) = self.score(index, vectors, &guess, lexical);
         let names = ros_madair_resolve::ranked(index, &scores, in_scope);
         let texts = [text.to_string()];
-        if let Some(offers) = self.offers(index, vectors, &names, &texts, &[], in_scope, limit) {
-            return offers
+        if let Some(offered) = self.offers(index, vectors, &names, &texts, &[], in_scope, limit) {
+            return offered
+                .offers
                 .into_iter()
                 .map(|o| (o.candidate, o.evidence.as_str()))
                 .collect();
@@ -417,6 +532,46 @@ impl SemanticState {
             )
         })
         .collect()
+    }
+}
+
+/// What [`SemanticState::offers`] lists for a guess that did not resolve, and
+/// what it held back.
+pub struct Offered {
+    /// Best first; possibly empty.
+    pub offers: Vec<Offer>,
+    pub withheld: Withheld,
+    /// The floor that was applied.
+    pub floor: Floor,
+}
+
+impl Offered {
+    /// Whether any candidate listed was found by meaning.
+    pub fn any_by_meaning(&self) -> bool {
+        self.offers.iter().any(|o| o.evidence != Evidence::Lexical)
+    }
+
+    /// What to tell the caller about the list, after "nothing matches by
+    /// spelling": that candidates are listed and how to read them, that only
+    /// near spellings are, or that nothing is close.
+    pub fn note(&self) -> String {
+        let how = "(\"match\" says which found each: its label or its scope note); none was chosen for you";
+        if self.floor.is_none() {
+            return format!("Listed: the nearest by spelling and by meaning {how}. No similarity floor is calibrated for this model, so the nearest may not be near.");
+        }
+        let tried = "Do not take a lookalike for it: try other names for the same thing (a generic term for a trade name; several at once as a list)";
+        if self.offers.is_empty() {
+            format!(
+                "Meaning-search found NOTHING CLOSE either (nearest label similarity {:.2}, nearest note {:.2}; this model's floors are {:.2} and {:.2}), so nothing is listed. {tried}.",
+                self.withheld.nearest_label, self.withheld.nearest_note, self.floor.label, self.floor.note
+            )
+        } else if !self.any_by_meaning() {
+            format!(
+                "Meaning-search found nothing close; listed are near SPELLINGS only, which may be unrelated words {how}. {tried}."
+            )
+        } else {
+            format!("Listed: what is near by spelling or by meaning {how}. Candidates under the similarity floor are left out, so the list may be short.")
+        }
     }
 }
 
