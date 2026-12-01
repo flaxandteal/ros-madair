@@ -420,6 +420,51 @@ fn without_a_vocabulary_scope_is_observed_only_and_terms_are_ids() {
     assert!(sl["candidates"].as_array().unwrap().iter().all(|c| c["in_scope"] == "observed" && c["records"] == 1));
 }
 
+/// A text condition restricted to a field the text index does not cover is
+/// refused, saying which fields are searchable; and `browse` does not offer a
+/// text filter on such a field in the first place.
+#[test]
+fn a_text_condition_on_an_unindexed_field_is_refused_naming_the_searchable_fields() {
+    // The full head indexes every string field: `label` takes a text filter.
+    let s = open(base());
+    let v = ok(&s, "query", json!({"model": "site", "where": {"text": {"query": "hall", "fields": ["label"]}}}));
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    assert!(v["source"].get("text_unindexed_fields").is_none(), "{v}");
+
+    // This head's index covers the record names only.
+    let s = open(names_only());
+    let v = ok(&s, "browse", json!({"model": "site"}));
+    let label = v["fields"].as_array().unwrap().iter().find(|f| f["id"] == "label").unwrap().clone();
+    assert_eq!(label["filter"], "none", "an unindexed string field takes no text filter: {label}");
+    // Unrestricted text and the name descriptor still answer.
+    let v = ok(&s, "query", json!({"model": "site", "text": "hall"}));
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    let v = ok(&s, "query", json!({"model": "site", "where": {"text": {"query": "hall", "fields": [{"descriptor": "name"}]}}}));
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    // Restricted to the unindexed field: an error, not "0 records".
+    for w in [
+        json!({"text": {"query": "hall", "fields": ["label"]}}),
+        json!({"not": {"text": {"query": "hall", "fields": ["label"]}}}),
+    ] {
+        let e = call(&s, "query", json!({"model": "site", "where": w})).unwrap_err();
+        assert!(e.contains("'label' is not in the text index of any layer"), "{e}");
+        assert!(e.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}."#), "{e}");
+    }
+    // With an indexed field beside it: answered, the gap named in `source`.
+    let v = ok(
+        &s,
+        "query",
+        json!({"model": "site", "where": {"text": {"query": "hall", "fields": [{"descriptor": "name"}, "label"]}}}),
+    );
+    assert!(v["count"].as_u64().unwrap() > 0, "{v}");
+    assert_eq!(
+        v["source"]["text_unindexed_fields"],
+        json!([{"layer": 0, "model": "Site", "field": "label"}]),
+        "{v}"
+    );
+    assert!(v["source"]["text_fields_note"].as_str().unwrap().contains("not exhaustive"), "{v}");
+}
+
 /// Every answer that used text says which layers could not be searched. Here
 /// the second layer (the tiered head) was emitted without a text index.
 #[test]

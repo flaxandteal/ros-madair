@@ -660,6 +660,45 @@ fn column(head: &Path, file: &str, col: &str) -> Vec<Option<String>> {
 /// function) draws on an excluded nodegroup is DROPPED, not re-rendered; one
 /// over kept fields stays. The supplied `point` is dropped when the tier
 /// excludes a geometry of the model.
+/// The node ids a head's text stores say they index (`rm.text.fields`).
+fn text_fields(head: &Path) -> BTreeSet<String> {
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT decode(value) FROM parquet_kv_metadata('{}/text_*.parquet') \
+             WHERE decode(key) = 'rm.text.fields'",
+            head.display()
+        ))
+        .unwrap();
+    let lists: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert!(!lists.is_empty(), "the text stores carry rm.text.fields");
+    lists
+        .iter()
+        .flat_map(|json| serde_json::from_str::<Vec<String>>(json).unwrap())
+        .collect()
+}
+
+/// The text stores' footer lists the fields they index BY NODE ID. Under a tier
+/// it must list the kept string fields and none of the excluded ones — neither
+/// a field of an excluded nodegroup nor one of a nodegroup below it. (The
+/// sentinel scan covers these ids too; this says where they would have been.)
+#[test]
+fn a_tiered_text_store_does_not_list_an_excluded_field_as_indexed() {
+    let full = text_fields(&head("fields-full", None, false));
+    for id in [N_KIND, N_SNOTE, N_CHILDVAL] {
+        assert!(full.contains(id), "control: the untiered head indexes {id}: {full:?}");
+    }
+    let tiered = text_fields(&head("fields-tiered", Some(&tier()), false));
+    assert!(tiered.contains(N_KIND), "a kept string field is listed: {tiered:?}");
+    for id in [N_SNOTE, N_CHILDVAL] {
+        assert!(!tiered.contains(id), "an excluded field's node id is listed: {tiered:?}");
+    }
+}
+
 #[test]
 fn a_descriptor_over_an_excluded_field_is_dropped_and_others_kept() {
     let tiered = head("desc-tiered", Some(&tier()), false);
@@ -795,10 +834,16 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 
 /// The snapshot id of the corpus emitted UNTIERED (flat layout) by the emitter
 /// before the cuts this file tests. None of them may change an untiered head
-/// by a byte. (`a0bf1dc1200b74e8` at 94a8e49; re-taken at 4ae72de, with no
-/// change to the emitter, when the record of a graph-less model joined the
-/// corpus.)
-const SNAPSHOT_UNTIERED_BEFORE: &str = "8ca6a24da4208742";
+/// by a byte.
+///
+/// The id covers every file of that head, so it has been re-taken twice, each
+/// time for a change that was meant to move it and nothing else:
+/// `a0bf1dc1200b74e8` at 94a8e49; at 4ae72de, with no change to the emitter,
+/// when the record of a graph-less model joined the corpus; and on the merge of
+/// that with `fix/text-refusal-facet-base`, whose emitter writes one more
+/// footer key into the text stores (`rm.text.fields`, the fields a store
+/// indexes), so `text_*.parquet` differ by that key and no other file does.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "20f7a11d5f88f9b4";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

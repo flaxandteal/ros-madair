@@ -10,7 +10,7 @@
 #
 # <bench-data> holds text-1M/zipf-head (+ zipf-input) and labels-aat/{head,input,
 # overlay-synonyms}; <mixed-dir> holds the heads emitted from gen_mixed.py's
-# inputs (mixed-base, mixed-overlay, mixed-overlay-notext) and mixed-input/.
+# inputs (mixed-base, mixed-overlay, mixed-overlay-notext, mixed-overlay-notes) and mixed-input/.
 set -euo pipefail
 site=$1; data=$2; mixed=$3
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -21,7 +21,7 @@ link "$data/text-1M/zipf-input/graphs"      "$site/graphs/zipf"
 link "$data/labels-aat/head"                "$site/heads/aat"
 link "$data/labels-aat/overlay-synonyms"    "$site/heads/aat-synonyms"
 link "$data/labels-aat/input/graphs"        "$site/graphs/aat"
-for h in mixed-base mixed-overlay mixed-overlay-notext; do link "$mixed/$h" "$site/heads/$h"; done
+for h in mixed-base mixed-overlay mixed-overlay-notext mixed-overlay-notes; do link "$mixed/$h" "$site/heads/$h"; done
 link "$mixed/mixed-input/base/graphs"       "$site/graphs/mixed"
 link "$repo/crates/ros-madair-wasm/pkg"     "$site/pkg"
 echo "site laid out at $site"

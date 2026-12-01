@@ -46,7 +46,8 @@ pub struct Field {
     pub nodegroup: Option<String>,
     pub datatype: String,
     pub predicate: NodePredicate,
-    /// Whether the full-text index can cover it.
+    /// Whether a text condition can name it: a string field that some layer's
+    /// text index covers.
     pub text: bool,
     /// The field's own node class(es) (its range).
     pub classes: Vec<String>,
@@ -343,13 +344,20 @@ impl Session {
                 list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
             }
         };
-        let models = graphs
+        let mut models: Vec<Model> = graphs
             .into_iter()
             .map(|graph| {
                 let records = counts.get(graph.graph_id()).copied();
                 Model::from_graph(graph, &registry, records)
             })
             .collect();
+        // A string field takes a text filter only if some layer's text index
+        // covers it: a condition restricted to one that none does is refused.
+        for model in &mut models {
+            for field in &mut model.fields {
+                field.text = field.text && reader.text_indexes_field(&model.graph_id, &field.node_id);
+            }
+        }
         Ok(Session {
             reader,
             registry,

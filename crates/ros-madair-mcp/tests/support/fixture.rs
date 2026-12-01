@@ -282,6 +282,21 @@ pub fn emit_docs(
     text: bool,
     render_cache: bool,
 ) -> (PathBuf, PathBuf) {
+    emit_docs_text(tag, graphs, resources, tier, vocab, text.then_some("*"), render_cache)
+}
+
+/// [`emit_docs`], saying WHICH fields the text index covers: `None` = no text
+/// index, `Some("*")` = every string field, `Some("a,b")` = those aliases,
+/// `Some("")` = the record names and descriptions only.
+pub fn emit_docs_text(
+    tag: &str,
+    graphs: Vec<(&'static str, Value)>,
+    resources: Vec<(&'static str, Vec<Value>)>,
+    tier: Option<ros_madair_emit::TierFilter>,
+    vocab: Option<Value>,
+    text: Option<&str>,
+    render_cache: bool,
+) -> (PathBuf, PathBuf) {
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (g, v) in graphs {
@@ -298,10 +313,12 @@ pub fn emit_docs(
     }
     let out = scratch(&format!("{tag}-out"));
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if text {
-        std::env::set_var("ROS_MADAIR_EMIT_TEXT_FIELDS", "*");
-    } else {
-        std::env::remove_var("ROS_MADAIR_EMIT_TEXT_FIELDS");
+    std::env::remove_var("ROS_MADAIR_EMIT_TEXT_FIELDS");
+    std::env::remove_var("ROS_MADAIR_EMIT_TEXT_INDEX");
+    match text {
+        Some("") => std::env::set_var("ROS_MADAIR_EMIT_TEXT_INDEX", "1"),
+        Some(fields) => std::env::set_var("ROS_MADAIR_EMIT_TEXT_FIELDS", fields),
+        None => {}
     }
     if render_cache {
         std::env::remove_var("ROS_MADAIR_EMIT_RENDER_CACHE");
@@ -320,6 +337,7 @@ pub fn emit_docs(
         &mut |_| std::ops::ControlFlow::Continue(()),
     );
     std::env::remove_var("ROS_MADAIR_EMIT_TEXT_FIELDS");
+    std::env::remove_var("ROS_MADAIR_EMIT_TEXT_INDEX");
     std::env::remove_var("ROS_MADAIR_EMIT_RENDER_CACHE");
     result.expect("emit");
     (out, dir.join("graphs"))
@@ -394,6 +412,16 @@ pub fn plain() -> &'static (PathBuf, PathBuf) {
             one(3, "", "Store", 1, &[]),
         ];
         emit_docs("plain", vec![(g, graph)], vec![("building", rs)], None, None, false, false)
+    })
+}
+
+/// The base data with a text index over the record names only: the `label`
+/// string field of every model is NOT indexed.
+pub fn names_only() -> &'static (PathBuf, PathBuf) {
+    static HEAD: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    HEAD.get_or_init(|| {
+        let resources = resources().into_iter().map(|(slug, _, rs)| (slug, rs)).collect();
+        emit_docs_text("names-only", graph_docs(), resources, None, Some(vocabulary()), Some(""), true)
     })
 }
 

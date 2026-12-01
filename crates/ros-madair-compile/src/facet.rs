@@ -23,6 +23,23 @@
 //! gives "resources with any value", hence `missing`. The base set is a
 //! materialized CTE, so it is evaluated once however many facets read it.
 //!
+//! # A query with no `where`
+//!
+//! When the matching set is "every resource of the model(s)" the statement is
+//! shorter in two ways (see [`compile_facets`]):
+//!
+//! - a concept, ordered or forward link facet reads its store WITHOUT the
+//!   `resource_id IN (SELECT … FROM _rm_base)` semijoin. Every row of those
+//!   stores under one of the model's fields belongs to a tile of that model, and
+//!   a resource with a tile is in the base set, so the semijoin removes nothing.
+//!   (This holds for the composed views of a layered reader too: a derived row
+//!   is visible exactly when the tile it came from is.) Always done.
+//! - with [`Capabilities::entry_universe`], `_rm_base` — which then only the
+//!   total, a `model` facet and an inverse link facet read — comes from the
+//!   entry table (`resources`, one row per resource) instead of from `tiles`.
+//!   That is NOT the same set when the entry table lists resources that have no
+//!   tile, so it is the caller's assertion, off by default.
+//!
 //! Result columns: `facet INTEGER` (index into the specs; `-1` for the total),
 //! `row_kind VARCHAR` (`total` | `with_value` | `bucket_count` | `bucket`),
 //! `key VARCHAR`, `label VARCHAR`, `n BIGINT`, `ord BIGINT`.
@@ -40,7 +57,7 @@ use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
 use ros_madair_handlers::ontology::link_properties;
 use ros_madair_query::{
-    FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec, FieldRef, ModelRef,
+    Expr, FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec, FieldRef, ModelRef,
     OntologyExpansion, Query,
 };
 
@@ -61,6 +78,20 @@ pub struct Capabilities {
     pub has_grid: bool,
     pub has_resources: bool,
     pub spatial: bool,
+    /// The entry table (`resources`) lists exactly the resources that count as
+    /// "every resource of a model": for a query with no `where`, take the base
+    /// set from it (`WHERE graph_id = …`) instead of from `tiles`. Reading one
+    /// row per resource instead of every tile row is what makes an unfiltered
+    /// facet cheap over HTTP.
+    ///
+    /// Leave it `false` unless that is known. The two sets differ — and so do
+    /// `total` and every `missing` — whenever the entry table has a row for a
+    /// resource with no tile: an offline slice's reference-grade resources, a
+    /// resource emitted with no tiles, a resource whose every tile a tier's
+    /// field cut removed. With `false` the base set is the one
+    /// `compile_query` gives, so `total` is `count_records`. Ignored without
+    /// `has_resources`, and when the reader has a tier field cut.
+    pub entry_universe: bool,
 }
 
 /// One decoded row of a facet statement (see the module docs for the columns).
@@ -254,8 +285,16 @@ pub fn compile_facets(
         excluded_nodegroups,
         expansion,
     )?;
-    compile_facets_over(
+    // No `where` (or an empty `all`): the matching set is every resource of the
+    // model(s) in scope.
+    let whole = match &query.r#where {
+        None => true,
+        Some(Expr::All(children)) => children.is_empty(),
+        Some(_) => false,
+    };
+    facets_over(
         &base,
+        whole,
         &query.model,
         graph,
         graphs,
@@ -283,6 +322,35 @@ pub fn compile_facets_over(
     expansion: &OntologyExpansion,
     specs: &[FacetSpec],
 ) -> Result<FacetPlan, CompileError> {
+    facets_over(
+        base,
+        false,
+        model,
+        graph,
+        graphs,
+        registry,
+        caps,
+        excluded_nodegroups,
+        expansion,
+        specs,
+    )
+}
+
+/// [`compile_facets_over`]; `whole` says `base` selects every resource of the
+/// model(s) in scope (the module docs say what that allows).
+#[allow(clippy::too_many_arguments)]
+fn facets_over(
+    base: &str,
+    whole: bool,
+    model: &ModelRef,
+    graph: &StaticGraph,
+    graphs: &[&StaticGraph],
+    registry: &ExtensionTypeRegistry,
+    caps: &Capabilities,
+    excluded_nodegroups: &HashSet<String>,
+    expansion: &OntologyExpansion,
+    specs: &[FacetSpec],
+) -> Result<FacetPlan, CompileError> {
     let roots: Vec<&StaticGraph> = match model {
         ModelRef::Id(_) => vec![graph],
         ModelRef::Class(class) => graphs_of_class(graphs, class, expansion)?,
@@ -294,10 +362,19 @@ pub fn compile_facets_over(
         caps,
         excluded: excluded_nodegroups,
         expansion,
+        whole,
+        entry: whole && caps.entry_universe && caps.has_resources && excluded_nodegroups.is_empty(),
     };
-    let mut ctes = vec![format!(
-        "_rm_base AS MATERIALIZED (SELECT resource_id FROM ({base}) t)"
-    )];
+    let mut ctes = vec![if cx.entry {
+        // Not materialized: the total is then a count over the entry table's
+        // `graph_id` alone, with no list of ids built.
+        format!(
+            "_rm_base AS NOT MATERIALIZED (SELECT resource_id FROM resources WHERE {})",
+            cx.root_models("graph_id")
+        )
+    } else {
+        format!("_rm_base AS MATERIALIZED (SELECT resource_id FROM ({base}) t)")
+    }];
     let mut branches = vec![
         "SELECT -1 AS facet, 'total' AS row_kind, CAST(NULL AS VARCHAR) AS key, \
          CAST(NULL AS VARCHAR) AS label, count(*)::BIGINT AS n, 0::BIGINT AS ord FROM _rm_base"
@@ -433,11 +510,33 @@ struct Cx<'a> {
     caps: &'a Capabilities,
     excluded: &'a HashSet<String>,
     expansion: &'a OntologyExpansion,
+    /// The base set is every resource of `roots` (the query has no `where`).
+    whole: bool,
+    /// `whole`, and `_rm_base` is read from the entry table.
+    entry: bool,
 }
 
 const IN_BASE: &str = "IN (SELECT resource_id FROM _rm_base)";
 
 impl Cx<'_> {
+    /// `<col> = '<graph id>'` / `<col> IN (…)` over the models in scope.
+    fn root_models(&self, col: &str) -> String {
+        let ids: Vec<&str> = self.roots.iter().map(|g| g.graphid.as_str()).collect();
+        id_cond(col, &ids)
+    }
+
+    /// ` AND <col> IN (SELECT resource_id FROM _rm_base)`: keep a facet store's
+    /// rows of the matching resources. Empty when the base set is the whole
+    /// model — every row under one of its fields is then a matching resource's
+    /// (module docs).
+    fn in_base(&self, col: &str) -> String {
+        if self.whole {
+            String::new()
+        } else {
+            format!(" AND {col} {IN_BASE}")
+        }
+    }
+
     fn lower(&self, spec: &FacetSpec, f: &str) -> Result<Lowered, CompileError> {
         match spec {
             FacetSpec::Concept {
@@ -463,8 +562,9 @@ impl Cx<'_> {
                 })?;
                 let values = format!(
                     "SELECT DISTINCT resource_id, concept_id AS key FROM concept_index \
-                     WHERE {} AND resource_id {IN_BASE}",
-                    id_cond("node_id", &nodes)
+                     WHERE {}{}",
+                    id_cond("node_id", &nodes),
+                    self.in_base("resource_id")
                 );
                 let ctes = if *rollup {
                     // Ancestors are found per DISTINCT VALUE (a handful of rows
@@ -557,8 +657,9 @@ impl Cx<'_> {
                     ctes: vec![format!(
                         "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, \
                          CAST({case} AS VARCHAR) AS key FROM ordered_index \
-                         WHERE {} AND resource_id {IN_BASE})",
-                        id_cond("node_id", &nodes)
+                         WHERE {}{})",
+                        id_cond("node_id", &nodes),
+                        self.in_base("resource_id")
                     )],
                     key_filter: String::new(),
                     limit: None,
@@ -605,8 +706,9 @@ impl Cx<'_> {
                 if !forward.is_empty() {
                     parts.push(format!(
                         "SELECT src_resource AS resource_id, target_resource AS key FROM edges \
-                         WHERE {} AND src_resource {IN_BASE}",
-                        id_cond("src_node", &forward)
+                         WHERE {}{}",
+                        id_cond("src_node", &forward),
+                        self.in_base("src_resource")
                     ));
                 }
                 if !inverse.is_empty() {
@@ -635,10 +737,17 @@ impl Cx<'_> {
                             .into(),
                     ));
                 }
+                // With the entry table as the base set, "in the base set" is the
+                // same test on the same rows: `graph_id` of a model in scope.
+                let matching = if self.entry {
+                    self.root_models("graph_id")
+                } else {
+                    format!("resource_id {IN_BASE} AND graph_id IS NOT NULL")
+                };
                 Ok(Lowered {
                     ctes: vec![format!(
                         "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, graph_id AS key \
-                         FROM resources WHERE resource_id {IN_BASE} AND graph_id IS NOT NULL)"
+                         FROM resources WHERE {matching})"
                     )],
                     key_filter: String::new(),
                     limit: None,
@@ -823,6 +932,7 @@ mod tests {
         has_grid: false,
         has_resources: true,
         spatial: false,
+        entry_universe: false,
     };
 
     fn query(model: impl Into<ModelRef>) -> Query {
@@ -864,9 +974,136 @@ mod tests {
         }
     }
 
+    /// `specs` over a query WITH a `where` (a link condition), all stores present.
+    fn filtered_plan(specs: &[FacetSpec]) -> FacetPlan {
+        let g = model("g", "");
+        let mut q = query("g");
+        q.r#where = Some(Expr::HasLink {
+            path: "parish".into(),
+            target: None,
+        });
+        compile_facets(
+            &q,
+            &g,
+            &[&g],
+            &ros_madair_handlers::default_registry(),
+            &ALL,
+            &HashSet::new(),
+            &OntologyExpansion::default(),
+            specs,
+        )
+        .expect("compiles")
+    }
+
+    /// With no `where`, the facet stores are read without the semijoin: every row
+    /// under one of the model's fields is a resource of the model. The base set
+    /// (for the total) still comes from `tiles` unless the caller says the entry
+    /// table is the universe.
+    #[test]
+    fn a_query_with_no_where_reads_the_facet_stores_without_the_base_semijoin() {
+        let specs = [
+            concept("period"),
+            FacetSpec::Ordered {
+                field: "built".into(),
+                boundaries: vec![0],
+            },
+            FacetSpec::Link {
+                field: "parish".into(),
+                limit: None,
+            },
+        ];
+        let p = plan(&specs);
+        assert_eq!(p.sql.matches(IN_BASE).count(), 0, "{}", p.sql);
+        assert_eq!(p.sql.matches("FROM tiles").count(), 1, "{}", p.sql);
+        assert!(p.sql.contains("_rm_base AS MATERIALIZED"), "{}", p.sql);
+        assert!(!p.sql.contains("FROM resources"), "{}", p.sql);
+        // An empty `all` is the same query.
+        let g = model("g", "");
+        let mut q = query("g");
+        q.r#where = Some(Expr::All(vec![]));
+        let same = compile_facets(
+            &q,
+            &g,
+            &[&g],
+            &ros_madair_handlers::default_registry(),
+            &ALL,
+            &HashSet::new(),
+            &OntologyExpansion::default(),
+            &specs,
+        )
+        .unwrap();
+        assert_eq!(same.sql.matches(IN_BASE).count(), 0, "{}", same.sql);
+        // A `where` keeps every semijoin.
+        assert_eq!(filtered_plan(&specs).sql.matches(IN_BASE).count(), 3);
+        // A model facet reads the entry table for the base set's resources.
+        let p = plan(&[FacetSpec::Model]);
+        assert_eq!(p.sql.matches(IN_BASE).count(), 1, "{}", p.sql);
+    }
+
+    #[test]
+    fn the_entry_table_is_the_base_set_only_when_the_caller_says_so() {
+        let entry = Capabilities {
+            entry_universe: true,
+            ..ALL
+        };
+        let specs = [concept("period"), FacetSpec::Model];
+        let p = plan_with(&entry, &[], &specs).unwrap();
+        assert!(
+            p.sql.contains(
+                "_rm_base AS NOT MATERIALIZED (SELECT resource_id FROM resources WHERE graph_id = 'g')"
+            ),
+            "{}",
+            p.sql
+        );
+        assert!(!p.sql.contains("FROM tiles"), "{}", p.sql);
+        assert_eq!(p.sql.matches(IN_BASE).count(), 0, "{}", p.sql);
+        assert!(
+            p.sql
+                .contains("graph_id AS key FROM resources WHERE graph_id = 'g')"),
+            "{}",
+            p.sql
+        );
+        // Not without the entry table, and not under a tier's field cut: the
+        // base set is then the one the query lowering gives.
+        for (caps, excluded) in [
+            (
+                Capabilities {
+                    has_resources: false,
+                    ..entry
+                },
+                &[][..],
+            ),
+            (entry, &["ng-label"][..]),
+        ] {
+            let p = plan_with(&caps, excluded, &[concept("period")]).unwrap();
+            assert!(p.sql.contains("FROM tiles"), "{}", p.sql);
+            assert!(!p.sql.contains("FROM resources"), "{}", p.sql);
+        }
+        // Nor for a query with a `where`: its base set is its matching set.
+        let g = model("g", "");
+        let mut q = query("g");
+        q.r#where = Some(Expr::HasLink {
+            path: "parish".into(),
+            target: None,
+        });
+        let p = compile_facets(
+            &q,
+            &g,
+            &[&g],
+            &ros_madair_handlers::default_registry(),
+            &entry,
+            &HashSet::new(),
+            &OntologyExpansion::default(),
+            &specs,
+        )
+        .unwrap();
+        assert!(p.sql.contains("_rm_base AS MATERIALIZED"), "{}", p.sql);
+        assert_eq!(p.sql.matches(IN_BASE).count(), 2, "{}", p.sql);
+    }
+
     #[test]
     fn the_base_set_is_one_materialized_cte_read_by_every_facet() {
-        let p = plan(&[
+        let p = filtered_plan(&[
             concept("period"),
             FacetSpec::Link {
                 field: "parish".into(),
@@ -874,8 +1111,13 @@ mod tests {
             },
         ]);
         assert_eq!(p.sql.matches("_rm_base AS MATERIALIZED").count(), 1);
-        // The model's universe is lowered once, inside that CTE.
-        assert_eq!(p.sql.matches("FROM tiles").count(), 1);
+        // The matching set is lowered once, inside that CTE.
+        assert_eq!(
+            p.sql
+                .matches("FROM edges WHERE src_node = 'n-parish'")
+                .count(),
+            2
+        );
         assert_eq!(p.sql.matches(IN_BASE).count(), 2, "{}", p.sql);
         assert!(p
             .sql

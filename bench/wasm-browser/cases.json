@@ -1,5 +1,5 @@
 {
- "about": "Cases the page (page/harness.js) and the native reader (crates/ros-madair-duck/examples/wasm_browser_native.rs) both answer. `expect` is checked on top of agreement: refused (an error and TextIndex.refusal), gaps (text gaps reported), langs (label languages), text (a label with exactly this text), hits / minHits.",
+ "about": "Cases the page (page/harness.js) and the native reader (crates/ros-madair-duck/examples/wasm_browser_native.rs) both answer. `expect` is checked on top of agreement: refused (an error; a string = the error must contain it), indexRefused (TextIndex.refusal is set), fieldGaps (how many fields a layer's text store lacks), gaps (text gaps reported), langs (label languages), text (a label with exactly this text), hits / minHits.",
  "datasets": {
   "zipf": {
    "layers": [
@@ -37,6 +37,13 @@
    "layers": [
     "mixed-base",
     "mixed-overlay-notext"
+   ],
+   "graphs": "mixed"
+  },
+  "mixed-notes": {
+   "layers": [
+    "mixed-base",
+    "mixed-overlay-notes"
    ],
    "graphs": "mixed"
   }
@@ -354,7 +361,8 @@
     "limit": 20
    },
    "expect": {
-    "refused": true
+    "refused": true,
+    "indexRefused": true
    }
   },
   {
@@ -915,7 +923,7 @@
    }
   },
   {
-   "id": "mixed/search field=notes (not indexed)",
+   "id": "mixed/search field=notes (not indexed): refused",
    "dataset": "mixed",
    "kind": "search",
    "text": "cairn",
@@ -925,6 +933,148 @@
     "fields": [
      "notes"
     ]
+   },
+   "expect": {
+    "refused": "'notes' is not in the text index of any layer"
+   }
+  },
+  {
+   "id": "mixed/search fields=title+notes (notes not indexed): answered, gap reported",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "title",
+     "notes"
+    ]
+   },
+   "expect": {
+    "minHits": 1,
+    "fieldGaps": 1
+   }
+  },
+  {
+   "id": "mixed/ids text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "ids",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "text": {
+      "query": "cairn",
+      "fields": [
+       "notes"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "refused": "'notes' is not in the text index of any layer"
+   }
+  },
+  {
+   "id": "mixed/facet + NOT text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "facets",
+   "query": {
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "measures": [
+     "select_ids"
+    ],
+    "where": {
+     "not": {
+      "text": {
+       "query": "cairn",
+       "fields": [
+        "notes"
+       ]
+      }
+     }
+    }
+   },
+   "facets": [
+    {
+     "concept": {
+      "field": "period"
+     }
+    }
+   ],
+   "expect": {
+    "refused": "Indexed: "
+   }
+  },
+  {
+   "id": "mixed/search field=nonesuch (no such field): its own error",
+   "dataset": "mixed",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "nonesuch"
+    ]
+   },
+   "expect": {
+    "refused": "unknown field alias"
+   }
+  },
+  {
+   "id": "mixed+notes overlay/search field=notes: overlay answers, base is a gap",
+   "dataset": "mixed-notes",
+   "kind": "search",
+   "text": "cairn",
+   "options": {
+    "limit": 20,
+    "model": "b1000000-0000-4000-8000-0000000000a0",
+    "fields": [
+     "notes"
+    ]
+   },
+   "expect": {
+    "minHits": 1,
+    "fieldGaps": 1
+   }
+  },
+  {
+   "id": "zipf/search field=body (store written before rm.text.fields)",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ógseth",
+   "options": {
+    "limit": 20,
+    "model": "9d000000-0000-4000-8000-000000000000",
+    "fields": [
+     "body"
+    ]
+   },
+   "expect": {
+    "minHits": 1,
+    "fieldGaps": 0
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor description (no value anywhere; old store): no hits, not refused",
+   "dataset": "zipf",
+   "kind": "search",
+   "text": "ógseth",
+   "options": {
+    "limit": 20,
+    "fields": [
+     {
+      "descriptor": "description"
+     }
+    ]
+   },
+   "expect": {
+    "hits": 0,
+    "fieldGaps": 0
    }
   },
   {

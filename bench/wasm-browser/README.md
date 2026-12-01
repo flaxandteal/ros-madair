@@ -21,6 +21,36 @@ What it covers: `Compiler.compile` with a `text` filter, `Compiler.compileSearch
 | `schema_dump.mjs`, `sql_diff.mjs` | what two emitters / two packages do differently (format 6 vs 7) |
 | `results/` | the runs below |
 
+## Read this before pointing duckdb-wasm at a head
+
+Two settings of the page, not of Rós Madair, decide what every query costs. Both were measured
+here, at duckdb-wasm 1.32.0 (DuckDB v1.4.3) and 1.33.1-dev57.0 (v1.5.4), on the 148 MB Zipf head.
+
+**1. duckdb-wasm downloads every file whole unless told not to.** With no `db.open(…)` call, the
+first statement that touches an HTTP file fetches all of it with one `GET` and no `Range` header:
+
+```js
+const db = new duckdb.AsyncDuckDB(logger, worker);
+await db.instantiate(wasmUrl);
+await db.open({ filesystem: { forceFullHTTPReads: false } });   // without this: whole files
+```
+
+| Zipf head (8 files, 148,031,271 bytes) | requests | bytes |
+|---|--:|--:|
+| open, duckdb-wasm's defaults | 8 | 148,031,271 (all of it) |
+| open, `forceFullHTTPReads: false` | 34 | 559,910 |
+| then a rare-term search, `forceFullHTTPReads: false` | 3 | 344,064 |
+| then that search, defaults | 0 | 0 (it is all in memory) |
+
+On loopback the whole-file open is the quicker one (1.1–1.3 s against 1.6 s); over a network it
+is 148 MB before the first answer. A site whose files are all small may want the default — then
+say so on purpose.
+
+**2. Name files with `registerFileURL`, not by URL in the SQL.** Both range-read, but with
+`read_parquet('https://…')` every statement issues a `HEAD` for each file it touches, warm runs
+included: 3 to 9 extra requests per search here, where the registered name
+(`db.registerFileURL(name, url, duckdb.DuckDBDataProtocol.HTTP, false)`) issues none.
+
 ## Heads
 
 | dataset | layers | size | what it is for |
@@ -31,6 +61,7 @@ What it covers: `Compiler.compile` with a `text` filter, `Compiler.compileSearch
 | `mixed` | `mixed-base` | 7.0 MiB | 20,000 Sites and 40 Parishes with a concept hierarchy labelled in English and Irish, dates, links and a text index on `title`: every facet kind on one corpus |
 | `mixed2` | `mixed-base` + `mixed-overlay` | | 200 Sites re-emitted, 50 added |
 | `mixed-gap` | `mixed-base` + `mixed-overlay-notext` | | the same overlay emitted without a text index |
+| `mixed-notes` | `mixed-base` + `mixed-overlay-notes` | | the same overlay with `notes` indexed too, over a base that indexes `title` only |
 
 The first two come from `rm-bench-data` (`bench/text`, `bench/terms`); `gen_mixed.py` makes the
 rest.
@@ -61,6 +92,7 @@ E=target/release/ros-madair-emit
 $E $WORK/mixed-input/base    $WORK/mixed-base           --base-uri https://example.org/ --text-fields title
 $E $WORK/mixed-input/overlay $WORK/mixed-overlay        --base-uri https://example.org/ --text-fields title
 $E $WORK/mixed-input/overlay $WORK/mixed-overlay-notext --base-uri https://example.org/
+$E $WORK/mixed-input/overlay $WORK/mixed-overlay-notes  --base-uri https://example.org/ --text-fields title,notes
 
 # 4. the served directory, and the native answers
 bench/wasm-browser/make_site.sh $WORK/site $DATA $WORK
@@ -73,8 +105,9 @@ node bench/wasm-browser/run.mjs --site $WORK/site --tools $TOOLS --duckdb-wasm $
 
 `run.mjs` exits 1 if any case disagrees. Options: `--only <text>` (cases whose id contains it),
 `--http default` (duckdb-wasm's own HTTP settings instead of `forceFullHTTPReads: false`),
-`--files url` (name files to DuckDB by URL instead of `registerFileURL`), `--no-metadata-cache`,
-`--port`, `--browser`.
+`--files url` (name files to DuckDB by URL instead of `registerFileURL`), `--entry-universe`
+(`compileFacets(…, entry_universe = true)`: an unfiltered facet takes its base set from the entry
+table), `--no-metadata-cache`, `--port`, `--browser`.
 
 DuckDB's Parquet reader is an extension in duckdb-wasm. The page looks for it under
 `<site>/ext`; if it is not there `run.mjs` fetches it once from `extensions.duckdb.org` into
@@ -104,8 +137,10 @@ The native example opens the same directories with `DuckReader::open_layers` and
 `search`, `resolve_ids_linked`, `facet_counts_linked`, `vocabulary`, `text_stats` and
 `text_unindexed`. A search passes when the hits are the same resources in the same order with
 scores within 1e-9; ids, facet results (with the quantized boundaries), label rows and text
-statistics must be equal; a refusal must be a refusal on both sides. A case's `expect` adds what
-it is there to show (a refusal, gaps, two languages, a particular label).
+statistics must be equal; a refusal must be a refusal on both sides; and the fields a layer's
+text store lacks (`searchGaps` / `textGaps` in the page, `unindexed_fields` / `text_field_gaps`
+natively) must be the same list. A case's `expect` adds what it is there to show (a refusal and
+what it says, gaps, two languages, a particular label).
 
 The page composes `text_index` and `concept_labels` with the package. For the other views of a
 two-layer dataset it uses its own port of the native reader's `shadow_set_union` /
@@ -113,7 +148,83 @@ two-layer dataset it uses its own port of the native reader's `shadow_set_union`
 layer's concept catalogue, which is only right because the two mixed layers' catalogues are
 identical.
 
-## Results (2026-12-01)
+## Results, second pass: field refusal and the unfiltered facet
+
+`results/pass2/`, on the tree after `fede43b` with the two changes below, 60 cases (the 53 of the
+first pass and 7 for fields the text index does not cover). Same browser, duckdb-wasm
+1.33.1-dev57.0, range reads; the mixed heads re-emitted (their text stores now carry
+`rm.text.fields`; no other file changed by a byte), the Zipf and AAT heads as they were.
+
+| run | what | cases agreeing with native |
+|---|---|--:|
+| `results-before` | `fede43b` as merged, the first pass's 53 cases | 53 of 53 |
+| `results-after-tiles` | this branch, `compileFacets` as before (`entry_universe` not passed) | 60 of 60 |
+| `results-after-entry` | this branch, `--entry-universe` | 60 of 60 |
+
+Package: `ros_madair_wasm_bg.wasm` 1,943,963 bytes (gzip -9: 653,436), +37 KB on the first pass.
+
+**A text request restricted to fields the index does not cover.** `mixed-base` indexes `title`,
+not `notes`:
+
+| case | before | after (native and browser alike) |
+|---|---|---|
+| search, `fields: ["notes"]` | 0 hits, no refusal | refused: `text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).` |
+| `compile` of `{"text": {"query": "cairn", "fields": ["notes"]}}` | compiles; 0 ids | `Compiler.textGaps(query, index)` throws the same message (`compile` itself does not see the index) |
+| facet over `{"not": {"text": {…, "fields": ["notes"]}}}` | counts every record (the `not` excluded nothing) | refused |
+| search, `fields: ["title", "notes"]` | 20 hits | 20 hits, and `searchGaps` = `[{"layer": 0, "store": "<Site>", "field": "notes"}]` |
+| search, `fields: ["notes"]`, base + an overlay that does index `notes` | 20 hits (the overlay's) | 20 hits, gap `[{"layer": 0, …, "field": "notes"}]`: the base's notes were not searched |
+| search, `fields: ["nonesuch"]` | `search: unknown field alias 'nonesuch'` | the same: "no such field" stays its own error |
+| Zipf (a store written before `rm.text.fields`), `fields: ["body"]` / the `description` descriptor, which no record has | 20 hits / 0 hits | the same, no refusal: an old store is read as indexing the descriptors and the fields its statistics list |
+
+**An unfiltered facet.** Cold, from the server log (ms on a loaded laptop):
+
+| case | before: ms, requests, KiB | after, `tiles` base | after, `entry_universe` |
+|---|--:|--:|--:|
+| zipf / concept facet, all 250,000 documents | 9948, 339, 11376 | 9985, 339, 11376 | 2864, 95, 3056 |
+| mixed / concept facet, roll-up | 1229, 35, 992 | 1221, 35, 992 | 288, 7, 208 |
+| mixed / concept facet, own values | 1227, 35, 992 | 1208, 35, 992 | 269, 7, 208 |
+| mixed / ordered facet | 1227, 35, 992 | 1217, 35, 992 | 264, 7, 208 |
+| mixed / link facet, top 10 | 1306, 37, 1024 | 1297, 37, 1024 | 347, 9, 240 |
+| mixed / model facet | 1182, 33, 931 | 1161, 33, 931 | 175, 5, 195 |
+| mixed + overlay / concept facet, roll-up | 1296, 36, 1008 | 1302, 36, 1008 | 371, 11, 387 |
+| mixed + overlay / model facet | 1258, 34, 947 | 1248, 34, 947 | 212, 5, 195 |
+| aat / concept facet, roll-up (1.5 MiB head) | 473, 7, 438 | 541, 9, 477 | 470, 8, 461 |
+| zipf / concept facet + text filter | 1808, 71, 2912 | 1792, 71, 2912 | 1776, 71, 2912 |
+| mixed / 4 facets + filters | 614, 20, 723 | 632, 20, 723 | 628, 20, 723 |
+
+What changed, and what did not:
+
+- With no `where`, the facet stores are now read without the semijoin to the base set (always;
+  same answers). Over HTTP that alone saves nothing: the base set is still needed for the
+  `total`, and reading it from `tiles` is the 277 requests. On the tiny AAT head the stores'
+  columns are read in another order, which costs two more small requests.
+- With `entry_universe` the base set is the entry table's `graph_id`, counted without building a
+  list of ids: the Zipf case drops to 95 requests (62 of them the concept store itself) and
+  3.0 MiB. A facet with a filter is untouched.
+- `entry_universe` is the caller's assertion that every entry row is a resource with tiles. It
+  holds for these heads (the answers are the native reader's). It does not for an offline slice
+  (its reference-grade resources have entry rows and no tiles) or a head with tile-less
+  resources: `total` and `missing` then count those rows. Off by default.
+
+Natively (`facet_bench`, 8 threads, p50 of 20 warm runs, best of 2 runs at 1M and 3 at 10M; the
+machine was running other builds, and single runs of the unfiltered link cases jumped to 1–2 s
+under any of the three plans):
+
+| case | 1M: reference / default / entry ms | 10M: reference / default / entry ms |
+|---|--:|--:|
+| role / all Buildings | 24.2 / 13.1 / 10.7 | 143.2 / 91.0 / 68.7 |
+| keyholder top 10 / all Buildings | 41.2 / 34.0 / 30.5 | 333.9 / 299.3 / 251.2 |
+| member_of top 10 / all Persons | 20.5 / 15.7 / 13.7 | 196.6 / 143.1 / 107.5 |
+| role + keyholder top 10, one request | 46.4 / 37.2 / 34.9 | 412.3 / 346.6 / 298.5 |
+| role / Buildings in a bbox of 10,000 | 11.7 / 11.4 / 11.3 | 37.6 / 37.7 / 37.6 |
+| role / two-hop filter | 16.8 / 16.1 / 17.6 | 84.8 / 83.9 / 84.7 |
+| role / C1 (concept and bbox) | 11.4 / 11.5 / 11.2 | 47.4 / 47.1 / 48.0 |
+
+"reference" is the statement as it was (`DuckReader::facet_counts_reference_plan`), "default"
+what `facet_counts` now runs, "entry" `facet_counts_from_entry_table`. All three gave the same
+answers on both corpora. Filtered cases are the same statement under all three.
+
+## Results, first pass (2026-12-01)
 
 Headless Chromium 156.0.8078.4 (Playwright 1.64.0), Linux, loopback, on a laptop running two
 other builds: the times are indicative, the requests and bytes exact.
@@ -190,17 +301,18 @@ No warm run made a request.
 
 ## Findings
 
-1. No disagreement with the native reader in 53 cases at two DuckDB versions. No bug was found in
-   `crates/ros-madair-wasm`, and it was not changed.
+1. No disagreement with the native reader in 53 cases at two DuckDB versions (60 in the second
+   pass). No bug was found in `crates/ros-madair-wasm`.
 2. The package composes layers for `text_index` and `concept_labels` only. There is no export for
    the layered `tiles`, `concept_index`, `ordered_index`, `edges`, `grid`, `resources` or
    `concepts` views, so facets and filters over a stack need the page to write them (as the
    harness does, for identical catalogues only).
 3. A search restricted to a string field that was not indexed (`mixed/search field=notes`)
-   returns no hits and no refusal, in the native reader and in the browser. Only a head or layer
-   with no text store at all is refused or listed in `gaps`.
-4. duckdb-wasm's default HTTP mode downloads every file whole (above).
-5. An unfiltered facet over a large model is hundreds of requests (above).
+   returned no hits and no refusal, in the native reader and in the browser. Fixed in the second
+   pass: it is refused, naming what is indexed.
+4. duckdb-wasm's default HTTP mode downloads every file whole (top of this file).
+5. An unfiltered facet over a large model is hundreds of requests. The second pass's
+   `entry_universe` takes it from 339 to 95 on the Zipf head, where the caller can assert it.
 
 ## Format 6 vs 7
 

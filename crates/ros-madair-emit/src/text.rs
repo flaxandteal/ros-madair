@@ -26,7 +26,7 @@ use alizarin_core::graph::{StaticGraph, StaticResource};
 use duckdb::{params, Connection};
 use ros_madair_format::text::{
     is_text_datatype, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION,
-    FIELD_NAME, KV_STATS, KV_TOKENIZER, TOKENIZER_ID,
+    FIELD_NAME, KV_FIELDS, KV_STATS, KV_TOKENIZER, TOKENIZER_ID,
 };
 
 use crate::parquet::StageAppenders;
@@ -123,12 +123,15 @@ impl TextIndexConfig {
 /// unless a model's index is on). `text_stage` holds the postings;
 /// `text_docs_stage` one row per (resource, field) with the field's length, which
 /// the corpus statistics are summed from without touching the postings.
+/// `text_fields_stage` lists the fields a model's index covers
+/// ([`stage_indexed_fields`]), with or without a posting.
 pub(crate) const STAGE_DDL: &str = "
     CREATE TABLE text_stage (
       model_slug VARCHAR, term VARCHAR, resource_id VARCHAR, nodegroup_id VARCHAR,
       node_id VARCHAR, tf INTEGER, dl INTEGER, seq UBIGINT);
     CREATE TABLE text_docs_stage (
-      model_slug VARCHAR, resource_id VARCHAR, node_id VARCHAR, dl INTEGER);";
+      model_slug VARCHAR, resource_id VARCHAR, node_id VARCHAR, dl INTEGER);
+    CREATE TABLE text_fields_stage (model_slug VARCHAR, node_id VARCHAR);";
 
 /// The plain strings inside a string-node value: a bare string
 /// (`non-localized-string`), or Arches' localised object
@@ -279,11 +282,75 @@ fn stage_stats(conn: &Connection, slug: &str) -> Result<TextStats, EmitError> {
     Ok(stats)
 }
 
-/// The `KV_METADATA` clause carrying the tokeniser id and `stats`.
-pub(crate) fn kv_metadata(stats: &TextStats) -> Result<String, EmitError> {
+/// The `node_id`s `cfg` indexes for `graph`, sorted: the descriptors and the
+/// selected string nodes, whether or not any resource has a value for them.
+/// A node in `exclude_nodegroups` (the tier's field cut) is not indexed and is
+/// not listed — its id must not reach the file.
+pub(crate) fn indexed_fields(
+    cfg: &TextIndexConfig,
+    graph: &StaticGraph,
+    exclude_nodegroups: &HashSet<String>,
+) -> Vec<String> {
+    let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    if cfg.descriptors {
+        out.insert(FIELD_NAME.to_string());
+        out.insert(FIELD_DESCRIPTION.to_string());
+    }
+    for node in graph.nodes_slice() {
+        if !is_text_datatype(&node.datatype) {
+            continue;
+        }
+        let Some(ng) = node.nodegroup_id.as_deref() else {
+            continue;
+        };
+        if exclude_nodegroups.contains(ng) {
+            continue;
+        }
+        let wanted = cfg.all_string_nodes
+            || node
+                .alias
+                .as_deref()
+                .is_some_and(|a| cfg.fields.iter().any(|f| f == a));
+        if wanted {
+            out.insert(node.nodeid.clone());
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Record [`indexed_fields`] for one model in the stage, for
+/// [`write_text_store`] to put in the store's footer ([`KV_FIELDS`]). Called
+/// once per model whose index is on, before its store is written.
+pub(crate) fn stage_indexed_fields(
+    conn: &Connection,
+    slug: &str,
+    graph: &StaticGraph,
+    cfg: &TextIndexConfig,
+    exclude_nodegroups: &HashSet<String>,
+) -> Result<(), EmitError> {
+    conn.execute(
+        "DELETE FROM text_fields_stage WHERE model_slug = ?",
+        params![slug],
+    )?;
+    for node in indexed_fields(cfg, graph, exclude_nodegroups) {
+        conn.execute(
+            "INSERT INTO text_fields_stage VALUES (?, ?)",
+            params![slug, node],
+        )?;
+    }
+    Ok(())
+}
+
+/// The `KV_METADATA` clause carrying the tokeniser id, `stats` and — when the
+/// model's indexed fields were staged — which fields the store indexes.
+pub(crate) fn kv_metadata(stats: &TextStats, fields: Option<&[String]>) -> Result<String, EmitError> {
     let lit = |s: &str| s.replace('\'', "''");
+    let fields = match fields {
+        Some(fields) => format!(", '{}': '{}'", KV_FIELDS, lit(&serde_json::to_string(fields)?)),
+        None => String::new(),
+    };
     Ok(format!(
-        "KV_METADATA {{'{}': '{}', '{}': '{}'}}",
+        "KV_METADATA {{'{}': '{}', '{}': '{}'{fields}}}",
         KV_TOKENIZER,
         lit(TOKENIZER_ID),
         KV_STATS,
@@ -322,6 +389,15 @@ pub(crate) fn write_text_store(
     let started = std::time::Instant::now();
     let stats = stage_stats(conn, slug)?;
     let stats_secs = started.elapsed().as_secs_f64();
+    // The indexed fields, if the caller staged them (`stage_indexed_fields`).
+    let fields: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT node_id FROM text_fields_stage WHERE model_slug = ? ORDER BY node_id",
+        )?;
+        let rows = stmt.query_map(params![slug], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let fields = (!fields.is_empty()).then_some(fields.as_slice());
     let copy = format!(
         "COPY (SELECT term, resource_id, '{gid}' AS graph_id, nodegroup_id, node_id, tf, dl \
          FROM text_stage WHERE model_slug = '{slug}' \
@@ -331,7 +407,7 @@ pub(crate) fn write_text_store(
         gid = lit(graph_id),
         slug = lit(slug),
         path = lit(&path.display().to_string()),
-        kv = kv_metadata(&stats)?,
+        kv = kv_metadata(&stats, fields)?,
     );
     if let Err(first) = conn.execute_batch(&copy) {
         // The postings are the emitter's LARGEST sort by row count (one row per
@@ -397,7 +473,7 @@ mod tests {
         let mut stats = TextStats { docs: 1, ..Default::default() };
         stats.fields.insert("o'node".into(), FieldStats { docs: 1, len: 2 });
         assert_eq!(
-            kv_metadata(&stats).unwrap(),
+            kv_metadata(&stats, None).unwrap(),
             "KV_METADATA {'rm.text.tokenizer': 'rm-fold-1', 'rm.text.stats': \
              '{\"docs\":1,\"fields\":{\"o''node\":{\"docs\":1,\"len\":2}}}'}"
         );

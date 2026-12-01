@@ -15,6 +15,22 @@ reader (`bench/wasm-browser/results/`). The consumer read for the integration as
 cairn-world's `explorer/query-engine.mjs`, `engine-sql.mjs`, `store.mjs`, `finder.mjs` and
 `src/search-index.mjs`.
 
+## Before anything else: two duckdb-wasm settings
+
+Neither is a Rós Madair change, and both decide what a page costs more than anything in this
+document. Measured in Chromium at duckdb-wasm 1.32.0 and 1.33.1-dev57.0 on a 148 MB head
+(`bench/wasm-browser/README.md`).
+
+1. **duckdb-wasm fetches every HTTP file whole unless
+   `await db.open({ filesystem: { forceFullHTTPReads: false } })` is called** after
+   `db.instantiate(…)`. With its defaults, opening the head was 8 `GET`s with no `Range` header
+   for all 148,031,271 bytes; with the setting, 34 requests and 559,910 bytes, and a rare-term
+   search after it 3 requests and 344,064 bytes. cairn-world's `query-engine.mjs` does not make
+   the call.
+2. **Name files with `db.registerFileURL(name, url, DuckDBDataProtocol.HTTP, false)`, not by URL
+   in the SQL.** By URL, every statement issues a `HEAD` for each file it touches, warm ones
+   included (3 to 9 per search here); by registered name, none.
+
 ## Read first
 
 - **Nothing a format-6 browser consumer reads was removed, renamed or re-typed.** Every existing
@@ -75,8 +91,13 @@ summary.parquet         src_graph, src_model_class VARCHAR[], src_node, src_node
 concept_labels.parquet  concept_id, collection_id, lang, kind, text, value_id, parent_id,
                         depth INTEGER            kind: collection | pref | alt | hidden | note
 text_<graphid>.parquet  term, resource_id, graph_id, nodegroup_id, node_id, tf INTEGER, dl INTEGER
-                        sorted by term; footer key-values rm.text.tokenizer, rm.text.stats
+                        sorted by term; footer key-values rm.text.tokenizer, rm.text.stats,
+                        rm.text.fields (the node ids the store indexes, with or without a posting)
 ```
+
+`rm.text.fields` is what lets a reader refuse a request for a field that is not indexed without
+refusing one for a field that merely has no values. A text store written before the key existed
+is read as indexing the record name and description and the fields its statistics list.
 
 `ros_madair_format` documents each (`SUMMARY_FILE`, `CONCEPT_LABELS_FILE`, `text`).
 
@@ -105,19 +126,20 @@ upgrade (the catalogue's `value_ids` column maps one to the other). Inputs with 
 | `Compiler.compile(queryJson, has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial)` | yes | same signature; SQL differs for two shapes (below) |
 | `compile(graphsJson, queryJson, …)` (one-shot) | yes | unchanged |
 | `cells_in_box(min_lng, min_lat, max_lng, max_lat)` | yes | unchanged (same cells) |
-| `Compiler.compileFacets(queryJson, facetsJson, has_catalog, has_edges, has_concept_index, has_ordered, has_grid, has_resources, spatial)` → `FacetPlan` | – | new |
+| `Compiler.compileFacets(queryJson, facetsJson, has_catalog, has_edges, has_concept_index, has_ordered, has_grid, has_resources, spatial, entry_universe?)` → `FacetPlan` | – | new |
 | `FacetPlan.sql`, `FacetPlan.assemble(rowsJson)` | – | new |
 | `Compiler.quantizeOrdered(model, alias, raw)` → decimal string | – | new |
 | `Compiler.compileSearch(text, optionsJson, textIndex, has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial)` → SQL or `undefined` | – | new |
 | `new TextIndex(layersJson)`; `.viewSql`, `.layerCount`, `.footerSql(i)`, `.addFooters(i, rowsJson)`, `.gaps`, `.refusal`, `.require()`, `.stats` | – | new |
+| `Compiler.searchGaps(optionsJson, textIndex)`, `Compiler.textGaps(queryJson, textIndex)` → JSON array of `{layer, store, field}` | – | new |
 | `tokenize(text)`, `textTokenizerId()` | – | new |
 | `conceptLabelsViewSql(layersJson)` | – | new |
 
 Nothing was removed or renamed. The package's `package.json` version on this branch is still
 `0.1.0-alpha.34`; it becomes the release version when the workspace version is bumped.
 
-Size: `ros_madair_wasm_bg.wasm` is 1,906,878 bytes (637,416 gzip -9) against 1,494,318
-(486,915) published at alpha.34: +28% raw, +31% gzipped. Built as the release workflow builds it
+Size: `ros_madair_wasm_bg.wasm` is 1,943,963 bytes (653,436 gzip -9) against 1,494,318
+(486,915) published at alpha.34: +30% raw, +34% gzipped. Built as the release workflow builds it
 (`wasm-pack build crates/ros-madair-wasm --target web --release --no-opt`, wasm-pack 0.13.1,
 rustc 1.91.1).
 
@@ -146,7 +168,7 @@ without reconciling the two**), `text_index` (from `TextIndex.viewSql`) and `con
 
 ## Using the new exports in a page
 
-Verified in Chromium against the native reader (53 cases, see the results): ranked search (one
+Verified in Chromium against the native reader (60 cases, see the results): ranked search (one
 term, several, prefix, restricted to a field, with a structured filter), the `text` filter in
 `Compiler.compile`, concept facets (roll-up, own values, `under`), an ordered facet with
 `quantizeOrdered` boundaries, a link facet, a model facet, several facets with a text filter in
@@ -159,8 +181,10 @@ Things the harness had to get right, in the order a page meets them:
    (or `Number(…)`) first. `quantizeOrdered` returns a decimal string; splice it into the facets
    JSON as a bare number rather than passing it through a JS number.
 2. **Footers before searching.** `TextIndex.refusal` is set until every layer with a text store
-   has had `addFooters`. `compileSearch` throws the same message. `Compiler.compile` does not
-   check: call `TextIndex.require()` before running a query with a `text` filter.
+   has had `addFooters`. `compileSearch` throws the same message. `Compiler.compile` and
+   `compileFacets` do not see the index: call `Compiler.textGaps(queryJson, index)` before
+   running a query with a `text` filter. It throws what `TextIndex.require()` would, and also
+   when a condition names only fields the index does not cover.
 3. **File names.** `TextIndex` derives a layer's stores from the first path segment that starts
    `tiles_` / `resources_`, so files may be registered names (`layer/tiles_<gid>.parquet`) or URLs.
 4. **A head with no text index** gives `viewSql === undefined`, a `refusal`, and one `gaps` entry
@@ -176,14 +200,30 @@ Two limits a consumer should know about:
   harness ports the native reader's two shadow-set compositions (about 25 lines of JavaScript)
   and its answers then match the native reader's over base + overlay; it does **not** port the
   catalogue composition for layers whose catalogues differ (`register_layered_concepts`).
-- **A field the emit did not index.** A search restricted to a string field that exists in the
-  model but was left out of `--text-fields` returns no hits and no refusal, natively and in the
-  browser alike. `TextIndex.stats.fields` lists the indexed node ids; check it before offering a
-  field.
+- **A field the emit did not index.** A search (`fields`) or a `text` condition restricted to a
+  string field that was left out of `--text-fields` is refused, natively and in the browser:
+  `text search refused: 'notes' is not in the text index of any layer, so restricting the search
+  to it could match nothing. Indexed: {"descriptor": "description"}, {"descriptor": "name"},
+  'title'. …`. (At first measurement it answered "no hits", and under a `not` excluded nothing.)
+  When only some layers' text stores cover the field the request is answered and
+  `searchGaps` / `textGaps` list `{layer, store, field}` for the layers that do not; show that
+  beside `TextIndex.gaps`. A field the model does not have, and a field that is not a string,
+  remain their own errors.
+- **An unfiltered facet.** With no `where`, the statement needs "every resource of the model"
+  for its `total`, and takes it from `tiles`: two columns of every tile row group (277 of the 339
+  requests of a facet over a 250,000-resource model). Passing `entry_universe = true` as the
+  last argument of `compileFacets` takes it from the `resources` view instead (95 requests in
+  that case, 7 instead of 35 on a 20,000-resource head). Pass it only when every row of the
+  entry table is a resource with tiles: an offline slice's reference-grade resources, and any
+  resource emitted with no tiles, would otherwise be counted in `total` and `missing` although
+  `compile` does not return them. It needs RM's entry table behind `resources` (see the warning
+  about that view's name above).
 
 ## duckdb-wasm
 
 Measured with 1.32.0 (DuckDB v1.4.3, cairn-world's pin) and 1.33.1-dev57.0 (v1.5.4), Chromium.
+The two settings at the top of this document, in more detail, and what else the request log
+showed.
 
 - **Whole-file reads are the default.** With no `db.open(…)` call, the first statement that
   touches a file registered with `registerFileURL(name, url, DuckDBDataProtocol.HTTP, false)`

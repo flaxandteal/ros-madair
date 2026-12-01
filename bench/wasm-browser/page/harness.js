@@ -143,8 +143,6 @@ async function openDataset(name) {
   return { db, conn, worker, q, version, views, textIndex, compiler, caps, hasResources: !!views.resources };
 }
 
-const usesText = v => v && typeof v === 'object' && (Array.isArray(v) ? v.some(usesText) : ('text' in v) || Object.values(v).some(usesText));
-
 // One case's answer, in the shape the native example writes.
 async function answer(c, o) {
   const gaps = () => JSON.parse(o.textIndex.gaps);
@@ -152,15 +150,19 @@ async function answer(c, o) {
     case 'search': {
       const sql = o.compiler.compileSearch(c.text, JSON.stringify(c.options ?? {}), o.textIndex, ...o.caps);
       const hits = sql ? await o.q(sql) : [];
-      return { hits, gaps: gaps() };
+      // The fields named that some layer's text store does not index.
+      const fieldGaps = JSON.parse(o.compiler.searchGaps(JSON.stringify(c.options ?? {}), o.textIndex));
+      return { hits, gaps: gaps(), field_gaps: fieldGaps };
     }
     case 'ids': {
-      if (usesText(c.query.where)) o.textIndex.require();
+      // `compile` does not see the text index: textGaps refuses what it cannot
+      // answer (no index; a condition on fields no layer indexes).
+      const fieldGaps = JSON.parse(o.compiler.textGaps(JSON.stringify(c.query), o.textIndex));
       const sql = o.compiler.compile(JSON.stringify(c.query), ...o.caps);
-      return { ids: (await o.q(sql)).map(r => r.resource_id).sort() };
+      return { ids: (await o.q(sql)).map(r => r.resource_id).sort(), field_gaps: fieldGaps };
     }
     case 'facets': {
-      if (usesText(c.query.where)) o.textIndex.require();
+      const fieldGaps = JSON.parse(o.compiler.textGaps(JSON.stringify(c.query), o.textIndex));
       let facets = JSON.stringify(c.facets);
       let boundaries = null;
       if (c.quantize) {
@@ -173,12 +175,15 @@ async function answer(c, o) {
         facets = JSON.stringify(specs).replace('"@@B@@"', `[${boundaries.join(',')}]`);
       }
       const [cat, edges, cidx, ord, grid, spatial] = o.caps;
-      const plan = o.compiler.compileFacets(JSON.stringify(c.query), facets, cat, edges, cidx, ord, grid, o.hasResources, spatial);
+      // site.entryUniverse: for a query with no `where`, "every resource of the
+      // model" from the entry table instead of from the tiles. Right for these
+      // heads (every entry row has tiles); not for an offline slice.
+      const plan = o.compiler.compileFacets(JSON.stringify(c.query), facets, cat, edges, cidx, ord, grid, o.hasResources, spatial, !!site.entryUniverse);
       const rows = (await o.conn.query(plan.sql)).toArray().map(r => {
         const j = r.toJSON();
         return { facet: String(j.facet), row_kind: j.row_kind, key: j.key ?? null, label: j.label ?? null, n: String(j.n) };
       });
-      return { results: JSON.parse(plan.assemble(JSON.stringify(rows))), boundaries };
+      return { results: JSON.parse(plan.assemble(JSON.stringify(rows))), boundaries, field_gaps: fieldGaps };
     }
     case 'labels': {
       if (!o.views.concept_labels) return { has_labels_view: false, rows: [] };

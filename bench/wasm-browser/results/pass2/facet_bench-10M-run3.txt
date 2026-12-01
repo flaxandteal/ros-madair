@@ -1,0 +1,14 @@
+corpus <rm-bench-data>/10M | layers 1 | threads 8 | 20 warm runs
+case                                                           total  count p50  count p95  facet p50  facet p95    ref p50  entry p50     buckets
+role / all Buildings                                          767760      27.21      28.16      92.27      93.94     143.19      69.66  =  5 of 5 (top 460657, missing 0)
+role / Buildings in bbox F2@10                                    10      19.46      19.72      33.61      34.26      33.87      33.77  =  2 of 2 (top 8, missing 0)
+role / Buildings in bbox F2@100                                  100      19.30      20.62      35.51      36.28      35.48      34.92  =  5 of 5 (top 65, missing 0)
+role / Buildings in bbox F2@1000                                1002      19.51      20.26      35.99      39.21      35.73      35.65  =  5 of 5 (top 620, missing 0)
+role / Buildings in bbox F2@10000                              10001      19.93      20.59      37.69      39.21      37.66      37.84  =  5 of 5 (top 6051, missing 0)
+role / Buildings in bbox F2@100000                            100004      21.86      23.18      49.38      50.54      49.02      49.17  =  5 of 5 (top 59886, missing 0)
+role / Buildings -keyholder-> Person -member_of-> seed Org     17226      41.06      42.58      83.90      89.53      85.52      87.57  =  5 of 5 (top 10208, missing 0)
+keyholder top 10 / all Buildings                              767760      36.14      39.91     299.31     330.20    2062.16     266.08  =  10 of 570768 (top 9639, missing 192010)
+member_of top 10 / all Persons                                767760      32.54      33.32     149.55     158.75     196.63     117.33  =  10 of 76763 (top 11853, missing 255181)
+role + keyholder top 10 / all Buildings (one request)         767760      31.94      32.52     348.28     361.88     441.19     338.22  =  5 of 5 (top 460657, missing 0); 10 of 570768 (top 9639, missing 192010)
+role / C1 (role = Shelter in the C1 bbox)                       7967      34.31      38.48      58.08      61.08      56.03      56.51  =  1 of 1 (top 7967, missing 0)
+wrote <rm-bench-data>/wasm-browser/p2/facet_bench-10M-c.json

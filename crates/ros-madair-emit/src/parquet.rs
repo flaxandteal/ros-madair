@@ -678,6 +678,9 @@ pub fn write_model_parquet(
     }
     appenders.finish()?;
     write_ng_sidecar(&ng_intervals, cfg, path)?;
+    if let Some(text_cfg) = &cfg.text {
+        crate::text::stage_indexed_fields(&stage.conn, slug, graph, text_cfg, &no_exclusions)?;
+    }
     let summary = stage.write_model(slug, &graph.graphid, cfg, path)?;
     drop(stage);
     let _ = fs::remove_dir_all(&scratch);
@@ -2258,6 +2261,9 @@ pub fn emit_parquet_with_progress(
         // (hyphens kept) so it matches the graph id everywhere else.
         let path = out.join(format!("tiles_{}.parquet", m.graph.graphid));
         write_ng_sidecar(&ng_intervals[i], &cfgs[i], &path)?;
+        if let Some(text_cfg) = &cfgs[i].text {
+            crate::text::stage_indexed_fields(&stage.conn, &m.slug, &m.graph, text_cfg, exclude_ngs)?;
+        }
         summaries.push(stage.write_model(&m.slug, &m.graph.graphid, &cfgs[i], &path)?);
     }
     // The relationship summary (FORMAT_VERSION 7): one small file per head, over
