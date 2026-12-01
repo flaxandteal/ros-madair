@@ -29,7 +29,12 @@ const RESOURCES: usize = 600;
 /// as produced by the emitter at commit 8b76387 — the last commit before the
 /// index existed (`ros-madair-emit <input> <out>`, default flags). If this test
 /// fails, an index-off emit no longer writes the bytes it used to.
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "5957f462c731db76";
+///
+/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
+/// format 7 emitter the same input differs only in `manifest.format_version` and
+/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
+/// `"5957f462c731db76"`.
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "7ef3741ee1f3b6d3";
 
 const WORDS: &[&str] = &[
     "abhainn", "Áth", "baile", "Béal", "caisleán", "droichead", "éan", "fada", "gleann",

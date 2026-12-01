@@ -322,7 +322,12 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 /// geometry, links and their title cache all present) by the emitter at commit
 /// b3b2ba5, the last before the cuts above reached the per-resource columns.
 /// They must not change an untiered head by a byte.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "112bf65c4b459cd3";
+///
+/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
+/// format 7 emitter the same input differs only in `manifest.format_version` and
+/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
+/// `"112bf65c4b459cd3"`.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "654226be028a45c0";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

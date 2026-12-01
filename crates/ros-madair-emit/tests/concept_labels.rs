@@ -81,7 +81,12 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 /// (`ros-madair-emit <input> <out>`, default flags). If
 /// [`the_off_switch_restores_the_head_from_before_the_file_existed`] fails, an
 /// emit with the labels off no longer writes the bytes it used to.
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "bc751d63b70677b1";
+///
+/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
+/// format 7 emitter the same input differs only in `manifest.format_version` and
+/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
+/// `"bc751d63b70677b1"`.
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "c1c8ff3b34340dc3";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -833,7 +838,12 @@ fn no_catalogue_no_labels_file() {
 /// The snapshot id of [`write_tier_corpus`] emitted UNTIERED (default flags,
 /// labels on) by the emitter at commit b3b2ba5 — the last commit before a tier
 /// cut the vocabulary. The cut must not change an untiered head by a byte.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "34f45c5955daf097";
+///
+/// Re-pinned at FORMAT_VERSION 8, which moves every snapshot id: against the
+/// format 7 emitter the same input differs only in `manifest.format_version` and
+/// in the `ordered_*.parquet` files (their new columns). The format 7 value was
+/// `"34f45c5955daf097"`.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "405821a7c5fc0a36";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {
