@@ -346,6 +346,34 @@ Store size and emit:
   were re-pinned: against the format 7 emitter the same input differs only in
   `manifest.format_version` and the `ordered_*.parquet` files.
 
+## In a browser, and after the merge with `feat/multihop`
+
+- **Browser.** `bench/wasm-browser` runs 18 date cases (range with overlap, in a year, ranges
+  only open values can match, an interval as an endpoint, `before`, `after`, a spanning facet
+  with and without a filter; on a single head and on base + overlay) in headless Chromium with
+  duckdb-wasm over HTTP: 78 of 78 cases agree with the native reader, with either facet plan.
+  The range only open-start values can match costs one 16 KiB request. Table in
+  `bench/wasm-browser/README.md`, "third pass".
+- **Unfiltered facets without the base semijoin** (`fix/text-refusal-facet-base`). Both arms of
+  the ordered facet (spanning for dates, one bucket for numbers) take the semijoin from
+  `in_base`, so with no `where` they read the store alone. `facets.rs` compares the default,
+  entry-table and reference plans on a spanning `edtf` facet (a year, an interval, an open
+  start, an open end, a season, an unreadable set) on one layer, under an overlay that clears,
+  closes and replaces such values, and over a full head under a tiered one, and checks each
+  against the fixture table.
+- **Tier** (`fix/tier-cut-rest`, `fix/layered-reader`). `tier_absence.rs` now carries dated
+  fields in an excluded nodegroup, in a nodegroup under it, and in the excluded model, with
+  values that cannot be indexed (they would be `date_coverage` examples) and one that is (its
+  day number would be a `q_lo`): the absence scan finds none of them, nor their node ids, in a
+  tiered head, flat or partitioned. In a stack of the full head under the tiered one (either
+  order), a date `Range` / `Before` / `After` / `OnTile` / `Not`, and a date facet under all
+  three plans, are refused for those fields and for the excluded model.
+- **Two reader fixes the stack case needed.** The composed `ordered_index` of such a stack still
+  holds the full layer's rows, and its manifest still lists the excluded fields:
+  `date_qualifiers()` now leaves out excluded nodegroups and the records of excluded models, and
+  `date_coverage()` leaves out the fields of an excluded MODEL as it already did those of an
+  excluded nodegroup.
+
 ## What else the alizarin 153 pin changed
 
 Not dates, but it rides in the same re-emit, so it is recorded here:

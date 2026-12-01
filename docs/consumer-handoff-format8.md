@@ -1,9 +1,38 @@
-# Format 8 for consumers: dates are intervals
+# Rós Madair — consumer handoff (format 7 → format 8): dates are intervals
 
-**From:** Rós Madair, `feat/date-intervals` (format 8, alizarin pins `=2.0.0-alpha.153`).
-**Audience:** anyone who reads RM heads: a duckdb-wasm page using the `ros-madair` wasm
-compiler, a page or script with its own SQL over the Parquet, and anyone running the emit binary.
-**Stands alone.** Design and measurements: `docs/design/date-intervals.md`.
+For a downstream integrator moving from a format 7 head and package to format 8 (alizarin pins
+`=2.0.0-alpha.153`): a duckdb-wasm page using the `ros-madair` wasm compiler, a page or script
+with its own SQL over the Parquet, and anyone running the emit binary.
+
+**The pair.** `docs/consumer-handoff-format7.md` is the 6 → 7 step (the summary, the text index,
+the vocabulary file, facets, the package's exports); this is the 7 → 8 step. Coming from format
+6, read that one, then this one; where they disagree, this one is later. Design and
+measurements: `docs/design/date-intervals.md`.
+
+## Before anything else: two duckdb-wasm settings
+
+Not a Rós Madair change, and still what decides the cost of every query on a page (measured in
+Chromium, `bench/wasm-browser/README.md`; the detail is in the format 7 note):
+
+1. **duckdb-wasm fetches every HTTP file WHOLE unless
+   `await db.open({ filesystem: { forceFullHTTPReads: false } })` is called** after
+   `db.instantiate(…)`. On a 148 MB head: 148 MB at open with its defaults, 560 KB with the
+   setting. Every request and byte count below assumes it.
+2. **Name files with `db.registerFileURL(name, url, DuckDBDataProtocol.HTTP, false)`**, not by
+   URL in the SQL, or every statement issues a `HEAD` per file it touches.
+
+## What the format 7 note says that format 8 changes
+
+| The format 7 note says | At format 8 |
+|---|---|
+| "Nothing a format-6 browser consumer reads was removed, renamed or re-typed" | `ordered_<graphid>.parquet` loses `q_ordered` and gains five columns (below). Nothing else is removed or renamed |
+| `ordered_<graphid>.parquet`: "unchanged columns" | changed |
+| `Compiler.quantizeOrdered(model, alias, raw)` | an optional fourth argument, `end` (`"lower"` \| `"upper"`); three arguments still give the lower key |
+| `Compiler.compile(…)`, `Compiler.compileFacets(…, entry_universe?)`: signatures | unchanged, argument for argument (`entry_universe` is still the trailing optional one). The SQL they return for a date condition or a date facet is different, and the query JSON has two new leaves |
+| the ordered facet | on a dated field a value counts in every bucket it overlaps, and the assembled result carries `spans` |
+| checklist 3: "Nothing to change in `viewsSql` … the draft tables" | `ordered_index` and `draft_ordered` change (checklist below) |
+| the wasm compiler never sees the manifest, so a page compares `manifest.format_version` itself | still so; the number to compare with is 8 |
+| "Every byte of the head changes" on the upgrade | again |
 
 ## What changed, in one paragraph
 
@@ -64,8 +93,12 @@ What is read, by field datatype (this is alizarin's reading, unchanged by RM):
 ## If you use the wasm compiler
 
 **Nothing changes in how you call `compile` / `compileFacets`.** The SQL they return reads the
-new columns. Register `ordered_index` over the format 8 files exactly as before
-(`SELECT *`, so every column is there).
+new columns. A page that registers `ordered_index` with `SELECT *` over the format 8 files has
+every column and needs no change. A page that LISTS the columns
+(`SELECT resource_id, tile_id, nodegroup_id, node_id, q_ordered FROM read_parquet(…)`, as
+cairn-world's `engine-sql.mjs` does) fails at once with "no such column" and must list
+`q_lo, q_hi, approximate, uncertain, open_ends` instead; so must any table of the page's own
+that is unioned into that view (see the checklist).
 
 **`quantizeOrdered` has an optional fourth argument.**
 
@@ -195,13 +228,58 @@ Not a format change, but re-emitting brings it:
 - `{"before": {"path": F, "value": X}}`, `{"after": {"path": F, "value": X}}`: new.
 - `ordered` facets on a date field carry `"spans"`.
 
+## Checked in a browser
+
+`bench/wasm-browser` (headless Chromium, duckdb-wasm 1.33.1-dev57.0 = DuckDB v1.5.4, range
+reads, files registered by name), against format 8 heads: **78 of 78 cases agree with the native
+reader** — the 60 cases of the format 7 run, re-run on re-emitted heads, and 18 date cases on a
+20,000-record head (`dated`, an `edtf` field with years, months, days, approximate years,
+25-year intervals, seasons, open starts, open ends and a few sets) and on that head under an
+overlay. The same 78 agree with `compileFacets(…, entry_universe = true)`. Cold cost of the date
+cases, after the open (which reads the footers):
+
+| case | single head: requests / KiB | base + overlay |
+|---|--:|--:|
+| range with overlap (March to June 1200) | 4 / 112 | 6 / 144 |
+| in one year | 3 / 96 | 5 / 128 |
+| a range only open-start values reach | 1 / 16 | 3 / 48 |
+| a range only open-end values reach | 1 / 16 | 3 / 48 |
+| `before` | 3 / 96 | 5 / 128 |
+| `after` | 2 / 32 | 4 / 64 |
+| date facet by century, no filter | 35 / 752 | 37 / 784 |
+| date facet with a filter | 11 / 416 | 13 / 448 |
+
+duckdb-wasm reads in 16 KiB blocks (every count above is a multiple), so these are fewer,
+larger requests than native DuckDB with httpfs makes for the same statement (13 requests /
+207 kB for an overlap on the larger 1M bench head). The range that only open values can match
+is ONE request of one block: nothing is read for the closed rows, whose row groups are all
+pruned on `q_lo` / `q_hi`, and the open rows' row group is found by `open_ends`.
+
 ## Checklist
 
-1. Re-emit with the format 8 binary; read its stderr for unindexed values.
+1. Re-emit with the format 8 binary; read its stderr for unindexed values. Compare
+   `manifest.format_version` with 8.
 2. Upgrade the wasm package and crates to the same release.
-3. For every range you build on a date field: `hi` from `quantizeOrdered(…, "upper")`.
-4. Replace any "before" / "after" you built from an open-ended `range` with the new leaves, if
+3. `ordered_index`: if the view lists columns, replace `q_ordered` with
+   `q_lo, q_hi, approximate, uncertain, open_ends`.
+4. Rows of your own that are unioned into `ordered_index` (cairn-world's `draft_ordered`, written
+   in `store.mjs`): the table needs
+   `q_lo BIGINT, q_hi BIGINT, approximate BOOLEAN, uncertain BOOLEAN, open_ends TINYINT`. A number
+   is `q_lo = q_hi = the fixed-point value` (what `q_ordered` held), both flags false,
+   `open_ends` 0. A dated value is what alizarin's `quantizeEdtf` binding returns (wasm and NAPI
+   from 2.0.0-alpha.153, by alizarin's release note; not run here): `lower` → `q_lo`, `upper` → `q_hi` (null for an open end), the two flags,
+   and `open_ends` = (lower is null ? 1 : 0) + (upper is null ? 2 : 0). The order of such rows
+   does not matter for correctness; `open_ends` must be right, or an open-ended draft value is
+   not found.
+5. For every range you build on a date field: `hi` from `quantizeOrdered(…, "upper")`.
+6. Replace any "before" / "after" you built from an open-ended `range` with the new leaves, if
    you meant "wholly before / after".
-5. Hand-written SQL: `q_ordered` → the two-branch overlap above.
-6. Facet UI: handle `spans`.
-7. Read `date_coverage` and surface `unindexed`.
+7. Hand-written SQL: `q_ordered` → the two-branch overlap above.
+8. Facet UI: handle `spans`.
+9. Read `date_coverage` and surface `unindexed`.
+
+## Not verified
+
+As the format 7 note lists (Firefox, WebKit, a real CDN, cairn-world's own build, which was
+read and not run), and for this step: the page's own draft rows in the new shape; a tiered or
+signed head in the browser.
