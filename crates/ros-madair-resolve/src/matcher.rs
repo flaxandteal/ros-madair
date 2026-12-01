@@ -3,9 +3,16 @@
 //!
 //! ```text
 //! score(candidate) = leaf + λ · context
-//! leaf    = best over the candidate's labels of  weight(kind) · lexical(guess, label)
+//! leaf    = best over the candidate's labels of
+//!             weight(kind) · (α · lexical(guess, label) + (1 − α) · vector(guess, label))
 //! context = best over the candidate's ancestors of  decay(ancestor) · match(hint, ancestor label)
 //! ```
+//!
+//! α = 1 and no vectors is the lexical matcher. With a [`Semantic`] (stored
+//! label vectors and the guess's query vectors, see [`crate::vector`]) the
+//! leaf is the blend above and an ancestor also matches a hint by vector
+//! similarity. A label or a guess text with no vector is scored lexically, at
+//! full weight, so a missing vector never costs a candidate anything.
 //!
 //! A **structured** guess carries its hint beside the name (`under`, free text
 //! or an `a > b` path; a path written into the name itself is read the same
@@ -24,6 +31,7 @@ use std::rc::Rc;
 
 use crate::index::Index;
 use crate::text::{is_stop, pairs};
+use crate::vector::Semantic;
 
 /// How an ancestor's match is weighted.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +60,17 @@ pub struct Params {
     /// a sliver, and a tie is silently broken on noise. 0 is the spike's
     /// behaviour.
     pub context_floor: f32,
+    /// The lexical share of the leaf when a vector channel is present
+    /// (`leaf = α · lexical + (1 − α) · vector`). 1.0 = lexical only; ignored
+    /// when [`score`] is called without vectors.
+    pub alpha: f32,
+    /// `None` (the default): a slot resolves only on LEXICAL evidence, however
+    /// good the vector match. `Some(t)`: a top candidate whose lexical
+    /// evidence is below [`accept`](Self::accept) still counts as matched when
+    /// its blended leaf is at least `t`. Exists so the cost of letting vectors
+    /// resolve can be measured (`examples/resolve_eval.rs`); see
+    /// `docs/design/term-vectors.md` for why it stays off.
+    pub accept_vector: Option<f32>,
 }
 
 /// The defaults, and where each comes from (`examples/resolve_eval.rs`):
@@ -76,6 +95,24 @@ impl Default for Params {
             beta: 1.0,
             accept: 0.6,
             context_floor: 0.0,
+            alpha: 1.0,
+            accept_vector: None,
+        }
+    }
+}
+
+impl Params {
+    /// The defaults for scoring WITH a vector channel: `alpha = 0.5`,
+    /// `lambda = 0.5`, `beta = 2.0`, the values the term-resolution spike tuned
+    /// for its sentence-model hybrid with alternative labels (on the dev half
+    /// of its queries), re-checked by `examples/resolve_eval.rs`. Acceptance is
+    /// unchanged: lexical evidence of at least `accept`.
+    pub fn hybrid() -> Self {
+        Params {
+            lambda: 0.5,
+            beta: 2.0,
+            alpha: 0.5,
+            ..Params::default()
         }
     }
 }
@@ -194,13 +231,29 @@ pub struct Scores {
     pub context: Vec<f32>,
     pub via: Vec<u32>,
     pub alternative: Vec<u32>,
+    /// The LEXICAL grounding of the leaf: what the leaf would be on spelling
+    /// alone. Equal to `leaf` without vectors. Acceptance is judged on this.
+    pub lexical: Vec<f32>,
+    /// The vector similarity of the label that gave the leaf (weighted like
+    /// it); 0 without vectors or where that label has none.
+    pub semantic: Vec<f32>,
 }
 
 struct Work<'a> {
     index: &'a Index,
     params: &'a Params,
+    semantic: Option<&'a Semantic<'a>>,
     lex: HashMap<String, Rc<Vec<f32>>>,
+    sem: HashMap<String, Option<Rc<Vec<f32>>>>,
     context: HashMap<String, Rc<Vec<f32>>>,
+}
+
+/// What [`Work::leaf`] gives per item.
+struct Leaf {
+    leaf: Vec<f32>,
+    via: Vec<u32>,
+    lexical: Vec<f32>,
+    semantic: Vec<f32>,
 }
 
 impl<'a> Work<'a> {
@@ -213,22 +266,61 @@ impl<'a> Work<'a> {
         v
     }
 
-    /// Per item: its best label's weighted similarity to `text`, and which label.
-    fn leaf(&mut self, text: &str) -> (Vec<f32>, Vec<u32>) {
+    /// Per label string: the vector similarity of `text` (clamped to
+    /// `[0, 1]`; NaN where the string has no vector). `None` without a vector
+    /// channel or when `text` itself has no query vector.
+    fn sem(&mut self, text: &str) -> Option<Rc<Vec<f32>>> {
+        let semantic = self.semantic?;
+        if let Some(v) = self.sem.get(text) {
+            return v.clone();
+        }
+        let v = semantic
+            .queries
+            .label(text)
+            .map(|q| Rc::new(semantic.vectors.label_sims(q)));
+        self.sem.insert(text.to_string(), v.clone());
+        v
+    }
+
+    /// The blend for one label string: `α · lexical + (1 − α) · vector`, or
+    /// the lexical score alone where there is no vector.
+    fn blend(&self, lex: f32, sem: Option<f32>) -> f32 {
+        match sem {
+            Some(v) if !v.is_nan() => self.params.alpha * lex + (1.0 - self.params.alpha) * v,
+            _ => lex,
+        }
+    }
+
+    /// Per item: its best label's weighted evidence for `text`, and which label.
+    fn leaf(&mut self, text: &str) -> Leaf {
         let s = self.lex(text);
+        let sem = self.sem(text);
         let n = self.index.len();
-        let mut leaf = vec![0f32; n];
-        let mut via = vec![u32::MAX; n];
+        let mut out = Leaf {
+            leaf: vec![0f32; n],
+            via: vec![u32::MAX; n],
+            lexical: vec![0f32; n],
+            semantic: vec![0f32; n],
+        };
         for i in 0..n {
             for e in &self.index.entries[i] {
-                let v = e.weight * s[e.string as usize];
-                if v > leaf[i] {
-                    leaf[i] = v;
-                    via[i] = e.label;
+                let lx = e.weight * s[e.string as usize];
+                if lx > out.lexical[i] {
+                    out.lexical[i] = lx;
+                }
+                let sv = sem.as_ref().map(|v| v[e.string as usize]);
+                let v = e.weight * self.blend(s[e.string as usize], sv);
+                if v > out.leaf[i] {
+                    out.leaf[i] = v;
+                    out.via[i] = e.label;
+                    out.semantic[i] = match sv {
+                        Some(x) if !x.is_nan() => e.weight * x,
+                        _ => 0.0,
+                    };
                 }
             }
         }
-        (leaf, via)
+        out
     }
 
     /// Per item: the best decayed match of `text` among its ancestors' labels.
@@ -240,6 +332,7 @@ impl<'a> Work<'a> {
         }
         let n = self.index.len();
         let s = self.lex(text);
+        let sem = self.sem(text);
         let contain = self.index.lex.contain(text);
         // An item's context label: its preferred labels (weight 1), or every
         // label it has when none is preferred.
@@ -251,7 +344,13 @@ impl<'a> Work<'a> {
                 if any_preferred && e.weight < 1.0 {
                     continue;
                 }
-                let v = s[e.string as usize].max(0.9 * contain[e.string as usize]);
+                let mut v = s[e.string as usize].max(0.9 * contain[e.string as usize]);
+                // With vectors an ancestor also matches the hint by meaning.
+                if let Some(sv) = sem.as_ref().map(|x| x[e.string as usize]) {
+                    if !sv.is_nan() && sv > v {
+                        v = sv;
+                    }
+                }
                 if v > own[i] {
                     own[i] = v;
                 }
@@ -282,12 +381,23 @@ impl<'a> Work<'a> {
 }
 
 /// Score every item of `index` for `guess`: each (name, hint) pair of its
-/// alternatives separately, keeping each item's best.
+/// alternatives separately, keeping each item's best. Lexical only.
 pub fn score(index: &Index, guess: &Guess, params: &Params) -> Scores {
+    score_with(index, guess, params, None)
+}
+
+/// [`score`], with a vector channel when `semantic` is given: the leaf is the
+/// `α` blend of lexical and vector evidence and an ancestor matches a hint by
+/// either. `semantic.queries` should hold a vector for every text
+/// [`crate::vector::query_texts`] lists for this guess; a text without one is
+/// scored lexically.
+pub fn score_with(index: &Index, guess: &Guess, params: &Params, semantic: Option<&Semantic<'_>>) -> Scores {
     let mut work = Work {
         index,
         params,
+        semantic,
         lex: HashMap::new(),
+        sem: HashMap::new(),
         context: HashMap::new(),
     };
     let n = index.len();
@@ -297,6 +407,8 @@ pub fn score(index: &Index, guess: &Guess, params: &Params) -> Scores {
         context: vec![0.0; n],
         via: vec![u32::MAX; n],
         alternative: vec![0; n],
+        lexical: vec![0.0; n],
+        semantic: vec![0.0; n],
     };
     let hints: Vec<Option<&str>> = if guess.under.is_empty() {
         vec![None]
@@ -315,6 +427,8 @@ pub fn score(index: &Index, guess: &Guess, params: &Params) -> Scores {
                     best.context[i] = one.context[i];
                     best.via[i] = one.via[i];
                     best.alternative[i] = t as u32;
+                    best.lexical[i] = one.lexical[i];
+                    best.semantic[i] = one.semantic[i];
                 }
             }
         }
@@ -327,6 +441,58 @@ struct One {
     leaf: Vec<f32>,
     context: Vec<f32>,
     via: Vec<u32>,
+    lexical: Vec<f32>,
+    semantic: Vec<f32>,
+}
+
+/// The content words of a flat guess as `(surface, stem)`, or every word when
+/// all are stop words.
+pub(crate) fn content_pairs(flat: &str) -> Vec<(String, String)> {
+    let all = pairs(flat);
+    let words: Vec<(String, String)> = all.iter().filter(|p| !is_stop(&p.1)).cloned().collect();
+    if words.is_empty() {
+        all
+    } else {
+        words
+    }
+}
+
+/// Every text one (name, hint) reading compares with labels: the name, each
+/// hint segment, and for a flat guess the name/hint split per label sharing a
+/// word with it. `f` is called once per text (repeats included).
+pub(crate) fn reading_texts(index: &Index, text: &str, under: Option<&str>, f: &mut dyn FnMut(&str)) {
+    let parsed = parse(text, under);
+    if let Some(segments) = &parsed.segments {
+        f(&parsed.leaf);
+        for seg in segments {
+            f(seg);
+        }
+        return;
+    }
+    f(&parsed.flat);
+    let words = content_pairs(&parsed.flat);
+    if words.is_empty() {
+        return;
+    }
+    let stems: Vec<&str> = words.iter().map(|p| p.1.as_str()).collect();
+    for j in index.lex.sharing_any(stems.iter().copied()) {
+        if !index.owners.contains_key(&j) {
+            continue;
+        }
+        let mut matched: Vec<&str> = Vec::new();
+        let mut residual: Vec<&str> = Vec::new();
+        for p in &words {
+            if index.lex.has_token(j as usize, &p.1) {
+                matched.push(&p.0);
+            } else {
+                residual.push(&p.0);
+            }
+        }
+        f(&matched.join(" "));
+        if !residual.is_empty() {
+            f(&residual.join(" "));
+        }
+    }
 }
 
 fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
@@ -337,7 +503,7 @@ fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
     let lambda = params.lambda;
 
     if let Some(segments) = &parsed.segments {
-        let (leaf, via) = work.leaf(&parsed.leaf);
+        let l = work.leaf(&parsed.leaf);
         let mut context = vec![0f32; n];
         if !segments.is_empty() {
             for seg in segments {
@@ -350,33 +516,42 @@ fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
                 *v /= segments.len() as f32;
             }
         }
-        let score = (0..n).map(|i| leaf[i] + lambda * context[i]).collect();
+        let score = (0..n).map(|i| l.leaf[i] + lambda * context[i]).collect();
         return One {
             score,
-            leaf,
+            leaf: l.leaf,
             context,
-            via,
+            via: l.via,
+            lexical: l.lexical,
+            semantic: l.semantic,
         };
     }
 
-    // Flat: the whole-guess reading first …
-    let (leaf0, via0) = work.leaf(&parsed.flat);
-    let mut leaf = leaf0.clone();
-    let mut via = via0;
-    let mut context = vec![0f32; n];
-    let mut score = leaf0.clone();
+    // Flat: the whole-guess reading first. Lexically it has no context (the
+    // guess is all name); with vectors the whole guess is also compared with
+    // the ancestors, as the spike's hybrid did.
+    let base = work.leaf(&parsed.flat);
+    let context0: Rc<Vec<f32>> = if work.semantic.is_some() {
+        work.context(&parsed.flat)
+    } else {
+        Rc::new(vec![0f32; n])
+    };
+    let mut leaf = base.leaf.clone();
+    let mut via = base.via.clone();
+    let mut lexical = base.lexical.clone();
+    let mut semantic = base.semantic.clone();
+    let mut context = (*context0).clone();
+    let mut score: Vec<f32> = (0..n).map(|i| leaf[i] + lambda * context[i]).collect();
     // … then, per label sharing a content word with the guess, the split reading.
-    let all = pairs(&parsed.flat);
-    let mut words: Vec<&(String, String)> = all.iter().filter(|p| !is_stop(&p.1)).collect();
-    if words.is_empty() {
-        words = all.iter().collect();
-    }
+    let words = content_pairs(&parsed.flat);
     if words.is_empty() {
         return One {
             score,
             leaf,
             context,
             via,
+            lexical,
+            semantic,
         };
     }
     let stems: Vec<&str> = words.iter().map(|p| p.1.as_str()).collect();
@@ -394,7 +569,14 @@ fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
             }
         }
         let coverage = (matched.len() as f32 / words.len() as f32).powf(params.beta);
-        let name = work.lex(&matched.join(" "))[j as usize];
+        let name_text = matched.join(" ");
+        let lx = work.lex(&name_text)[j as usize];
+        let sv = work.sem(&name_text).map(|v| v[j as usize]);
+        let name = work.blend(lx, sv);
+        let sem_part = match sv {
+            Some(x) if !x.is_nan() => x,
+            _ => 0.0,
+        };
         let hint = if residual.is_empty() {
             None
         } else {
@@ -404,13 +586,15 @@ fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
             let i = o.item as usize;
             // Nothing left over to be a hint: full context credit.
             let c = hint.as_ref().map_or(1.0, |h| h[i]);
-            let lf = coverage * name * o.weight + (1.0 - coverage) * leaf0[i];
-            let cx = coverage * c;
+            let lf = coverage * name * o.weight + (1.0 - coverage) * base.leaf[i];
+            let cx = coverage * c + (1.0 - coverage) * context0[i];
             if lf + lambda * cx > score[i] {
                 score[i] = lf + lambda * cx;
                 leaf[i] = lf;
                 context[i] = cx;
                 via[i] = o.label;
+                lexical[i] = coverage * lx * o.weight + (1.0 - coverage) * base.lexical[i];
+                semantic[i] = coverage * sem_part * o.weight + (1.0 - coverage) * base.semantic[i];
             }
         }
     }
@@ -419,6 +603,8 @@ fn score_one(work: &mut Work<'_>, text: &str, under: Option<&str>) -> One {
         leaf,
         context,
         via,
+        lexical,
+        semantic,
     }
 }
 
@@ -433,6 +619,10 @@ pub struct Candidate {
     pub via: Option<usize>,
     /// Index into the guess's alternative names of the one that reached it.
     pub alternative: usize,
+    /// The lexical grounding of `leaf` (equal to it without vectors).
+    pub lexical: f32,
+    /// The vector similarity behind `leaf` (0 without vectors).
+    pub semantic: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,6 +661,8 @@ pub fn ranked(index: &Index, scores: &Scores, in_scope: &dyn Fn(usize) -> bool) 
             context: scores.context[i],
             via: (scores.via[i] != u32::MAX).then_some(scores.via[i] as usize),
             alternative: scores.alternative[i] as usize,
+            lexical: scores.lexical[i],
+            semantic: scores.semantic[i],
         })
         .collect();
     out.sort_by(|a, b| {
@@ -489,6 +681,12 @@ pub fn ranked(index: &Index, scores: &Scores, in_scope: &dyn Fn(usize) -> bool) 
 /// a tie. A tie of two or more is [`Status::Ambiguous`] and all of them are
 /// returned: the server never picks among them. No score margin is used; a
 /// near miss is not a tie.
+///
+/// **Acceptance** is judged on the top candidate's LEXICAL evidence
+/// ([`Candidate::lexical`]; the whole leaf when there are no vectors): below
+/// [`Params::accept`] the slot is [`Status::Unmatched`], however close the
+/// vector match, unless [`Params::accept_vector`] says otherwise. Vectors
+/// change the ORDER of candidates, never whether a guess is taken as settled.
 pub fn decide_ranked(ranked: &[Candidate], params: &Params, limit: usize) -> Outcome {
     let Some(top) = ranked.first() else {
         return Outcome {
@@ -496,7 +694,8 @@ pub fn decide_ranked(ranked: &[Candidate], params: &Params, limit: usize) -> Out
             candidates: Vec::new(),
         };
     };
-    if top.leaf < params.accept {
+    let accepted = top.lexical >= params.accept || params.accept_vector.is_some_and(|t| top.leaf >= t);
+    if !accepted {
         return Outcome {
             status: Status::Unmatched,
             candidates: ranked.iter().take(limit).copied().collect(),
@@ -554,6 +753,8 @@ pub fn describe(
             context: 0.0,
             via: None,
             alternative: 0,
+            lexical: 0.0,
+            semantic: 0.0,
         })
         .collect();
     out.sort_by(|a, b| {
