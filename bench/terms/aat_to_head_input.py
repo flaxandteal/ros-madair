@@ -9,11 +9,17 @@ Output: <out>/
           graphs/object.json                           one model, two concept fields
           resources/object/objects.json                N synthetic records
 
-The collections are written in alizarin's **RdmCollection JSON form**
-(`{id, name, concepts: [{id, uri, prefLabel, altLabels, scopeNote, broader}]}`).
-That is the only input form through which alternative labels and scope notes
-reach the emitter: the SKOS forms (XML, SkosCollection JSON) keep preferred
-labels only. Hierarchy is given as `broader`; the emitter completes `narrower`.
+The collections are written as alizarin's **SkosCollection JSON**
+(`{id, prefLabels: {en: {id, value}}, concepts: {<top id>: {id, uri,
+prefLabels: {en: {id, value}}, altLabels: {en: [{id, value}]},
+scopeNotes: {en: [{id, value}]}, children: [...]}}}`), the form alizarin's SKOS
+loading reads (alternative labels and scope notes from 2.0.0-alpha.153). The
+hierarchy is nested: each concept sits under its parent.
+
+(Until the emitter's own loader for it was retired, this script wrote the
+RdmCollection JSON form, `{id, name, concepts: [{.., broader}]}`, and was called
+aat_to_rdm_head_input.py. The head is the same but for one thing: a collection's
+own label now has a language, `en`, where the bare `name` had none.)
 
 Concept ids are the AAT numeric ids. Each English preferred label gets a
 deterministic value id (uuid5), which is what the synthetic tiles store.
@@ -59,29 +65,36 @@ def main(src, out, n_records):
     stats = {}
     for root, members in sorted(by_root.items()):
         ids = {m["id"] for m in members}
-        concepts = []
+        concepts, children = {}, {}
         for m in sorted(members, key=lambda m: m["id"]):
             c = {
                 "id": m["id"],
                 "uri": "http://vocab.getty.edu/aat/" + m["id"],
-                "prefLabel": {"en": {"id": value_id(m["id"]), "value": m["label"]}},
+                "prefLabels": {"en": {"id": value_id(m["id"]), "value": m["label"]}},
+                "source": None, "sortOrder": None, "children": None,
             }
             alts = [a for a in (m.get("alt") or []) if a]
             if alts:
-                c["altLabels"] = {"en": alts}
+                c["altLabels"] = {"en": [{"id": "", "value": a} for a in alts]}
             if m.get("note"):
-                c["scopeNote"] = {"en": m["note"]}
+                c["scopeNotes"] = {"en": [{"id": "", "value": m["note"]}]}
+            concepts[m["id"]] = c
             if m.get("parent") in ids:
-                c["broader"] = [m["parent"]]
-            concepts.append(c)
+                children.setdefault(m["parent"], []).append(m["id"])
+        # Nest: every concept under its parent (the extract gives each one parent).
+        for parent, kids in children.items():
+            concepts[parent]["children"] = [concepts[k] for k in kids]
+        nested = {k for kids in children.values() for k in kids}
+        tops = {cid: c for cid, c in concepts.items() if cid not in nested}
         with open(os.path.join(cdir, "aat_%s.json" % root.lower()), "w", encoding="utf-8") as f:
-            json.dump({"id": collection_id(root), "name": root, "concepts": concepts}, f,
-                      ensure_ascii=False, sort_keys=True)
+            json.dump({"id": collection_id(root),
+                       "prefLabels": {"en": {"id": "", "value": root}},
+                       "concepts": tops}, f, ensure_ascii=False, sort_keys=True)
         stats[root] = {
             "collection_id": collection_id(root),
             "concepts": len(concepts),
-            "alt_labels": sum(len(c.get("altLabels", {}).get("en", [])) for c in concepts),
-            "scope_notes": sum(1 for c in concepts if "scopeNote" in c),
+            "alt_labels": sum(len(c.get("altLabels", {}).get("en", [])) for c in concepts.values()),
+            "scope_notes": sum(1 for c in concepts.values() if "scopeNotes" in c),
         }
 
     def node(nid, ng, alias, datatype, coll):
@@ -147,5 +160,5 @@ def main(src, out, n_records):
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        sys.exit("usage: aat_to_rdm_head_input.py <aat_materials_colors.jsonl.gz> <out_dir> [records=2000]")
+        sys.exit("usage: aat_to_head_input.py <aat_materials_colors.jsonl.gz> <out_dir> [records=2000]")
     main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 2000)

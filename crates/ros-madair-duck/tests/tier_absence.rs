@@ -46,6 +46,9 @@ mod absence_scan;
 #[path = "support/trust_fixture.rs"]
 mod trust_fixture;
 
+#[path = "../../ros-madair-emit/tests/support/skos_fixture.rs"]
+mod skos_fixture;
+
 const G_BUILDING: &str = "b1000000-0000-4000-8000-000000000001";
 const G_PERSON: &str = "b1000000-0000-4000-8000-000000000002";
 const G_X: &str = "b1000000-0000-4000-8000-0000000000ee";
@@ -396,7 +399,10 @@ fn write_corpus(dir: &Path) {
         }
         std::fs::write(
             cdir.join(format!("{coll}.json")),
-            serde_json::to_vec(&json!({"id": coll, "name": name, "concepts": [c]})).unwrap(),
+            serde_json::to_vec(&skos_fixture::skos_collection(
+                &json!({"id": coll, "name": name, "concepts": [c]}),
+            ))
+            .unwrap(),
         )
         .unwrap();
     }
@@ -890,7 +896,17 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 /// the three `ordered_*.parquet` files and in no other file. What the pin
 /// protects from here on: a change to the tier cuts (or anything else) that
 /// moves an UNTIERED head has to be noticed and explained here.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "4e402cdfba6ec396";
+///
+/// Re-taken a fourth time when the emitter's own `RdmCollection` JSON loader
+/// was retired and this corpus's four collections became `SkosCollection` JSON
+/// (`skos_fixture`; `4e402cdfba6ec396` was the last value with that loader).
+/// The one difference that moves it: each collection's own row in
+/// `concept_labels.parquet` has `lang = 'en'` where the old form's bare `name`
+/// gave an empty language. Checked file by file on the concept-labels tier
+/// corpus (`ros-madair-emit`'s `concept_labels` test) and on the 5,563-concept
+/// AAT head: old loader against the SKOS path, every other file is
+/// byte-identical and no other label row differs.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "3010edacf4af6697";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

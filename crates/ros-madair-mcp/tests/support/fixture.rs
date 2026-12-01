@@ -44,6 +44,8 @@
 
 #![allow(dead_code)]
 
+#[path = "../../../ros-madair-emit/tests/support/skos_fixture.rs"]
+mod skos_fixture;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -309,6 +311,8 @@ pub fn emit_docs_text(
     }
     if let Some(vocab) = vocab {
         std::fs::create_dir_all(dir.join("vocabularies")).unwrap();
+        // Stated flat (`vocabulary`), written as the `SkosCollection` JSON alizarin reads.
+        let vocab = Value::Array(vocab.as_array().unwrap().iter().map(skos_fixture::skos_collection).collect());
         std::fs::write(dir.join("vocabularies").join("vocab.json"), serde_json::to_vec(&vocab).unwrap()).unwrap();
     }
     let out = scratch(&format!("{tag}-out"));

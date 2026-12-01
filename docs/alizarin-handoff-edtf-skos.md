@@ -3,7 +3,9 @@
 **From:** Rós Madair, `feat/multihop` (format 7, alizarin pins `=2.0.0-alpha.152`) · 1 Dec 2026
 **Audience:** alizarin maintainers.
 **Status:** both done in alizarin **2.0.0-alpha.153** (tag `v2.0.0-alpha.153`, commit `96770f1`); see
-section 6 for the reply. RM does not edit alizarin; it consumes published crates.
+section 6 for the reply. RM does not edit alizarin; it consumes published crates. Open asks:
+section 7 (`skos:definition`), section 8 (optional label shapes) and section 9 (hidden labels
+and further scope notes through `RdmConcept`).
 **How this was established:** by reading `alizarin-core` 2.0.0-alpha.152 as published on
 crates.io. Where a behaviour is stated below as "by reading", nobody has run that value through
 the function; treat it as a test to write first.
@@ -402,3 +404,90 @@ Answering the question in 6.2. **Status:** asked, not started.
   should not fail to load because of an optional field.
 - **Also observed, as intended:** RM's labels file now gains `alt` and `note` rows for SKOS XML
   sources through `RdmConcept`, with no RM change.
+
+## 9. RM retired its `RdmCollection` loader (1 Dec 2026): what still does not arrive
+
+**Status:** RM's side done; the ask below is new and not started.
+
+### 9.1 What RM did
+
+The second loader of 2.2 (`ros-madair-emit`, `load_rdm_collections`: the `RdmCollection` JSON
+form, `{id, name, concepts: [{id, prefLabel, altLabels, scopeNote, broader}]}`) is deleted. Every
+vocabulary now reaches RM's emitter one way: `PrebuildLoader::load_collections` /
+`load_collections_from_dir` → `SkosCollection` → `RdmCache::add_from_skos_collections`. RM's
+fixtures, its AAT bench input and its browser-harness input were rewritten as `SkosCollection`
+JSON.
+
+### 9.2 What that cost, measured
+
+On the 5,563-concept Getty AAT extract (two collections, 2,000 synthetic records), the head from
+the old loader over the `RdmCollection` files against the head from alizarin's loader over the same
+vocabulary as `SkosCollection` JSON, same emitter otherwise:
+
+| | old loader | SKOS path |
+|---|--:|--:|
+| `pref` rows | 5,563 | 5,563 |
+| `alt` rows | 11,008 | 11,008 |
+| `note` rows | 5,326 | 5,326 |
+| `hidden` rows | 0 | 0 |
+| `collection` rows | 2, `lang = ''` | 2, `lang = 'en'` |
+
+Every file of the head is byte-identical except `concept_labels.parquet` (and the manifest that
+hashes it), where exactly those two rows differ: a `SkosCollection` has no label without a
+language, where `RdmCollection.name` had one. The concept catalogue, the value ids and every
+store are unchanged. RM's term-resolution measurements (`bench/terms/results/`) read the AAT
+extract directly or the label strings of that head, which are the same strings, so none of them
+moves.
+
+**Nothing was lost in labels, and in particular no hidden labels**: the `RdmCollection` form had no
+field for them either, so they never reached an RM head by any route. That is the gap that
+remains, and it is now the only route's gap.
+
+### 9.3 The ask: carry hidden labels (and every scope note) as far as `RdmConcept`
+
+At alpha.153 `SkosConcept` has `hidden_labels` (and `scope_notes` as a list per language), filled
+from XML and from JSON. `rdm_cache::skos_to_rdm_collection` then:
+
+- copies `alt_labels` (values only);
+- keeps the **first** `scope_notes` entry per language;
+- **drops `hidden_labels`**: `RdmConcept` has no field for them (6.2: "The RDM form has no hidden
+  labels").
+
+RM writes `concept_labels.parquet` from the `RdmCache`, so a `skos:hiddenLabel` in the source is
+parsed and then lost, and so is a second scope note in one language. RM's labels file has had a
+`hidden` kind since format 7 (known misspellings and legacy forms: matched, never displayed);
+today only a hand-made labels-only overlay can fill it.
+
+Please:
+
+1. Add `hidden_labels` to `RdmConcept` (`hiddenLabels`, `HashMap<String, Vec<String>>` like
+   `altLabels`; `#[serde(default, skip_serializing_if = "HashMap::is_empty")]` so existing RDM
+   output is unchanged), filled by `skos_to_rdm_collection` and given back by
+   `rdm_to_skos_collection` with derived ids, as alternative labels are.
+2. **Do not index hidden labels for label lookup** (`RdmCollection::index_label`,
+   `find_by_label`): a hidden label must not become a way to *write* a value, only to find one.
+   If alizarin would rather index them, say so; RM only reads the field.
+3. Either make `RdmConcept.scope_note` hold every note per language, or say that `SkosConcept` is
+   the form to read for them. RM can read `SkosConcept` directly for both points (it holds the
+   parsed collections before it builds the cache) and will do that instead if `RdmConcept` is to
+   stay as it is: one sentence in the reply settles which.
+4. Tests: a concept with a hidden label in XML and in `SkosCollection` JSON → present on
+   `RdmConcept` after `add_from_skos_collections`; absent → RDM JSON unchanged; XML → RDM → XML
+   keeps it; a label lookup by the hidden text does not resolve.
+
+### 9.4 Section 8 again, from the other side
+
+RM no longer lets the case in section 8 pass silently. Before handing a directory to alizarin's
+loaders the emitter tries each file with alizarin's own test (`serde_json::from_str::<SkosCollection>`,
+then `Vec<SkosCollection>`; `parse_skos_to_collections` for XML) and **fails the emit** on one
+alizarin would skip, naming the file, the collection (`id` and label) and serde's reason. That
+covers a malformed optional label shape, unparseable XML, JSON that is not a collection, and the
+retired `RdmCollection` form (for which it says what to write instead). The ask in section 8
+stands: RM's check turns a silent loss into a refusal, but a collection still cannot load with an
+optional field in a shape other than `{lang: [{id, value}]}`.
+
+One thing that would let RM drop the check: a loader that returns the files it skipped (path and
+reason) instead of printing them, e.g. `load_collections_reporting(..) -> (Vec<SkosCollection>,
+Vec<(PathBuf, String)>)`. RM would then fail on a non-empty second element without parsing every
+file twice.
+

@@ -39,8 +39,8 @@
 //! head, not layered, and cannot be combined with a structured filter.
 //!
 //! Module layout: `input` (data-layout detection and loading), `closure`
-//! (SKOS loading/normalization, the `RdmCollection`-JSON loader and the concept
-//! closure), `geo` (bbox extraction), `parquet` (the tile-row + edge writer and
+//! (SKOS loading/normalization, the check that refuses a vocabulary file
+//! alizarin would skip, and the concept closure), `geo` (bbox extraction), `parquet` (the tile-row + edge writer and
 //! the concept catalogue), `labels` (`concept_labels.parquet`), `tiervocab` (the
 //! tier cut of the vocabulary), `text` (the optional text index), `manifest`
 //! (artifact hashing + snapshot id), and `attest` (build-time signing over the
@@ -96,13 +96,19 @@
 //!   data), and a resource's `metadata`: kept as given, since nothing says
 //!   which fields they came from.
 //!
-//! Vocabulary input forms, and what each delivers: SKOS XML and `SkosCollection`
-//! JSON (under `reference_data/{concepts,collections,controlled_lists,staging}`
-//! or `vocabularies/`) deliver preferred labels only — alizarin's `SkosConcept`
-//! has no field for anything else. A JSON file in alizarin's `RdmCollection`
-//! form (`{id, name, concepts: [{id, prefLabel, altLabels, scopeNote, broader,
-//! narrower}]}`) in the same directories also delivers alternative labels and
-//! scope notes. No form delivers hidden labels.
+//! Vocabulary input: SKOS XML and `SkosCollection` JSON, under
+//! `reference_data/{concepts,collections,controlled_lists,staging}` or
+//! `vocabularies/`, all through alizarin's SKOS loading (there is no second
+//! loader). Both deliver preferred labels in every language, alternative labels
+//! and the FIRST scope note per language. Not delivered, from either: hidden
+//! labels (alizarin's `SkosConcept` carries them, its `RdmConcept` does not,
+//! and the labels are written from the latter), a second scope note in one
+//! language, `skos:definition`. A file alizarin's loader would skip with a
+//! warning — unparseable XML, JSON that is not a `SkosCollection`, a
+//! `SkosCollection` whose concepts carry `altLabels` / `hiddenLabels` /
+//! `scopeNotes` in any shape but `{lang: [{id, value}]}`, and the retired
+//! `RdmCollection` JSON form (`concepts` as a list) — FAILS the emit, naming the
+//! file and the collection, instead of yielding a head without that vocabulary.
 
 #[cfg(feature = "attest")]
 mod attest;

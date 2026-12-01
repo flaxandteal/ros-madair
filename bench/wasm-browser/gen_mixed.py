@@ -187,18 +187,27 @@ def write_input(out, sites, parishes):
     write(os.path.join(out, "graphs", "site.json"), model(G_SITE, "Site", SITE_FIELDS))
     write(os.path.join(out, "graphs", "parish.json"),
           model(G_PARISH, "Parish", [("name", "string", None)]))
-    concepts = []
+    # The vocabulary as alizarin's SkosCollection JSON: concepts nested under
+    # their parent, alternative labels as {lang: [{id, value}]}. (It was written
+    # in the RdmCollection form, a flat list with `broader`, until the emitter's
+    # own loader for that was retired.)
+    concepts, tops = {}, {}
     for key, parent, en, ga, alts in PERIODS:
         c = {"id": concept_id(key), "uri": "https://example.org/period/" + key,
-             "prefLabel": {"en": {"id": value_id(key), "value": en},
-                           "ga": {"id": value_id(key, "ga"), "value": ga}}}
+             "prefLabels": {"en": {"id": value_id(key), "value": en},
+                            "ga": {"id": value_id(key, "ga"), "value": ga}},
+             "source": None, "sortOrder": None, "children": None}
         if alts:
-            c["altLabels"] = {"en": alts}
+            c["altLabels"] = {"en": [{"id": "", "value": a} for a in alts]}
+        concepts[key] = c
+    for key, parent, _en, _ga, _alts in PERIODS:
         if parent:
-            c["broader"] = [concept_id(parent)]
-        concepts.append(c)
+            concepts[parent]["children"] = (concepts[parent]["children"] or []) + [concepts[key]]
+        else:
+            tops[concept_id(key)] = concepts[key]
     write(os.path.join(out, "reference_data", "collections", "periods.json"),
-          {"id": COLLECTION, "name": "Periods", "concepts": concepts})
+          {"id": COLLECTION, "prefLabels": {"en": {"id": "", "value": "Periods"}},
+           "concepts": tops})
     for start in range(0, len(sites), 5000):
         write(os.path.join(out, "resources", "site", "site_%05d.json" % (start // 5000)),
               {"business_data": {"resources": sites[start:start + 5000]}})
