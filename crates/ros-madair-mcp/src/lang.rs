@@ -160,7 +160,7 @@ pub fn instructions(languages: &[String]) -> String {
     let (form, example) = if mutating {
         (
             "nominative singular, no initial mutation, standard spelling if you used a dialect form",
-            " ({\"guess\": [\"gaibhne\", \"gabha\"]}, `find` {\"name\": [\"Sheáin Mhóir\", \"Seán Mór\"]}, {\"text\": {\"query\": [\"mbád\", \"bád\"]}})",
+            " ({\"guess\": [\"leabhair\", \"leabhar\"]}, `find` {\"name\": [\"Sheáin Mhóir\", \"Seán Mór\"]}, {\"text\": {\"query\": [\"mbád\", \"bád\"]}})",
         )
     } else {
         ("nominative singular, standard spelling if you used a dialect form", "")
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn the_instructions_name_the_language_and_mention_mutation_only_where_there_is_one() {
         let ga = instructions(&["ga".into()]);
-        assert!(ga.contains("Irish") && ga.contains("no initial mutation") && ga.contains("[\"gaibhne\", \"gabha\"]"));
+        assert!(ga.contains("Irish") && ga.contains("no initial mutation") && ga.contains("[\"leabhair\", \"leabhar\"]"));
         let de = instructions(&["de".into()]);
         assert!(de.contains("'de'") && de.contains("nominative singular") && !de.contains("mutation"));
         assert!(instructions(&[]).contains("a language"));
