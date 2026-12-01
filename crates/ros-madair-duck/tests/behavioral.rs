@@ -220,10 +220,12 @@ fn fixture() -> (PathBuf, StaticGraph) {
         dir.join("concepts_test.parquet").display()
     ))
     .unwrap();
-    // Melted ordered store: one row per date node value. Drives the Range semijoin.
+    // Melted ordered store (format 8 columns): one row per date node value, here a
+    // single day (`q_lo = q_hi`). Drives the Range semijoin.
     con.execute_batch(&format!(
         "COPY (SELECT resource_id, tileid AS tile_id, nodegroup_id, nodegroup_id AS node_id, \
-         q_ordered FROM t WHERE q_ordered IS NOT NULL ORDER BY node_id, q_ordered) \
+         q_ordered AS q_lo, q_ordered AS q_hi, false AS approximate, false AS uncertain \
+         FROM t WHERE q_ordered IS NOT NULL ORDER BY node_id, q_ordered) \
          TO '{}' (FORMAT PARQUET)",
         dir.join("ordered_test.parquet").display()
     ))

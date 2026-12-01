@@ -523,8 +523,8 @@ fn the_head_carries_a_summary_that_matches_its_edges() {
 
     let manifest: ros_madair_format::Manifest =
         serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest.format_version, 7);
-    assert_eq!(ros_madair_format::FORMAT_VERSION, 7);
+    assert_eq!(manifest.format_version, 8);
+    assert_eq!(ros_madair_format::FORMAT_VERSION, 8);
     let listed = manifest
         .artifacts
         .iter()
@@ -1558,7 +1558,7 @@ fn the_summary_loads_over_http_at_open() {
 fn the_http_openers_refuse_another_format_version() {
     let head = base();
     let root = scratch("http-versions");
-    for (name, version) in [("v6", 6), ("v7", 7), ("v0", 0)] {
+    for (name, version) in [("v7", 7), ("v8", 8), ("v0", 0)] {
         let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         for entry in std::fs::read_dir(&head).unwrap() {
@@ -1576,9 +1576,9 @@ fn the_http_openers_refuse_another_format_version() {
         }
         std::fs::write(&manifest, serde_json::to_vec(&m).unwrap()).unwrap();
     }
-    assert_eq!(ros_madair_format::FORMAT_VERSION, 7);
+    assert_eq!(ros_madair_format::FORMAT_VERSION, 8);
     with_range_server(&root, |url, _log| {
-        let (v6, v7, v0) = (format!("{url}/v6"), format!("{url}/v7"), format!("{url}/v0"));
+        let (v7, v8, v0) = (format!("{url}/v7"), format!("{url}/v8"), format!("{url}/v0"));
         let refused = |r: Result<DuckReader, ros_madair_duck::DuckError>, layer: &str, found: u32| {
             let err = r.err().expect("another format version is refused").to_string();
             assert!(err.contains(&format!("layer {layer}")), "{err}");
@@ -1586,12 +1586,12 @@ fn the_http_openers_refuse_another_format_version() {
                 err.contains(&format!("FORMAT_VERSION {found} is not supported")),
                 "{err}"
             );
-            assert!(err.contains("(expected 7)"), "{err}");
+            assert!(err.contains("(expected 8)"), "{err}");
         };
         // The current version opens (retry while the server comes up).
         let mut opened = None;
         for _ in 0..50 {
-            match DuckReader::open_http(&v7) {
+            match DuckReader::open_http(&v8) {
                 Ok(duck) => {
                     opened = Some(duck);
                     break;
@@ -1599,17 +1599,17 @@ fn the_http_openers_refuse_another_format_version() {
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
             }
         }
-        let duck = opened.expect("a version 7 head opens over http");
+        let duck = opened.expect("a version 8 head opens over http");
         assert_eq!(known(duck.relationships(None, None, None)).len(), 6);
-        DuckReader::open_http_layers(&[v7.as_str(), v7.as_str()]).expect("a v7 stack opens");
+        DuckReader::open_http_layers(&[v8.as_str(), v8.as_str()]).expect("a v8 stack opens");
 
-        refused(DuckReader::open_http(&v6), &v6, 6);
+        refused(DuckReader::open_http(&v7), &v7, 7);
         refused(DuckReader::open_http(&v0), &v0, 0);
-        refused(DuckReader::open_http_layers(&[v6.as_str(), v7.as_str()]), &v6, 6);
-        refused(DuckReader::open_http_layers(&[v7.as_str(), v6.as_str()]), &v6, 6);
+        refused(DuckReader::open_http_layers(&[v7.as_str(), v8.as_str()]), &v7, 7);
+        refused(DuckReader::open_http_layers(&[v8.as_str(), v7.as_str()]), &v7, 7);
         // ...and so is an export that would pull a slice from it.
         let out = scratch("http-versions-export");
-        let export = ros_madair_duck::export_offline(&[v6.as_str()], [-1.0, -1.0, 1.0, 1.0], 10, 0, &out);
+        let export = ros_madair_duck::export_offline(&[v7.as_str()], [-1.0, -1.0, 1.0, 1.0], 10, 0, &out);
         assert!(export.is_err(), "export_offline over an old remote head is refused");
     });
 }

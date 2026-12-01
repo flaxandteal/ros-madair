@@ -502,9 +502,9 @@ fn range_reader_fetches_kilobytes_not_the_fileset() {
     );
 
     // ---------------------------------------------------------------------------
-    // CASE 4 — numeric range (height_m in [4,8]) over the (node_id, q_ordered)-sorted
+    // CASE 4 — numeric range (height_m in [4,8]) over the (node_id, q_lo)-sorted
     // ordered store. Real reader resolves via the typed Range IR, bounds quantized at the
-    // shared scale; the q_ordered band is contiguous → few row groups.
+    // shared scale; the q_lo band is contiguous → few row groups.
     // ---------------------------------------------------------------------------
     let scale = number_scale(None);
     let (qlo, qhi) = (
@@ -527,8 +527,8 @@ fn range_reader_fetches_kilobytes_not_the_fileset() {
     );
     let ord_hit = format!(
         "SELECT row_group_id FROM (SELECT row_group_id, \
-           max(CASE WHEN path_in_schema='q_ordered' THEN CAST(stats_min_value AS BIGINT) END) AS lo, \
-           max(CASE WHEN path_in_schema='q_ordered' THEN CAST(stats_max_value AS BIGINT) END) AS hi \
+           max(CASE WHEN path_in_schema='q_lo' THEN CAST(stats_min_value AS BIGINT) END) AS lo, \
+           max(CASE WHEN path_in_schema='q_lo' THEN CAST(stats_max_value AS BIGINT) END) AS hi \
          FROM parquet_metadata('{}') GROUP BY row_group_id) WHERE lo <= {qhi} AND hi >= {qlo}",
         p("ordered").display()
     );
@@ -537,7 +537,7 @@ fn range_reader_fetches_kilobytes_not_the_fileset() {
         "tile_id",
         "nodegroup_id",
         "node_id",
-        "q_ordered",
+        "q_lo",
     ];
     let fetched = fetched_bytes(&meta, &p("ordered"), &ord_cols, &ord_hit);
     let groups = count_groups(&meta, &ord_hit);

@@ -73,8 +73,8 @@ fn timed<T>(mut f: impl FnMut() -> T) -> (f64, f64, T) {
 
 /// The two ends of a date range: the first day of `from`, the last day of `to`.
 fn date_range(from: &str, to: &str) -> (i64, i64) {
-    let lo = alizarin_core::quantize::quantize_date(from);
-    let hi = alizarin_core::quantize::quantize_date_upper(to);
+    let lo = ros_madair_handlers::date_bounds(from).and_then(|b| b.lower);
+    let hi = ros_madair_handlers::date_bounds(to).and_then(|b| b.upper);
     match (lo, hi) {
         (Some(lo), Some(hi)) => (lo, hi),
         _ => die(format!("bad date range {from}..{to}")),

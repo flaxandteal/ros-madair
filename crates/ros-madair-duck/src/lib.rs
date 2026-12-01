@@ -419,6 +419,38 @@ fn tier_exclusions<'a>(
     out
 }
 
+/// The layers' `manifest.date_coverage` as one list: per `(graph, node)` the
+/// counts are SUMMED over the layers and the examples merged (the smallest
+/// [`ros_madair_format::DATE_COVERAGE_EXAMPLES`] kept). A field in a nodegroup
+/// any layer's tier excludes is left out, like every other answer about it.
+fn merged_date_coverage<'a>(
+    manifests: impl IntoIterator<Item = &'a ros_madair_format::Manifest>,
+    excluded_nodegroups: &std::collections::HashSet<String>,
+) -> Vec<ros_madair_format::DateCoverage> {
+    let mut by_field: std::collections::BTreeMap<(String, String), ros_madair_format::DateCoverage> =
+        std::collections::BTreeMap::new();
+    for c in manifests.into_iter().flat_map(|m| m.date_coverage.iter()) {
+        if excluded_nodegroups.contains(&c.nodegroup_id) {
+            continue;
+        }
+        match by_field.entry((c.graph_id.clone(), c.node_id.clone())) {
+            std::collections::btree_map::Entry::Vacant(v) => {
+                v.insert(c.clone());
+            }
+            std::collections::btree_map::Entry::Occupied(mut o) => {
+                let merged = o.get_mut();
+                merged.values += c.values;
+                merged.unindexed += c.unindexed;
+                merged.examples.extend(c.examples.iter().cloned());
+                merged.examples.sort();
+                merged.examples.dedup();
+                merged.examples.truncate(ros_madair_format::DATE_COVERAGE_EXAMPLES);
+            }
+        }
+    }
+    by_field.into_values().collect()
+}
+
 /// Whether a new [`DuckReader`] turns on DuckDB's Parquet metadata cache
 /// (`SET parquet_metadata_cache`); switch it per reader with
 /// [`DuckReader::set_parquet_metadata_cache`].
@@ -732,6 +764,8 @@ pub struct DuckReader {
     /// ([`open_layers`](Self::open_layers) and the HTTP openers); empty for the
     /// glob openers, which check nothing. See [`layer_trust`](Self::layer_trust).
     layer_trust: Vec<LayerTrust>,
+    /// See [`date_coverage`](Self::date_coverage).
+    date_coverage: Vec<ros_madair_format::DateCoverage>,
 }
 
 /// Where DuckDB's spatial extension comes from. `json` is statically bundled
@@ -901,6 +935,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: Vec::new(),
+            date_coverage: Vec::new(),
         })
     }
 
@@ -977,6 +1012,7 @@ impl DuckReader {
         // questions cost no further requests. Only if the manifest lists it.
         let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
         let excluded_nodegroups = tier_exclusions([&head.manifest]);
+        let date_coverage = merged_date_coverage([&head.manifest], &excluded_nodegroups);
         let text = text::TextState::register(
             &conn,
             &[text::LayerText::remote(&head.base, &head.manifest)],
@@ -999,6 +1035,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: vec![head.trust.clone()],
+            date_coverage,
         })
     }
 
@@ -1164,6 +1201,10 @@ impl DuckReader {
             has_resources,
             spatial,
             // The union of the remote tiers' field cuts, from the judged manifests.
+            date_coverage: merged_date_coverage(
+                heads.iter().map(|h| &h.manifest),
+                &excluded_nodegroups,
+            ),
             excluded_nodegroups,
             summary,
             text,
@@ -1730,6 +1771,8 @@ impl DuckReader {
         let mut excluded_nodegroups: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let mut layer_trust: Vec<LayerTrust> = Vec::with_capacity(dirs.len());
+        // Each layer's manifest (a slice layer: its SOURCE's), for `date_coverage`.
+        let mut layer_manifests: Vec<ros_madair_format::Manifest> = Vec::new();
         // The directories actually read, in stack order: a head is itself; a slice
         // ROOT expands to its `layer-<i>` directories.
         let mut stack: Vec<std::path::PathBuf> = Vec::with_capacity(dirs.len());
@@ -1748,6 +1791,7 @@ impl DuckReader {
                     if let Some(t) = check.manifest.as_ref().and_then(|m| m.tier.as_ref()) {
                         excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                     }
+                    layer_manifests.extend(check.manifest.clone());
                     layer_trust.push(LayerTrust::of(label, &check));
                     stack.push(dir.to_path_buf());
                     continue;
@@ -1778,6 +1822,7 @@ impl DuckReader {
                 {
                     excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                 }
+                layer_manifests.extend(check.source_manifests.get(i).and_then(|m| m.clone()));
                 layer_trust.push(LayerTrust {
                     source: path.display().to_string(),
                     slice_root: Some(root.display().to_string()),
@@ -1965,6 +2010,7 @@ impl DuckReader {
             has_grid,
             has_resources,
             spatial,
+            date_coverage: merged_date_coverage(&layer_manifests, &excluded_nodegroups),
             excluded_nodegroups,
             summary,
             text,
@@ -1982,6 +2028,33 @@ impl DuckReader {
     /// nothing to report — an empty slice means "unchecked", never "trusted".
     pub fn layer_trust(&self) -> &[LayerTrust] {
         &self.layer_trust
+    }
+
+    /// What the emitter could not put in the ordered store, per `date` / `edtf`
+    /// field that has values: how many values there are and how many of them no
+    /// range predicate or ordered facet can see (`unindexed`), with a few
+    /// examples. Today the unindexed ones are every EDTF form beyond
+    /// `YYYY[-MM[-DD]]` (uncertain, approximate, interval, season, unspecified
+    /// digits); see `ros_madair_handlers::date_bounds`.
+    ///
+    /// From the layers' manifests, so it costs no read. What it is and is not:
+    ///
+    /// - counts are SUMMED over the layers as each was emitted: a record an
+    ///   overlay re-emits is counted in both, so on a layered reader these are
+    ///   upper bounds, exact on a single head;
+    /// - an offline slice reports its SOURCE head's counts (the slice holds a
+    ///   subset of those records);
+    /// - a field in a nodegroup the tier excludes has no entry, and the emitter
+    ///   never counted it in the first place;
+    /// - empty for the glob openers ([`open`](Self::open) and friends), which
+    ///   read no manifest: empty there means "unknown", not "everything indexed".
+    pub fn date_coverage(&self) -> &[ros_madair_format::DateCoverage] {
+        &self.date_coverage
+    }
+
+    /// [`date_coverage`](Self::date_coverage) for one field, if it has an entry.
+    pub fn date_coverage_of(&self, node_id: &str) -> Option<&ros_madair_format::DateCoverage> {
+        self.date_coverage.iter().find(|c| c.node_id == node_id)
     }
 
     /// Whether the `concept_labels` view is registered — some layer carries a
