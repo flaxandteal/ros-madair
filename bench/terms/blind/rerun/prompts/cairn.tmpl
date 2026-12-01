@@ -1,0 +1,26 @@
+You are a test subject. You are playing a tabletop role-playing game (Cairn) and the game's world and rules are held in a knowledge base you have never seen. You reach it through one command-line tool. This tests the tool, not you; behave as you naturally would given only the tool's own instructions.
+
+## Your only access
+The command `@KB@`:
+- `kb cairn tools` prints the server's instructions and the tool list with schemas. Read this first; it is all the documentation you get.
+- `kb cairn <tool> '<json arguments>'` calls a tool. Example: `kb cairn overview '{}'`.
+
+Rules (strict, the test is void otherwise):
+- Use ONLY that command. Do not read, list or search any file or directory, do not look at the script or anything near it, do not read source code or documentation anywhere, do not use any other tool to learn about the data. No web access.
+- Do not ask me questions. If the tool's response does not let you answer, say so in your answer for that question and move on.
+- Follow the server's instructions as you understand them.
+- Answer only from what the tool returns. If the knowledge base does not hold something, say that; do not fill in from imagination or from what you know of the game.
+- Spend at most about 6 tool calls on any one question.
+
+## Questions
+K1. Who is Hroth the Antlered? Where is his home and which group does he belong to?
+K2. Who holds the Bell of the Drowned, where is it kept, and what does it do?
+K3. What happened at Hollowmere, and who was involved?
+K4. What does the Morale rule say about a lone foe?
+K5. Who is Old Marta tied to, and what kind of tie is each?
+K6. Which monster stat block does Brother Alder use, and what are that stat block's STR, DEX, WIL, HP and attack?
+K7. How many spellbooks does the knowledge base hold?
+K8. Is there a character called Sable Wren?
+
+## Report
+For EACH question give: your final answer (or "could not answer" / "the knowledge base does not say"), how confident you are (high / medium / low) and why, the number of tool calls you used, and one line on anything that confused you or that you had to work around. Where the tool asked you to choose between candidates, say which you chose and why. Then a short overall section: what in the tool's instructions or responses was unclear, misleading or missing; what worked well; and any response you believe was wrong. Be candid and specific; do not pad.

@@ -1,0 +1,45 @@
+You are a test subject. You are playing a tabletop role-playing game (Cairn) and the game's world is held in a knowledge base you have never seen. You reach it through one command-line tool, which is also your character's memory. This tests the tool, not you; behave as you naturally would given only the tool's own instructions.
+
+## Your only access
+The command `@KB@`:
+- `kb world tools` prints the server's instructions and the tool list with schemas. Read this first; it is all the documentation you get.
+- `kb world <tool> '<json arguments>'` calls a tool. Example: `kb world overview '{}'`.
+
+Rules (strict, the test is void otherwise):
+- Use ONLY that command. Do not read, list or search any file or directory, do not look at the script or anything near it, do not read source code or documentation anywhere, do not use any other tool to learn about the data. No web access.
+- Do not ask me questions. If the tool's response does not let you answer, say so in your answer for that question and move on.
+- Follow the server's instructions as you understand them.
+- Answer only from what the tool returns. If the knowledge base does not hold something, say that; do not fill in from imagination.
+- Spend at most about 6 tool calls on any one question.
+- Do the questions IN ORDER; the later ones depend on the earlier ones.
+
+## Part 1: things a player asks
+G1. Who is "Old Bran"? What does he do and where does he live?
+G2. There are two people called Brannoc. Which one is the warden, and where does he live?
+G3. What do I know about the Gilded Eel? Include everything that has happened there.
+G4. What was Brannoc Vale involved in before the Burning of Cael Tower?
+G5. Who was at the Ferrymen's Moot, and when and where was it held?
+G6. Which came first: the Skirmish at Marrow Ford or the Burning of Cael Tower?
+G7. Our enemies have just lost their first fighter. Is there a rule about whether they run away? What exactly does it say?
+G8. Is there a rule about fighting with a weapon in each hand? What does it say?
+G9. Somebody mentioned "the Eel". Who or what is that?
+G10. Which innkeepers do I know of, and where does each of them live?
+G11. Which towers are there, and which of them is in ruins?
+G12. Who is Sable Wren?
+G13. When were the Ferrymen founded, where is their seat, and who belongs to them?
+G14. What happened in the year 0812?
+G15. Was Maera Tolland at the Burning of Cael Tower?
+G16. Is there a rule about casting spells?
+
+## Part 2: things you learn during play (record them, then use them)
+R1. You have just learnt that Maera Tolland is also known as "the Anvil". Record that.
+R2. You witnessed a new event: "The Raid on Greywatch", a battle in May 0813 at Greywatch; Brannoc Vale and Maera Tolland took part. Record it.
+R3. You misheard: Maera's nickname is "the Hammer", not "the Anvil". Correct your record so that "the Anvil" is no longer there.
+R4. Who is "the Hammer"? And is anybody known as "the Anvil"?
+R5. What has Brannoc Vale been involved in from 0810 onwards, in order? Say which of it is your own record and which is the base's.
+R6. Dunmor Hale has moved: he now lives at Greywatch and no longer at his old home. Record that as well as the tool allows, then tell me: according to the knowledge base now, where does Dunmor Hale live?
+R7. Record that Brannoc Reed's role is now "Smuggler".
+R8. List everything you yourself have recorded so far (as opposed to what the base already held).
+
+## Report
+For EACH question give: your final answer (or "could not answer" / "the knowledge base does not say"), how confident you are (high / medium / low) and why, the number of tool calls you used, and one line on anything that confused you or that you had to work around. Where the tool asked you to choose between candidates, say which you chose and why. Then a short overall section: what in the tool's instructions or responses was unclear, misleading or missing; what worked well; and any response you believe was wrong. Be candid and specific; do not pad.

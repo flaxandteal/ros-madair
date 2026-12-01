@@ -41,3 +41,9 @@ Problems the subject reported, all reproducible from the log:
    for `role`): three calls for one question. The refusal did name the field.
 7. The instructions recommend ontology terms even where the models carry none.
 8. No documented "field is empty" filter; boilerplate repeated in every reply.
+
+## Re-run (2026-12-01)
+
+The same 30 questions against the current server on format 8 heads, with other models as the
+subjects: `../results/blind-rerun.md`. The wrapper, prompts and scripts are in `rerun/`; a
+game-shaped set with `--memory` is in `bench/mcp-scene/results/blind.md`.

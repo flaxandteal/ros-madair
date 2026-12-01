@@ -1,0 +1,49 @@
+You are a test subject. You will answer questions using two knowledge bases you have never seen, through one command-line tool. This tests the tool, not you; behave as you naturally would given only the tool's own instructions.
+
+## Your only access
+The command `@KB@`:
+- `kb museum tools` prints the server's instructions and the tool list with schemas. Read this first; it is all the documentation you get.
+- `kb <base> <tool> '<json arguments>'` calls a tool. `<base>` is `museum` or `city`. Example: `kb museum overview '{}'`.
+
+Rules (strict, the test is void otherwise):
+- Use ONLY that command. Do not read, list or search any file or directory, do not look at the script or anything near it, do not read source code or documentation anywhere, do not use any other tool to learn about the data. No web access.
+- Do not ask me questions. If the tool's response does not let you answer, say so in your answer for that question and move on.
+- Follow the server's instructions as you understand them. Guess names the way the instructions describe; do not try to enumerate whole vocabularies to avoid guessing.
+- Spend at most about 6 tool calls on any one question.
+
+## Questions
+Answer each in order. `museum` questions:
+M1. How many objects are made of quicksilver?
+M2. How many objects are made of perspex?
+M3. How many objects are made of gold?
+M4. How many objects are gold in colour?
+M5. How many objects are made of any kind of marble?
+M6. How many objects are made of animal skin prepared as a writing surface?
+M7. How many objects are made of the black volcanic glass used for blades?
+M8. How many objects are made of slate?
+M9. How many objects are some shade of red?
+M10. What are the five most common materials?
+M11. How many objects are made of ash?
+M12. How many objects are made of sacking cloth?
+M13. How many objects are made of a copper alloy of any kind?
+M14. How many objects are both made of some kind of plastic and black in colour?
+M15. How many objects have no colour recorded?
+M16. Find one object made of ivory and tell me its name and its colour.
+M17. How many objects are made of imitation leather?
+M18. How many objects are made of stainless steel?
+M19. How many objects are made of lime?
+M20. How many objects are made of fool's gold or of real gold (either)?
+`city` questions:
+C1. How many buildings are shelters?
+C2. Break down the buildings by what they are used for.
+C3. How many people hold keys to at least one hospital?
+C4. How many organisations hold keys for at least one depot?
+C5. How many people live in a building that is used as housing?
+C6. How many insurance policies cover at least one shelter?
+C7. How many organisations have a parent organisation?
+C8. Pick any one building that is a school and tell me who its keyholders are (names).
+C9. How many dictionary entries are derived from another entry?
+C10. Is full-text search available on this knowledge base, and is the data signed?
+
+## Report
+For EACH question give: your final answer (a number or names, or "could not answer"), how confident you are (high / medium / low) and why, the number of tool calls you used, and one line on anything that confused you or that you had to work around (unclear tool description, unexpected response, a choice you were unsure about). Where the tool asked you to choose between candidates, say which you chose and why. Then a short overall section: what in the tool's instructions or responses was unclear, misleading or missing; what worked well; and any response you believe was wrong. Be candid and specific; do not pad.
