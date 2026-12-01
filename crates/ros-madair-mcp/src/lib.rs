@@ -12,6 +12,7 @@
 //! See `docs/design/llm-query-resolution.md`.
 
 pub mod config;
+pub mod explain;
 pub mod fields;
 pub mod protocol;
 pub mod request;

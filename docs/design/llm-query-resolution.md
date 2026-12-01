@@ -562,11 +562,13 @@ whole by `get`, which lists its top-level fields instead.
 | `overview` | none | `models` (name, id, slug, classes, records, number of fields), `relationships` (from, field, property, to, links), `vocabularies` (id, label, concepts; or one total where the head has no collections), `text_search`. From the summary and the vocabulary; no record reads |
 | `query` | `model` (required), `where`, `text`, `facets`, `limit`, `offset`, `count_only` | as above |
 | `browse` | `{model}`: its fields (alias, name, path, datatype, which filter it takes, class, property, link targets with counts, and for concept fields the observed and declared scope sizes). `{model, field}`: the top of that field's vocabulary with roll-up counts; `+ concept`: the terms directly beneath it. `{concept}` alone: what is beneath it in the whole vocabulary, without counts. `limit`, `offset` | a page and `more` |
-| `get` | `id`, optional `fields` (aliases or guesses) | the record; with `fields`, only the tiles of those fields' nodegroups are hydrated |
+| `get` | `id` (or the id string alone), optional `fields` (aliases or guesses) | the record; with `fields`, only the tiles of those fields' nodegroups are hydrated and only those fields returned; links as `{"id", "name"}` |
 
 The schemas are in `ros_madair_mcp::tools::tool_list`. The server
-`instructions` are the system prompt above with one line added: when unsure of
-a name, give two or three alternative names.
+`instructions` (`tools::instructions`) are the system prompt above with one
+line added: when unsure of a name, give two or three alternative names. Both
+drop the ontology advice for a head whose models carry no ontology terms (see
+"After the blind test").
 
 Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0, hand-written and
 synchronous (every call is one blocking DuckDB query, so an async SDK would add
@@ -574,6 +576,58 @@ a runtime for nothing): `initialize`, `notifications/initialized`, `ping`,
 `tools/list`, `tools/call`. A refusal or a bad argument is a tool result with
 `isError: true` that the model can read; only a malformed message, an unknown
 method or an unknown tool is a JSON-RPC error. Logs go to stderr.
+
+### After the blind test
+
+A model given only the tools answered 30 questions (`bench/terms/blind/`); five
+of the faults it reported are fixed here. Tests: `ros-madair-mcp/tests/tools.rs`
+(the last five).
+
+- **A list of alternatives no longer substitutes silently.** After a
+  several-name guess resolves, each other name is resolved again ON ITS OWN
+  (same hints, same scope, same property evidence; `explain::alternatives`),
+  and the slot in `resolved_as.slots` (or `resolved_so_far`) gains `used` (the
+  name the resolution went through), `no_match` (names that alone are
+  `unmatched`) and `other_match` (names that alone resolve to a different
+  candidate, given with id, label, path and records; or that alone are
+  ambiguous, given as `ambiguous` with the first three tied and `more`). A name
+  in none of them resolves to the same candidate. This applies to model, field
+  and concept slots. It costs one more scoring pass per extra name, only when a
+  list was given and it resolved. Two names that exactly match two different
+  things were already a tie and still are.
+- **A choice between a term and one beneath it says so.** For an `ambiguous`
+  concept slot, a candidate that is an ancestor of another carries `contains`
+  (the narrower candidates' ids) and the narrower one `within`, and the slot's
+  note says that the broader choice includes the narrower's records unless
+  `op` is `is` (`explain::relate`, from the scope's hierarchy). Only
+  `ambiguous` lists: an `unmatched` or `described` list is a ranking, not a
+  tie, and is left as it was.
+- **Facets.** `rollup` was already in the wire form but not in the tool's
+  description, so a caller could not know to ask. It is described now, and
+  every concept facet answer carries `counts`: `rollup: …` or `own: …`, the
+  latter also saying when a roll-up was asked of layers with no hierarchy.
+- **`get`.** (a) With `fields` the hydrated tree is pruned to those aliases
+  and the nodes above them; before, every field of the same nodegroup came
+  back. (b) `arguments` may be the id string alone (for `get` only; the
+  protocol layer still refuses a non-object for the other tools), a `query`
+  result row as `id`, or a URL ending in the id. (c) A link is `{"id", "name"}`.
+  Hydration gives the title alone when the tiles carry the emitter's `__cache`
+  (the id is lost) and the bare id when they do not; the tool reads the linked
+  ids from the tile data, takes names from the `__cache` and, for the rest,
+  from one `descriptors` read, and rewrites the leaf. A title that two linked
+  records of the same field share cannot be tied to one id and stays a title.
+- **Ontology advice is conditional.** `Session::has_ontology` is true when any
+  model has a class or any field a class, domain class or property. When it is
+  false, `instructions` says to guess by name and to leave `class`,
+  `domain_class` and `property` out, the guess schema in `tools/list` does not
+  list those keys or the typed `{"class"}` / `{"property"}` forms, and
+  `overview` says `"ontology": "none: …"`. The keys are still accepted (and
+  come back `unmatched`, saying no model carries the class).
+
+Not addressed from that list: unmatched candidates are still trigram
+neighbours (finding 5; the vector channel is separate work), field names
+guessed by meaning (6), and a documented "field is empty" filter and the
+repeated boilerplate (8).
 
 ### What the check of the two side findings showed
 
@@ -836,25 +890,57 @@ nodegroup is not in `exclude_nodegroups`. A tiered head's catalogue keeps a row
   (`config.rdmCollection` or `config.controlledList`): the whole collection
   stays, used or not; or
 - **(b)** the row's concept *occurs* in the tier's own concept store (after the
-  row and field cuts), or is an ancestor, in that row's collection, of one that
-  does. This is all an undeclared field keeps. It applies to declared fields
-  too: an observed concept keeps its row and its ancestors' in every collection
-  that holds it.
+  row and field cuts) under a remaining field that declares **no** collection
+  the vocabulary holds, or is an ancestor, in that row's collection, of one
+  that does. Nothing says which collection such a field draws from, so the
+  concept keeps its row and its ancestors' in every collection that lists it.
+
+(b) was first written for every observed concept, declared field or not. That
+kept, for a concept in two collections, its rows in BOTH even when only an
+excluded field declared the second: the tiered head then named that collection,
+gave the concept's place in it, and showed its ancestor there as a roll-up
+bucket on a kept field (`tests/tier_shared_collection.rs`: `Alloys` on
+`period`). Now a concept held by a field WITH a pick-list keeps rows only in
+collections remaining fields declare, which (a) keeps whole anyway. Three
+things follow:
+
+- *the residual disclosure* is (b) itself: a concept held by a field with no
+  declared collection still keeps its rows, ancestors and the collection's own
+  label row in every collection that lists it, one only an excluded field
+  declares included. Declaring a collection on the field closes it;
+- *an answer the tier alone no longer gives*: hierarchy belongs to the
+  vocabulary, so the full head finds a `period` of bronze under `alloys` when
+  Metals lists bronze there. A tiered head without that row finds nothing under
+  `alloys` and has no such bucket. Through every collection it kept it answers
+  as before;
+- a field whose pick-list IS in the vocabulary but whose records hold a concept
+  from outside every declared collection gets no row for that concept (the
+  value stays in the concept store, without a label or a place in a hierarchy).
+  A field whose declared collection the vocabulary does not hold falls under
+  (b).
 
 Everything else is absent from `concept_catalog.parquet` and
 `concept_labels.parquet`: a collection only excluded fields or excluded models
 use, a collection no field uses, and the unobserved part of a collection no
 remaining field declares. A collection's own `kind = 'collection'` row is
-written only when the collection has a kept concept. `value_ids` loses the ids
-that only a dropped row's collection stated (an observed concept keeps all of
-its ids). A tier that keeps no row writes neither file.
+written only when the collection has a kept concept, so a dropped collection's
+own row goes with it. `value_ids` loses the ids that only a dropped row's
+collection stated (a concept kept under (b) keeps every row, so every id). A
+tier that keeps no row writes neither file.
 
 The surviving rows are **not renumbered**: they keep the `dfs_enter` /
 `dfs_leave` of the full vocabulary. Containment still holds among them, so
 `descendant_or_self_of` and roll-up facets answer on the tiered head as on an
-untiered head of the same records (tested for every concept of a vocabulary,
-kept or cut), and a tiered head layered with a full head of the same vocabulary
-agrees with it on every interval.
+untiered head of the same records wherever no concept is shared with a dropped
+collection (tested for every concept of a vocabulary, kept or cut), and a
+tiered head layered with a full head of the same vocabulary agrees with it on
+every interval. The tighter (b) composes with the layered `concepts` view
+unchanged: a tiered head's rows for a concept are a SUBSET of the full head's
+in the same numbering, which `catalog_bands` takes for agreement, so the stack
+is one band holding the union and answers as the full head; two tiers that
+hold different numbers of a shared concept's rows compose the same way
+(`tests/tier_shared_collection.rs`, `tests/tier_stack.rs`, the latter also
+over HTTP).
 
 What is still present, by rule (b): when a concept the tier's records use also
 sits in a collection that only an excluded field declares, that concept's rows

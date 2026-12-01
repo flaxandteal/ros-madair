@@ -1022,10 +1022,12 @@ fn check_against_full(full: &Path, tiered: &Path, name: &str, want: &BTreeSet<(S
 /// - `shade` declares nothing: Colours keeps what `shade` holds (crimson) and
 ///   its ancestor (red) — not gold, not the unlabelled concept.
 /// - Tools, which no field uses, is absent.
-/// - Precious, which no field uses either, keeps silver and its own label row,
-///   because a kept record holds silver (rule (b): an observed concept keeps
-///   its row in every collection that has it). Gold's row there is gone: gold
-///   occurs only in the excluded tile.
+/// - Precious, which no field declares either, is absent too, though a kept
+///   record holds silver and Precious lists silver: the field that holds it,
+///   `material`, has a pick-list (Materials), and a concept held by such a
+///   field keeps no row outside the declared collections. (Rule (b), the
+///   every-collection fallback, is only for a field that declares nothing,
+///   like `shade`; `ros-madair-duck/tests/tier_shared_collection.rs` pins it.)
 /// - Glazes stays whole: the Vessel model remains and declares it
 ///   (`controlledList`).
 #[test]
@@ -1044,7 +1046,6 @@ fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
         (C_MATERIALS, STONE),
         (C_COLOURS, RED),
         (C_COLOURS, CRIMSON),
-        (C_PRECIOUS, SILVER),
         (C_GLAZES, CELADON),
         (C_GLAZES, TENMOKU),
     ]);
@@ -1063,6 +1064,9 @@ fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
             C_TOOLS, ADZE, "Toolkit", "adze", "chisel-axe", "Woodworking blade",
             // The parts of Colours `shade` does not hold.
             BARE,
+            // Precious: silver is in the tier's records, but under a field with
+            // a pick-list, so the collection that merely also lists it is gone.
+            C_PRECIOUS, "Precious metals", "Miotail lómhara",
             // Gold's Irish label VALUE ID in Colours: gold stays (Materials), but a
             // value id only a dropped row states does not.
             "c4000000-0000-4000-8000-000000000105",
@@ -1076,12 +1080,10 @@ fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
     assert_eq!(gold.len(), 1);
     assert!(gold[0].4.contains(&V_GOLD_EN.to_string()));
     assert_eq!(catalogue(&full).iter().filter(|r| r.0 == GOLD).count(), 4);
-    // The stated consequence of rule (b), pinned: the unused collection's label
-    // is in the head because one of its concepts is in the tier's records.
-    assert_eq!(
-        of(&rows(&out), C_PRECIOUS, C_PRECIOUS, "collection"),
-        pairs(&[("en", "Precious metals"), ("ga", "Miotail lómhara")])
-    );
+    // Silver is kept in Materials only (of the full head's two rows).
+    assert_eq!(catalogue(&out).iter().filter(|r| r.0 == SILVER).count(), 1);
+    assert_eq!(catalogue(&full).iter().filter(|r| r.0 == SILVER).count(), 2);
+    assert!(of(&rows(&out), C_PRECIOUS, C_PRECIOUS, "collection").is_empty());
 
     // The untiered head holds all of it (the same probe, the other way round).
     let (all, _) = labelled(&full);
@@ -1097,9 +1099,10 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
     emit(&input, &full, None, None);
 
     // Vessel excluded: Glazes (declared only by its `glaze`) is absent; so is
-    // Tools. Every Thing field remains, so Materials and Finishes are whole,
-    // and gold — now observed, in the NG_SECRET tile — keeps its row in Colours
-    // and Precious as well.
+    // Tools. Every Thing field remains, so Materials and Finishes are whole.
+    // Gold is now observed (the NG_SECRET tile) and silver too, but by fields
+    // with a pick-list: neither keeps a row in Colours or Precious, which no
+    // field declares. Colours keeps what `shade` (no pick-list) holds.
     let out = scratch("tierm-novessel");
     emit(&input, &out, None, Some(&tier("no-vessel", &[], &[GRAPH2], None)));
     let want = pair_set(&[
@@ -1112,9 +1115,6 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
         (C_FINISHES, GOLD),
         (C_COLOURS, RED),
         (C_COLOURS, CRIMSON),
-        (C_COLOURS, GOLD),
-        (C_PRECIOUS, GOLD),
-        (C_PRECIOUS, SILVER),
     ]);
     check_against_full(&full, &out, "no-vessel", &want);
     let raw = assert_absent(
@@ -1125,6 +1125,7 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
             C_GLAZES, CELADON, TENMOKU, N_GLAZE, "Glazes", "celadon", "tenmoku", "greenware",
             "Jade-green stoneware glaze", "Bowl",
             C_TOOLS, ADZE, "Toolkit", "chisel-axe", "Woodworking blade",
+            C_PRECIOUS, "Precious metals",
         ],
     );
     assert_raw_control(&raw, &["celadon", "tenmoku", CELADON, "Bowl"]);
@@ -1148,8 +1149,8 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
 
     // A row cut alone (only the Ring is included; no field or model excluded):
     // declared collections stay whole whatever the records hold; Colours, which
-    // no field declares, has no observed concept left and is absent; Precious
-    // keeps silver (the Ring's material).
+    // no field declares, has no observed concept left and is absent; so is
+    // Precious (the Ring's silver is held by `material`, which has a pick-list).
     let ring = "c5000000-0000-4000-8000-000000000002";
     let out = scratch("tierm-ring");
     emit(&input, &out, None, Some(&tier("ring-only", &[], &[], Some(&[ring]))));
@@ -1161,7 +1162,6 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
         (C_FINISHES, POLISHED),
         (C_FINISHES, SATIN),
         (C_FINISHES, GOLD),
-        (C_PRECIOUS, SILVER),
         (C_GLAZES, CELADON),
         (C_GLAZES, TENMOKU),
     ]);
@@ -1170,7 +1170,8 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
         &full,
         &out,
         "ring-only",
-        &[C_COLOURS, RED, CRIMSON, BARE, "Dathanna", "crimson", "dearg", C_TOOLS, "Toolkit", "Torc", "Bowl"],
+        &[C_COLOURS, RED, CRIMSON, BARE, "Dathanna", "crimson", "dearg", C_TOOLS, "Toolkit", "Torc", "Bowl",
+          C_PRECIOUS, "Precious metals"],
     );
 }
 

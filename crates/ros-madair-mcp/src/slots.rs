@@ -214,6 +214,25 @@ pub struct Log {
     /// id → display name, for every id in the resolved query.
     pub names: Map<String, Value>,
     pub text_used: bool,
+    /// Slot path → what the other names of a several-name guess do on their
+    /// own (`used`, `no_match`, `other_match`); see `explain::alternatives`.
+    pub alternatives: Map<String, Value>,
+}
+
+impl Log {
+    /// The resolved slots, each with what is known of its alternatives.
+    pub fn resolved_json(&self) -> Vec<Value> {
+        self.resolved
+            .iter()
+            .map(|r| {
+                let mut v = r.to_json();
+                if let (Some(o), Some(Value::Object(alt))) = (v.as_object_mut(), self.alternatives.get(&r.slot)) {
+                    o.extend(alt.clone());
+                }
+                v
+            })
+            .collect()
+    }
 }
 
 /// A slot's outcome: settled, or reported in the log as pending.
