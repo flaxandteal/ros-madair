@@ -849,3 +849,80 @@ fn manifest_tier_states_ids_only() {
         m["models"].as_array().unwrap().iter().map(|x| x["graph_id"].as_str().unwrap()).collect();
     assert_eq!(models, vec![G_BUILDING, G_PERSON]);
 }
+
+/// **Over-reach on an excluded MODEL.** A reader whose stack holds a layer that
+/// excludes a model refuses anything addressed to that model, naming the
+/// refusal — alone (where the answer would otherwise be an unexplained empty)
+/// and stacked with the full head (where the full layer holds the records).
+/// The exclusions are the union over the layers, as for nodegroups.
+#[test]
+fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
+    let tiered = head("xm-tiered", Some(&tier()), false);
+    let full = head("xm-full", None, false);
+    let x = load(&x_graph());
+    let building = load(&building_graph());
+    let person = load(&person_graph());
+    let registry = default_registry();
+    let refused = |what: &str, r: Result<String, ros_madair_duck::DuckError>| {
+        let e = match r {
+            Err(e) => format!("{e:?}"),
+            Ok(v) => panic!("{what}: answered {v} instead of refusing"),
+        };
+        assert!(e.contains("denied") && e.contains(G_X) && e.contains("out of scope"), "{what}: {e}");
+    };
+    for (name, dirs) in [
+        ("tiered alone", vec![tiered.as_path()]),
+        ("full under tiered", vec![full.as_path(), tiered.as_path()]),
+        ("tiered under full", vec![tiered.as_path(), full.as_path()]),
+    ] {
+        let duck = DuckReader::open_layers(&dirs).expect("open");
+        let on_x = Query { model: G_X.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+        refused(name, duck.resolve_ids(&on_x, &x, &registry).map(|v| format!("{v:?}")));
+        refused(name, duck.count_records(&on_x, &x, &registry).map(|v| format!("{v:?}")));
+        refused(
+            name,
+            duck.facet_counts(&on_x, &x, &registry, &[ros_madair_query::FacetSpec::Model])
+                .map(|v| format!("{v:?}")),
+        );
+        // A hop INTO the excluded model from a kept one.
+        let hop = query(Expr::OnLink {
+            path: "owner".into(),
+            model: G_X.into(),
+            r#where: Box::new(Expr::All(vec![])),
+        });
+        refused(
+            name,
+            duck.resolve_ids_linked(&hop, &building, &[&x, &person], &registry).map(|v| format!("{v:?}")),
+        );
+        // A ranked search restricted to it.
+        let opts = ros_madair_duck::SearchOptions { model: Some(&x), ..Default::default() };
+        refused(name, duck.search("zqxrecord", &opts).map(|a| format!("{:?}", a.hits.len())));
+        // Its record, by id.
+        refused(name, duck.hydrate(XREC1, &x, &["en"]).map(|v| v.to_string()));
+        // By id alone, with no graph: refused where a layer holds the record
+        // (its entry row says which model it is); where none does there is
+        // nothing to refuse and nothing to return.
+        if dirs.len() > 1 {
+            refused(name, duck.resource_tiles(XREC1).map(|v| format!("{} tiles", v.len())));
+        } else {
+            assert!(duck.resource_tiles(XREC1).expect("absent").is_empty());
+        }
+        // The summary does not describe it: no model row, and no relationship
+        // row from it or naming it as the model reached.
+        let models = duck.models(None).known().expect("summaries");
+        assert!(!models.iter().any(|m| m.graph_id == G_X), "{name}: {models:?}");
+        let rels = duck.relationships(None, None, None).known().expect("summaries");
+        assert!(
+            !rels.iter().any(|r| r.src_graph == G_X || r.tgt_graph.as_deref() == Some(G_X)),
+            "{name}: {rels:?}"
+        );
+        // …nor a link field in an excluded nodegroup.
+        assert!(!rels.iter().any(|r| r.src_nodegroup == NG_SECRET), "{name}: {rels:?}");
+        // What is kept still answers, and an unrestricted search does not
+        // return the excluded model's records.
+        let kept = query(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) });
+        assert_eq!(duck.resolve_ids(&kept, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        let any = duck.search("zqxrecord", &ros_madair_duck::SearchOptions::default()).expect("search");
+        assert!(any.hits.is_empty(), "{name}: {:?}", any.hits);
+    }
+}

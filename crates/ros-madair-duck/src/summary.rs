@@ -302,6 +302,22 @@ impl LayerSummaries {
                 unknown_layers.push(i);
             }
         }
+        // The stack's tier cut (`crate::layers`): an excluded model is not
+        // described — no model row, no relationship row from it — a row reaching
+        // it reads as reaching a model not in the layer (what a tiered head's own
+        // summary says), and a link field in an excluded nodegroup has no row.
+        if let Some(models) = crate::layers::registered_sql_list(conn, "model") {
+            conn.execute_batch(&format!(
+                "DELETE FROM {SUMMARY_TABLE} WHERE src_graph IN ({models}); \
+                 UPDATE {SUMMARY_TABLE} SET tgt_graph = NULL, tgt_model_class = NULL \
+                 WHERE tgt_graph IN ({models});"
+            ))?;
+        }
+        if let Some(nodegroups) = crate::layers::registered_sql_list(conn, "nodegroup") {
+            conn.execute_batch(&format!(
+                "DELETE FROM {SUMMARY_TABLE} WHERE src_nodegroup IN ({nodegroups});"
+            ))?;
+        }
         let mut stmt = conn.prepare(&format!(
             "SELECT layer, src_graph, to_json(src_model_class)::VARCHAR, src_node, \
                     src_nodegroup, to_json(domain_class)::VARCHAR, property, \

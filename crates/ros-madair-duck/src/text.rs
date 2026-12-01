@@ -377,7 +377,40 @@ impl DuckReader {
     /// A reader with no text index, or one built with another tokeniser, is an
     /// error. A stack only partly indexed answers and says so in
     /// [`SearchAnswer::unindexed`].
+    ///
+    /// A search restricted to a model some layer's tier excludes is refused; an
+    /// unrestricted one does not return that model's records (`crate::layers`).
     pub fn search(&self, text: &str, opts: &SearchOptions<'_>) -> Result<SearchAnswer, DuckError> {
+        if let Some(model) = opts.model {
+            self.deny_model(&model.graphid)?;
+        }
+        let excluded = self.excluded_models();
+        if excluded.is_empty() || opts.model.is_some() {
+            return self.search_limited(text, opts, opts.limit);
+        }
+        // Hits of an excluded model (a full layer below a tiered one holds them)
+        // are dropped AFTER ranking, so fetch more until the limit is met or the
+        // matches run out.
+        let mut fetch = opts.limit;
+        loop {
+            let mut answer = self.search_limited(text, opts, fetch)?;
+            let exhausted = answer.hits.len() < fetch;
+            answer.hits.retain(|h| !excluded.contains(h.graph_id.as_str()));
+            if answer.hits.len() >= opts.limit || exhausted {
+                answer.hits.truncate(opts.limit);
+                return Ok(answer);
+            }
+            fetch = fetch.saturating_mul(4).max(16);
+        }
+    }
+
+    /// [`search`](Self::search) with an explicit limit, before the model cut.
+    fn search_limited(
+        &self,
+        text: &str,
+        opts: &SearchOptions<'_>,
+        limit: usize,
+    ) -> Result<SearchAnswer, DuckError> {
         self.text.require()?;
         let unindexed = self.text.gaps.clone();
         let filter_select = match &opts.filter {
@@ -401,7 +434,7 @@ impl DuckReader {
             text,
             fields: &opts.fields,
             prefix: opts.prefix,
-            limit: opts.limit,
+            limit,
             model: opts.model,
             path_graph: opts.model.or(opts.filter.as_ref().map(|f| f.graph)),
             filter_select: filter_select.as_deref(),
