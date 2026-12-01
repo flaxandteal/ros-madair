@@ -81,24 +81,42 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
     match (&req.model, &req.field) {
         (None, Some(_)) => return Err("browse: \"field\" needs \"model\"".into()),
         (Some(model_slot), Some(field_slot)) => {
-            let picked = resolve_model_with(&s.models, model_slot, "model", &s.params, &s.expansion, Some(&s.semantic), &mut resolver.log)?;
+            let picked = resolve_model_with(
+                &s.models,
+                model_slot,
+                "model",
+                &s.params,
+                &s.expansion,
+                Some(&s.semantic),
+                &mut resolver.log,
+            )?;
             let Pick::Done(model) = picked else {
                 return Ok(needs_choice(s, &resolver));
             };
-            let Pick::Done(field) = resolver.field(&model.models, field_slot, Want::Concept, "field")? else {
+            let Pick::Done(field) =
+                resolver.field(&model.models, field_slot, Want::Concept, "field")?
+            else {
                 return Ok(needs_choice(s, &resolver));
             };
             let scope = s.scope(&field.fields)?;
             let vectors = s.semantic.index_vectors(&scope.index, true);
-            let found = s
-                .semantic
-                .nearest(&scope.index, vectors.as_deref(), text, &s.params, &|i| scope.in_scope(i), limit);
+            let found = s.semantic.nearest(
+                &scope.index,
+                vectors.as_deref(),
+                text,
+                &s.params,
+                &|i| scope.in_scope(i),
+                limit,
+            );
             out.insert(
                 "field".into(),
                 json!(field
                     .fields
                     .iter()
-                    .map(|(m, f)| format!("{}.{}", s.models[*m].name, s.models[*m].fields[*f].reference))
+                    .map(|(m, f)| format!(
+                        "{}.{}",
+                        s.models[*m].name, s.models[*m].fields[*f].reference
+                    ))
                     .collect::<Vec<_>>()
                     .join(", ")),
             );
@@ -113,22 +131,42 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
             );
         }
         (Some(model_slot), None) => {
-            let picked = resolve_model_with(&s.models, model_slot, "model", &s.params, &s.expansion, Some(&s.semantic), &mut resolver.log)?;
+            let picked = resolve_model_with(
+                &s.models,
+                model_slot,
+                "model",
+                &s.params,
+                &s.expansion,
+                Some(&s.semantic),
+                &mut resolver.log,
+            )?;
             let Pick::Done(model) = picked else {
                 return Ok(needs_choice(s, &resolver));
             };
             out.insert(
                 "model".into(),
-                json!(model.models.iter().map(|m| s.models[*m].name.clone()).collect::<Vec<_>>()),
+                json!(model
+                    .models
+                    .iter()
+                    .map(|m| s.models[*m].name.clone())
+                    .collect::<Vec<_>>()),
             );
-            out.insert("fields".into(), Value::Array(nearest_fields(s, &model.models, text, limit)));
+            out.insert(
+                "fields".into(),
+                Value::Array(nearest_fields(s, &model.models, text, limit)),
+            );
         }
         (None, None) => {
             let vocab = s.vocab()?;
             let vectors = s.semantic.index_vectors(&vocab.index, true);
-            let found = s
-                .semantic
-                .nearest(&vocab.index, vectors.as_deref(), text, &s.params, &|_| true, limit);
+            let found = s.semantic.nearest(
+                &vocab.index,
+                vectors.as_deref(),
+                text,
+                &s.params,
+                &|_| true,
+                limit,
+            );
             out.insert(
                 "concepts".into(),
                 Value::Array(
@@ -149,7 +187,10 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
                 ),
             );
             let all: Vec<usize> = (0..s.models.len()).collect();
-            out.insert("fields".into(), Value::Array(nearest_fields(s, &all, text, limit)));
+            out.insert(
+                "fields".into(),
+                Value::Array(nearest_fields(s, &all, text, limit)),
+            );
             out.insert(
                 "counts".into(),
                 json!("none without a field: give \"model\" and \"field\" to rank within one field's vocabulary and see how many records use each term"),

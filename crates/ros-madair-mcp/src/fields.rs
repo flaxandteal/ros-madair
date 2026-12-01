@@ -346,10 +346,25 @@ pub fn resolve_model_with(
         Some(s) => s.score(&index, vectors.as_deref(), &guess, params),
         None => (score(&index, &guess, params), *params),
     };
+    let lexical_params = params;
     let params = &used;
     let all = ranked(&index, &scores, &|i| allowed[i]);
-    let outcome = decide_ranked(&all, params, CANDIDATE_CAP);
-    let out = |c: &Candidate| model_candidate(&models[c.item], &matched_text(&index, c, &names));
+    let spelt = (semantic.is_some() && vectors.is_some())
+        .then(|| ranked(&index, &score(&index, &guess, lexical_params), &|i| allowed[i]));
+    let (outcome, disagreement) = match semantic {
+        Some(s) => {
+            let d = s.decide(&all, params, spelt.as_deref(), lexical_params, &guess, CANDIDATE_CAP);
+            (d.outcome, d.disagreement)
+        }
+        None => (decide_ranked(&all, params, CANDIDATE_CAP), false),
+    };
+    let out = |c: &Candidate| {
+        let o = model_candidate(&models[c.item], &matched_text(&index, c, &names));
+        match semantic {
+            Some(s) => with_match(o, s.evidence(c).as_str()),
+            None => o,
+        }
+    };
     match outcome.status {
         Status::Resolved => {
             let c = &outcome.candidates[0];
@@ -379,15 +394,15 @@ pub fn resolve_model_with(
             if by_class {
                 report = report.note("these models share the class matched; to query all of them at once pass \"model\": {\"class\": \"<IRI>\"}.");
             }
+            if disagreement {
+                report = report.note(crate::semantic::DISAGREEMENT_NOTE);
+            }
             log.pending.push(report);
             Ok(Pick::Pending)
         }
         Status::Unmatched => {
             // Recall first: every model allowed, nearest first, then the rest.
-            let mut list: Vec<CandidateOut> = match semantic {
-                Some(s) => all.iter().map(|c| with_match(out(c), s.evidence(c).as_str())).collect(),
-                None => all.iter().map(out).collect(),
-            };
+            let mut list: Vec<CandidateOut> = all.iter().map(out).collect();
             for (m, model) in models.iter().enumerate() {
                 if allowed[m] && !all.iter().any(|c| c.item == m) {
                     list.push(model_candidate(model, ""));
@@ -773,6 +788,9 @@ pub fn resolve_field_with(
         Some(s) => s.score(&index, vectors.as_deref(), &guess, params),
         None => (score(&index, &guess, params), *params),
     };
+    // Spelling alone, the referee of a blended decision (same evidence added).
+    let mut spelt_scores = (semantic.is_some() && vectors.is_some()).then(|| score(&index, &guess, params));
+    let lexical_params = params;
     let params = &used;
 
     // The property: evidence, not a filter.
@@ -798,9 +816,11 @@ pub fn resolve_field_with(
                     }
                     let carries = f.properties.iter().any(|s| expansion.property_matches(&iri, s));
                     let delta = if carries { PROPERTY_EVIDENCE } else { -PROPERTY_EVIDENCE };
-                    scores.leaf[i] = (scores.leaf[i] + delta).max(0.0);
-                    scores.lexical[i] = (scores.lexical[i] + delta).max(0.0);
-                    scores.score[i] = (scores.score[i] + delta).max(0.0);
+                    for s in std::iter::once(&mut scores).chain(spelt_scores.as_mut()) {
+                        s.leaf[i] = (s.leaf[i] + delta).max(0.0);
+                        s.lexical[i] = (s.lexical[i] + delta).max(0.0);
+                        s.score[i] = (s.score[i] + delta).max(0.0);
+                    }
                 }
                 property_iri = Some(iri);
             }
@@ -824,11 +844,22 @@ pub fn resolve_field_with(
     };
 
     let all = ranked(&index, &scores, &|i| allowed[i]);
-    let outcome = decide_ranked(&all, params, CANDIDATE_CAP);
+    let spelt = spelt_scores.as_ref().map(|s| ranked(&index, s, &|i| allowed[i]));
+    let (outcome, disagreement) = match semantic {
+        Some(s) => {
+            let d = s.decide(&all, params, spelt.as_deref(), lexical_params, &guess, CANDIDATE_CAP);
+            (d.outcome, d.disagreement)
+        }
+        None => (decide_ranked(&all, params, CANDIDATE_CAP), false),
+    };
     let is_denied = |c: &Candidate| owner[c.item].and_then(|(m, f)| denied(&models[m].fields[f], excluded));
     let out = |c: &Candidate| {
         let (m, f) = owner[c.item].expect("only fields are candidates");
-        field_candidate(models, scope, m, f, &matched(c))
+        let o = field_candidate(models, scope, m, f, &matched(c));
+        match semantic {
+            Some(s) => with_match(o, s.evidence(c).as_str()),
+            None => o,
+        }
     };
     let settled: Candidate = match outcome.status {
         Status::Resolved => outcome.candidates[0],
@@ -850,6 +881,9 @@ pub fn resolve_field_with(
                     report = report.note(format!(
                         "{cut} equally matching field(s) are out of scope for this tier (excluded at emit)."
                     ));
+                }
+                if disagreement {
+                    report = report.note(crate::semantic::DISAGREEMENT_NOTE);
                 }
                 log.pending.push(report);
                 return Ok(Pick::Pending);

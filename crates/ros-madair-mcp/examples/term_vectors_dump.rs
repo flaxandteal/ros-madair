@@ -72,18 +72,27 @@ fn main() {
 
     let stored = head.as_ref().map(|dir| {
         let reader = DuckReader::open_layers(&[dir.as_path()]).expect("open the head");
-        let load = reader.term_vectors(Some(&space)).expect("read the head's vectors");
+        let load = reader
+            .term_vectors(Some(&space))
+            .expect("read the head's vectors");
         for l in &load.layers {
             eprintln!("layer {}: {:?}", l.layer, l.status);
         }
-        load.vectors.expect("the head carries no vectors in this model's space")
+        load.vectors
+            .expect("the head carries no vectors in this model's space")
     });
 
     let mut texts: Vec<(char, String)> = Vec::new();
-    for line in std::io::BufReader::new(std::fs::File::open(&args[1]).expect("texts file")).lines() {
+    for line in std::io::BufReader::new(std::fs::File::open(&args[1]).expect("texts file")).lines()
+    {
         let line = line.unwrap();
-        let Some((kind, json)) = line.split_once('\t') else { continue };
-        texts.push((kind.chars().next().unwrap(), serde_json::from_str(json).expect("json string")));
+        let Some((kind, json)) = line.split_once('\t') else {
+            continue;
+        };
+        texts.push((
+            kind.chars().next().unwrap(),
+            serde_json::from_str(json).expect("json string"),
+        ));
     }
 
     let mut out = std::io::BufWriter::new(std::fs::File::create(&args[2]).expect("create output"));
@@ -94,9 +103,13 @@ fn main() {
     for (kind, text) in &texts {
         match kind {
             'L' | 'N' => {
-                let found = stored
-                    .as_ref()
-                    .and_then(|v| if *kind == 'L' { v.label(text) } else { v.note(text) });
+                let found = stored.as_ref().and_then(|v| {
+                    if *kind == 'L' {
+                        v.label(text)
+                    } else {
+                        v.note(text)
+                    }
+                });
                 match found {
                     Some(v) => {
                         from_head[(*kind == 'N') as usize] += 1;
@@ -112,8 +125,16 @@ fn main() {
                     }
                 }
             }
-            'Q' => pending.push(('Q', text.clone(), format!("{}{}", space.query_prefix_label, text))),
-            'D' => pending.push(('D', text.clone(), format!("{}{}", space.query_prefix_note, text))),
+            'Q' => pending.push((
+                'Q',
+                text.clone(),
+                format!("{}{}", space.query_prefix_label, text),
+            )),
+            'D' => pending.push((
+                'D',
+                text.clone(),
+                format!("{}{}", space.query_prefix_note, text),
+            )),
             _ => {}
         }
     }
@@ -126,17 +147,32 @@ fn main() {
             'L' | 'N' => hex(quantize(v, space.scale).iter().map(|x| *x as u8)),
             _ => hex(v.iter().flat_map(|x| x.to_le_bytes())),
         };
-        lines.push(format!("{kind}\t{}\t{h}", serde_json::to_string(text).unwrap()));
+        lines.push(format!(
+            "{kind}\t{}\t{h}",
+            serde_json::to_string(text).unwrap()
+        ));
     }
     // One at a time, as a server embeds a guess: the label-channel query texts.
-    let singles: Vec<&str> = pending.iter().filter(|p| p.0 == 'Q').map(|p| p.2.as_str()).take(200).collect();
+    let singles: Vec<&str> = pending
+        .iter()
+        .filter(|p| p.0 == 'Q')
+        .map(|p| p.2.as_str())
+        .take(200)
+        .collect();
     let started = Instant::now();
     for t in &singles {
         embedder.embed(&[t]).expect("embed");
     }
     let single = started.elapsed();
 
-    writeln!(out, "# model {} ({} d), weights sha256 {}", space.model, space.dim, space.model_sha256.clone().unwrap_or_default()).unwrap();
+    writeln!(
+        out,
+        "# model {} ({} d), weights sha256 {}",
+        space.model,
+        space.dim,
+        space.model_sha256.clone().unwrap_or_default()
+    )
+    .unwrap();
     writeln!(
         out,
         "# stored vectors read from the head's terms_vectors.parquet: {} labels, {} notes; embedded here because the head does not carry the string: {} labels, {} notes",

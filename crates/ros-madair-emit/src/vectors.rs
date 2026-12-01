@@ -108,7 +108,11 @@ fn slug_words(name: &str) -> String {
 
 /// The schema strings of one model graph that remain under the tier's field
 /// cut: the forms a resolver matches a model or field guess against.
-pub fn schema_term_strings(graph: &StaticGraph, exclude_nodegroups: &HashSet<String>, out: &mut TermStrings) {
+pub fn schema_term_strings(
+    graph: &StaticGraph,
+    exclude_nodegroups: &HashSet<String>,
+    out: &mut TermStrings,
+) {
     let name = graph.display_name();
     out.label(&name);
     out.label(&slug_words(&name));
@@ -179,11 +183,17 @@ pub fn write_term_vectors(
     let dim = space.dim;
     let started = std::time::Instant::now();
     // (channel, key, vector), one per distinct string per channel.
-    let mut rows: Vec<(&'static str, String, Vec<i8>)> = Vec::with_capacity(strings.labels.len() + strings.notes.len());
-    for (channel, set) in [(CHANNEL_LABEL, &strings.labels), (CHANNEL_NOTE, &strings.notes)] {
+    let mut rows: Vec<(&'static str, String, Vec<i8>)> =
+        Vec::with_capacity(strings.labels.len() + strings.notes.len());
+    for (channel, set) in [
+        (CHANNEL_LABEL, &strings.labels),
+        (CHANNEL_NOTE, &strings.notes),
+    ] {
         let texts: Vec<&str> = set.iter().map(String::as_str).collect();
         for chunk in texts.chunks(256) {
-            let vectors = embedder.embed(chunk).map_err(|e| format!("term vectors: {e}"))?;
+            let vectors = embedder
+                .embed(chunk)
+                .map_err(|e| format!("term vectors: {e}"))?;
             if vectors.len() != chunk.len() {
                 return Err(format!(
                     "term vectors: the embedder returned {} vectors for {} strings",
@@ -247,7 +257,9 @@ pub fn write_term_vectors(
             schema.clone(),
             vec![
                 Arc::new(StringArray::from_iter_values(chunk.iter().map(|r| r.0))),
-                Arc::new(StringArray::from_iter_values(chunk.iter().map(|r| r.1.as_str()))),
+                Arc::new(StringArray::from_iter_values(
+                    chunk.iter().map(|r| r.1.as_str()),
+                )),
                 Arc::new(vec),
             ],
         )?;
@@ -325,19 +337,26 @@ pub fn add_term_vectors(
 ) -> Result<(Option<TermVectorStats>, bool), EmitError> {
     let manifest_path = head_dir.join("manifest.json");
     let mut manifest: Manifest = serde_json::from_slice(&fs::read(&manifest_path)?)?;
-    let (exclude_models, exclude_nodegroups): (HashSet<String>, HashSet<String>) = match &manifest.tier {
-        Some(t) => (
-            t.exclude_models.iter().cloned().collect(),
-            t.exclude_nodegroups.iter().cloned().collect(),
-        ),
-        None => Default::default(),
-    };
+    let (exclude_models, exclude_nodegroups): (HashSet<String>, HashSet<String>) =
+        match &manifest.tier {
+            Some(t) => (
+                t.exclude_models.iter().cloned().collect(),
+                t.exclude_nodegroups.iter().cloned().collect(),
+            ),
+            None => Default::default(),
+        };
     let models = match data_dir {
         Some(d) => crate::input::load_graphs(d)?,
         None => Vec::new(),
     };
     let graphs: Vec<&StaticGraph> = models.iter().map(|m| &m.graph).collect();
-    let stats = write_head_term_vectors(head_dir, &graphs, &exclude_models, &exclude_nodegroups, embedder)?;
+    let stats = write_head_term_vectors(
+        head_dir,
+        &graphs,
+        &exclude_models,
+        &exclude_nodegroups,
+        embedder,
+    )?;
     manifest.snapshot_id = String::new();
     manifest.artifacts = crate::manifest::hash_parquet_artifacts(head_dir)?;
     manifest.snapshot_id = ros_madair_format::snapshot_id(
@@ -354,7 +373,10 @@ pub fn embedder_from_env() -> Result<Option<Box<dyn Embedder>>, EmitError> {
     let Some(dir) = std::env::var_os(MODEL_ENV).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
-    let threads = std::env::var(THREADS_ENV).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let threads = std::env::var(THREADS_ENV)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     let e = ros_madair_embed::OnnxEmbedder::open(Path::new(&dir), threads)?;
     Ok(Some(Box::new(e)))
 }

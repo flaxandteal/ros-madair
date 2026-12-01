@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use ros_madair_duck::{PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow};
 use ros_madair_query::{ConceptOp, Expr, FacetSpec, FieldRef, Measure, ModelRef, Query};
-use ros_madair_resolve::{decide_ranked, describe, ranked, score, Candidate, Guess, LabelKind, Status};
+use ros_madair_resolve::{describe, ranked, score, Candidate, Guess, LabelKind, Status};
 use serde_json::json;
 
 use crate::fields::{resolve_field_with, resolve_model_with, FieldPick, ModelPick, Want};
@@ -244,7 +244,13 @@ impl<'a> Resolver<'a> {
         }
         let (scores, params) = semantic.score(&scope.index, vectors.as_deref(), &guess, &self.session.params);
         let all = ranked(&scope.index, &scores, &in_scope);
-        let outcome = decide_ranked(&all, &params, CANDIDATE_CAP);
+        // Blended: what spelling alone says is the referee (it may veto a
+        // resolution, never grant one).
+        let blended = vectors.is_some() && semantic.is_active();
+        let spelt = blended
+            .then(|| ranked(&scope.index, &score(&scope.index, &guess, &self.session.params), &in_scope));
+        let decision = semantic.decide(&all, &params, spelt.as_deref(), &self.session.params, &guess, CANDIDATE_CAP);
+        let outcome = decision.outcome;
         match outcome.status {
             Status::Resolved => {
                 let c = &outcome.candidates[0];
@@ -268,12 +274,22 @@ impl<'a> Resolver<'a> {
                 self.log.pending.push(
                     SlotReport::new(path, SlotStatus::Ambiguous)
                         .guess(&names, &hints)
-                        .note("these match equally; choose by path and records and pass the id, or add \"under\".")
+                        .note(if decision.disagreement {
+                            crate::semantic::DISAGREEMENT_NOTE
+                        } else {
+                            "these match equally; choose by path and records and pass the id, or add \"under\"."
+                        })
                         .candidates(
                             outcome
                                 .candidates
                                 .iter()
-                                .map(|c| concept_candidate(&scope, c.item, &matched_text(&scope, c, &names)))
+                                .map(|c| {
+                                    let mut out = concept_candidate(&scope, c.item, &matched_text(&scope, c, &names));
+                                    if blended {
+                                        out.extra.insert("match".into(), json!(semantic.evidence(c).as_str()));
+                                    }
+                                    out
+                                })
                                 .collect(),
                         ),
                 );

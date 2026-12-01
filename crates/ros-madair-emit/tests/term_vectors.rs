@@ -20,7 +20,8 @@ use duckdb::Connection;
 use ros_madair_emit::vectors::{add_term_vectors, MODEL_ENV};
 use ros_madair_emit::{TierFilter, TERM_VECTORS_FILE};
 use ros_madair_format::term_vectors::{
-    quantize, term_key, Embedder, HashingEmbedder, TermVectorSpace, CHANNEL_LABEL, CHANNEL_NOTE, SCALE,
+    quantize, term_key, Embedder, HashingEmbedder, TermVectorSpace, CHANNEL_LABEL, CHANNEL_NOTE,
+    SCALE,
 };
 use ros_madair_handlers::default_registry;
 use serde_json::json;
@@ -56,13 +57,14 @@ fn scratch(tag: &str) -> PathBuf {
 
 fn write_corpus(dir: &Path) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    let node = |graph: &str, id: &str, ng: &str, alias: &str, name: &str, coll: &str, desc: &str| {
-        json!({"nodeid": id, "nodegroup_id": ng, "name": name, "alias": alias,
+    let node =
+        |graph: &str, id: &str, ng: &str, alias: &str, name: &str, coll: &str, desc: &str| {
+            json!({"nodeid": id, "nodegroup_id": ng, "name": name, "alias": alias,
                "datatype": "concept", "graph_id": graph, "istopnode": false,
                "is_collector": true, "isrequired": false, "issearchable": true,
                "exportable": false, "sortorder": 0, "description": desc,
                "config": {"rdmCollection": coll}})
-    };
+        };
     let root = json!({"nodeid": ROOT, "name": "Thing", "alias": "thing", "datatype": "semantic",
                       "graph_id": GRAPH, "istopnode": true});
     let thing = json!({"graph": [{
@@ -77,7 +79,11 @@ fn write_corpus(dir: &Path) {
             {"edgeid": "e1", "domainnode_id": ROOT, "rangenode_id": N_MATERIAL, "graph_id": GRAPH},
             {"edgeid": "e2", "domainnode_id": ROOT, "rangenode_id": N_FINISH, "graph_id": GRAPH}],
     }]});
-    std::fs::write(dir.join("graphs").join("thing.json"), serde_json::to_vec(&thing).unwrap()).unwrap();
+    std::fs::write(
+        dir.join("graphs").join("thing.json"),
+        serde_json::to_vec(&thing).unwrap(),
+    )
+    .unwrap();
     let root2 = json!({"nodeid": ROOT2, "name": "Vessel", "alias": "vessel", "datatype": "semantic",
                        "graph_id": GRAPH2, "istopnode": true});
     let vessel = json!({"graph": [{
@@ -86,7 +92,11 @@ fn write_corpus(dir: &Path) {
         "nodegroups": [{"nodegroupid": NG_GLAZE, "cardinality": "1", "parentnodegroup_id": null}],
         "edges": [{"edgeid": "e1", "domainnode_id": ROOT2, "rangenode_id": N_GLAZE, "graph_id": GRAPH2}],
     }]});
-    std::fs::write(dir.join("graphs").join("vessel.json"), serde_json::to_vec(&vessel).unwrap()).unwrap();
+    std::fs::write(
+        dir.join("graphs").join("vessel.json"),
+        serde_json::to_vec(&vessel).unwrap(),
+    )
+    .unwrap();
 
     let cdir = dir.join("reference_data").join("collections");
     std::fs::create_dir_all(&cdir).unwrap();
@@ -104,7 +114,11 @@ fn write_corpus(dir: &Path) {
              "scopeNote": {"en": "Jade-green stoneware glaze."}}]}),
     ];
     for (i, c) in collections.iter().enumerate() {
-        std::fs::write(cdir.join(format!("c{i}.json")), serde_json::to_vec_pretty(c).unwrap()).unwrap();
+        std::fs::write(
+            cdir.join(format!("c{i}.json")),
+            serde_json::to_vec_pretty(c).unwrap(),
+        )
+        .unwrap();
     }
 
     let resource = |graph: &str, i: usize, name: &str, tiles: &[(&str, serde_json::Value)]| {
@@ -198,7 +212,13 @@ fn rows(head: &Path) -> BTreeMap<(String, String), Vec<i8>> {
         ))
         .unwrap();
     let out = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
         .unwrap()
         .map(|r| {
             let (c, k, v) = r.unwrap();
@@ -231,7 +251,11 @@ fn footer(head: &Path) -> HashMap<String, String> {
 }
 
 fn keys(head: &Path, channel: &str) -> BTreeSet<String> {
-    rows(head).into_keys().filter(|(c, _)| c == channel).map(|(_, k)| k).collect()
+    rows(head)
+        .into_keys()
+        .filter(|(c, _)| c == channel)
+        .map(|(_, k)| k)
+        .collect()
 }
 
 fn key_set(texts: &[&str]) -> BTreeSet<String> {
@@ -239,11 +263,36 @@ fn key_set(texts: &[&str]) -> BTreeSet<String> {
 }
 
 // What each head should carry, as plain strings.
-const VOCAB_KEPT: [&str; 7] = ["Materials", "metal", "gold", "ór", "aurum", "stone", "Thing"];
+const VOCAB_KEPT: [&str; 7] = [
+    "Materials",
+    "metal",
+    "gold",
+    "ór",
+    "aurum",
+    "stone",
+    "Thing",
+];
 const SCHEMA_KEPT: [&str; 3] = ["thing", "Material", "made of"];
-const FINISH_ONLY: [&str; 5] = ["Finishes", "polished", "burnished", "Finish", "surface finish"];
-const VESSEL_ONLY: [&str; 7] = ["Glazes", "celadon", "greenware", "Vessel", "vessel", "Glaze", "glaze"];
-const NOTES_KEPT: [&str; 2] = ["A soft yellow precious metal.", "What the object is made of."];
+const FINISH_ONLY: [&str; 5] = [
+    "Finishes",
+    "polished",
+    "burnished",
+    "Finish",
+    "surface finish",
+];
+const VESSEL_ONLY: [&str; 7] = [
+    "Glazes",
+    "celadon",
+    "greenware",
+    "Vessel",
+    "vessel",
+    "Glaze",
+    "glaze",
+];
+const NOTES_KEPT: [&str; 2] = [
+    "A soft yellow precious metal.",
+    "What the object is made of.",
+];
 const NOTES_FINISH: [&str; 2] = ["Rubbed to a shine.", "Confidential surface treatment."];
 const NOTES_VESSEL: [&str; 2] = ["Jade-green stoneware glaze.", "The fired coating."];
 
@@ -253,7 +302,10 @@ fn an_untiered_head_has_one_vector_per_distinct_string_and_the_manifest_covers_i
     write_corpus(&input);
     let out = scratch("out-full");
     emit(&input, &out, None);
-    assert!(!out.join(TERM_VECTORS_FILE).exists(), "no model configured, no file");
+    assert!(
+        !out.join(TERM_VECTORS_FILE).exists(),
+        "no model configured, no file"
+    );
     assert!(!listed(&out).contains(TERM_VECTORS_FILE));
     let before = manifest(&out)["snapshot_id"].as_str().unwrap().to_string();
     let before_format = manifest(&out)["format_version"].clone();
@@ -296,7 +348,8 @@ fn an_untiered_head_has_one_vector_per_distinct_string_and_the_manifest_covers_i
 
     // The footer names the space.
     let meta = footer(&out);
-    let space = TermVectorSpace::from_metadata(meta.iter().map(|(k, v)| (k.as_str(), v.as_str()))).unwrap();
+    let space =
+        TermVectorSpace::from_metadata(meta.iter().map(|(k, v)| (k.as_str(), v.as_str()))).unwrap();
     assert_eq!(space, *embedder.space());
 
     // The strings themselves are not in the file.
@@ -322,15 +375,28 @@ fn a_tiered_head_carries_vectors_only_for_the_strings_it_still_carries() {
 
     // The field cut: `finish` (NG_SECRET) and the vocabulary only it uses.
     let field_cut = scratch("out-fieldcut");
-    emit(&input, &field_cut, Some(&tier("no-finish", &[NG_SECRET], &[])));
-    add_term_vectors(&field_cut, Some(&input), &embedder).unwrap().0.unwrap();
+    emit(
+        &input,
+        &field_cut,
+        Some(&tier("no-finish", &[NG_SECRET], &[])),
+    );
+    add_term_vectors(&field_cut, Some(&input), &embedder)
+        .unwrap()
+        .0
+        .unwrap();
     let labels = keys(&field_cut, CHANNEL_LABEL);
     let notes = keys(&field_cut, CHANNEL_NOTE);
     for gone in FINISH_ONLY {
-        assert!(!labels.contains(&term_key(gone)), "{gone:?} belongs only to the excluded field");
+        assert!(
+            !labels.contains(&term_key(gone)),
+            "{gone:?} belongs only to the excluded field"
+        );
     }
     for gone in NOTES_FINISH {
-        assert!(!notes.contains(&term_key(gone)), "{gone:?} belongs only to the excluded field");
+        assert!(
+            !notes.contains(&term_key(gone)),
+            "{gone:?} belongs only to the excluded field"
+        );
     }
     let mut kept: Vec<&str> = Vec::new();
     kept.extend(VOCAB_KEPT);
@@ -345,11 +411,17 @@ fn a_tiered_head_carries_vectors_only_for_the_strings_it_still_carries() {
     // The model cut: Vessel, its field and its vocabulary.
     let model_cut = scratch("out-modelcut");
     emit(&input, &model_cut, Some(&tier("no-vessel", &[], &[GRAPH2])));
-    add_term_vectors(&model_cut, Some(&input), &embedder).unwrap().0.unwrap();
+    add_term_vectors(&model_cut, Some(&input), &embedder)
+        .unwrap()
+        .0
+        .unwrap();
     let labels = keys(&model_cut, CHANNEL_LABEL);
     let notes = keys(&model_cut, CHANNEL_NOTE);
     for gone in VESSEL_ONLY {
-        assert!(!labels.contains(&term_key(gone)), "{gone:?} belongs only to the excluded model");
+        assert!(
+            !labels.contains(&term_key(gone)),
+            "{gone:?} belongs only to the excluded model"
+        );
     }
     for gone in NOTES_VESSEL {
         assert!(!notes.contains(&term_key(gone)));
@@ -373,9 +445,14 @@ fn a_tiered_head_carries_vectors_only_for_the_strings_it_still_carries() {
         .unwrap()
         .map(|r| r.unwrap())
         .collect();
-    let schema = key_set(&["Thing", "thing", "Material", "made of", "Vessel", "vessel", "Glaze", "glaze"]);
+    let schema = key_set(&[
+        "Thing", "thing", "Material", "made of", "Vessel", "vessel", "Glaze", "glaze",
+    ]);
     for k in keys(&field_cut, CHANNEL_LABEL) {
-        assert!(own.contains(&k) || schema.contains(&k), "a vector for a string the tiered head does not carry: {k}");
+        assert!(
+            own.contains(&k) || schema.contains(&k),
+            "a vector for a string the tiered head does not carry: {k}"
+        );
     }
 }
 

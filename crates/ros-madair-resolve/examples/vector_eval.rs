@@ -38,12 +38,13 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use base::{
-    build, concept_queries, group_of, guess_of, is_bare, load_concepts, load_schema, rank_of, schema_queries, Query,
-    Row,
+    build, concept_queries, group_of, guess_of, is_bare, load_concepts, load_schema, rank_of,
+    schema_queries, Query, Row,
 };
 use ros_madair_resolve::{
-    decide_ranked, describe, describe_by_vector, is_description_like, query_texts, ranked, score, score_with,
-    shortlist, Candidate, Index, IndexVectors, LabelKind, Params, QueryVectors, Scores, Semantic, Shortlist, Status,
+    decide_blended, decide_ranked, describe, describe_by_vector, is_description_like, query_texts,
+    ranked, score, score_with, shortlist, Candidate, Index, IndexVectors, LabelKind, Params,
+    QueryVectors, Scores, Semantic, Shortlist, Status,
 };
 
 /// How many candidates an unmatched slot lists (the server's cap).
@@ -258,13 +259,20 @@ impl Hits {
             return "-".into();
         }
         let f = |x: usize| x as f64 / self.n as f64;
-        format!("{:.2} / {:.2} / {:.2}", f(self.top1), f(self.top5), f(self.top10))
+        format!(
+            "{:.2} / {:.2} / {:.2}",
+            f(self.top1),
+            f(self.top5),
+            f(self.top10)
+        )
     }
 }
 
 /// Rank of the first target in a list (1-based; `usize::MAX` if absent).
 fn list_rank(list: &[usize], targets: &[usize]) -> usize {
-    list.iter().position(|i| targets.contains(i)).map_or(usize::MAX, |p| p + 1)
+    list.iter()
+        .position(|i| targets.contains(i))
+        .map_or(usize::MAX, |p| p + 1)
 }
 
 /// Pessimistic rank over a dense score vector; a bare homonym counts as
@@ -298,7 +306,11 @@ fn keep(q: &Query, half: Half) -> bool {
 
 type Ranker<'a> = Box<dyn Fn(&Query) -> usize + 'a>;
 
-fn rankers<'a>(w: &'a World<'a>, lexical: Params, hybrid: Params) -> Vec<(&'static str, Ranker<'a>)> {
+fn rankers<'a>(
+    w: &'a World<'a>,
+    lexical: Params,
+    hybrid: Params,
+) -> Vec<(&'static str, Ranker<'a>)> {
     let n = w.index.len();
     vec![
         (
@@ -321,7 +333,9 @@ fn rankers<'a>(w: &'a World<'a>, lexical: Params, hybrid: Params) -> Vec<(&'stat
             "routed: hybrid, else note vectors (spike's router)",
             Box::new(move |q| {
                 let s = w.hybrid(q, &hybrid);
-                let top = ranked(w.index, &s, &|_| true).first().map_or(0.0, |c| c.lexical);
+                let top = ranked(w.index, &s, &|_| true)
+                    .first()
+                    .map_or(0.0, |c| c.lexical);
                 if is_description_like(&flat_of(q), top, TAU) {
                     dense_rank(&scores_of(&w.note_vector(q, n), n), q)
                 } else {
@@ -332,7 +346,14 @@ fn rankers<'a>(w: &'a World<'a>, lexical: Params, hybrid: Params) -> Vec<(&'stat
     ]
 }
 
-fn ranking_table(title: &str, w: &World, lexical: Params, hybrid: Params, by: &dyn Fn(&Query) -> String, half: Half) {
+fn ranking_table(
+    title: &str,
+    w: &World,
+    lexical: Params,
+    hybrid: Params,
+    by: &dyn Fn(&Query) -> String,
+    half: Half,
+) {
     let methods = rankers(w, lexical, hybrid);
     let mut keys: Vec<String> = Vec::new();
     let mut table: Vec<BTreeMap<String, Hits>> = vec![BTreeMap::new(); methods.len()];
@@ -378,6 +399,8 @@ struct Mode {
     /// How an unmatched slot's list is made; `None` = today's lexical ranking.
     list: Option<ListHow>,
     accept_vector: Option<f32>,
+    /// Resolve only where spelling alone agrees (`decide_blended`).
+    agree: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -402,19 +425,42 @@ struct Offered {
     at20: usize,
 }
 
-fn offer(w: &World, q: &Query, mode: &Mode, lexical: &Params, hybrid: &Params) -> (Status, Vec<usize>) {
+fn offer(
+    w: &World,
+    q: &Query,
+    mode: &Mode,
+    lexical: &Params,
+    hybrid: &Params,
+) -> (Status, Vec<usize>) {
     let (decide_scores, decide_params) = if mode.hybrid_decision {
-        (w.hybrid(q, hybrid), Params { accept_vector: mode.accept_vector, ..*hybrid })
+        (
+            w.hybrid(q, hybrid),
+            Params {
+                accept_vector: mode.accept_vector,
+                ..*hybrid
+            },
+        )
     } else {
         (w.lexical(q, lexical), *lexical)
     };
     let all = ranked(w.index, &decide_scores, &|_| true);
-    let outcome = decide_ranked(&all, &decide_params, CAP);
+    let outcome = if mode.agree {
+        let spelt = ranked(w.index, &w.lexical(q, lexical), &|_| true);
+        decide_blended(&spelt, &all, lexical, &decide_params, CAP)
+    } else {
+        decide_ranked(&all, &decide_params, CAP)
+    };
     match outcome.status {
-        Status::Resolved | Status::Ambiguous => (outcome.status, outcome.candidates.iter().map(|c| c.item).collect()),
+        Status::Resolved | Status::Ambiguous => (
+            outcome.status,
+            outcome.candidates.iter().map(|c| c.item).collect(),
+        ),
         Status::Unmatched => {
             let Some(how) = mode.list else {
-                return (Status::Unmatched, all.iter().take(CAP).map(|c| c.item).collect());
+                return (
+                    Status::Unmatched,
+                    all.iter().take(CAP).map(|c| c.item).collect(),
+                );
             };
             // The name channel of a shortlist is always the hybrid ranking.
             let names = if mode.hybrid_decision {
@@ -423,7 +469,8 @@ fn offer(w: &World, q: &Query, mode: &Mode, lexical: &Params, hybrid: &Params) -
                 ranked(w.index, &w.hybrid(q, hybrid), &|_| true)
             };
             let notes = w.note_vector(q, CAP);
-            let description = is_description_like(&flat_of(q), names.first().map_or(0.0, |c| c.lexical), TAU);
+            let description =
+                is_description_like(&flat_of(q), names.first().map_or(0.0, |c| c.lexical), TAU);
             let policy = match how {
                 ListHow::Name => Shortlist::Name,
                 ListHow::Interleave => Shortlist::Interleave,
@@ -437,12 +484,22 @@ fn offer(w: &World, q: &Query, mode: &Mode, lexical: &Params, hybrid: &Params) -
                 ListHow::RoutedMixed => Shortlist::Routed { description },
             };
             let list = shortlist(&names, &notes, policy, hybrid.alpha, CAP);
-            (Status::Unmatched, list.iter().map(|o| o.candidate.item).collect())
+            (
+                Status::Unmatched,
+                list.iter().map(|o| o.candidate.item).collect(),
+            )
         }
     }
 }
 
-fn tally(w: &World, mode: &Mode, lexical: &Params, hybrid: &Params, by: &dyn Fn(&Query) -> String, half: Half) -> (Vec<String>, BTreeMap<String, Offered>) {
+fn tally(
+    w: &World,
+    mode: &Mode,
+    lexical: &Params,
+    hybrid: &Params,
+    by: &dyn Fn(&Query) -> String,
+    half: Half,
+) -> (Vec<String>, BTreeMap<String, Offered>) {
     let mut keys = Vec::new();
     let mut out: BTreeMap<String, Offered> = BTreeMap::new();
     for q in w.queries.iter().filter(|q| keep(q, half)) {
@@ -487,11 +544,21 @@ fn tally(w: &World, mode: &Mode, lexical: &Params, hybrid: &Params, by: &dyn Fn(
     (keys, out)
 }
 
-fn offered_table(title: &str, w: &World, modes: &[Mode], lexical: &Params, hybrid: &Params, by: &dyn Fn(&Query) -> String, half: Half) {
+fn offered_table(
+    title: &str,
+    w: &World,
+    modes: &[Mode],
+    lexical: &Params,
+    hybrid: &Params,
+    by: &dyn Fn(&Query) -> String,
+    half: Half,
+) {
     println!("### {title}\n");
     println!("Per cell: resolved right / RESOLVED WRONG (silent) / ambiguous with the right item / ambiguous without / unmatched; then offered@1 / @5 / @10.\n");
-    let tallies: Vec<(Vec<String>, BTreeMap<String, Offered>)> =
-        modes.iter().map(|m| tally(w, m, lexical, hybrid, by, half)).collect();
+    let tallies: Vec<(Vec<String>, BTreeMap<String, Offered>)> = modes
+        .iter()
+        .map(|m| tally(w, m, lexical, hybrid, by, half))
+        .collect();
     let keys = &tallies[0].0;
     print!("| class (n) |");
     for m in modes {
@@ -552,11 +619,20 @@ fn offered_table(title: &str, w: &World, modes: &[Mode], lexical: &Params, hybri
 
 /// The shortlist alone: of the queries the given decision leaves UNMATCHED,
 /// how often the right item is within the first k listed.
-fn shortlist_table(title: &str, w: &World, modes: &[Mode], lexical: &Params, hybrid: &Params, by: &dyn Fn(&Query) -> String, half: Half) {
+fn shortlist_table(
+    title: &str,
+    w: &World,
+    modes: &[Mode],
+    lexical: &Params,
+    hybrid: &Params,
+    by: &dyn Fn(&Query) -> String,
+    half: Half,
+) {
     println!("### {title}\n");
     println!("Only the guesses that come back `unmatched`: the right item within the first 5 / 10 / 20 listed.\n");
     let mut keys: Vec<String> = Vec::new();
-    let mut table: Vec<BTreeMap<String, (usize, usize, usize, usize)>> = vec![BTreeMap::new(); modes.len()];
+    let mut table: Vec<BTreeMap<String, (usize, usize, usize, usize)>> =
+        vec![BTreeMap::new(); modes.len()];
     for q in w.queries.iter().filter(|q| keep(q, half)) {
         let key = by(q);
         for (m, mode) in modes.iter().enumerate() {
@@ -640,7 +716,9 @@ fn objective(w: &World, params: &Params, half: Half) -> f64 {
 
 fn tune(name: &str, w: &World) {
     println!("### Parameters: {name}\n");
-    println!("Objective: mean over the query groups of top-1 (the spike's). Chosen on the DEV half.\n");
+    println!(
+        "Objective: mean over the query groups of top-1 (the spike's). Chosen on the DEV half.\n"
+    );
     println!("| alpha | lambda | beta | dev | test |\n|---:|---:|---:|---:|---:|");
     let mut best: Option<(f64, Params)> = None;
     for alpha in [0.3f32, 0.5, 0.7] {
@@ -684,18 +762,103 @@ fn show(w: &World, cls: &str, text: &str, hybrid: &Params) {
     };
     let names = ranked(w.index, &w.hybrid(q, hybrid), &|_| true);
     let notes = w.note_vector(q, CAP);
-    let description = is_description_like(&flat_of(q), names.first().map_or(0.0, |c| c.lexical), TAU);
+    let description =
+        is_description_like(&flat_of(q), names.first().map_or(0.0, |c| c.lexical), TAU);
     let lex = ranked(w.index, &w.lexical(q, &Params::default()), &|_| true);
-    println!("`{}` → {}\n", q.q, q.targets.iter().map(|t| w.index.path_string(*t)).collect::<Vec<_>>().join(" | "));
-    println!("- today (lexical): {}", lex.iter().take(6).map(|c| w.index.label(c.item).to_string()).collect::<Vec<_>>().join(", "));
-    let list = shortlist(&names, &notes, Shortlist::Routed { description }, hybrid.alpha, 8);
     println!(
-        "- with vectors: {}\n",
-        list.iter()
-            .map(|o| format!("{} [{}]", w.index.label(o.candidate.item), o.evidence.as_str()))
+        "`{}` → {}\n",
+        q.q,
+        q.targets
+            .iter()
+            .map(|t| w.index.path_string(*t))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
+    println!(
+        "- today (lexical): {}",
+        lex.iter()
+            .take(6)
+            .map(|c| w.index.label(c.item).to_string())
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let list = shortlist(
+        &names,
+        &notes,
+        Shortlist::Routed { description },
+        hybrid.alpha,
+        8,
+    );
+    println!(
+        "- with vectors: {}\n",
+        list.iter()
+            .map(|o| format!(
+                "{} [{}]",
+                w.index.label(o.candidate.item),
+                o.evidence.as_str()
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+}
+
+// ---------------------------------------------------------------- differences
+
+/// Where deciding on blended scores resolves WRONGLY and deciding on lexical
+/// scores did not: the cases to read before trusting the blend.
+fn new_wrongs(w: &World, lexical: &Params, hybrid: &Params) {
+    let line = |c: &Candidate| {
+        format!(
+            "{} (score {:.3}, leaf {:.3} = lexical {:.3} / vector {:.3}, context {:.3})",
+            w.index.path_string(c.item),
+            c.score,
+            c.leaf,
+            c.lexical,
+            c.semantic,
+            c.context
+        )
+    };
+    for q in w.queries {
+        let lex = ranked(w.index, &w.lexical(q, lexical), &|_| true);
+        let hyb = ranked(w.index, &w.hybrid(q, hybrid), &|_| true);
+        let lo = decide_ranked(&lex, lexical, CAP);
+        let ho = decide_ranked(&hyb, hybrid, CAP);
+        let wrong = |o: &ros_madair_resolve::Outcome| {
+            o.status == Status::Resolved
+                && (is_bare(&q.cls) || !q.targets.contains(&o.candidates[0].item))
+        };
+        if wrong(&ho) && !wrong(&lo) {
+            println!(
+                "- `{}`{} [{}], wanted {}",
+                q.q,
+                q.ctx
+                    .as_ref()
+                    .map(|c| format!(" under `{c}`"))
+                    .unwrap_or_default(),
+                q.cls,
+                q.targets
+                    .iter()
+                    .map(|t| w.index.path_string(*t))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            );
+            println!(
+                "  - lexical: {:?}: {}",
+                lo.status,
+                lo.candidates
+                    .iter()
+                    .take(3)
+                    .map(line)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            );
+            println!("  - blended: resolved to {}", line(&ho.candidates[0]));
+            if let Some(t) = hyb.iter().find(|c| q.targets.contains(&c.item)) {
+                println!("  - the right one, blended: {}", line(t));
+            }
+        }
+    }
+    println!();
 }
 
 // ---------------------------------------------------------------- cost
@@ -703,7 +866,11 @@ fn show(w: &World, cls: &str, text: &str, hybrid: &Params) {
 /// What the vector channel costs the matcher, model excluded: how many texts a
 /// guess needs embedded, and the scoring time with and without vectors.
 fn cost(name: &str, w: &World, lexical: &Params, hybrid: &Params) {
-    let mut counts: Vec<usize> = w.queries.iter().map(|q| query_texts(w.index, &guess_of(q)).len()).collect();
+    let mut counts: Vec<usize> = w
+        .queries
+        .iter()
+        .map(|q| query_texts(w.index, &guess_of(q)).len())
+        .collect();
     counts.sort_unstable();
     let n = counts.len();
     let time = |f: &dyn Fn(&Query)| -> Vec<f64> {
@@ -749,7 +916,12 @@ fn cost(name: &str, w: &World, lexical: &Params, hybrid: &Params) {
         ("score + rank, with label vectors (ms)", &hyb),
         ("note-vector ranking (ms)", &note),
     ] {
-        println!("| {label} | {:.2} | {:.2} | {:.2} |", pct(v, 0.5), pct(v, 0.95), pct(v, 1.0));
+        println!(
+            "| {label} | {:.2} | {:.2} | {:.2} |",
+            pct(v, 0.5),
+            pct(v, 0.95),
+            pct(v, 1.0)
+        );
     }
     println!();
 }
@@ -813,70 +985,203 @@ fn run(path: &Path) {
 
     tune("concepts, alternative labels on", &w_alt);
 
-    ranking_table("Ranking by group, alternative labels in the head, all queries", &w_alt, lexical, hybrid, &by_group, Half::All);
-    ranking_table("Ranking by group, alternative labels in the head, TEST half", &w_alt, lexical, hybrid, &by_group, Half::Test);
-    ranking_table("Ranking by class, alternative labels in the head, all queries", &w_alt, lexical, hybrid, &by_class, Half::All);
-    ranking_table("Ranking by group, NO alternative labels in the head, all queries", &w_plain, lexical, hybrid, &by_group, Half::All);
-    ranking_table("Ranking by class, NO alternative labels in the head, all queries", &w_plain, lexical, hybrid, &by_class, Half::All);
+    ranking_table(
+        "Ranking by group, alternative labels in the head, all queries",
+        &w_alt,
+        lexical,
+        hybrid,
+        &by_group,
+        Half::All,
+    );
+    ranking_table(
+        "Ranking by group, alternative labels in the head, TEST half",
+        &w_alt,
+        lexical,
+        hybrid,
+        &by_group,
+        Half::Test,
+    );
+    ranking_table(
+        "Ranking by class, alternative labels in the head, all queries",
+        &w_alt,
+        lexical,
+        hybrid,
+        &by_class,
+        Half::All,
+    );
+    ranking_table(
+        "Ranking by group, NO alternative labels in the head, all queries",
+        &w_plain,
+        lexical,
+        hybrid,
+        &by_group,
+        Half::All,
+    );
+    ranking_table(
+        "Ranking by class, NO alternative labels in the head, all queries",
+        &w_plain,
+        lexical,
+        hybrid,
+        &by_class,
+        Half::All,
+    );
 
     let today = Mode {
         name: "today: lexical, lexical list",
         hybrid_decision: false,
         list: None,
         accept_vector: None,
+        agree: false,
     };
     let lex_then = |name: &'static str, how: ListHow| Mode {
         name,
         hybrid_decision: false,
         list: Some(how),
         accept_vector: None,
+        agree: false,
     };
     let hyb = |name: &'static str, how: ListHow, accept_vector: Option<f32>| Mode {
         name,
         hybrid_decision: true,
         list: Some(how),
         accept_vector,
+        agree: false,
+    };
+    let agreed = |name: &'static str, how: ListHow| Mode {
+        name,
+        hybrid_decision: true,
+        list: Some(how),
+        accept_vector: None,
+        agree: true,
     };
     let decisions = [
         today,
         lex_then("lexical decision, vector shortlist", ListHow::RoutedMixed),
-        hyb("hybrid decision, vector shortlist", ListHow::RoutedMixed, None),
+        hyb(
+            "blended decision, vector shortlist",
+            ListHow::RoutedMixed,
+            None,
+        ),
+        agreed(
+            "SHIPPED: blended decision where spelling agrees, vector shortlist",
+            ListHow::RoutedMixed,
+        ),
     ];
-    offered_table("What is offered, by class, alternative labels in the head, all queries", &w_alt, &decisions, &lexical, &hybrid, &by_class, Half::All);
-    offered_table("What is offered, by group, alternative labels in the head, TEST half", &w_alt, &decisions, &lexical, &hybrid, &by_group, Half::Test);
-    offered_table("What is offered, by class, NO alternative labels in the head, all queries", &w_plain, &decisions, &lexical, &hybrid, &by_class, Half::All);
+    offered_table(
+        "What is offered, by class, alternative labels in the head, all queries",
+        &w_alt,
+        &decisions,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
+    offered_table(
+        "What is offered, by group, alternative labels in the head, TEST half",
+        &w_alt,
+        &decisions,
+        &lexical,
+        &hybrid,
+        &by_group,
+        Half::Test,
+    );
+    offered_table(
+        "What is offered, by class, NO alternative labels in the head, all queries",
+        &w_plain,
+        &decisions,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
 
     let lists = [
         today,
-        hyb("name ranking only", ListHow::Name, None),
-        hyb("interleaved 1:1", ListHow::Interleave, None),
-        hyb("routed, one channel", ListHow::Routed, None),
-        hyb("routed, 2:1 mixed", ListHow::RoutedMixed, None),
+        agreed("name ranking only", ListHow::Name),
+        agreed("interleaved 1:1", ListHow::Interleave),
+        agreed("routed, one channel", ListHow::Routed),
+        agreed("SHIPPED: routed, 2:1 mixed", ListHow::RoutedMixed),
     ];
-    shortlist_table("The shortlist alone, by class, alternative labels in the head", &w_alt, &lists, &lexical, &hybrid, &by_class, Half::All);
-    shortlist_table("The shortlist alone, by class, NO alternative labels in the head", &w_plain, &lists, &lexical, &hybrid, &by_class, Half::All);
-    shortlist_table("The shortlist alone, by group, alternative labels in the head, TEST half", &w_alt, &lists, &lexical, &hybrid, &by_group, Half::Test);
+    shortlist_table(
+        "The shortlist alone, by class, alternative labels in the head",
+        &w_alt,
+        &lists,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
+    shortlist_table(
+        "The shortlist alone, by class, NO alternative labels in the head",
+        &w_plain,
+        &lists,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
+    shortlist_table(
+        "The shortlist alone, by group, alternative labels in the head, TEST half",
+        &w_alt,
+        &lists,
+        &lexical,
+        &hybrid,
+        &by_group,
+        Half::Test,
+    );
 
     let accepts = [
-        hyb("lexical evidence only (shipped)", ListHow::RoutedMixed, None),
+        agreed("SHIPPED (spelling must agree)", ListHow::RoutedMixed),
+        hyb(
+            "blended top, lexical evidence ≥ 0.6",
+            ListHow::RoutedMixed,
+            None,
+        ),
         hyb("or blended leaf ≥ 0.8", ListHow::RoutedMixed, Some(0.8)),
         hyb("or blended leaf ≥ 0.7", ListHow::RoutedMixed, Some(0.7)),
         hyb("or blended leaf ≥ 0.6", ListHow::RoutedMixed, Some(0.6)),
         hyb("or blended leaf ≥ 0.5", ListHow::RoutedMixed, Some(0.5)),
     ];
-    offered_table("Letting a vector match resolve: by group, alternative labels in the head", &w_alt, &accepts, &lexical, &hybrid, &by_group, Half::All);
-    offered_table("Letting a vector match resolve: by group, NO alternative labels in the head", &w_plain, &accepts, &lexical, &hybrid, &by_group, Half::All);
-    offered_table("Letting a vector match resolve: the synonym and paraphrase classes, NO alternative labels", &w_plain, &accepts, &lexical, &hybrid, &|q: &Query| {
-        if ["alt", "para", "homo-para", "gold-para", "typo"].contains(&q.cls.as_str()) {
-            q.cls.clone()
-        } else {
-            "(other)".into()
-        }
-    }, Half::All);
+    offered_table(
+        "Letting a vector match resolve: by group, alternative labels in the head",
+        &w_alt,
+        &accepts,
+        &lexical,
+        &hybrid,
+        &by_group,
+        Half::All,
+    );
+    offered_table(
+        "Letting a vector match resolve: by group, NO alternative labels in the head",
+        &w_plain,
+        &accepts,
+        &lexical,
+        &hybrid,
+        &by_group,
+        Half::All,
+    );
+    offered_table(
+        "Letting a vector match resolve: the synonym and paraphrase classes, NO alternative labels",
+        &w_plain,
+        &accepts,
+        &lexical,
+        &hybrid,
+        &|q: &Query| {
+            if ["alt", "para", "homo-para", "gold-para", "typo"].contains(&q.cls.as_str()) {
+                q.cls.clone()
+            } else {
+                "(other)".into()
+            }
+        },
+        Half::All,
+    );
 
     println!("### Examples (alternative labels in the head)\n");
     for (cls, text) in [
-        ("para", "black glassy volcanic stone knapped into arrowheads"),
+        (
+            "para",
+            "black glassy volcanic stone knapped into arrowheads",
+        ),
         ("alt", "perspex"),
         ("alt", "quicksilver"),
         ("typo", "obsidain"),
@@ -884,10 +1189,16 @@ fn run(path: &Path) {
         show(&w_alt, cls, text, &hybrid);
     }
     println!("### Examples (NO alternative labels in the head)\n");
-    for (cls, text) in [("alt", "perspex"), ("alt", "quicksilver"), ("alt", "hessian")] {
+    for (cls, text) in [
+        ("alt", "perspex"),
+        ("alt", "quicksilver"),
+        ("alt", "hessian"),
+    ] {
         show(&w_plain, cls, text, &hybrid);
     }
 
+    println!("### Resolved wrongly on the blend and not on spelling alone (alternative labels in the head)\n");
+    new_wrongs(&w_alt, &lexical, &hybrid);
     cost("concepts, alternative labels on", &w_alt, &lexical, &hybrid);
 
     // -------- schema
@@ -904,8 +1215,41 @@ fn run(path: &Path) {
         squeries.len()
     );
     tune("schema, aliases and ontology labels on", &ws);
-    ranking_table("Schema ranking by class, all queries", &ws, lexical, hybrid, &by_class, Half::All);
-    offered_table("Schema: what is offered, by class", &ws, &decisions, &lexical, &hybrid, &by_class, Half::All);
-    shortlist_table("Schema: the shortlist alone, by class", &ws, &lists, &lexical, &hybrid, &by_class, Half::All);
-    offered_table("Schema: letting a vector match resolve, by class", &ws, &accepts, &lexical, &hybrid, &by_class, Half::All);
+    println!("### Schema: resolved wrongly on the blend and not on spelling alone\n");
+    new_wrongs(&ws, &lexical, &hybrid);
+    ranking_table(
+        "Schema ranking by class, all queries",
+        &ws,
+        lexical,
+        hybrid,
+        &by_class,
+        Half::All,
+    );
+    offered_table(
+        "Schema: what is offered, by class",
+        &ws,
+        &decisions,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
+    shortlist_table(
+        "Schema: the shortlist alone, by class",
+        &ws,
+        &lists,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
+    offered_table(
+        "Schema: letting a vector match resolve, by class",
+        &ws,
+        &accepts,
+        &lexical,
+        &hybrid,
+        &by_class,
+        Half::All,
+    );
 }

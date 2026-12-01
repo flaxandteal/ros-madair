@@ -128,10 +128,7 @@ impl TermVectorSpace {
             ));
         }
         if self.dim != other.dim {
-            return Err(format!(
-                "vectors of length {}, not {}",
-                other.dim, self.dim
-            ));
+            return Err(format!("vectors of length {}, not {}", other.dim, self.dim));
         }
         if self.normalisation != other.normalisation {
             return Err(format!(
@@ -201,13 +198,19 @@ impl TermVectorSpace {
             Some(other) => return Err(format!("term-vector layout version '{other}' is not supported (this reader implements '{VERSION}')")),
             None => return Err("no term-vector metadata in the file footer".to_string()),
         }
-        let model = model.filter(|m| !m.is_empty()).ok_or("no model id in the file footer")?;
-        let dim = dim.filter(|d| *d > 0).ok_or("no vector length in the file footer")?;
+        let model = model
+            .filter(|m| !m.is_empty())
+            .ok_or("no model id in the file footer")?;
+        let dim = dim
+            .filter(|d| *d > 0)
+            .ok_or("no vector length in the file footer")?;
         let normalisation = normalisation.ok_or("no normalisation in the file footer")?;
         if normalisation != NORMALISATION_L2 {
             return Err(format!("normalisation '{normalisation}' is not supported"));
         }
-        let scale = scale.filter(|s| *s > 0.0).ok_or("no quantisation scale in the file footer")?;
+        let scale = scale
+            .filter(|s| *s > 0.0)
+            .ok_or("no quantisation scale in the file footer")?;
         Ok(TermVectorSpace {
             model,
             dim,
@@ -286,7 +289,10 @@ impl Embedder for HashingEmbedder {
                     let sign = if d[4] & 1 == 0 { 1.0 } else { -1.0 };
                     v[at] += sign * weight;
                 };
-                for word in lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+                for word in lower
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                {
                     bump(word.as_bytes(), 2.0);
                     let chars: Vec<char> = word.chars().collect();
                     for w in chars.windows(3) {
@@ -316,7 +322,9 @@ mod tests {
     fn the_key_is_the_truncated_sha256_of_the_exact_text() {
         let k = term_key("gold");
         assert_eq!(k, "24d7f03d8dc3c3666969e6fa5bb1fac4");
-        assert!(k.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(k
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         assert_eq!(k, term_key("gold"));
         assert_ne!(k, term_key("Gold"));
         assert_ne!(k, term_key("gold "));
@@ -326,23 +334,35 @@ mod tests {
 
     #[test]
     fn quantise_rounds_and_clamps() {
-        assert_eq!(quantize(&[0.0, 1.0, -1.0, 0.5, 2.0, -2.0], SCALE), vec![0, 127, -127, 64, 127, -127]);
+        assert_eq!(
+            quantize(&[0.0, 1.0, -1.0, 0.5, 2.0, -2.0], SCALE),
+            vec![0, 127, -127, 64, 127, -127]
+        );
     }
 
     #[test]
     fn metadata_round_trips_and_names_what_is_missing() {
         let mut space = TermVectorSpace::new("BAAI/bge-small-en-v1.5", 384);
-        space.query_prefix_note = "Represent this sentence for searching relevant passages: ".into();
+        space.query_prefix_note =
+            "Represent this sentence for searching relevant passages: ".into();
         space.model_sha256 = Some("ab".into());
         let meta = space.to_metadata();
-        let back = TermVectorSpace::from_metadata(meta.iter().map(|(k, v)| (k.as_str(), v.as_str()))).unwrap();
+        let back =
+            TermVectorSpace::from_metadata(meta.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .unwrap();
         assert_eq!(back, space);
         let none: Vec<(&str, &str)> = vec![("other", "x")];
-        assert!(TermVectorSpace::from_metadata(none).unwrap_err().contains("no term-vector metadata"));
+        assert!(TermVectorSpace::from_metadata(none)
+            .unwrap_err()
+            .contains("no term-vector metadata"));
         let partial = vec![(META_VERSION, VERSION), (META_MODEL, "m")];
-        assert!(TermVectorSpace::from_metadata(partial).unwrap_err().contains("vector length"));
+        assert!(TermVectorSpace::from_metadata(partial)
+            .unwrap_err()
+            .contains("vector length"));
         let future = vec![(META_VERSION, "9")];
-        assert!(TermVectorSpace::from_metadata(future).unwrap_err().contains("not supported"));
+        assert!(TermVectorSpace::from_metadata(future)
+            .unwrap_err()
+            .contains("not supported"));
     }
 
     #[test]
@@ -351,8 +371,14 @@ mod tests {
         let mut same = a.clone();
         same.model_sha256 = Some("ff".into());
         assert!(a.same_space(&same).is_ok());
-        assert!(a.same_space(&TermVectorSpace::new("n", 8)).unwrap_err().contains("model 'n'"));
-        assert!(a.same_space(&TermVectorSpace::new("m", 16)).unwrap_err().contains("length 16"));
+        assert!(a
+            .same_space(&TermVectorSpace::new("n", 8))
+            .unwrap_err()
+            .contains("model 'n'"));
+        assert!(a
+            .same_space(&TermVectorSpace::new("m", 16))
+            .unwrap_err()
+            .contains("length 16"));
         let mut prefixed = a.clone();
         prefixed.query_prefix_note = "query: ".into();
         assert!(a.same_space(&prefixed).is_err());
@@ -361,14 +387,18 @@ mod tests {
     #[test]
     fn the_hashing_embedder_is_deterministic_normalised_and_model_keyed() {
         let e = HashingEmbedder::new("toy-a", 32);
-        let v = e.embed(&["gold alloy", "gold alloy", "obsidian", ""]).unwrap();
+        let v = e
+            .embed(&["gold alloy", "gold alloy", "obsidian", ""])
+            .unwrap();
         assert_eq!(v[0], v[1]);
         assert_ne!(v[0], v[2]);
         for x in &v {
             let n: f32 = x.iter().map(|a| a * a).sum::<f32>().sqrt();
             assert!((n - 1.0).abs() < 1e-5);
         }
-        let other = HashingEmbedder::new("toy-b", 32).embed(&["gold alloy"]).unwrap();
+        let other = HashingEmbedder::new("toy-b", 32)
+            .embed(&["gold alloy"])
+            .unwrap();
         assert_ne!(v[0], other[0]);
     }
 }

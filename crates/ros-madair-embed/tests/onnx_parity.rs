@@ -32,11 +32,19 @@ fn onnx_embeddings_agree_with_the_reference_runtime() {
     };
     let embedder = OnnxEmbedder::open(&model, 2).expect("open the model");
     let space = embedder.space().clone();
-    eprintln!("model {} dim {} sha256 {:?}", space.model, space.dim, space.model_sha256);
+    eprintln!(
+        "model {} dim {} sha256 {:?}",
+        space.model, space.dim, space.model_sha256
+    );
 
     // Whatever the reference, the contract: unit length, deterministic,
     // identical text → identical vector whatever it is batched with.
-    let texts = ["gold", "obsidian", "A soft yellow precious metal used for coins.", "gold"];
+    let texts = [
+        "gold",
+        "obsidian",
+        "A soft yellow precious metal used for coins.",
+        "gold",
+    ];
     let v = embedder.embed(&texts).unwrap();
     assert_eq!(v.len(), 4);
     for x in &v {
@@ -45,9 +53,19 @@ fn onnx_embeddings_agree_with_the_reference_runtime() {
         assert!((n - 1.0).abs() < 1e-4, "not unit length: {n}");
     }
     let alone = embedder.embed(&["gold"]).unwrap();
-    assert!(cosine(&v[0], &alone[0]) > 0.9999, "padding changed the vector");
-    assert_eq!(quantize(&v[0], SCALE), quantize(&v[3], SCALE), "identical strings must quantise identically");
-    assert!(cosine(&v[0], &v[2]) > cosine(&v[1], &v[2]), "gold should be nearer its definition than obsidian is");
+    assert!(
+        cosine(&v[0], &alone[0]) > 0.9999,
+        "padding changed the vector"
+    );
+    assert_eq!(
+        quantize(&v[0], SCALE),
+        quantize(&v[3], SCALE),
+        "identical strings must quantise identically"
+    );
+    assert!(
+        cosine(&v[0], &v[2]) > cosine(&v[1], &v[2]),
+        "gold should be nearer its definition than obsidian is"
+    );
 
     let Some(reference) = std::env::var_os("RM_EMBED_REFERENCE").map(PathBuf::from) else {
         eprintln!("no RM_EMBED_REFERENCE: contract checked, parity not");
@@ -58,12 +76,19 @@ fn onnx_embeddings_agree_with_the_reference_runtime() {
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let v: serde_json::Value = serde_json::from_str(line).expect("json line");
         let t = v["text"].as_str().expect("text").to_string();
-        let vec: Vec<f32> = v["vec"].as_array().expect("vec").iter().map(|x| x.as_f64().unwrap() as f32).collect();
+        let vec: Vec<f32> = v["vec"]
+            .as_array()
+            .expect("vec")
+            .iter()
+            .map(|x| x.as_f64().unwrap() as f32)
+            .collect();
         rows.push((t, vec));
     }
     assert!(!rows.is_empty());
     let started = std::time::Instant::now();
-    let ours = embedder.embed(&rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>()).unwrap();
+    let ours = embedder
+        .embed(&rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>())
+        .unwrap();
     let took = started.elapsed();
     let mut worst = (1.0f32, String::new());
     let mut sum = 0f64;
@@ -86,5 +111,10 @@ fn onnx_embeddings_agree_with_the_reference_runtime() {
         worst.1.chars().take(60).collect::<String>(),
         worst_q
     );
-    assert!(worst.0 >= 0.99, "ONNX and the reference disagree: cosine {} on {:?}", worst.0, worst.1);
+    assert!(
+        worst.0 >= 0.99,
+        "ONNX and the reference disagree: cosine {} on {:?}",
+        worst.0,
+        worst.1
+    );
 }

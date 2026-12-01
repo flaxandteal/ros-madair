@@ -15,11 +15,16 @@
 //! - it fills the list an unmatched guess comes back with: nearest labels and
 //!   nearest scope notes, merged by rank, each candidate saying which evidence
 //!   found it (`"match": "lexical" | "label-vector" | "note-vector"`);
-//! - it NEVER settles a slot. A guess resolves only on lexical evidence
-//!   (`Params::accept` against `Candidate::lexical`); a candidate found by
-//!   vector alone is offered, not taken. Measured in
-//!   `bench/terms/results/vectors.md`: letting the blended score accept turns
-//!   paraphrases and absent synonyms into silent wrong resolutions.
+//! - it can WITHHOLD a resolution: when the blended ranking and spelling
+//!   alone point at different candidates, the slot comes back as a question
+//!   with both ([`SemanticState::decide`]);
+//! - it NEVER grants one. A guess resolves only with lexical evidence of at
+//!   least `Params::accept` on the candidate that spelling alone would also
+//!   have resolved to. A lexical tie stays a tie; a candidate found by vector
+//!   alone is offered, not taken.
+//!
+//! Why: `docs/design/term-vectors.md`, "What a vector match licenses", with
+//! the counts from `bench/terms/results/vectors.md`.
 //!
 //! The model lives here, with the caller; the arithmetic is
 //! `ros_madair_resolve::vector`, which holds no model.
@@ -31,8 +36,8 @@ use std::rc::Rc;
 use ros_madair_duck::{DuckReader, LayerVectorStatus, LayerVectors, TermVectors};
 use ros_madair_format::term_vectors::Embedder;
 use ros_madair_resolve::{
-    describe_by_vector, is_description_like, query_texts, score, score_with, shortlist, Candidate, Evidence, Guess,
-    Index, IndexVectors, Offer, Params, QueryVectors, Scores, Semantic, Shortlist,
+    describe_by_vector, is_description_like, query_texts, score, score_with, shortlist, Candidate,
+    Evidence, Guess, Index, IndexVectors, Offer, Params, QueryVectors, Scores, Semantic, Shortlist,
 };
 use serde_json::{json, Value};
 
@@ -86,7 +91,9 @@ impl SemanticState {
     /// embedded with another model is ignored and reported; if no layer is
     /// left the channel is absent, with the reasons.
     pub fn enable(reader: &DuckReader, embedder: Box<dyn Embedder>) -> Result<Self, String> {
-        let load = reader.term_vectors(Some(embedder.space())).map_err(|e| e.to_string())?;
+        let load = reader
+            .term_vectors(Some(embedder.space()))
+            .map_err(|e| e.to_string())?;
         let mut state = Self::absent("");
         state.layers = load.layers;
         match load.vectors {
@@ -100,7 +107,9 @@ impl SemanticState {
                     .layers
                     .iter()
                     .filter_map(|l| match &l.status {
-                        LayerVectorStatus::Ignored { reason } => Some(format!("layer {}: {reason}", l.layer)),
+                        LayerVectorStatus::Ignored { reason } => {
+                            Some(format!("layer {}: {reason}", l.layer))
+                        }
                         _ => None,
                     })
                     .collect();
@@ -133,7 +142,9 @@ impl SemanticState {
             .layers
             .iter()
             .filter_map(|l| match &l.status {
-                LayerVectorStatus::Ignored { reason } => Some(json!({"layer": l.layer, "reason": reason})),
+                LayerVectorStatus::Ignored { reason } => {
+                    Some(json!({"layer": l.layer, "reason": reason}))
+                }
                 _ => None,
             })
             .collect();
@@ -186,7 +197,11 @@ impl SemanticState {
         let Some(embedder) = self.embedder.as_ref() else {
             return Ok(());
         };
-        let cache = if note { &self.note_queries } else { &self.label_queries };
+        let cache = if note {
+            &self.note_queries
+        } else {
+            &self.label_queries
+        };
         let missing: Vec<&String> = {
             let have = cache.borrow();
             let mut m: Vec<&String> = texts.iter().filter(|t| !have.contains_key(*t)).collect();
@@ -198,7 +213,11 @@ impl SemanticState {
             return Ok(());
         }
         let space = embedder.space();
-        let prefix = if note { &space.query_prefix_note } else { &space.query_prefix_label };
+        let prefix = if note {
+            &space.query_prefix_note
+        } else {
+            &space.query_prefix_label
+        };
         let inputs: Vec<String> = missing.iter().map(|t| format!("{prefix}{t}")).collect();
         let refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
         let out = embedder.embed(&refs)?;
@@ -216,7 +235,13 @@ impl SemanticState {
     /// `vectors` are given, lexical otherwise (and on an embedding failure,
     /// which is logged, not fatal). Returns the scores and the parameters they
     /// were made with, which are the ones to decide with.
-    pub fn score(&self, index: &Index, vectors: Option<&IndexVectors>, guess: &Guess, lexical: &Params) -> (Scores, Params) {
+    pub fn score(
+        &self,
+        index: &Index,
+        vectors: Option<&IndexVectors>,
+        guess: &Guess,
+        lexical: &Params,
+    ) -> (Scores, Params) {
         let (true, Some(iv)) = (self.is_active(), vectors) else {
             return (score(index, guess, lexical), *lexical);
         };
@@ -234,7 +259,10 @@ impl SemanticState {
                 }
             }
         }
-        let semantic = Semantic { vectors: iv, queries: &queries };
+        let semantic = Semantic {
+            vectors: iv,
+            queries: &queries,
+        };
         // The session's own accept threshold and tie rule; the spike's blend.
         let params = Params {
             accept: lexical.accept,
@@ -323,8 +351,16 @@ impl SemanticState {
             Vec::new()
         };
         let top_lexical = names.first().map_or(0.0, |c| c.lexical);
-        let description = wholes.iter().any(|t| is_description_like(t, top_lexical, ROUTER_TAU));
-        Some(shortlist(names, &notes, Shortlist::Routed { description }, self.params.alpha, limit))
+        let description = wholes
+            .iter()
+            .any(|t| is_description_like(t, top_lexical, ROUTER_TAU));
+        Some(shortlist(
+            names,
+            &notes,
+            Shortlist::Routed { description },
+            self.params.alpha,
+            limit,
+        ))
     }
 
     /// The `match` wording of a name-channel candidate.
@@ -354,19 +390,76 @@ impl SemanticState {
         let names = ros_madair_resolve::ranked(index, &scores, in_scope);
         let texts = [text.to_string()];
         if let Some(offers) = self.offers(index, vectors, &names, &texts, &[], in_scope, limit) {
-            return offers.into_iter().map(|o| (o.candidate, o.evidence.as_str())).collect();
+            return offers
+                .into_iter()
+                .map(|o| (o.candidate, o.evidence.as_str()))
+                .collect();
         }
         let notes = ros_madair_resolve::describe(index, text, in_scope, limit).unwrap_or_default();
         let top_lexical = names.first().map_or(0.0, |c| c.lexical);
         let description = is_description_like(text, top_lexical, ROUTER_TAU);
-        shortlist(&names, &notes, Shortlist::Routed { description }, params.alpha, limit)
-            .into_iter()
-            .map(|o| {
-                (
-                    o.candidate,
-                    if o.evidence == Evidence::NoteVector { "note-bm25" } else { "lexical" },
-                )
-            })
-            .collect()
+        shortlist(
+            &names,
+            &notes,
+            Shortlist::Routed { description },
+            params.alpha,
+            limit,
+        )
+        .into_iter()
+        .map(|o| {
+            (
+                o.candidate,
+                if o.evidence == Evidence::NoteVector {
+                    "note-bm25"
+                } else {
+                    "lexical"
+                },
+            )
+        })
+        .collect()
     }
 }
+
+/// A slot's outcome, and whether it is a question only because spelling and
+/// meaning point at different candidates.
+pub struct Decision {
+    pub outcome: ros_madair_resolve::Outcome,
+    pub disagreement: bool,
+}
+
+impl SemanticState {
+    /// Decide a slot. `blended` is the ranking [`score`](Self::score) gave
+    /// (with `params`); `spelt` is the same guess ranked on spelling alone
+    /// with the session's own parameters, given exactly when the blend was
+    /// used. With it, the slot resolves only where spelling alone agrees
+    /// (`ros_madair_resolve::decide_blended`): the channel can turn a
+    /// resolution into a question, never the reverse.
+    pub fn decide(
+        &self,
+        blended: &[Candidate],
+        params: &Params,
+        spelt: Option<&[Candidate]>,
+        lexical: &Params,
+        guess: &Guess,
+        limit: usize,
+    ) -> Decision {
+        let plain = ros_madair_resolve::decide_ranked(blended, params, limit);
+        let Some(spelt) = spelt else {
+            return Decision {
+                outcome: plain,
+                disagreement: false,
+            };
+        };
+        let _ = guess;
+        let outcome = ros_madair_resolve::decide_blended(spelt, blended, lexical, params, limit);
+        let disagreement = plain.status == ros_madair_resolve::Status::Resolved
+            && outcome.status == ros_madair_resolve::Status::Ambiguous;
+        Decision {
+            outcome,
+            disagreement,
+        }
+    }
+}
+
+/// The note on a slot that is a question because spelling and meaning disagree.
+pub const DISAGREEMENT_NOTE: &str = "spelling and meaning do not single out one candidate (the first is nearest overall; \"match\" says what found each), so none was chosen for you. Choose by path and pass the id.";

@@ -38,8 +38,13 @@ struct Rows {
 impl Rows {
     fn push(&mut self, v: &[i8]) -> u32 {
         let at = self.inv_norm.len() as u32;
-        let norm = v.iter().map(|x| (*x as f32) * (*x as f32)).sum::<f32>().sqrt();
-        self.inv_norm.push(if norm > 0.0 { 1.0 / norm } else { 0.0 });
+        let norm = v
+            .iter()
+            .map(|x| (*x as f32) * (*x as f32))
+            .sum::<f32>()
+            .sqrt();
+        self.inv_norm
+            .push(if norm > 0.0 { 1.0 / norm } else { 0.0 });
         self.data.extend_from_slice(v);
         at
     }
@@ -114,7 +119,8 @@ impl IndexVectors {
                 None => NONE,
             };
             out.note_at.push(at);
-            out.display.push(by_string.get(index.label(i)).copied().unwrap_or(NONE));
+            out.display
+                .push(by_string.get(index.label(i)).copied().unwrap_or(NONE));
         }
         out
     }
@@ -130,7 +136,10 @@ impl IndexVectors {
 
     /// `(distinct notes with a vector, items with a note vector)`.
     pub fn note_coverage(&self) -> (usize, usize) {
-        (self.notes.inv_norm.len(), self.note_at.iter().filter(|a| **a != NONE).count())
+        (
+            self.notes.inv_norm.len(),
+            self.note_at.iter().filter(|a| **a != NONE).count(),
+        )
     }
 
     /// Whether any label string has a vector.
@@ -174,7 +183,9 @@ impl IndexVectors {
     /// [`label_sims`](Self::label_sims) for ONE index string.
     pub fn label_sim(&self, string: usize, q: &[f32]) -> f32 {
         match self.label_at.get(string) {
-            Some(&at) if at != NONE && q.len() == self.dim => self.labels.cosine(at, self.dim, q, Self::inv_norm(q)),
+            Some(&at) if at != NONE && q.len() == self.dim => {
+                self.labels.cosine(at, self.dim, q, Self::inv_norm(q))
+            }
             _ => f32::NAN,
         }
     }
@@ -295,7 +306,9 @@ pub fn describe_by_vector(
 ) -> Vec<Candidate> {
     let sims = vectors.note_sims(q);
     let mut out: Vec<Candidate> = (0..index.len())
-        .filter(|&i| !sims[i].0.is_nan() && sims[i].0 > 0.0 && index.item(i).selectable && in_scope(i))
+        .filter(|&i| {
+            !sims[i].0.is_nan() && sims[i].0 > 0.0 && index.item(i).selectable && in_scope(i)
+        })
         .map(|i| Candidate {
             item: i,
             score: sims[i].0,
@@ -315,6 +328,67 @@ pub fn describe_by_vector(
     });
     out.truncate(limit);
     out
+}
+
+/// Decide a slot scored WITH vectors, under the rule that vectors may withhold
+/// a resolution but never grant one.
+///
+/// `blended` is the ranking by blended score (decided with `params`),
+/// `lexical` the ranking the same guess gets on spelling alone (decided with
+/// `lexical_params`: what a server without vectors would do). The slot
+/// resolves to X only when BOTH do: the blended ranking puts X alone at the
+/// top with enough lexical evidence, and spelling alone resolves to X too.
+/// Otherwise the caller is asked ([`Status::Ambiguous`]):
+///
+/// - spelling alone TIES X with others (homonyms; two of the caller's
+///   alternative names each matching a different item): the tie stands, listed
+///   in blended order. Two texts always have SOME cosine, so letting vectors
+///   split a lexical tie would split every one of them, on a hint or on none;
+/// - spelling alone resolves to something else, or to nothing: the blended
+///   choice first, then what spelling would have taken.
+///
+/// So the set of guesses that resolve with vectors is a subset of those that
+/// resolve without, each to the same item: turning vectors on can turn a
+/// resolution into a question and never the reverse.
+pub fn decide_blended(
+    lexical: &[Candidate],
+    blended: &[Candidate],
+    lexical_params: &crate::Params,
+    params: &crate::Params,
+    limit: usize,
+) -> crate::Outcome {
+    use crate::{decide_ranked, Outcome, Status};
+    let out = decide_ranked(blended, params, limit);
+    if out.status != Status::Resolved {
+        return out;
+    }
+    let x = out.candidates[0].item;
+    let spelt = decide_ranked(lexical, lexical_params, limit);
+    if spelt.status == Status::Resolved && spelt.candidates[0].item == x {
+        return out;
+    }
+    // What spelling alone would have taken (its tie set; or its nearest three,
+    // if it would have taken nothing), as the BLENDED ranking scores and
+    // orders them, after the blended choice.
+    let theirs: Vec<usize> = match spelt.status {
+        Status::Unmatched => spelt.candidates.iter().take(3).map(|c| c.item).collect(),
+        _ => spelt.candidates.iter().map(|c| c.item).collect(),
+    };
+    let mut candidates = vec![out.candidates[0]];
+    for c in blended {
+        if c.item != x && theirs.contains(&c.item) {
+            candidates.push(*c);
+        }
+    }
+    candidates.truncate(limit.max(2));
+    if candidates.len() < 2 {
+        // Spelling's choice is out of scope here; offer the runner-up instead.
+        candidates.extend(blended.iter().filter(|c| c.item != x).take(1).copied());
+    }
+    Outcome {
+        status: Status::Ambiguous,
+        candidates,
+    }
 }
 
 /// Which evidence put a candidate in a shortlist.
@@ -375,7 +449,13 @@ pub enum Shortlist {
 /// Merge `name` (best first, from [`crate::ranked`]) and `note` (best first,
 /// from [`describe_by_vector`]) into at most `limit` offers. `alpha` is the
 /// [`Params::alpha`](crate::Params::alpha) the names were scored with.
-pub fn shortlist(name: &[Candidate], note: &[Candidate], how: Shortlist, alpha: f32, limit: usize) -> Vec<Offer> {
+pub fn shortlist(
+    name: &[Candidate],
+    note: &[Candidate],
+    how: Shortlist,
+    alpha: f32,
+    limit: usize,
+) -> Vec<Offer> {
     let name_offer = |c: &Candidate| Offer {
         candidate: *c,
         evidence: Evidence::of_name(c, alpha),
@@ -431,7 +511,9 @@ pub fn shortlist(name: &[Candidate], note: &[Candidate], how: Shortlist, alpha: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{decide_ranked, ranked, score, score_with, IndexOptions, Item, LabelKind, Params, Status};
+    use crate::{
+        decide_ranked, ranked, score, score_with, IndexOptions, Item, LabelKind, Params, Status,
+    };
 
     /// Toy 4-d space, axes: metal, colour, stone, glassy.
     fn v(x: [f32; 4]) -> Vec<i8> {
@@ -461,11 +543,21 @@ mod tests {
     fn index() -> Index {
         Index::build(
             vec![
-                Item::new("materials").label(LabelKind::Preferred, "Materials").context_only(),
-                Item::new("colours").label(LabelKind::Preferred, "Colours").context_only(),
-                Item::new("metal").label(LabelKind::Preferred, "metal").parent("materials"),
-                Item::new("au").label(LabelKind::Preferred, "gold").parent("metal"),
-                Item::new("gold-colour").label(LabelKind::Preferred, "gold").parent("colours"),
+                Item::new("materials")
+                    .label(LabelKind::Preferred, "Materials")
+                    .context_only(),
+                Item::new("colours")
+                    .label(LabelKind::Preferred, "Colours")
+                    .context_only(),
+                Item::new("metal")
+                    .label(LabelKind::Preferred, "metal")
+                    .parent("materials"),
+                Item::new("au")
+                    .label(LabelKind::Preferred, "gold")
+                    .parent("metal"),
+                Item::new("gold-colour")
+                    .label(LabelKind::Preferred, "gold")
+                    .parent("colours"),
                 Item::new("hg")
                     .label(LabelKind::Preferred, "mercury")
                     .parent("metal")
@@ -474,15 +566,24 @@ mod tests {
                     .label(LabelKind::Preferred, "obsidian")
                     .parent("materials")
                     .note("A black volcanic glass."),
-                Item::new("slate").label(LabelKind::Preferred, "slate").parent("materials"),
+                Item::new("slate")
+                    .label(LabelKind::Preferred, "slate")
+                    .parent("materials"),
                 // No vector for this one anywhere.
-                Item::new("tach").label(LabelKind::Preferred, "tachylite").parent("materials"),
+                Item::new("tach")
+                    .label(LabelKind::Preferred, "tachylite")
+                    .parent("materials"),
             ],
             &IndexOptions::default(),
         )
     }
 
-    fn vectors(ix: &Index) -> (HashMap<&'static str, Vec<i8>>, HashMap<&'static str, Vec<i8>>) {
+    fn vectors(
+        ix: &Index,
+    ) -> (
+        HashMap<&'static str, Vec<i8>>,
+        HashMap<&'static str, Vec<i8>>,
+    ) {
         let _ = ix;
         (table(), notes())
     }
@@ -492,7 +593,9 @@ mod tests {
         t: &'a HashMap<&'static str, Vec<i8>>,
         n: &'a HashMap<&'static str, Vec<i8>>,
     ) -> IndexVectors {
-        IndexVectors::build(ix, 4, &|s| t.get(s).map(Vec::as_slice), &|s| n.get(s).map(Vec::as_slice))
+        IndexVectors::build(ix, 4, &|s| t.get(s).map(Vec::as_slice), &|s| {
+            n.get(s).map(Vec::as_slice)
+        })
     }
 
     fn at(ix: &Index, id: &str) -> usize {
@@ -525,7 +628,10 @@ mod tests {
         let (t, n) = vectors(&ix);
         let iv = build(&ix, &t, &n);
         let q = QueryVectors::new();
-        let sem = Semantic { vectors: &iv, queries: &q };
+        let sem = Semantic {
+            vectors: &iv,
+            queries: &q,
+        };
         let p = Params::hybrid();
         let g = Guess::new("gold").under("metal");
         let a = score(&ix, &g, &p);
@@ -545,7 +651,10 @@ mod tests {
         // "quicksilver" shares no letters worth the name with "mercury"; its
         // vector is mercury's.
         q.insert_label("quicksilver", vec![0.9, 0.1, 0.0, 0.2]);
-        let sem = Semantic { vectors: &iv, queries: &q };
+        let sem = Semantic {
+            vectors: &iv,
+            queries: &q,
+        };
         let p = Params::hybrid();
         let s = score_with(&ix, &Guess::new("quicksilver"), &p, Some(&sem));
         let hg = at(&ix, "hg");
@@ -562,7 +671,10 @@ mod tests {
         // … and still NOT resolved: vectors order candidates, they do not accept.
         assert_eq!(decide_ranked(&all, &p, 5).status, Status::Unmatched);
         // Unless the caller explicitly lets vectors accept.
-        let loose = Params { accept_vector: Some(0.45), ..p };
+        let loose = Params {
+            accept_vector: Some(0.45),
+            ..p
+        };
         assert_eq!(decide_ranked(&all, &loose, 5).status, Status::Resolved);
     }
 
@@ -574,7 +686,10 @@ mod tests {
         let mut q = QueryVectors::new();
         // The model thinks "slate" means obsidian. The spelling says slate.
         q.insert_label("slate", vec![0.0, 0.2, 0.7, 0.7]);
-        let sem = Semantic { vectors: &iv, queries: &q };
+        let sem = Semantic {
+            vectors: &iv,
+            queries: &q,
+        };
         let p = Params::hybrid();
         let s = score_with(&ix, &Guess::new("slate"), &p, Some(&sem));
         let all = ranked(&ix, &s, &|_| true);
@@ -594,7 +709,10 @@ mod tests {
         q.insert_label("gold", vec![0.7, 0.7, 0.0, 0.0]);
         q.insert_label("metal", vec![1.0, 0.0, 0.0, 0.0]);
         q.insert_label("colour", vec![0.0, 1.0, 0.0, 0.0]);
-        let sem = Semantic { vectors: &iv, queries: &q };
+        let sem = Semantic {
+            vectors: &iv,
+            queries: &q,
+        };
         let p = Params::hybrid();
         let bare = score_with(&ix, &Guess::new("gold"), &p, Some(&sem));
         let out = decide_ranked(&ranked(&ix, &bare, &|_| true), &p, 5);
@@ -609,11 +727,86 @@ mod tests {
         let mut q2 = QueryVectors::new();
         q2.insert_label("gold", vec![0.7, 0.7, 0.0, 0.0]);
         q2.insert_label("hue", vec![0.0, 1.0, 0.0, 0.0]);
-        let sem2 = Semantic { vectors: &iv, queries: &q2 };
+        let sem2 = Semantic {
+            vectors: &iv,
+            queries: &q2,
+        };
         let hue = score_with(&ix, &Guess::new("gold").under("hue"), &p, Some(&sem2));
         let out = decide_ranked(&ranked(&ix, &hue, &|_| true), &p, 5);
         assert_eq!(out.status, Status::Resolved);
         assert_eq!(out.candidates[0].item, at(&ix, "gold-colour"));
+    }
+
+    #[test]
+    fn vectors_may_withhold_a_resolution_but_never_grant_one() {
+        let ix = index();
+        let p = Params::hybrid();
+        let lex_p = Params::default();
+        let c = |item: usize, score: f32, lexical: f32| Candidate {
+            item,
+            score,
+            leaf: lexical,
+            context: 0.0,
+            via: None,
+            alternative: 0,
+            lexical,
+            semantic: 0.5,
+        };
+        let (a, b, d) = (at(&ix, "au"), at(&ix, "hg"), at(&ix, "slate"));
+        let items = |o: &crate::Outcome| o.candidates.iter().map(|x| x.item).collect::<Vec<_>>();
+        // Both rankings put A first: resolved.
+        let out = decide_blended(
+            &[c(a, 0.9, 0.9), c(b, 0.7, 0.7)],
+            &[c(a, 1.2, 0.9), c(b, 1.0, 0.7)],
+            &lex_p,
+            &p,
+            5,
+        );
+        assert_eq!((out.status, items(&out)), (Status::Resolved, vec![a]));
+        // Spelling says A, the blend says B: a question, the blend's choice first.
+        let out = decide_blended(
+            &[c(a, 0.9, 0.9), c(b, 0.7, 0.7)],
+            &[c(b, 1.2, 0.7), c(a, 1.1, 0.9)],
+            &lex_p,
+            &p,
+            5,
+        );
+        assert_eq!((out.status, items(&out)), (Status::Ambiguous, vec![b, a]));
+        // A lexical tie stays a tie however the blend orders it; the blend's
+        // order is the order listed.
+        let tie = [c(a, 0.8, 0.8), c(b, 0.8, 0.8)];
+        let out = decide_blended(
+            &tie,
+            &[c(b, 1.2, 0.8), c(a, 1.1, 0.8), c(d, 0.3, 0.1)],
+            &lex_p,
+            &p,
+            5,
+        );
+        assert_eq!((out.status, items(&out)), (Status::Ambiguous, vec![b, a]));
+        // The blend's choice is outside the tie: it leads, the tie follows.
+        let out = decide_blended(
+            &tie,
+            &[c(d, 1.3, 0.7), c(b, 1.2, 0.8), c(a, 1.1, 0.8)],
+            &lex_p,
+            &p,
+            5,
+        );
+        assert_eq!(
+            (out.status, items(&out)),
+            (Status::Ambiguous, vec![d, b, a])
+        );
+        // Spelling alone would not have matched at all: never resolved.
+        let out = decide_blended(
+            &[c(a, 0.4, 0.4)],
+            &[c(b, 1.0, 0.7), c(a, 0.9, 0.4)],
+            &lex_p,
+            &p,
+            5,
+        );
+        assert_eq!((out.status, items(&out)), (Status::Ambiguous, vec![b, a]));
+        // An unmatched blend passes through unchanged.
+        let out = decide_blended(&tie, &[c(a, 0.5, 0.2)], &lex_p, &p, 5);
+        assert_eq!(out.status, Status::Unmatched);
     }
 
     #[test]
@@ -623,8 +816,16 @@ mod tests {
         let iv = build(&ix, &t, &n);
         let mut q = QueryVectors::new();
         q.insert_label("quicksilver", vec![0.9, 0.1, 0.0, 0.2]);
-        let sem = Semantic { vectors: &iv, queries: &q };
-        let s = score_with(&ix, &Guess::new("quicksilver"), &Params::hybrid(), Some(&sem));
+        let sem = Semantic {
+            vectors: &iv,
+            queries: &q,
+        };
+        let s = score_with(
+            &ix,
+            &Guess::new("quicksilver"),
+            &Params::hybrid(),
+            Some(&sem),
+        );
         let hg = at(&ix, "hg");
         let all = ranked(&ix, &s, &|i| i != hg);
         assert!(all.iter().all(|c| c.item != hg));
@@ -635,14 +836,20 @@ mod tests {
     #[test]
     fn query_texts_lists_names_hints_and_flat_splits_once() {
         let ix = index();
-        assert_eq!(query_texts(&ix, &Guess::new("gold").under("precious > metal")), vec!["gold", "precious", "metal"]);
+        assert_eq!(
+            query_texts(&ix, &Guess::new("gold").under("precious > metal")),
+            vec!["gold", "precious", "metal"]
+        );
         // Flat: the whole text, then per label sharing a word the matched
         // words and the rest.
         let flat = query_texts(&ix, &Guess::new("gold metal"));
         assert_eq!(flat.len(), 3);
         assert_eq!(flat[0], "gold metal");
         assert!(flat.contains(&"gold".to_string()) && flat.contains(&"metal".to_string()));
-        assert_eq!(query_texts(&ix, &Guess::any(["gold", "gold"])), vec!["gold"]);
+        assert_eq!(
+            query_texts(&ix, &Guess::any(["gold", "gold"])),
+            vec!["gold"]
+        );
         assert!(query_texts(&ix, &Guess::new("  ")).is_empty());
     }
 
@@ -667,7 +874,11 @@ mod tests {
     #[test]
     fn the_router_wants_three_content_words_and_weak_spelling() {
         assert!(is_description_like("black glassy volcanic stone", 0.2, 0.8));
-        assert!(!is_description_like("black glassy volcanic stone", 0.9, 0.8));
+        assert!(!is_description_like(
+            "black glassy volcanic stone",
+            0.9,
+            0.8
+        ));
         assert!(!is_description_like("obsidain", 0.1, 0.8));
         assert!(!is_description_like("the gold of it", 0.1, 0.8));
     }
@@ -689,27 +900,75 @@ mod tests {
     fn a_shortlist_merges_by_rank_never_by_score_and_says_why() {
         let name = [cand(1, 0.9, 0.8), cand(2, 0.1, 0.9), cand(3, 0.0, 0.7)];
         let note = [cand(9, 0.0, 0.99), cand(2, 0.0, 0.5), cand(8, 0.0, 0.4)];
-        let items = |o: &[Offer]| o.iter().map(|x| (x.candidate.item, x.evidence)).collect::<Vec<_>>();
+        let items = |o: &[Offer]| {
+            o.iter()
+                .map(|x| (x.candidate.item, x.evidence))
+                .collect::<Vec<_>>()
+        };
         use Evidence::*;
         assert_eq!(
             items(&shortlist(&name, &note, Shortlist::Interleave, 0.5, 10)),
-            vec![(1, Lexical), (9, NoteVector), (2, LabelVector), (8, NoteVector), (3, LabelVector)]
+            vec![
+                (1, Lexical),
+                (9, NoteVector),
+                (2, LabelVector),
+                (8, NoteVector),
+                (3, LabelVector)
+            ]
         );
         assert_eq!(
             items(&shortlist(&name, &note, Shortlist::Name, 0.5, 2)),
             vec![(1, Lexical), (2, LabelVector)]
         );
-        assert_eq!(items(&shortlist(&name, &note, Shortlist::Note, 0.5, 2)), vec![(9, NoteVector), (2, NoteVector)]);
         assert_eq!(
-            items(&shortlist(&name, &note, Shortlist::Routed { description: true }, 0.5, 4)),
-            vec![(9, NoteVector), (2, NoteVector), (1, Lexical), (8, NoteVector)]
+            items(&shortlist(&name, &note, Shortlist::Note, 0.5, 2)),
+            vec![(9, NoteVector), (2, NoteVector)]
         );
         assert_eq!(
-            items(&shortlist(&name, &note, Shortlist::Routed { description: false }, 0.5, 4)),
-            vec![(1, Lexical), (2, LabelVector), (9, NoteVector), (3, LabelVector)]
+            items(&shortlist(
+                &name,
+                &note,
+                Shortlist::Routed { description: true },
+                0.5,
+                4
+            )),
+            vec![
+                (9, NoteVector),
+                (2, NoteVector),
+                (1, Lexical),
+                (8, NoteVector)
+            ]
+        );
+        assert_eq!(
+            items(&shortlist(
+                &name,
+                &note,
+                Shortlist::Routed { description: false },
+                0.5,
+                4
+            )),
+            vec![
+                (1, Lexical),
+                (2, LabelVector),
+                (9, NoteVector),
+                (3, LabelVector)
+            ]
         );
         // One channel empty: the other fills the list.
-        assert_eq!(items(&shortlist(&name, &[], Shortlist::Interleave, 0.5, 10)).len(), 3);
-        assert_eq!(items(&shortlist(&[], &note, Shortlist::Routed { description: false }, 0.5, 10)).len(), 3);
+        assert_eq!(
+            items(&shortlist(&name, &[], Shortlist::Interleave, 0.5, 10)).len(),
+            3
+        );
+        assert_eq!(
+            items(&shortlist(
+                &[],
+                &note,
+                Shortlist::Routed { description: false },
+                0.5,
+                10
+            ))
+            .len(),
+            3
+        );
     }
 }

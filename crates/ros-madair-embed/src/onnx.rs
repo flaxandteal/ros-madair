@@ -30,24 +30,31 @@ impl OnnxEmbedder {
     pub fn open(dir: &Path, threads: usize) -> Result<Self, String> {
         let config_path = dir.join(CONFIG_FILE);
         let config: ModelConfig = serde_json::from_slice(
-            &std::fs::read(&config_path).map_err(|e| format!("reading {}: {e}", config_path.display()))?,
+            &std::fs::read(&config_path)
+                .map_err(|e| format!("reading {}: {e}", config_path.display()))?,
         )
         .map_err(|e| format!("{}: {e}", config_path.display()))?;
         let model_path = dir.join(MODEL_FILE);
-        let bytes = std::fs::read(&model_path).map_err(|e| format!("reading {}: {e}", model_path.display()))?;
+        let bytes = std::fs::read(&model_path)
+            .map_err(|e| format!("reading {}: {e}", model_path.display()))?;
         let sha = ros_madair_format::hex(&Sha256::digest(&bytes));
         let mut builder = Session::builder().map_err(|e| format!("onnxruntime: {e}"))?;
         if threads > 0 {
-            builder = builder.with_intra_threads(threads).map_err(|e| format!("onnxruntime: {e}"))?;
+            builder = builder
+                .with_intra_threads(threads)
+                .map_err(|e| format!("onnxruntime: {e}"))?;
         }
         let session = builder
             .commit_from_memory(&bytes)
             .map_err(|e| format!("loading {}: {e}", model_path.display()))?;
         drop(bytes);
-        let takes_token_types = session.inputs().iter().any(|i| i.name() == "token_type_ids");
+        let takes_token_types = session
+            .inputs()
+            .iter()
+            .any(|i| i.name() == "token_type_ids");
         let tokenizer_path = dir.join(TOKENIZER_FILE);
-        let mut tokenizer =
-            Tokenizer::from_file(&tokenizer_path).map_err(|e| format!("{}: {e}", tokenizer_path.display()))?;
+        let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
+            .map_err(|e| format!("{}: {e}", tokenizer_path.display()))?;
         tokenizer
             .with_truncation(Some(TruncationParams {
                 max_length: config.max_tokens,
@@ -69,7 +76,10 @@ impl OnnxEmbedder {
         let probe = me.run(&["dimension probe"])?;
         me.space.dim = probe.first().map(Vec::len).unwrap_or(0);
         if me.space.dim == 0 {
-            return Err(format!("{}: the model returned no vector", model_path.display()));
+            return Err(format!(
+                "{}: the model returned no vector",
+                model_path.display()
+            ));
         }
         me.space.query_prefix_label = config.query_prefix_label;
         me.space.query_prefix_note = config.query_prefix_note;
@@ -113,7 +123,10 @@ impl OnnxEmbedder {
             let err = |e: ort::Error| format!("onnxruntime: {e}");
             let ids_t = Tensor::from_array((shape, ids)).map_err(err)?;
             let mask_t = Tensor::from_array((shape, mask.clone())).map_err(err)?;
-            let mut session = self.session.lock().map_err(|_| "onnxruntime: session poisoned".to_string())?;
+            let mut session = self
+                .session
+                .lock()
+                .map_err(|_| "onnxruntime: session poisoned".to_string())?;
             let outputs = if self.takes_token_types {
                 let types_t = Tensor::from_array((shape, types)).map_err(err)?;
                 session.run(ort::inputs!["input_ids" => ids_t, "attention_mask" => mask_t, "token_type_ids" => types_t])

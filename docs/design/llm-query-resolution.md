@@ -907,6 +907,49 @@ winning layer, the compiled SQL joins the value's rows, and the facet code's
 under "A concept in two collections, fixed". An Arches export that lists a
 scheme's concepts again in its collections makes shared concepts the norm.
 
+## Step 5 as built: term vectors
+
+Full account, measurements and what is unverified: `term-vectors.md`. In
+short:
+
+- **File.** `terms_vectors.parquet`, opt-in (`ros-madair-emit
+  --vectors-model <dir>`, or `ros-madair-emit vectors <head> --model <dir>` on
+  an emitted head; both need a build with `--features vectors`). One int8
+  vector per distinct string, keyed by the string's hash, in two channels:
+  `label` (labels, collection names, model and field names) and `note` (scope
+  notes, field descriptions). The footer names the model. Listed in the
+  manifest and signed; `FORMAT_VERSION` stays 7. A tiered head has vectors
+  only for strings it still carries. Layers compose as a union by string; a
+  layer embedded with another model is ignored and reported.
+- **Matching.** The design formula is now real: `leaf = α · lexical + (1 − α)
+  · vector`, α = 0.5 with vectors and 1 without, hierarchy still composed at
+  query time (`ros_madair_resolve::score_with`). Descriptions are ranked
+  against note vectors on their own channel. The resolver crate takes vectors
+  and holds no model.
+- **What a vector may do.** Order candidates, fill the list an unmatched guess
+  comes back with (each candidate with its path and `match`: `lexical`,
+  `label-vector` or `note-vector`), and turn a resolution into a question when
+  it disagrees with the spelling. It never resolves a slot: with vectors a
+  guess resolves only where the lexical matcher resolves it too, to the same
+  item. "The server never breaks a tie silently" holds unchanged.
+- **Server.** `ros-madair-mcp --vectors-model <dir>`. `browse` takes
+  `"describe": "<text>"` for the nearest terms or fields. Replies that list
+  candidates, and `overview`, carry `semantic`: the model in use, or `absent:
+  <reason>`. Without a model or a usable file the answers are as before.
+- **Measured** (the spike's 328 concept queries, AAT head): of the guesses
+  that come back unmatched, the right term is in the first ten listed for 7 of
+  55 without vectors and 58 of 78 with; silent wrong resolutions 35 → 13;
+  right resolutions 198 → 190 (the rest became questions). The gain is the
+  scope notes: a synonym the head does not store is found no more often than
+  before. A guess costs about 16 ms more; the server starts in about 0.5 s
+  instead of 0.04; the AAT head grows from 1.6 MB to 8.0 MB.
+
+This answers items 5 and 6 of the blind test's list (noisy candidates; fields
+named by meaning) for a head with scope notes and field descriptions, and
+only partly otherwise: the AAT test head's model has two fields and no
+descriptions, so item 6 was measured on the spike's schema set, not on a
+rerun of the blind test.
+
 ## Not covered
 
 - **Real blind guesses.** Step 1 should be evaluated by letting a model query a

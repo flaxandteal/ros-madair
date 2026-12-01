@@ -80,6 +80,9 @@ mod tests {
         assert_eq!(c.pooling, Pooling::Cls);
         assert_eq!(c.max_tokens, 512);
         assert_eq!(c.query_prefix_label, "");
-        assert!(serde_json::from_str::<ModelConfig>(r#"{"model": "m", "pooling": "cls", "download": true}"#).is_err());
+        assert!(serde_json::from_str::<ModelConfig>(
+            r#"{"model": "m", "pooling": "cls", "download": true}"#
+        )
+        .is_err());
     }
 }

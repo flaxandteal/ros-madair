@@ -405,7 +405,12 @@ pub fn score(index: &Index, guess: &Guess, params: &Params) -> Scores {
 /// either. `semantic.queries` should hold a vector for every text
 /// [`crate::vector::query_texts`] lists for this guess; a text without one is
 /// scored lexically.
-pub fn score_with(index: &Index, guess: &Guess, params: &Params, semantic: Option<&Semantic<'_>>) -> Scores {
+pub fn score_with(
+    index: &Index,
+    guess: &Guess,
+    params: &Params,
+    semantic: Option<&Semantic<'_>>,
+) -> Scores {
     let mut work = Work {
         index,
         params,
@@ -474,7 +479,12 @@ pub(crate) fn content_pairs(flat: &str) -> Vec<(String, String)> {
 /// Every text one (name, hint) reading compares with labels: the name, each
 /// hint segment, and for a flat guess the name/hint split per label sharing a
 /// word with it. `f` is called once per text (repeats included).
-pub(crate) fn reading_texts(index: &Index, text: &str, under: Option<&str>, f: &mut dyn FnMut(&str)) {
+pub(crate) fn reading_texts(
+    index: &Index,
+    text: &str,
+    under: Option<&str>,
+    f: &mut dyn FnMut(&str),
+) {
     let parsed = parse(text, under);
     if let Some(segments) = &parsed.segments {
         f(&parsed.leaf);
@@ -708,7 +718,8 @@ pub fn decide_ranked(ranked: &[Candidate], params: &Params, limit: usize) -> Out
             candidates: Vec::new(),
         };
     };
-    let accepted = top.lexical >= params.accept || params.accept_vector.is_some_and(|t| top.leaf >= t);
+    let accepted =
+        top.lexical >= params.accept || params.accept_vector.is_some_and(|t| top.leaf >= t);
     if !accepted {
         return Outcome {
             status: Status::Unmatched,

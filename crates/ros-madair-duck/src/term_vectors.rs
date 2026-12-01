@@ -131,7 +131,10 @@ impl DuckReader {
     /// Load and compose the layers' term vectors (module docs for the rule).
     /// `expect` is the space the caller's model embeds queries in; with `None`
     /// the lowest layer that carries a readable file decides.
-    pub fn term_vectors(&self, expect: Option<&TermVectorSpace>) -> Result<TermVectorLoad, DuckError> {
+    pub fn term_vectors(
+        &self,
+        expect: Option<&TermVectorSpace>,
+    ) -> Result<TermVectorLoad, DuckError> {
         let mut reference: Option<TermVectorSpace> = expect.cloned();
         let mut out: Option<TermVectors> = None;
         let mut layers = Vec::with_capacity(self.term_vector_files.len());
@@ -187,7 +190,10 @@ impl DuckReader {
                         batch.column(1).as_any().downcast_ref::<StringArray>(),
                         batch.column(2).as_any().downcast_ref::<ListArray>(),
                     ) else {
-                        bad = Some("its columns are not (channel VARCHAR, key VARCHAR, vec TINYINT[])".into());
+                        bad = Some(
+                            "its columns are not (channel VARCHAR, key VARCHAR, vec TINYINT[])"
+                                .into(),
+                        );
                         break;
                     };
                     let Some(values) = vec.values().as_any().downcast_ref::<Int8Array>() else {
@@ -201,7 +207,10 @@ impl DuckReader {
                             // A channel this reader does not know: not ours to use.
                             _ => continue,
                         };
-                        let (lo, hi) = (vec.value_offsets()[r] as usize, vec.value_offsets()[r + 1] as usize);
+                        let (lo, hi) = (
+                            vec.value_offsets()[r] as usize,
+                            vec.value_offsets()[r + 1] as usize,
+                        );
                         if vec.is_null(r) || hi - lo != dim || values.null_count() > 0 {
                             bad = Some(format!(
                                 "a vector of length {}, where its footer says {dim}",
