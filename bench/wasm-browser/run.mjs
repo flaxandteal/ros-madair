@@ -6,7 +6,7 @@
 //                --native <native.json> --out <dir> [--label <name>]
 //                [--only <text in case id>] [--port 8765] [--no-metadata-cache]
 //                [--browser chromium|firefox|webkit] [--files register|url]
-//                [--http range|default]
+//                [--http range|default] [--entry-universe]
 //
 // --site         the directory `make_site.sh` laid out (heads/, graphs/, pkg/)
 // --tools        a node_modules holding `playwright` and `esbuild` (nothing is
@@ -14,6 +14,8 @@
 // --duckdb-wasm  an installed `@duckdb/duckdb-wasm` package directory (its
 //                `apache-arrow` is resolved from the same node_modules)
 // --native       the native reader's answers (examples/wasm_browser_native)
+// --entry-universe  compileFacets(…, entry_universe = true): an unfiltered facet
+//                takes its base set from the entry table, not from the tiles
 //
 // It bundles page/harness.js, serves the site with
 // bench/multihop/range_log_server.py (every request logged), runs each case of
@@ -61,7 +63,7 @@ const layers = Object.fromEntries(layerNames.map(l => [l, fs.readdirSync(path.jo
 const datasets = Object.fromEntries(Object.entries(spec.datasets).map(([k, d]) => [k, {
   ...d, graphFiles: fs.readdirSync(path.join(SITE, 'graphs', d.graphs)).filter(f => f.endsWith('.json')).sort(),
 }]));
-fs.writeFileSync(path.join(SITE, 'site.json'), JSON.stringify({ datasets, layers, metadataCache: !args['no-metadata-cache'], files: FILES, http: HTTP }));
+fs.writeFileSync(path.join(SITE, 'site.json'), JSON.stringify({ datasets, layers, metadataCache: !args['no-metadata-cache'], files: FILES, http: HTTP, entryUniverse: !!args['entry-universe'] }));
 fs.copyFileSync(path.join(HERE, 'page', 'index.html'), path.join(SITE, 'index.html'));
 try { fs.unlinkSync(path.join(SITE, 'duckdb')); } catch { /* not there yet */ }
 fs.symlinkSync(path.join(DUCKDB_PKG, 'dist'), path.join(SITE, 'duckdb'));
@@ -84,6 +86,7 @@ const versions = {
   browser: BROWSER,
   files: FILES,
   http: HTTP,
+  entry_universe: !!args['entry-universe'],
 };
 
 // ---- the server and its log ----------------------------------------------
@@ -145,11 +148,14 @@ function compare(c, browser, want) {
       }
       if (worst > 1e-9) return { pass: false, why: `scores differ by up to ${worst}` };
       if (!same(browser.gaps, want.gaps)) return { pass: false, why: `gaps ${JSON.stringify(browser.gaps)}, native ${JSON.stringify(want.gaps)}` };
-      return { pass: true, why: `${n.length} hits, same order, max score difference ${worst}${n.length ? `; top ${n[0].resource_id} @ ${n[0].score}` : ''}${want.gaps.length ? `; gaps ${JSON.stringify(want.gaps)}` : ''}` };
+      if (!same(browser.field_gaps, want.field_gaps)) return { pass: false, why: `field gaps ${JSON.stringify(browser.field_gaps)}, native ${JSON.stringify(want.field_gaps)}` };
+      return { pass: true, why: `${n.length} hits, same order, max score difference ${worst}${n.length ? `; top ${n[0].resource_id} @ ${n[0].score}` : ''}${want.gaps.length ? `; gaps ${JSON.stringify(want.gaps)}` : ''}${want.field_gaps.length ? `; field gaps ${JSON.stringify(want.field_gaps)}` : ''}` };
     }
     case 'ids':
+      if (!same(browser.field_gaps, want.field_gaps)) return { pass: false, why: `field gaps ${JSON.stringify(browser.field_gaps)}, native ${JSON.stringify(want.field_gaps)}` };
       return same(browser.ids, want.ids) ? { pass: true, why: `${want.ids.length} ids` } : { pass: false, why: `${browser.ids.length} ids, native ${want.ids.length}` };
     case 'facets': {
+      if (!same(browser.field_gaps, want.field_gaps)) return { pass: false, why: `field gaps ${JSON.stringify(browser.field_gaps)}, native ${JSON.stringify(want.field_gaps)}` };
       if (!same(browser.boundaries ?? null, want.boundaries ?? null)) return { pass: false, why: `boundaries ${JSON.stringify(browser.boundaries)}, native ${JSON.stringify(want.boundaries)}` };
       if (!same(browser.results, want.results)) return { pass: false, why: 'facet results differ' };
       const r = want.results;
@@ -171,7 +177,10 @@ function compare(c, browser, want) {
 function expectation(c, verdict, browser, run) {
   const e = c.expect ?? {};
   const out = [];
-  if (e.refused && !(browser.error && run.refusal)) out.push('expected a refusal (an error and TextIndex.refusal)');
+  if (e.refused && !browser.error) out.push('expected a refusal');
+  if (e.refused && typeof e.refused === 'string' && !String(browser.error ?? '').includes(e.refused)) out.push(`expected the refusal to say "${e.refused}"`);
+  if (e.indexRefused && !run.refusal) out.push('expected TextIndex.refusal');
+  if (e.fieldGaps != null && browser.field_gaps?.length !== e.fieldGaps) out.push(`expected ${e.fieldGaps} field gap(s)`);
   if (e.gaps && !(browser.gaps?.length)) out.push('expected text gaps');
   if (e.langs && !same(verdict.langs, e.langs)) out.push(`expected languages ${e.langs.join(', ')}`);
   if (e.text && !browser.rows?.some(r => r.text === e.text)) out.push(`expected a label "${e.text}"`);
@@ -275,6 +284,7 @@ const md = [
   `- ${versions.browser} ${versions.browser_version} (Playwright ${versions.playwright}), headless`,
   `- duckdb-wasm ${versions.duckdb_wasm} = DuckDB ${versions.duckdb}; \`duckdb-eh.wasm\` ${kb(versions.duckdb_eh_wasm_bytes)} KiB`,
   `- ros-madair wasm package ${versions.ros_madair_pkg}, \`ros_madair_wasm_bg.wasm\` ${kb(versions.ros_madair_wasm_bytes)} KiB; tokeniser \`${versions.page?.tokenizer}\``,
+  `- unfiltered facets take their base set from ${args['entry-universe'] ? 'the entry table (`entry_universe`)' : '`tiles`'}`,
   `- HTTP: ${HTTP === 'range' ? '`forceFullHTTPReads: false` (range reads)' : "duckdb-wasm's defaults"}; files named to DuckDB by ${FILES === 'url' ? 'URL' : 'registered name (`registerFileURL`, HTTP)'}; Parquet metadata cache: ${args['no-metadata-cache'] ? 'off' : 'on'}; extensions fetched this run: ${fetched.length ? fetched.map(f => `${f.url} (${kb(f.bytes)} KiB)`).join(', ') : 'none'}`,
   `- ${results.filter(r => r.pass).length} of ${results.length} cases agree with the native reader`, '',
   'Times are wall ms in the page. `open` builds the views and reads the text footers in a new database; `cold` is the first run of the query there; `warm` the best of 3 more. Requests and KiB count the heads\' files only, from the server log.', '',
