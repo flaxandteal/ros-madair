@@ -128,7 +128,7 @@ impl TextIndexConfig {
 pub(crate) const STAGE_DDL: &str = "
     CREATE TABLE text_stage (
       model_slug VARCHAR, term VARCHAR, resource_id VARCHAR, nodegroup_id VARCHAR,
-      node_id VARCHAR, tf INTEGER, dl INTEGER, seq UBIGINT);
+      node_id VARCHAR, tile_id VARCHAR, tf INTEGER, dl INTEGER, seq UBIGINT);
     CREATE TABLE text_docs_stage (
       model_slug VARCHAR, resource_id VARCHAR, node_id VARCHAR, dl INTEGER);
     CREATE TABLE text_fields_stage (model_slug VARCHAR, node_id VARCHAR);";
@@ -157,18 +157,27 @@ fn value_strings(value: &serde_json::Value) -> Vec<&str> {
     }
 }
 
-/// One field of one resource, accumulated over its tiles: term → occurrences,
-/// and the field's total token count.
+/// One field of one resource: per TILE, term → occurrences; and the field's
+/// total token count over all its tiles. Postings are per tile so that a
+/// stacked reader can hide one tile's words when a higher layer replaces that
+/// tile and keep the words of the field's other tiles
+/// (`docs/design/layer-composition.md`). The descriptor fields have no tile
+/// (`None`).
 #[derive(Default)]
 struct FieldTokens {
-    tf: BTreeMap<String, i32>,
+    tf: BTreeMap<Option<String>, BTreeMap<String, i32>>,
     dl: i32,
 }
 
 impl FieldTokens {
-    fn add(&mut self, text: &str) {
+    fn add(&mut self, tile_id: Option<&str>, text: &str) {
         for token in tokenize(text) {
-            *self.tf.entry(token).or_insert(0) += 1;
+            *self
+                .tf
+                .entry(tile_id.map(str::to_string))
+                .or_default()
+                .entry(token)
+                .or_insert(0) += 1;
             self.dl += 1;
         }
     }
@@ -196,7 +205,7 @@ pub(crate) fn append_resource_postings(
                 fields
                     .entry((DESCRIPTOR_NODEGROUP.to_string(), field.to_string()))
                     .or_default()
-                    .add(text);
+                    .add(None, text);
             }
         }
     }
@@ -228,7 +237,7 @@ pub(crate) fn append_resource_postings(
                     .entry((tile.nodegroup_id.clone(), node_id.clone()))
                     .or_default();
                 for s in value_strings(value) {
-                    entry.add(s);
+                    entry.add(tile.tileid.as_deref(), s);
                 }
             }
         }
@@ -241,11 +250,13 @@ pub(crate) fn append_resource_postings(
         stage
             .text_docs
             .append_row(params![model_slug, rid, node, tokens.dl])?;
-        for (term, tf) in &tokens.tf {
-            let seq = stage.next_seq();
-            stage.text.append_row(params![
-                model_slug, term, rid, nodegroup, node, tf, tokens.dl, seq
-            ])?;
+        for (tile_id, terms) in &tokens.tf {
+            for (term, tf) in terms {
+                let seq = stage.next_seq();
+                stage.text.append_row(params![
+                    model_slug, term, rid, nodegroup, node, tile_id, tf, tokens.dl, seq
+                ])?;
+            }
         }
     }
     Ok(())
@@ -399,7 +410,8 @@ pub(crate) fn write_text_store(
     };
     let fields = (!fields.is_empty()).then_some(fields.as_slice());
     let copy = format!(
-        "COPY (SELECT term, resource_id, '{gid}' AS graph_id, nodegroup_id, node_id, tf, dl \
+        "COPY (SELECT term, resource_id, '{gid}' AS graph_id, nodegroup_id, node_id, tf, dl, \
+                      tile_id \
          FROM text_stage WHERE model_slug = '{slug}' \
          ORDER BY term, resource_id, nodegroup_id, node_id, seq) \
          TO '{path}' (FORMAT PARQUET, ROW_GROUP_SIZE {row_group_size}, \

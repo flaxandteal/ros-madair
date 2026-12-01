@@ -40,6 +40,7 @@ use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
 use alizarin_core::StaticTile;
 use duckdb::Connection;
+use ros_madair_compile::layering::{shadow_set_union, EDGE_KEYS, MELT_KEYS};
 use ros_madair_compile::{compile_query_expanding, sql_lit, CompileError};
 pub use ros_madair_query::OntologyExpansion;
 use ros_madair_query::Query;
@@ -781,6 +782,9 @@ pub struct DuckReader {
     /// ([`open_layers`](Self::open_layers) and the HTTP openers); empty for the
     /// glob openers, which check nothing. See [`layer_trust`](Self::layer_trust).
     layer_trust: Vec<LayerTrust>,
+    /// How each layer composes with those below it, in stack order (one entry
+    /// per layer; empty for the glob openers, which read no manifest).
+    layer_compose: Vec<ros_madair_format::LayerCompose>,
     /// See [`date_coverage`](Self::date_coverage).
     date_coverage: Vec<ros_madair_format::DateCoverage>,
 }
@@ -952,6 +956,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: Vec::new(),
+            layer_compose: Vec::new(),
             date_coverage: Vec::new(),
         })
     }
@@ -1053,6 +1058,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: vec![head.trust.clone()],
+            layer_compose: vec![head.manifest.compose_decl()],
             date_coverage,
         })
     }
@@ -1141,10 +1147,12 @@ impl DuckReader {
                 "open_http_layers: no tiles_* in any layer".into(),
             ));
         }
-        conn.execute_batch(&format!(
-            "CREATE VIEW tiles AS {};",
-            shadow_set_union(&tiles, &["resource_id", "nodegroup_id"], "*")
-        ))?;
+        // The stack: each layer's declared mode (`manifest.compose`) over its tiles.
+        let stack = layer_stack(&heads.iter().map(|h| h.manifest.compose_decl()).collect::<Vec<_>>(), &tiles);
+        for statement in stack.prepare_sql() {
+            conn.execute_batch(&statement)?;
+        }
+        conn.execute_batch(&format!("CREATE VIEW tiles AS {};", stack.tiles_select()))?;
         // Projections are `*` (not explicit column lists): the composition only needs
         // the KEY columns to exist, and `*` + `UNION ALL BY NAME` tolerates schema
         // differences between layers, filling absent columns with NULL rather than
@@ -1154,13 +1162,13 @@ impl DuckReader {
         if has_edges {
             conn.execute_batch(&format!(
                 "CREATE VIEW edges AS {};",
-                shadow_set_union_under(&edges, &["src_resource", "src_nodegroup"], "*", &tiles)
+                stack.derived_select(&edges, EDGE_KEYS, "*")
             ))?;
         }
         if !redges.is_empty() {
             conn.execute_batch(&format!(
                 "CREATE VIEW edges_rev AS {};",
-                shadow_set_union_under(&redges, &["src_resource", "src_nodegroup"], "*", &tiles)
+                stack.derived_select(&redges, EDGE_KEYS, "*")
             ))?;
         }
         let has_catalog = !catalog.is_empty();
@@ -1172,14 +1180,14 @@ impl DuckReader {
         if has_concept_index {
             conn.execute_batch(&format!(
                 "CREATE VIEW concept_index AS {};",
-                shadow_set_union_under(&concepts, &["resource_id", "nodegroup_id"], "*", &tiles)
+                stack.derived_select(&concepts, MELT_KEYS, "*")
             ))?;
         }
         let has_ordered = !ordered.is_empty();
         if has_ordered {
             conn.execute_batch(&format!(
                 "CREATE VIEW ordered_index AS {};",
-                shadow_set_union_under(&ordered, &["resource_id", "nodegroup_id"], "*", &tiles)
+                stack.derived_select(&ordered, MELT_KEYS, "*")
             ))?;
         }
         let has_grid = !grid.is_empty();
@@ -1233,6 +1241,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: heads.iter().map(|h| h.trust.clone()).collect(),
+            layer_compose: heads.iter().map(|h| h.manifest.compose_decl()).collect(),
         })
     }
 
@@ -1795,6 +1804,8 @@ impl DuckReader {
         let mut excluded_nodegroups: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let mut layer_trust: Vec<LayerTrust> = Vec::with_capacity(dirs.len());
+        // Each layer's composition declaration, in stack order.
+        let mut layer_compose: Vec<ros_madair_format::LayerCompose> = Vec::new();
         // Each layer's manifest (a slice layer: its SOURCE's), for `date_coverage`.
         let mut layer_manifests: Vec<ros_madair_format::Manifest> = Vec::new();
         // The directories actually read, in stack order: a head is itself; a slice
@@ -1815,6 +1826,9 @@ impl DuckReader {
                     if let Some(t) = check.manifest.as_ref().and_then(|m| m.tier.as_ref()) {
                         excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                     }
+                    layer_compose.push(
+                        check.manifest.as_ref().map(|m| m.compose_decl()).unwrap_or_default(),
+                    );
                     layer_manifests.extend(check.manifest.clone());
                     layer_trust.push(LayerTrust::of(label, &check));
                     stack.push(dir.to_path_buf());
@@ -1846,6 +1860,16 @@ impl DuckReader {
                 {
                     excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                 }
+                // How the layer composes: what the slice recorded for it, else its
+                // carried source manifest's declaration, else edit.
+                layer_compose.push(layer.compose.clone().unwrap_or_else(|| {
+                    check
+                        .source_manifests
+                        .get(i)
+                        .and_then(|m| m.as_ref())
+                        .map(|m| m.compose_decl())
+                        .unwrap_or_default()
+                }));
                 layer_manifests.extend(check.source_manifests.get(i).and_then(|m| m.clone()));
                 layer_trust.push(LayerTrust {
                     source: path.display().to_string(),
@@ -1889,10 +1913,16 @@ impl DuckReader {
         // that window's one-row-per-(resource,nodegroup) semantics: shadow-set keeps
         // ALL tiles of the winning layer, correct for a cardinality-n nodegroup (the
         // old form silently dropped all but one of its tiles).
-        conn.execute_batch(&format!(
-            "CREATE VIEW tiles AS {};",
-            shadow_set_union(&tile_layers, &["resource_id", "nodegroup_id"], "*")
-        ))?;
+        //
+        // Each layer hides what is below it as it DECLARES (`manifest.compose`):
+        // an edit layer by `(resource, nodegroup)`, a contributing layer by tile
+        // (`ros_madair_compile::layering`). A stack of edit layers is the
+        // statement described above.
+        let stack = layer_stack(&layer_compose, &tile_layers);
+        for statement in stack.prepare_sql() {
+            conn.execute_batch(&statement)?;
+        }
+        conn.execute_batch(&format!("CREATE VIEW tiles AS {};", stack.tiles_select()))?;
 
         // Edges (optional): keep ALL edges from the winning layer per
         // (src_resource, src_nodegroup) — an overlay that re-links a tile replaces
@@ -1907,12 +1937,7 @@ impl DuckReader {
                 // offline SLICE carved from an older-schema corpus. Composition keys on
                 // column NAMES, downstream reads by name, so `*` is equivalent for a
                 // current head and strictly more tolerant for an old one.
-                shadow_set_union_under(
-                    &edge_layers,
-                    &["src_resource", "src_nodegroup"],
-                    "*",
-                    &tile_layers,
-                )
+                stack.derived_select(&edge_layers, EDGE_KEYS, "*")
             ))?;
         }
         // Reverse edge index across layers (the sibling redges_*.parquet), so an
@@ -1923,12 +1948,7 @@ impl DuckReader {
         if !rev_layers.is_empty() {
             conn.execute_batch(&format!(
                 "CREATE VIEW edges_rev AS {};",
-                shadow_set_union_under(
-                    &rev_layers,
-                    &["src_resource", "src_nodegroup"],
-                    "*",
-                    &tile_layers,
-                )
+                stack.derived_select(&rev_layers, EDGE_KEYS, "*")
             ))?;
         }
 
@@ -1960,12 +1980,7 @@ impl DuckReader {
         if has_concept_index {
             conn.execute_batch(&format!(
                 "CREATE VIEW concept_index AS {};",
-                shadow_set_union_under(
-                    &concept_layers,
-                    &["resource_id", "nodegroup_id"],
-                    "*",
-                    &tile_layers,
-                )
+                stack.derived_select(&concept_layers, MELT_KEYS, "*")
             ))?;
         }
         let ordered_layers = layers_with(&conn, dirs, "ordered_*.parquet");
@@ -1973,12 +1988,7 @@ impl DuckReader {
         if has_ordered {
             conn.execute_batch(&format!(
                 "CREATE VIEW ordered_index AS {};",
-                shadow_set_union_under(
-                    &ordered_layers,
-                    &["resource_id", "nodegroup_id"],
-                    "*",
-                    &tile_layers,
-                )
+                stack.derived_select(&ordered_layers, MELT_KEYS, "*")
             ))?;
         }
         // Grid edge across layers: a resource's cell is a whole-resource fact (one
@@ -2027,7 +2037,8 @@ impl DuckReader {
             &conn,
             &dirs
                 .iter()
-                .map(|d| text::LayerText::local(&conn, d))
+                .zip(&layer_compose)
+                .map(|(d, c)| text::LayerText::local(&conn, d).composing(c.clone()))
                 .collect::<Vec<_>>(),
             &excluded_nodegroups,
         )?;
@@ -2047,6 +2058,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust,
+            layer_compose,
         })
     }
 
@@ -2509,36 +2521,74 @@ impl DuckReader {
                     .join(", ")
             ),
         };
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT nodegroup_id, tileid, parenttile_id, sortorder, data \
-             FROM tiles \
-             WHERE {key_filter} AND resource_id = ?{field_cut}"
-        ))?;
+        // A stack with a contributing layer is read LAYER BY LAYER and composed
+        // here, by the rule the `tiles` view applies in SQL
+        // (`ros_madair_format::compose_resource_tiles`): the same tiles survive,
+        // and a tile whose parent a contributing layer superseded is re-parented
+        // onto the tile that replaced it, which a view of rows cannot do.
+        let ranks = layers::tile_ranks(&self.conn);
+        let by_layer = self.layer_compose.iter().skip(1).any(|c| c.contributes())
+            && ranks.len() > 1;
+        // One arm per source, each with the pruning filter on its own scan. The
+        // key is bound once (`$1`) and the resource id once (`$2`).
+        let key_filter = key_filter.replace('?', "$1");
+        let arm = |layer: usize, from: &str| {
+            format!(
+                "SELECT {layer} AS layer, nodegroup_id, tileid, parenttile_id, sortorder, data \
+                 FROM {from} WHERE {key_filter} AND resource_id = $2{field_cut}"
+            )
+        };
+        let sql = match by_layer {
+            false => arm(0, "tiles"),
+            true => ranks
+                .iter()
+                .map(|rank| arm(*rank, &layers::layer_tiles_view(*rank)))
+                .collect::<Vec<_>>()
+                .join(" UNION ALL "),
+        };
+        let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(duckdb::params![cluster_key, uuid], |r| {
             Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
                 r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<i32>>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<i32>>(4)?,
+                r.get::<_, String>(5)?,
             ))
         })?;
-        let mut tiles = Vec::new();
+        let mut tiles: Vec<(usize, StaticTile)> = Vec::new();
         for row in rows {
-            let (nodegroup_id, tileid, parenttile_id, sortorder, data_json) = row?;
+            let (layer, nodegroup_id, tileid, parenttile_id, sortorder, data_json) = row?;
             let data = serde_json::from_str(&data_json)
                 .map_err(|e| DuckError::Compile(format!("tile data JSON: {e}")))?;
-            tiles.push(StaticTile {
-                data,
-                nodegroup_id,
-                resourceinstance_id: uuid.to_string(),
-                tileid,
-                parenttile_id,
-                provisionaledits: None,
-                sortorder,
-            });
+            tiles.push((
+                layer.max(0) as usize,
+                StaticTile {
+                    data,
+                    nodegroup_id,
+                    resourceinstance_id: uuid.to_string(),
+                    tileid,
+                    parenttile_id,
+                    provisionaledits: None,
+                    sortorder,
+                },
+            ));
         }
-        Ok(tiles)
+        if !by_layer {
+            return Ok(tiles.into_iter().map(|(_, t)| t).collect());
+        }
+        let edit = ros_madair_format::LayerCompose::default();
+        let mut stack: Vec<(&ros_madair_format::LayerCompose, Vec<StaticTile>)> = ranks
+            .iter()
+            .map(|rank| (self.layer_compose.get(*rank).unwrap_or(&edit), Vec::new()))
+            .collect();
+        for (layer, tile) in tiles {
+            if let Some(i) = ranks.iter().position(|r| *r == layer) {
+                stack[i].1.push(tile);
+            }
+        }
+        Ok(compose_static_tiles(uuid, stack))
     }
 
     /// Hydrate a resource to a display JSON tree from Parquet: tiles from the
@@ -3036,6 +3086,12 @@ fn export_impl(
         slice_layers.push(ros_madair_format::SliceLayer {
             dir: dir_name,
             artifacts,
+            // The source's mode travels with the slice (absent = edit).
+            compose: layer
+                .layer_compose
+                .first()
+                .filter(|c| **c != ros_madair_format::LayerCompose::default())
+                .cloned(),
         });
         derived_from.push(source);
         layer_dirs.push(dir);
@@ -3407,120 +3463,39 @@ fn layers_with(conn: &Connection, dirs: &[&Path], pattern: &str) -> Vec<(usize, 
         .collect()
 }
 
-/// Compose layers keeping every row of the HIGHEST-ranked layer that carries
-/// each `keys` tuple — the same winning-layer semantics as a
-/// `max(_layer) OVER (PARTITION BY keys)` window, but WITHOUT a window over the
-/// base.
-///
-/// Why not the window: a window partitioned by `keys` blocks predicate pushdown
-/// for any filter that is NOT one of `keys` (pushing it would change which layer
-/// wins per partition). So a selective cross-layer query — a spatial box, a
-/// `Concept` semijoin, an `OnLink` target filter — full-scans the whole base to
-/// resolve the window before filtering (measured ~50× on a selective edge
-/// probe). Instead, each layer anti-joins only against the (small) set of keys
-/// that HIGHER layers redefine: overlays are tiny, so the base's anti-join build
-/// side is tiny AND the base keeps its own pushable filters. Equivalent output
-/// (topmost layer per key wins, all its rows kept), pruning preserved.
-///
-/// `cols` is the projected column list; `keys` the shadow key columns. A single
-/// layer yields a bare scan (no shadowing).
-fn shadow_set_union(layers: &[(usize, String)], keys: &[&str], cols: &str) -> String {
-    let mut sorted = layers.to_vec();
-    sorted.sort_by_key(|(r, _)| *r);
-    let key_proj = keys.join(", ");
-    sorted
-        .iter()
-        .enumerate()
-        .map(|(i, (_r, src))| {
-            let higher = &sorted[i + 1..];
-            if higher.is_empty() {
-                format!("SELECT {cols} FROM {src} base")
-            } else {
-                let higher_keys = higher
-                    .iter()
-                    .map(|(_, g)| format!("SELECT {key_proj} FROM {g}"))
-                    .collect::<Vec<_>>()
-                    .join(" UNION ALL ");
-                let on = keys
-                    .iter()
-                    .map(|k| format!("h.{k} = base.{k}"))
-                    .collect::<Vec<_>>()
-                    .join(" AND ");
-                format!(
-                    "SELECT {cols} FROM {src} base \
-                     WHERE NOT EXISTS (SELECT 1 FROM ({higher_keys}) h WHERE {on})"
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\nUNION ALL BY NAME\n")
+/// The composition stack of a reader: each layer's declaration (`compose`, in
+/// stack order; a missing entry = edit) over the `(rank, source)` of the layers
+/// that have tiles.
+fn layer_stack(
+    compose: &[ros_madair_format::LayerCompose],
+    tiles: &[(usize, String)],
+) -> ros_madair_compile::layering::Stack {
+    let n = compose.len().max(tiles.iter().map(|(r, _)| r + 1).max().unwrap_or(0));
+    ros_madair_compile::layering::Stack::new(
+        (0..n)
+            .map(|rank| ros_madair_compile::layering::Layer {
+                rank,
+                compose: compose.get(rank).cloned().unwrap_or_default(),
+                tiles: tiles.iter().find(|(r, _)| *r == rank).map(|(_, src)| src.clone()),
+            })
+            .collect(),
+    )
 }
 
-/// [`shadow_set_union`] for a store DERIVED from tiles (`concept_index`,
-/// `ordered_index`, `edges`, `edges_rev`): a layer's row is hidden when a higher
-/// layer carries its key in the SAME store **or carries the tile it was derived
-/// from** (`tiles` = the per-layer tile sources, by rank).
-///
-/// Why the tile keys too. A derived store has a row only where the tile HAS a
-/// value. An overlay that re-emits a tile with the value cleared (a concept list
-/// emptied, a date nulled, a link removed) writes the tile but NO derived row, so
-/// shadowing on the store's own keys alone leaves the lower layer's stale row
-/// visible: the composed `tiles` view says the value is gone while a `Concept` /
-/// `Range` / `HasLink` filter, and every facet, still sees it. The tile is what an
-/// overlay overrides, per `(resource_id, nodegroup_id)`, so that is what hides the
-/// derived rows below it. The store's own keys stay in the set as well: a layer
-/// may carry derived rows without the tile (an edge-only overlay; an offline
-/// slice's reference-grade resources).
-///
-/// `keys` must be the store's names for `(resource, nodegroup)`, in that order.
-///
-/// The anti-join is written `LEFT JOIN (SELECT DISTINCT <keys>) h … WHERE h.<key>
-/// IS NULL`, not as [`shadow_set_union`]'s correlated `NOT EXISTS`. Same rows
-/// (a NULL key never matches, on either side), still no window, and the layer
-/// keeps its own pushable filters (a filter on the left side of a left join
-/// pushes into its scan). The difference is the plan: bundled DuckDB decorrelates
-/// the `NOT EXISTS` through a duplicate-eliminating aggregate over the LAYER's
-/// keys (a hash of every base key the query reaches), where the left join is one
-/// hash join built on the small higher-layer key set. With the tile keys added
-/// to the `NOT EXISTS` form a layered edge scan measured ~1.6x slower than
-/// before; in this form it is ~2x FASTER than before (`docs/design/facets.md`).
+/// [`shadow_set_union`] for a store DERIVED from tiles in a stack of EDIT
+/// layers (the tests' name for it).
+#[cfg(test)]
 fn shadow_set_union_under(
     layers: &[(usize, String)],
     keys: &[&str; 2],
     cols: &str,
     tiles: &[(usize, String)],
 ) -> String {
-    let mut sorted = layers.to_vec();
-    sorted.sort_by_key(|(r, _)| *r);
-    let [resource, nodegroup] = keys;
-    sorted
-        .iter()
-        .enumerate()
-        .map(|(i, (rank, src))| {
-            let mut higher: Vec<String> = sorted[i + 1..]
-                .iter()
-                .map(|(_, g)| format!("SELECT {resource} AS _rm_r, {nodegroup} AS _rm_ng FROM {g}"))
-                .collect();
-            higher.extend(tiles.iter().filter(|(r, _)| r > rank).map(|(_, t)| {
-                format!("SELECT resource_id AS _rm_r, nodegroup_id AS _rm_ng FROM {t}")
-            }));
-            if higher.is_empty() {
-                // Exactly `shadow_set_union`'s text: a one-layer reader is unchanged.
-                format!("SELECT {cols} FROM {src} base")
-            } else {
-                // `*` must not pick up the join's key columns.
-                let cols = if cols == "*" { "base.*" } else { cols };
-                format!(
-                    "SELECT {cols} FROM {src} base \
-                     LEFT JOIN (SELECT DISTINCT _rm_r, _rm_ng FROM ({})) h \
-                     ON h._rm_r = base.{resource} AND h._rm_ng = base.{nodegroup} \
-                     WHERE h._rm_r IS NULL",
-                    higher.join(" UNION ALL ")
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\nUNION ALL BY NAME\n")
+    ros_madair_compile::layering::Stack::edit(tiles).derived_select(
+        layers,
+        ros_madair_compile::layering::StoreKeys { resource: keys[0], nodegroup: keys[1], tile: None },
+        cols,
+    )
 }
 
 fn open_layer(dir: &Path) -> Result<DuckReader, DuckError> {
@@ -3530,6 +3505,8 @@ fn open_layer(dir: &Path) -> Result<DuckReader, DuckError> {
     if catalog.is_file() {
         duck = duck.with_catalog(&catalog.to_string_lossy())?;
     }
+    // The one layer's declaration, for `hydrate_layers` to compose by.
+    duck.layer_compose = vec![dir_compose(dir)];
     Ok(duck)
 }
 
@@ -3659,13 +3636,25 @@ pub fn concept_labels(dirs: &[&Path]) -> Result<HashMap<String, String>, DuckErr
     Ok((*cached_concept_labels(dirs)?).clone())
 }
 
-/// Multi-layer composed hydration from Parquet - the retired SQLite
-/// `Layers::hydrate_resource` counterpart. Gathers a resource's tiles from
-/// every layer that has it (TOPMOST first, so `merge_resources`' first-wins ==
-/// topmost-wins), merges with per-nodegroup precedence, folds concept labels
-/// base-first (topmost label wins on overwrite), and hydrates. `dirs` is base-first
-/// (the app's composition order). Same composition as the sqlite `Layers` path;
-/// only the tile source (the Parquet `data` column) differs.
+/// Multi-layer composed hydration from Parquet. Gathers a resource's tiles from
+/// every layer that has it, composes them by each layer's DECLARED mode
+/// (`manifest.compose`, read from the layer directory — or, for a slice's
+/// `layer-<i>` directory, from the slice manifest beside it; none = edit), folds
+/// concept labels base-first (topmost label wins on overwrite), and hydrates.
+/// `dirs` is base-first (the app's composition order).
+///
+/// The composition is [`ros_madair_format::compose_resource_tiles`], the rule
+/// the layered query views apply, so this tree and a query over
+/// `DuckReader::open_layers(dirs)` agree. A CONTRIBUTING layer composes as
+/// alizarin's `compose_resource_across_layers` does, by the cardinalities its
+/// manifest records — not `graph`'s.
+///
+/// **Changed behaviour.** This function used to compose EVERY stack with
+/// alizarin's `merge_resources` + `unify_cardinality_one_tiles`, so a stack of
+/// undeclared (edit) layers rendered a cardinality-n list as the union of the
+/// layers while every query saw only the topmost layer's tiles. It now renders
+/// what the queries see. A consumer that wants the union declares the upper
+/// layer contributing (`--compose contribute`).
 pub fn hydrate_layers(
     dirs: &[&Path],
     uuid: &str,
@@ -3674,8 +3663,6 @@ pub fn hydrate_layers(
     layer_ids: Option<&[String]>,
     registry: &alizarin_core::FunctionsRegistry,
 ) -> Result<serde_json::Value, DuckError> {
-    use alizarin_core::graph::{merge_resources, unify_cardinality_one_tiles, TileMergeMode};
-
     // Perf instrumentation: RM_HYDRATE_PERF=1 logs per-phase timings to stderr
     // (RustStdoutStderr in logcat). Zero cost when unset.
     let perf = std::env::var_os("RM_HYDRATE_PERF").is_some();
@@ -3696,10 +3683,12 @@ pub fn hydrate_layers(
     // which layers actually carried tiles for this resource - that IS the
     // membership set the compute-tiles hook needs, so we never re-open + re-query
     // the layers just to test membership.
-    let mut stack = Vec::new();
+    let mut stack: Vec<(ros_madair_format::LayerCompose, Vec<StaticTile>)> = Vec::new();
     let mut present_ids: Vec<&str> = Vec::new();
-    for (i, dir) in dirs.iter().enumerate().rev() {
-        let tiles = with_layer(dir, |r| r.resource_tiles(uuid))?;
+    for (i, dir) in dirs.iter().enumerate() {
+        let (tiles, compose) = with_layer(dir, |r| {
+            Ok((r.resource_tiles(uuid)?, r.layer_compose.first().cloned().unwrap_or_default()))
+        })?;
         if tiles.is_empty() {
             continue;
         }
@@ -3708,17 +3697,26 @@ pub fn hydrate_layers(
                 present_ids.push(id.as_str());
             }
         }
-        stack.push(as_resource(uuid, graph, tiles));
+        stack.push((compose, tiles));
     }
     if stack.is_empty() {
         return Err(DuckError::Compile(format!("resource {uuid} in no layer")));
     }
     mark!("gather");
-    let merged = merge_resources(stack).map_err(DuckError::Compile)?;
-    let mut tiles = merged.resource.tiles.unwrap_or_default();
-    unify_cardinality_one_tiles(&mut tiles, graph, false, TileMergeMode::PerNodegroup)
-        .map_err(DuckError::Compile)?;
-    mark!("unify");
+    // Compose by each layer's DECLARED mode (`manifest.compose`; none = edit):
+    // the rule the layered query views apply, so the tree rendered here and a
+    // query over the same stack see the same tiles. (This function used to
+    // compose every stack as alizarin does, whatever the views did.)
+    let mut tiles =
+        compose_static_tiles(uuid, stack.iter_mut().map(|(c, t)| (&*c, std::mem::take(t))).collect());
+    // The order alizarin's `merge_resources` gave: by nodegroup, then sort
+    // order; a stable sort, so the topmost layer's tile comes first on a tie.
+    tiles.sort_by(|a, b| {
+        a.nodegroup_id
+            .cmp(&b.nodegroup_id)
+            .then(a.sortorder.unwrap_or(i32::MAX).cmp(&b.sortorder.unwrap_or(i32::MAX)))
+    });
+    mark!("compose");
     if perf {
         let mut ng: HashMap<&str, usize> = HashMap::new();
         for t in &tiles {
@@ -3763,7 +3761,63 @@ pub fn hydrate_layers(
     out
 }
 
+/// Compose one resource's tiles across a stack (base first) by each layer's
+/// declaration: [`ros_madair_format::compose_resource_tiles`] over
+/// `StaticTile`s. Topmost layer's tiles first.
+fn compose_static_tiles(
+    uuid: &str,
+    layers: Vec<(&ros_madair_format::LayerCompose, Vec<StaticTile>)>,
+) -> Vec<StaticTile> {
+    use ros_madair_format::ComposeTile;
+    let layers = layers
+        .into_iter()
+        .map(|(compose, tiles)| {
+            let tiles = tiles
+                .into_iter()
+                .map(|t| ComposeTile {
+                    nodegroup_id: t.nodegroup_id.clone(),
+                    tile_id: t.tileid.clone(),
+                    parent_tile_id: t.parenttile_id.clone(),
+                    tile: t,
+                })
+                .collect();
+            (compose, tiles)
+        })
+        .collect();
+    ros_madair_format::compose_resource_tiles(uuid, layers)
+        .into_iter()
+        .map(|c| {
+            let mut t = c.tile;
+            t.parenttile_id = c.parent_tile_id;
+            t
+        })
+        .collect()
+}
+
+/// The composition declaration of a layer DIRECTORY, for the readers that open
+/// one ungated (`hydrate_layers`): its own `manifest.json`; for a slice's
+/// `layer-<i>` directory, what the slice manifest beside it records for that
+/// layer, else the carried `source-manifest.json`. Edit when nothing says.
+fn dir_compose(dir: &Path) -> ros_madair_format::LayerCompose {
+    let head = |path: &Path| -> Option<ros_madair_format::Manifest> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    };
+    if let Some(m) = head(&dir.join("manifest.json")) {
+        return m.compose_decl();
+    }
+    let recorded = (|| {
+        let root = dir.parent()?;
+        let name = dir.file_name()?.to_str()?;
+        let (slice, _) = ros_madair_format::verify::read_slice_manifest(root).ok()??;
+        slice.layers.into_iter().find(|l| l.dir == name)?.compose
+    })();
+    recorded
+        .or_else(|| head(&dir.join("source-manifest.json")).map(|m| m.compose_decl()))
+        .unwrap_or_default()
+}
+
 /// Build a tiles-only `StaticResource` for merging.
+#[allow(dead_code)]
 fn as_resource(
     uuid: &str,
     graph: &dyn alizarin_core::GraphLookup,

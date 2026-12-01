@@ -42,7 +42,7 @@ use alizarin_core::graph::StaticGraph;
 use duckdb::Connection;
 use ros_madair_compile::sql_lit;
 use ros_madair_compile::text_search::{
-    check_query_fields, check_search_fields, footer_sql, read_footers, search_sql, store_stem,
+    check_query_fields, check_search_fields, footer_sql, has_tile_id_sql, read_footers, search_sql, store_stem,
     text_gaps, text_index_select, SearchSpec, TextCoverage, TextLayer, TEXT_COLS as COLS,
 };
 pub use ros_madair_compile::text_search::{TextFieldGap, TextGap, BM25_B, BM25_K1};
@@ -64,6 +64,8 @@ pub(crate) struct LayerText {
     pub tiles_src: Option<String>,
     /// Table-source expression over the layer's entry table.
     pub resources_src: Option<String>,
+    /// How the layer composes with those below it (`manifest.compose`).
+    pub compose: ros_madair_format::LayerCompose,
 }
 
 /// The reader's text-index state, fixed at open.
@@ -81,6 +83,8 @@ pub(crate) struct TextState {
     /// stores index: what a request naming fields is checked against.
     layers: Vec<TextLayer>,
     coverage: TextCoverage,
+    /// Every layer's text files carry `tile_id` (see [`TextLayer::has_tile_id`]).
+    all_tile_ids: bool,
 }
 
 fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
@@ -103,9 +107,16 @@ impl LayerText {
             stores: self.stores.clone(),
             tiles_src: self.tiles_src.clone(),
             resources_src: self.resources_src.clone(),
+            compose: self.compose.clone(),
+            has_tile_id: false,
         }
     }
 
+    /// The same layer, declared to compose as `compose`.
+    pub(crate) fn composing(mut self, compose: ros_madair_format::LayerCompose) -> Self {
+        self.compose = compose;
+        self
+    }
 
     /// A local layer directory.
     pub(crate) fn local(conn: &Connection, dir: &Path) -> Self {
@@ -124,6 +135,7 @@ impl LayerText {
             tiles_src: (!tiles.is_empty()).then(|| crate::local_src(&pattern("tiles_"))),
             resources_src: (!resources.is_empty())
                 .then(|| crate::local_src(&pattern("resources_"))),
+            compose: Default::default(),
         }
     }
 
@@ -154,6 +166,7 @@ impl LayerText {
             // One layer: nothing above it to shadow against.
             tiles_src: None,
             resources_src: None,
+            compose: Default::default(),
         }
     }
 
@@ -180,6 +193,7 @@ impl LayerText {
             stores,
             tiles_src: (!s.tiles.is_empty()).then(|| crate::url_src(&s.tiles, true)),
             resources_src: (!s.resources.is_empty()).then(|| crate::url_src(&s.resources, false)),
+            compose: manifest.compose_decl(),
         }
     }
 }
@@ -193,7 +207,15 @@ impl TextState {
         excluded: &HashSet<String>,
     ) -> Result<Self, DuckError> {
         let mut state = TextState::default();
-        let layers: Vec<TextLayer> = layers.iter().map(LayerText::as_layer).collect();
+        let mut layers: Vec<TextLayer> = layers.iter().map(LayerText::as_layer).collect();
+        // Whether each layer's postings carry the tile id (a footer read).
+        state.all_tile_ids = true;
+        for layer in layers.iter_mut().filter(|l| !l.text_files.is_empty()) {
+            layer.has_tile_id = conn
+                .query_row(&has_tile_id_sql(&layer.text_files), [], |r| r.get::<_, bool>(0))
+                .unwrap_or(false);
+            state.all_tile_ids &= layer.has_tile_id;
+        }
         // Which layers hold resources no text store covers.
         state.gaps = text_gaps(&layers);
         for (i, layer) in layers.iter().enumerate() {
@@ -594,9 +616,16 @@ impl DuckReader {
         if !self.text.has_index || !self.text.gaps.is_empty() || self.text.refusal.is_some() {
             return Ok(None);
         }
+        // A slice of postings written before the `tile_id` column carries no such
+        // column either: all-NULL ids would read as "composable by tile".
+        let cols = match self.text.all_tile_ids {
+            true => COLS.to_string(),
+            false => COLS.replace(", tile_id", ""),
+        };
+        let cols = cols.as_str();
         self.conn.execute_batch(&format!(
             "CREATE OR REPLACE TEMP TABLE _rm_text_slice AS \
-             SELECT {COLS} FROM text_index WHERE \
+             SELECT {cols} FROM text_index WHERE \
                (nodegroup_id = '{DESCRIPTOR_NODEGROUP}' AND resource_id IN (SELECT id FROM _all)) \
                OR (nodegroup_id <> '{DESCRIPTOR_NODEGROUP}' \
                    AND resource_id IN (SELECT id FROM _closure));"
@@ -660,8 +689,8 @@ impl DuckReader {
         };
         let path = out_dir.join(format!("{TEXT_FILE_PREFIX}{stem}.parquet"));
         self.conn.execute_batch(&format!(
-            "COPY (SELECT {COLS} FROM _rm_text_slice \
-                   ORDER BY term, resource_id, nodegroup_id, node_id) \
+            "COPY (SELECT {cols} FROM _rm_text_slice \
+                   ORDER BY term, resource_id, nodegroup_id, node_id, {order_tile}) \
              TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {DEFAULT_TEXT_ROW_GROUP_SIZE}, \
                       WRITE_BLOOM_FILTER false, \
                       KV_METADATA {{'{KV_TOKENIZER}': '{}', '{KV_STATS}': '{}'{fields_kv}}}); \
@@ -669,6 +698,7 @@ impl DuckReader {
             sql_lit(&path.display().to_string()),
             sql_lit(TOKENIZER_ID),
             sql_lit(&stats_json),
+            order_tile = if self.text.all_tile_ids { "tile_id, tf" } else { "tf" },
         ))?;
         Ok(Some(path))
     }

@@ -19,11 +19,14 @@ use ros_madair_handlers::text::{
 };
 use ros_madair_query::{Descriptor, Expr, ModelRef, OntologyExpansion, Query, TextField};
 
+use crate::layering::{Layer, Stack, StoreKeys};
 use crate::text::term_cond;
+use ros_madair_handlers::compose::LayerCompose;
 use crate::{graphs_of_class, sql_lit, CompileError};
 
 /// The columns of a postings row, in store order.
-pub const TEXT_COLS: &str = "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl";
+pub const TEXT_COLS: &str =
+    "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl, tile_id";
 
 /// BM25 term-frequency saturation.
 pub const BM25_K1: f64 = 1.2;
@@ -41,6 +44,22 @@ pub struct TextLayer {
     pub tiles_src: Option<String>,
     /// Table-source expression over the layer's entry table.
     pub resources_src: Option<String>,
+    /// How the layer composes with those below it (`manifest.compose`).
+    pub compose: LayerCompose,
+    /// The layer's text files carry the `tile_id` column (a head written before
+    /// the column existed does not). Without it the layer's postings cannot be
+    /// hidden tile by tile: a contributing layer above hides them by pair.
+    pub has_tile_id: bool,
+}
+
+/// The statement that says whether the text files `files` carry the `tile_id`
+/// column: one row, one BOOLEAN. Run it once per layer that has text files and
+/// set [`TextLayer::has_tile_id`].
+pub fn has_tile_id_sql(files: &[String]) -> String {
+    format!(
+        "SELECT count(*) > 0 FROM parquet_schema({}) WHERE name = 'tile_id'",
+        file_list(files)
+    )
 }
 
 /// A layer's resources that no text store covers: layer `layer` (stack index,
@@ -94,11 +113,17 @@ pub fn text_gaps(layers: &[TextLayer]) -> Vec<TextGap> {
 /// view (wrap it as `CREATE VIEW text_index AS …`). `None` when no layer has a
 /// text store.
 ///
-/// A lower layer's posting is hidden when a HIGHER layer carries the tile it
-/// came from (`resource_id`, `nodegroup_id`), or the resource's entry row for a
-/// descriptor posting — whether or not that higher layer has a text store, so
-/// text an overlay cleared does not stay findable. `excluded` is the reader's
-/// tier field cut: rows of those nodegroups are dropped from every layer.
+/// A lower layer's posting is hidden with the tile it came from — as the
+/// layers above declare ([`crate::layering`]): an edit layer hides the
+/// `(resource_id, nodegroup_id)` it holds a tile for, a contributing layer the
+/// `(resource_id, tile_id)` it restates and the pairs of its cardinality-1
+/// nodegroups — or, for a descriptor posting, by a higher layer's entry row for
+/// the resource. Whether or not that higher layer has a text store, so text an
+/// overlay cleared does not stay findable. `excluded` is the reader's tier
+/// field cut: rows of those nodegroups are dropped from every layer.
+///
+/// A stack that uses [`crate::layering::HIDDEN_TILES`] must have run
+/// [`crate::layering::Stack::prepare_sql`] first.
 pub fn text_index_select(layers: &[TextLayer], excluded: &HashSet<String>) -> Option<String> {
     let cut = if excluded.is_empty() {
         String::new()
@@ -113,16 +138,22 @@ pub fn text_index_select(layers: &[TextLayer], excluded: &HashSet<String>) -> Op
                 .join(", ")
         )
     };
+    let stack = text_stack(layers);
     let mut parts = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         if layer.text_files.is_empty() {
             continue;
         }
+        let keys = StoreKeys {
+            resource: "resource_id",
+            nodegroup: "nodegroup_id",
+            tile: layer.has_tile_id.then_some("tile_id"),
+        };
+        // What the layers above hide: by pair and by tile, as each declares.
+        let hidden = stack.hidden_above(i, keys, &[]);
         let mut higher = Vec::new();
-        for above in &layers[i + 1..] {
-            if let Some(tiles) = &above.tiles_src {
-                higher.push(format!("SELECT resource_id, nodegroup_id FROM {tiles}"));
-            }
+        for (above, src) in layers[i + 1..].iter().zip(hidden_pairs_by_layer(&stack, i, keys)) {
+            higher.extend(src);
             if let Some(resources) = &above.resources_src {
                 higher.push(format!(
                     "SELECT resource_id, '{DESCRIPTOR_NODEGROUP}' AS nodegroup_id \
@@ -141,17 +172,81 @@ pub fn text_index_select(layers: &[TextLayer], excluded: &HashSet<String>) -> Op
                 higher.join(" UNION ALL ")
             ));
         }
+        // The tile-keyed part (contributing layers only): a left anti-join on
+        // the small set of restated tiles.
+        let mut join = String::new();
+        if !hidden.tiles.is_empty() {
+            join = format!(
+                " LEFT JOIN (SELECT DISTINCT _rm_r, _rm_t FROM ({})) ht \
+                 ON ht._rm_r = base.resource_id AND ht._rm_t = base.tile_id",
+                hidden.tiles.join(" UNION ALL ")
+            );
+            conds.push("ht._rm_r IS NULL".to_string());
+        }
         let filter = if conds.is_empty() {
             String::new()
         } else {
             format!(" WHERE {}", conds.join(" AND "))
         };
+        // A file written before the column existed reads it as NULL.
+        let cols = if layer.has_tile_id {
+            TEXT_COLS.split(", ").map(|c| format!("base.{c}")).collect::<Vec<_>>().join(", ")
+        } else {
+            TEXT_COLS
+                .split(", ")
+                .map(|c| match c {
+                    "tile_id" => "NULL::VARCHAR AS tile_id".to_string(),
+                    c => format!("base.{c}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         parts.push(format!(
-            "SELECT {TEXT_COLS} FROM read_parquet({}, union_by_name=true) base{filter}",
+            "SELECT {cols} FROM read_parquet({}, union_by_name=true) base{join}{filter}",
             file_list(&layer.text_files)
         ));
     }
     (!parts.is_empty()).then(|| parts.join("\nUNION ALL\n"))
+}
+
+/// The layers as a composition stack: rank = position.
+pub fn text_stack(layers: &[TextLayer]) -> Stack {
+    Stack::new(
+        layers
+            .iter()
+            .enumerate()
+            .map(|(rank, l)| Layer {
+                rank,
+                compose: l.compose.clone(),
+                tiles: l.tiles_src.clone(),
+            })
+            .collect(),
+    )
+}
+
+/// Per layer above `rank` (in order), the `(resource_id, nodegroup_id)`
+/// selects by which it hides the postings of the layer ranked `rank`.
+fn hidden_pairs_by_layer(stack: &Stack, rank: usize, keys: StoreKeys<'_>) -> Vec<Vec<String>> {
+    stack
+        .layers()
+        .iter()
+        .filter(|l| l.rank > rank)
+        .map(|l| {
+            let Some(tiles) = &l.tiles else {
+                return Vec::new();
+            };
+            let by = StoreKeys {
+                tile: keys.tile.and(crate::layering::TILE_KEYS.tile),
+                ..crate::layering::TILE_KEYS
+            };
+            crate::layering::hides(&l.compose, tiles, by)
+                .pairs
+                .into_iter()
+                // The `(resource_id, nodegroup_id)` names this view has always used.
+                .map(|s| s.replace(" AS _rm_r", "").replace(" AS _rm_ng", ""))
+                .collect()
+        })
+        .collect()
 }
 
 /// The statement that reads the tokeniser id and statistics from the footers of
@@ -690,20 +785,16 @@ pub fn search_sql(spec: &SearchSpec<'_>) -> Result<Option<String>, CompileError>
         }
         let ti = arms.len();
         let cond = term_cond(term, prefix);
-        arms.push(if prefix {
-            format!(
-                "SELECT {ti} AS ti, resource_id, any_value(graph_id) AS graph_id, node_id, \
-                 sum(tf)::DOUBLE AS tf, any_value(dl)::DOUBLE AS dl \
-                 FROM text_index WHERE {scope}{cond} \
-                 GROUP BY resource_id, nodegroup_id, node_id"
-            )
-        } else {
-            format!(
-                "SELECT {ti} AS ti, resource_id, graph_id, node_id, \
-                 tf::DOUBLE AS tf, dl::DOUBLE AS dl \
-                 FROM text_index WHERE {scope}{cond}"
-            )
-        });
+        // One row per (resource, field): a field's postings are per TILE (and,
+        // under a contributing layer, may come from more than one layer), and a
+        // prefix term matches several tokens. `tf` is summed; `dl` is the
+        // largest length any contributing layer recorded for the field.
+        arms.push(format!(
+            "SELECT {ti} AS ti, resource_id, any_value(graph_id) AS graph_id, node_id, \
+             sum(tf)::DOUBLE AS tf, max(dl)::DOUBLE AS dl \
+             FROM text_index WHERE {scope}{cond} \
+             GROUP BY resource_id, nodegroup_id, node_id"
+        ));
     }
     let filter = match spec.filter_select {
         Some(select) => format!(" WHERE resource_id IN ({select})"),
