@@ -15,9 +15,10 @@
 //!
 //! ```text
 //! Building
-//!   open    (kept)      kind, owner -> Person | Zqxmodel, period [Periods], neighbour -> Building
-//!   secret  (EXCLUDED)  note, concept [Zqsecretcoll], list [Zqlistcoll], link -> Zqxmodel, geometry
-//!     child (under secret, NOT listed in the tier)  childval
+//!   open    (kept)      kind, owner -> Person | Zqxmodel, period [Periods], neighbour -> Building, built (edtf)
+//!   secret  (EXCLUDED)  note, concept [Zqsecretcoll], list [Zqlistcoll], link -> Zqxmodel, geometry,
+//!                       date (edtf, a value that cannot be indexed), when (edtf, indexed, approximate)
+//!     child (under secret, NOT listed in the tier)  childval, date (edtf, cannot be indexed)
 //!   descriptors: name, map popup and slug are templates over `secret`;
 //!                description is a template over `open`
 //!   cards + widgets for every nodegroup; a second function whose config names
@@ -58,6 +59,9 @@ const N_KIND: &str = "b2000000-0000-4000-8000-0000000000a1";
 const N_OWNER: &str = "b2000000-0000-4000-8000-0000000000a2";
 const N_PERIOD: &str = "b2000000-0000-4000-8000-0000000000a3";
 const N_NEIGHBOUR: &str = "b2000000-0000-4000-8000-0000000000a4";
+// A KEPT edtf field: what `manifest.date_coverage` looks like for a field the
+// tier does not exclude (the control for the excluded ones below).
+const N_BUILT: &str = "b2000000-0000-4000-8000-0000000000a5";
 // Building, excluded by the tier.
 const NG_SECRET: &str = "b2000000-0000-4000-8000-0000000000c0";
 const N_SNOTE: &str = "b2000000-0000-4000-8000-0000000000c1";
@@ -65,15 +69,22 @@ const N_SCONCEPT: &str = "b2000000-0000-4000-8000-0000000000c2";
 const N_SLIST: &str = "b2000000-0000-4000-8000-0000000000c3";
 const N_SLINK: &str = "b2000000-0000-4000-8000-0000000000c4";
 const N_SGEO: &str = "b2000000-0000-4000-8000-0000000000c5";
+// Two edtf fields: one whose value cannot be indexed (it would be an EXAMPLE in
+// `manifest.date_coverage` if it leaked), one whose value is indexed and
+// marked approximate (it would be a row of the ordered store).
+const N_SDATE: &str = "b2000000-0000-4000-8000-0000000000c6";
+const N_SWHEN: &str = "b2000000-0000-4000-8000-0000000000c7";
 // Building, a nodegroup UNDER the excluded one that the tier does not list.
 const NG_CHILD: &str = "b2000000-0000-4000-8000-0000000000d0";
 const N_CHILDVAL: &str = "b2000000-0000-4000-8000-0000000000d1";
+const N_CHILDDATE: &str = "b2000000-0000-4000-8000-0000000000d2";
 // Person (kept) and the excluded model.
 const NG_PNAME: &str = "b2000000-0000-4000-8000-0000000000e0";
 const N_PNAME: &str = "b2000000-0000-4000-8000-0000000000e1";
 const NG_X: &str = "b2000000-0000-4000-8000-0000000000f0";
 const N_XNAME: &str = "b2000000-0000-4000-8000-0000000000f1";
 const N_XCONCEPT: &str = "b2000000-0000-4000-8000-0000000000f2";
+const N_XDATE: &str = "b2000000-0000-4000-8000-0000000000f3";
 
 const CARD_OPEN: &str = "b7000000-0000-4000-8000-0000000000a0";
 const CARD_SECRET: &str = "b7000000-0000-4000-8000-0000000000c0";
@@ -123,6 +134,13 @@ const SENTINELS: &[(&str, &str)] = &[
     ("excluded field: card id", CARD_SECRET),
     ("excluded field: a tile id", T_SECRET_HALL),
     ("excluded field: record linked only through it", XREC2),
+    // --- dates of an excluded field (format 8: the ordered store and the
+    //     manifest's `date_coverage`, which carries example VALUES) ---
+    ("excluded field: node id (edtf, unindexable value)", N_SDATE),
+    ("excluded field: node id (edtf, indexed value)", N_SWHEN),
+    ("excluded field: an edtf value that cannot be indexed", "[1776,1777]"),
+    ("excluded field: an indexed edtf value, as written", "1066-10-14"),
+    ("excluded field: that value's day number (q_lo / q_hi)", "-329893"),
     // --- vocabulary only excluded fields declare ---
     ("rdmCollection of an excluded field: id", C_SECRET),
     ("rdmCollection of an excluded field: name", "zqsecretcoll"),
@@ -145,6 +163,8 @@ const SENTINELS: &[(&str, &str)] = &[
     ("under an excluded nodegroup: node alias", "zqchildalias"),
     ("under an excluded nodegroup: value", "zqchildvalue"),
     ("under an excluded nodegroup: card id", CARD_CHILD),
+    ("under an excluded nodegroup: node id (edtf)", N_CHILDDATE),
+    ("under an excluded nodegroup: an edtf value that cannot be indexed", "[1492,1493]"),
     // --- an excluded MODEL ---
     ("excluded model: graph id", G_X),
     ("excluded model: name", "zqxmodel"),
@@ -161,6 +181,8 @@ const SENTINELS: &[(&str, &str)] = &[
     ("excluded model: record title", "zqxrecord"),
     ("excluded model: record value", "zqxvalue"),
     ("excluded model: record linked from a KEPT field", XREC1),
+    ("excluded model: node id (edtf)", N_XDATE),
+    ("excluded model: an edtf value that cannot be indexed", "[1215,1216]"),
     // --- a model the emitter was given no graph for ---
     ("record of a model with no graph: title (as a link target)", "zqghost"),
 ];
@@ -240,6 +262,7 @@ fn building_graph() -> Value {
                  json!({"rdmCollection": C_PERIODS})),
             node(g, N_NEIGHBOUR, NG_OPEN, "Neighbour", "neighbour", "resource-instance",
                  json!({"graphs": [{"graphid": g, "name": "Building"}]})),
+            node(g, N_BUILT, NG_OPEN, "Built", "built", "edtf", json!({})),
             node(g, NG_SECRET, NG_SECRET, "Zqnodename Group", "zqnodealias_group", "semantic", json!({})),
             node(g, N_SNOTE, NG_SECRET, "Zqnodename Note", "zqnodealias_note", "string", json!({})),
             node(g, N_SCONCEPT, NG_SECRET, "Zqnodename Concept", "zqnodealias_concept", "concept",
@@ -250,8 +273,11 @@ fn building_graph() -> Value {
                  json!({"graphs": [{"graphid": G_X, "name": "Zqxmodel Name"}]})),
             node(g, N_SGEO, NG_SECRET, "Zqnodename Spot", "zqnodealias_spot",
                  "geojson-feature-collection", json!({})),
+            node(g, N_SDATE, NG_SECRET, "Zqnodename Date", "zqnodealias_date", "edtf", json!({})),
+            node(g, N_SWHEN, NG_SECRET, "Zqnodename When", "zqnodealias_when", "edtf", json!({})),
             node(g, NG_CHILD, NG_CHILD, "Zqchildalias Group", "zqchildalias_group", "semantic", json!({})),
-            node(g, N_CHILDVAL, NG_CHILD, "Zqchildalias Value", "zqchildalias_value", "string", json!({}))],
+            node(g, N_CHILDVAL, NG_CHILD, "Zqchildalias Value", "zqchildalias_value", "string", json!({})),
+            node(g, N_CHILDDATE, NG_CHILD, "Zqchildalias Date", "zqchildalias_date", "edtf", json!({}))],
         "nodegroups": [
             {"nodegroupid": NG_OPEN, "cardinality": "1", "parentnodegroup_id": null},
             {"nodegroupid": NG_SECRET, "cardinality": "1", "parentnodegroup_id": null},
@@ -261,7 +287,9 @@ fn building_graph() -> Value {
             (NG_OPEN, N_NEIGHBOUR),
             (ROOT_B, NG_SECRET), (NG_SECRET, N_SNOTE), (NG_SECRET, N_SCONCEPT),
             (NG_SECRET, N_SLIST), (NG_SECRET, N_SLINK), (NG_SECRET, N_SGEO),
-            (NG_SECRET, NG_CHILD), (NG_CHILD, N_CHILDVAL)]),
+            (NG_SECRET, NG_CHILD), (NG_CHILD, N_CHILDVAL),
+            // Appended, so the edge ids above are as they were.
+            (NG_OPEN, N_BUILT), (NG_SECRET, N_SDATE), (NG_SECRET, N_SWHEN), (NG_CHILD, N_CHILDDATE)]),
         "cards": [
             card(CARD_OPEN, NG_OPEN, "Open", "what anyone may see"),
             card(CARD_SECRET, NG_SECRET, "Zqcardname Secret", "zqcardhelp text"),
@@ -307,9 +335,10 @@ fn x_graph() -> Value {
             node(g, NG_X, NG_X, "Zqxnodename Group", "zqxalias_group", "semantic", json!({})),
             node(g, N_XNAME, NG_X, "Zqxnodename Name", "zqxalias_name", "string", json!({})),
             node(g, N_XCONCEPT, NG_X, "Zqxnodename Concept", "zqxalias_concept", "concept",
-                 json!({"rdmCollection": C_X}))],
+                 json!({"rdmCollection": C_X})),
+            node(g, N_XDATE, NG_X, "Zqxnodename Date", "zqxalias_date", "edtf", json!({}))],
         "nodegroups": [{"nodegroupid": NG_X, "cardinality": "1", "parentnodegroup_id": null}],
-        "edges": edges(g, &[(ROOT_X, NG_X), (NG_X, N_XNAME), (NG_X, N_XCONCEPT)]),
+        "edges": edges(g, &[(ROOT_X, NG_X), (NG_X, N_XNAME), (NG_X, N_XCONCEPT), (NG_X, N_XDATE)]),
     }]})
 }
 
@@ -388,9 +417,10 @@ fn write_corpus(dir: &Path) {
                 (tid(id.len() + tag.len()), NG_OPEN, None, open),
                 (secret_tile.clone(), NG_SECRET, None,
                  json!({N_SNOTE: text(&format!("Zqsecretvalue {tag}")), N_SCONCEPT: SC1,
-                        N_SLIST: SL1, N_SLINK: link(&[XREC2]), N_SGEO: spot.clone()})),
+                        N_SLIST: SL1, N_SLINK: link(&[XREC2]), N_SGEO: spot.clone(),
+                        N_SDATE: "[1776,1777]", N_SWHEN: "1066-10-14~"})),
                 (format!("{}9", &secret_tile[..35]), NG_CHILD, Some(T_SECRET_HALL),
-                 json!({N_CHILDVAL: text("zqchildvalue")})),
+                 json!({N_CHILDVAL: text("zqchildvalue"), N_CHILDDATE: "[1492,1493]"})),
             ],
         )
     };
@@ -400,16 +430,19 @@ fn write_corpus(dir: &Path) {
     };
     let resources = json!([
         building(HALL, "Hall", "granary",
-                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA, GHOST]), N_PERIOD: P_IRON}),
+                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA, GHOST]), N_PERIOD: P_IRON,
+                        N_BUILT: "1850~"}),
                  T_SECRET_HALL.to_string()),
         // The barn's KEPT `neighbour` link points at the hall: the hall's title
         // is what the link cache and the render summary would carry.
         building(BARN, "Barn", "byre",
-                 json!({N_KIND: text("byre"), N_NEIGHBOUR: link(&[HALL])}),
+                 json!({N_KIND: text("byre"), N_NEIGHBOUR: link(&[HALL]), N_BUILT: "[1900,1901]"}),
                  "b6000000-0000-4000-8000-0000000000c2".to_string()),
         plain(G_PERSON, URSULA, "Ursula Yarrow", NG_PNAME, json!({N_PNAME: text("Ursula Yarrow")})),
-        plain(G_X, XREC1, "Zqxrecord One", NG_X, json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1})),
-        plain(G_X, XREC2, "Zqxrecord Two", NG_X, json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1})),
+        plain(G_X, XREC1, "Zqxrecord One", NG_X,
+              json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1, N_XDATE: "[1215,1216]"})),
+        plain(G_X, XREC2, "Zqxrecord Two", NG_X,
+              json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1, N_XDATE: "1215?"})),
         plain(G_GHOST, GHOST, "Zqghost Title", NG_PNAME, json!({N_PNAME: text("unjudged")})),
     ]);
     let rdir = dir.join("resources").join("all");
@@ -747,7 +780,7 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         graph.nodes_slice().iter().filter_map(|n| n.alias.as_deref()).collect();
     assert_eq!(
         aliases,
-        BTreeSet::from(["building", "open", "kind", "owner", "period", "neighbour"])
+        BTreeSet::from(["building", "open", "kind", "owner", "period", "neighbour", "built"])
     );
     assert_eq!(graph.nodegroups_slice().len(), 1);
     // A kept link field no longer lists the excluded model as a target.
@@ -842,8 +875,22 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 /// when the record of a graph-less model joined the corpus; and on the merge of
 /// that with `fix/text-refusal-facet-base`, whose emitter writes one more
 /// footer key into the text stores (`rm.text.fields`, the fields a store
-/// indexes), so `text_*.parquet` differ by that key and no other file does.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "20f7a11d5f88f9b4";
+/// indexes), so `text_*.parquet` differ by that key and no other file does
+/// (`20f7a11d5f88f9b4`, the last format 7 value).
+///
+/// Re-taken a third time on the merge with `feat/date-intervals`, for two
+/// reasons at once, so this id NO LONGER means "byte-identical to the head
+/// from before the cuts": (1) FORMAT_VERSION 8 and alizarin 153 — the manifest
+/// (`format_version`, the clm handler version, `date_coverage`) and the
+/// `ordered_*.parquet` files (interval columns) differ from format 7 by
+/// design; (2) the corpus gained dated fields (kept, excluded, under an
+/// excluded nodegroup, in the excluded model) for the date sentinels above.
+/// Checked when it was taken: the format 7 emitter of `feat/multihop` and this
+/// one, run by the CLI on this corpus's input, differ in `manifest.json` and
+/// the three `ordered_*.parquet` files and in no other file. What the pin
+/// protects from here on: a change to the tier cuts (or anything else) that
+/// moves an UNTIERED head has to be noticed and explained here.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "4e402cdfba6ec396";
 
 #[test]
 fn untiered_bytes_are_unchanged() {
@@ -851,6 +898,173 @@ fn untiered_bytes_are_unchanged() {
     let m: Value =
         serde_json::from_slice(&std::fs::read(full.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(m["snapshot_id"], SNAPSHOT_UNTIERED_BEFORE);
+}
+
+/// Format 8: the ordered store's interval rows and the manifest's
+/// `date_coverage` (per-field counts, the field's nodegroup id and up to five
+/// example VALUES of what could not be indexed). An excluded field — in an
+/// excluded nodegroup, in a nodegroup UNDER one, or of an excluded model —
+/// contributes no entry, no nodegroup id, no example and no row. (The sentinel
+/// scan covers these values and ids too; this says where they would have been,
+/// and that a KEPT dated field is reported, so the absence is the cut's doing.)
+#[test]
+fn a_tiered_head_reports_no_dates_of_what_it_excludes() {
+    let coverage = |head: &Path| -> Vec<ros_madair_format::DateCoverage> {
+        let m: ros_madair_format::Manifest =
+            serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(m.format_version, 8);
+        m.date_coverage
+    };
+    let ordered = |head: &Path| -> BTreeSet<(String, String, String)> {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT nodegroup_id, node_id, resource_id FROM read_parquet('{}')",
+                head.join("ordered_*.parquet").display()
+            ))
+            .unwrap();
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    // Control: the untiered head reports all five dated fields, with the values
+    // that could not be indexed as examples, and stores the indexed ones.
+    let full = head("dates-full", None, false);
+    let by_node: HashMap<String, ros_madair_format::DateCoverage> =
+        coverage(&full).into_iter().map(|c| (c.node_id.clone(), c)).collect();
+    assert_eq!(
+        by_node.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from([N_BUILT, N_SDATE, N_SWHEN, N_CHILDDATE, N_XDATE])
+    );
+    assert_eq!(by_node[N_SDATE].examples, vec!["[1776,1777]"]);
+    assert_eq!(by_node[N_CHILDDATE].examples, vec!["[1492,1493]"]);
+    assert_eq!(by_node[N_XDATE].examples, vec!["[1215,1216]"]);
+    assert_eq!((by_node[N_SWHEN].values, by_node[N_SWHEN].unindexed, by_node[N_SWHEN].approximate), (2, 0, 2));
+    let rows = ordered(&full);
+    assert!(rows.contains(&(NG_SECRET.into(), N_SWHEN.into(), HALL.into())));
+    assert!(rows.contains(&(NG_X.into(), N_XDATE.into(), XREC2.into())));
+
+    for partitioned in [false, true] {
+        let tiered = head(&format!("dates-tiered-{partitioned}"), Some(&tier()), partitioned);
+        // One entry: the kept field, as the untiered head has it.
+        let cov = coverage(&tiered);
+        assert_eq!(cov.len(), 1, "{cov:?}");
+        assert_eq!(cov[0], by_node[N_BUILT]);
+        assert_eq!(
+            (cov[0].nodegroup_id.as_str(), cov[0].values, cov[0].unindexed, cov[0].approximate),
+            (NG_OPEN, 2, 1, 1)
+        );
+        assert_eq!(cov[0].examples, vec!["[1900,1901]"]);
+        // The ordered store: the kept field's one indexed value and nothing else.
+        assert_eq!(ordered(&tiered), BTreeSet::from([(NG_OPEN.into(), N_BUILT.into(), HALL.into())]));
+    }
+}
+
+/// A stack of the full head under the tiered one still holds, in the full
+/// layer, the ordered rows and the `date_coverage` of what the tier excludes.
+/// Every way of asking about a date refuses or answers nothing for them.
+#[test]
+fn a_stack_answers_nothing_about_the_dates_of_what_a_tier_excludes() {
+    let tiered = head("xd-tiered", Some(&tier()), false);
+    let full = head("xd-full", None, false);
+    let x = load(&x_graph());
+    let building = load(&building_graph());
+    let registry = default_registry();
+    let key = |s: &str| ros_madair_handlers::date_bounds("edtf", s).unwrap();
+    let in_1066 = |path: &str| Expr::Range {
+        path: path.into(),
+        lo: key("1066").lower.unwrap(),
+        hi: key("1066").upper.unwrap(),
+    };
+    // The full head alone answers all of it (the control).
+    let alone = DuckReader::open_layers(&[full.as_path()]).unwrap();
+    assert_eq!(
+        alone.resolve_ids(&query(in_1066("zqnodealias_when")), &building, &registry).unwrap().len(),
+        2
+    );
+    assert_eq!(alone.date_qualifiers(N_SWHEN, &[HALL.into(), BARN.into()]).unwrap().len(), 2);
+    assert_eq!(alone.date_qualifiers(N_XDATE, &[XREC2.into()]).unwrap()[XREC2], (false, true));
+    assert_eq!(alone.date_coverage().len(), 5);
+
+    for (name, dirs) in [
+        ("tiered alone", vec![tiered.as_path()]),
+        ("full under tiered", vec![full.as_path(), tiered.as_path()]),
+        ("tiered under full", vec![tiered.as_path(), full.as_path()]),
+    ] {
+        let duck = DuckReader::open_layers(&dirs).expect("open");
+        let denied = |what: &str, r: Result<String, ros_madair_duck::DuckError>, needle: &str| {
+            let e = match r {
+                Err(e) => format!("{e:?}"),
+                Ok(v) => panic!("{name}: {what}: answered {v} instead of refusing"),
+            };
+            assert!(e.contains("denied") && e.contains(needle), "{name}: {what}: {e}");
+        };
+        // Date conditions and a date facet on a field in an excluded nodegroup,
+        // and in a nodegroup under one.
+        for (alias, ng) in [("zqnodealias_when", NG_SECRET), ("zqnodealias_date", NG_SECRET), ("zqchildalias_date", NG_CHILD)] {
+            for (what, w) in [
+                ("range", in_1066(alias)),
+                ("before", Expr::Before { path: alias.into(), key: 0 }),
+                ("after", Expr::After { path: alias.into(), key: i64::MIN + 1 }),
+                ("on_tile", Expr::OnTile(vec![in_1066(alias)])),
+                ("not", Expr::Not(Box::new(in_1066(alias)))),
+            ] {
+                denied(what, duck.resolve_ids(&query(w.clone()), &building, &registry).map(|v| format!("{v:?}")), ng);
+                denied(what, duck.count_records(&query(w), &building, &registry).map(|v| format!("{v}")), ng);
+            }
+            let facet = ros_madair_query::FacetSpec::Ordered { field: alias.into(), boundaries: vec![0] };
+            let all = Query { model: G_BUILDING.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+            denied("facet", duck.facet_counts(&all, &building, &registry, &[facet.clone()]).map(|v| format!("{v:?}")), ng);
+            denied(
+                "facet (entry-table plan)",
+                duck.facet_counts_from_entry_table(&all, &building, &[], &registry, &Default::default(), &[facet.clone()])
+                    .map(|v| format!("{v:?}")),
+                ng,
+            );
+            denied(
+                "facet (reference plan)",
+                duck.facet_counts_reference_plan(&all, &building, &[], &registry, &Default::default(), &[facet])
+                    .map(|v| format!("{v:?}")),
+                ng,
+            );
+        }
+        // The same on the excluded model: refused for the model.
+        let on_x = Query { model: G_X.into(), r#where: Some(in_1066("zqxalias_date")), measures: vec![Measure::SelectIds], limit: None };
+        denied("model", duck.resolve_ids(&on_x, &x, &registry).map(|v| format!("{v:?}")), G_X);
+        denied(
+            "model facet",
+            duck.facet_counts(
+                &on_x,
+                &x,
+                &registry,
+                &[ros_madair_query::FacetSpec::Ordered { field: "zqxalias_date".into(), boundaries: vec![0] }],
+            )
+            .map(|v| format!("{v:?}")),
+            G_X,
+        );
+        // Coverage: the kept field only — not the full layer's entries for the
+        // excluded fields or the excluded model, with their example values.
+        let nodes: BTreeSet<&str> = duck.date_coverage().iter().map(|c| c.node_id.as_str()).collect();
+        assert_eq!(nodes, BTreeSet::from([N_BUILT]), "{name}");
+        for n in [N_SDATE, N_SWHEN, N_CHILDDATE, N_XDATE] {
+            assert!(duck.date_coverage_of(n).is_none(), "{name}: {n}");
+        }
+        let said = format!("{:?}", duck.date_coverage());
+        for value in ["[1776,1777]", "[1492,1493]", "[1215,1216]", NG_SECRET, NG_CHILD, NG_X] {
+            assert!(!said.contains(value), "{name}: date_coverage says {value}");
+        }
+        // Qualifier flags: nothing for an excluded field, nothing for a record
+        // of an excluded model; the kept field still answers.
+        let all_ids: Vec<String> = [HALL, BARN, XREC1, XREC2].iter().map(|s| s.to_string()).collect();
+        for n in [N_SDATE, N_SWHEN, N_CHILDDATE, N_XDATE] {
+            assert!(duck.date_qualifiers(n, &all_ids).unwrap().is_empty(), "{name}: {n}");
+        }
+        let kept = duck.date_qualifiers(N_BUILT, &all_ids).unwrap();
+        assert_eq!(kept.len(), 1, "{name}");
+        assert_eq!(kept[HALL], (true, false), "{name}");
+        // And a date condition on the kept field answers.
+        let y1850 = Expr::Range { path: "built".into(), lo: key("1850").lower.unwrap(), hi: key("1850").upper.unwrap() };
+        assert_eq!(duck.resolve_ids(&query(y1850), &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+    }
 }
 
 /// How often the one allowed residual about an excluded MODEL occurs: the id of

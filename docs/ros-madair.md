@@ -33,7 +33,7 @@ Every artifact is sorted so the hot access pattern anchors on its leading key:
 | `resources_<g>.parquet` (entry table) | `resource_id` | id-probe → entry lookup, counts, backlinks |
 | `grid_<g>.parquet` | `cell` (Morton) | `GridBox` spatial superset |
 | `concepts_<g>.parquet` | `(node_id, concept_id)` | `Concept` membership semijoin |
-| `ordered_<g>.parquet` | `(node_id, value)` | `Range` over dates/numbers |
+| `ordered_<g>.parquet` | `(node_id, open_ends, q_lo, q_hi)` | `Range` / `Before` / `After` over dates (day intervals) and numbers |
 | `edges_<g>.parquet` | `src_node` | `HasLink` / `OnLink` / `cited_by` |
 
 The one trap this layout sets, and the fix that closes it:
@@ -151,9 +151,12 @@ id, by slug, its backlinks, a model listed by name, a count — flat as N grows.
 
 ## Format version
 
-The on-disk layout is stamped with `FORMAT_VERSION` (currently **7**) in the
+The on-disk layout is stamped with `FORMAT_VERSION` (currently **8**) in the
 manifest. A reader refuses a layer whose version it does not implement
 (`open_layers` checks `format_version != FORMAT_VERSION` before it touches a
 column) — a dropped or renamed Parquet column surfaces as a loud "re-emit" at open
-time, never as a cryptic failure deep in a query. Pre-v7 snapshots are not read;
-re-emit.
+time, never as a cryptic failure deep in a query. Pre-v8 snapshots are not read;
+re-emit. Version 8 turned the ordered store's single `q_ordered` into the interval
+`q_lo` / `q_hi` with `approximate`, `uncertain` and `open_ends`: what a consumer
+changes is in `docs/consumer-handoff-format8.md`, the design in
+`docs/design/date-intervals.md`.

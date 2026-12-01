@@ -492,10 +492,49 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn quantize(&self, fields: &[(usize, usize)], alias: &str, raw: &Scalar, path: &str) -> Result<i64, String> {
+    /// The `(lower, upper)` keys of a human value on an ordered field: the first
+    /// and last day of a date, or a number twice.
+    fn quantize(&self, fields: &[(usize, usize)], alias: &str, raw: &Scalar, path: &str) -> Result<(i64, i64), String> {
         let (m, _) = fields.first().ok_or_else(|| format!("{path}: no field"))?;
-        ros_madair_compile::quantize_ordered(&self.session.models[*m].graph, alias, &self.session.registry, &raw.raw())
+        ros_madair_compile::quantize_ordered_bounds(&self.session.models[*m].graph, alias, &self.session.registry, &raw.raw())
             .map_err(|e| format!("{path}: {}", e.0))
+    }
+
+    /// Say, once per field, how many of a dated field's values are not in the
+    /// ordered store and so cannot match the condition or facet just resolved.
+    fn note_unindexed(&mut self, fields: &[(usize, usize)]) {
+        for (m, f) in fields {
+            let field = &self.session.models[*m].fields[*f];
+            let Some(c) = self.session.reader.date_coverage_of(&field.node_id) else {
+                continue;
+            };
+            if !self.log.dated.contains(&(*m, *f)) {
+                self.log.dated.push((*m, *f));
+            }
+            if c.approximate > 0 || c.uncertain > 0 {
+                let note = format!(
+                    "'{}' ({}): {} values of this field are marked approximate and {} uncertain; they match by their dates as written, and a result whose value is so marked says so in \"qualified\"",
+                    field.reference, self.session.models[*m].name, c.approximate, c.uncertain
+                );
+                if !self.log.notes.contains(&note) {
+                    self.log.notes.push(note);
+                }
+            }
+            if c.unindexed == 0 {
+                continue;
+            }
+            let note = format!(
+                "'{}' ({}): {} of {} values of this field are not indexed and cannot match a date condition or be counted in a date facet: {}",
+                field.reference,
+                self.session.models[*m].name,
+                c.unindexed,
+                c.values,
+                ros_madair_handlers::unreadable_dates_why(&c.datatype)
+            );
+            if !self.log.notes.contains(&note) {
+                self.log.notes.push(note);
+            }
+        }
     }
 
     /// Resolve one filter node. `None` = something beneath it is pending.
@@ -557,23 +596,47 @@ impl<'a> Resolver<'a> {
                     target: target.clone(),
                 })
             }
-            GExpr::Range { path: field, lo, hi, from, to } => {
+            GExpr::Range { path: field, lo, hi, from, to, within } => {
                 let p = format!("{path}.range");
                 let Pick::Done(pick) = self.field(scope, field, Want::Range, &format!("{p}.path"))? else {
                     return Ok(None);
                 };
                 let alias = Self::alias(&pick);
+                if within.is_some() && (lo.is_some() || hi.is_some() || from.is_some() || to.is_some()) {
+                    return Err(format!("{p}: \"in\" stands for both ends; give it alone, or give \"from\" / \"to\""));
+                }
+                // The LOWER bound of the first value and the UPPER bound of the
+                // last: "from 0812 to 0812" is the whole year.
+                let (from, to) = (from.as_ref().or(within.as_ref()), to.as_ref().or(within.as_ref()));
                 let lo = match (lo, from) {
                     (Some(v), _) => *v,
-                    (None, Some(raw)) => self.quantize(&pick.fields, &alias, raw, &format!("{p}.from"))?,
+                    (None, Some(raw)) => self.quantize(&pick.fields, &alias, raw, &format!("{p}.from"))?.0,
                     (None, None) => i64::MIN + 1,
                 };
                 let hi = match (hi, to) {
                     (Some(v), _) => *v,
-                    (None, Some(raw)) => self.quantize(&pick.fields, &alias, raw, &format!("{p}.to"))?,
+                    (None, Some(raw)) => self.quantize(&pick.fields, &alias, raw, &format!("{p}.to"))?.1,
                     (None, None) => i64::MAX,
                 };
+                self.note_unindexed(&pick.fields);
                 Some(Expr::Range { path: alias, lo, hi })
+            }
+            GExpr::Before { path: field, value } | GExpr::After { path: field, value } => {
+                let before = matches!(e, GExpr::Before { .. });
+                let p = format!("{path}.{}", if before { "before" } else { "after" });
+                let Pick::Done(pick) = self.field(scope, field, Want::Range, &format!("{p}.path"))? else {
+                    return Ok(None);
+                };
+                let alias = Self::alias(&pick);
+                let (lower, upper) = self.quantize(&pick.fields, &alias, value, &format!("{p}.value"))?;
+                self.note_unindexed(&pick.fields);
+                // Wholly before: ends before the value begins. Wholly after:
+                // begins after the value ends.
+                Some(if before {
+                    Expr::Before { path: alias, key: lower }
+                } else {
+                    Expr::After { path: alias, key: upper }
+                })
             }
             GExpr::Bbox { path: field, min_lng, min_lat, max_lng, max_lat }
             | GExpr::GridBox { path: field, min_lng, min_lat, max_lng, max_lat } => {
@@ -755,8 +818,9 @@ impl<'a> Resolver<'a> {
                 let alias = Self::alias(&pick);
                 let mut keys = Vec::with_capacity(boundaries.len());
                 for (i, b) in boundaries.iter().enumerate() {
-                    keys.push(self.quantize(&pick.fields, &alias, b, &format!("{path}.ordered.boundaries[{i}]"))?);
+                    keys.push(self.quantize(&pick.fields, &alias, b, &format!("{path}.ordered.boundaries[{i}]"))?.0);
                 }
+                self.note_unindexed(&pick.fields);
                 Some(FacetSpec::Ordered {
                     field: pick.reference,
                     boundaries: keys,

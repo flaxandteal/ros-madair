@@ -61,7 +61,15 @@ pub enum FacetSpec {
     /// ascending — the same integers [`Expr::Range`](crate::Expr::Range) takes
     /// (days from 1970-01-01 for a date, fixed-point for a number). `n`
     /// boundaries give `n + 1` buckets, always all returned, in order:
-    /// `(-inf, b0)`, `[b0, b1)`, …, `[b(n-1), +inf)`.
+    /// `(-inf, b0)`, `[b0, b1)`, …, `[b(n-1), +inf)`. A boundary is the first
+    /// key of the bucket above it: for a date, the LOWER bound of the value
+    /// that starts the bucket.
+    ///
+    /// On a `date` / `edtf` field a value counts in EVERY bucket its
+    /// `[lower, upper]` days overlap (a record dated `0812` counts in both
+    /// halves of a facet split at `0812-07`), so the counts can sum to more
+    /// than the number of records; [`FacetResult::spans`] says so. On a
+    /// `number` field a value is in exactly one bucket.
     Ordered {
         field: FieldRef,
         boundaries: Vec<i64>,
@@ -119,7 +127,15 @@ pub struct FacetResult {
     pub bucket_count: u64,
     /// Matching resources with no value for the facet.
     pub missing: u64,
+    /// Set on an `Ordered` facet over a `date` / `edtf` field: a note that a
+    /// dated value counts in every bucket its days overlap, so the bucket
+    /// counts are not a partition of the records. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spans: Option<String>,
 }
+
+/// The text of [`FacetResult::spans`].
+pub const FACET_SPANS_NOTE: &str = "a dated value counts in every bucket it overlaps";
 
 /// The answer for a whole request: the matching-set size and one
 /// [`FacetResult`] per spec, in request order.

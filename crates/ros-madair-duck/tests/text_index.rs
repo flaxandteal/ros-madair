@@ -1068,7 +1068,7 @@ fn a_signed_head_with_the_index_verifies_and_a_tampered_text_store_is_refused() 
     let head = base("signed");
     let manifest: ros_madair_format::Manifest =
         serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest.format_version, 7, "the index needs no format bump");
+    assert_eq!(manifest.format_version, ros_madair_format::FORMAT_VERSION, "the index needs no format bump");
     for g in [G_N, G_P] {
         let name = format!("text_{g}.parquet");
         assert!(

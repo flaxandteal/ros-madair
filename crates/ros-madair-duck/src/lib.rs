@@ -429,6 +429,45 @@ fn tier_exclusions<'a>(
     out
 }
 
+/// The layers' `manifest.date_coverage` as one list: per `(graph, node)` the
+/// counts are SUMMED over the layers and the examples merged (the smallest
+/// [`ros_madair_format::DATE_COVERAGE_EXAMPLES`] kept). A field in a nodegroup
+/// any layer's tier excludes, or of a model any layer's tier excludes, is left
+/// out, like every other answer about it: a full head under a tiered one must
+/// not report (with example values) what the stack refuses to be asked about.
+fn merged_date_coverage<'a>(
+    manifests: impl IntoIterator<Item = &'a ros_madair_format::Manifest>,
+    excluded_nodegroups: &std::collections::HashSet<String>,
+) -> Vec<ros_madair_format::DateCoverage> {
+    let manifests: Vec<&ros_madair_format::Manifest> = manifests.into_iter().collect();
+    let excluded_models = layers::excluded_models_of(manifests.iter().copied());
+    let mut by_field: std::collections::BTreeMap<(String, String), ros_madair_format::DateCoverage> =
+        std::collections::BTreeMap::new();
+    for c in manifests.iter().flat_map(|m| m.date_coverage.iter()) {
+        if excluded_nodegroups.contains(&c.nodegroup_id) || excluded_models.contains(&c.graph_id) {
+            continue;
+        }
+        match by_field.entry((c.graph_id.clone(), c.node_id.clone())) {
+            std::collections::btree_map::Entry::Vacant(v) => {
+                v.insert(c.clone());
+            }
+            std::collections::btree_map::Entry::Occupied(mut o) => {
+                let merged = o.get_mut();
+                merged.values += c.values;
+                merged.unindexed += c.unindexed;
+                merged.approximate += c.approximate;
+                merged.uncertain += c.uncertain;
+                merged.open_ended += c.open_ended;
+                merged.examples.extend(c.examples.iter().cloned());
+                merged.examples.sort();
+                merged.examples.dedup();
+                merged.examples.truncate(ros_madair_format::DATE_COVERAGE_EXAMPLES);
+            }
+        }
+    }
+    by_field.into_values().collect()
+}
+
 /// Whether a new [`DuckReader`] turns on DuckDB's Parquet metadata cache
 /// (`SET parquet_metadata_cache`); switch it per reader with
 /// [`DuckReader::set_parquet_metadata_cache`].
@@ -742,6 +781,8 @@ pub struct DuckReader {
     /// ([`open_layers`](Self::open_layers) and the HTTP openers); empty for the
     /// glob openers, which check nothing. See [`layer_trust`](Self::layer_trust).
     layer_trust: Vec<LayerTrust>,
+    /// See [`date_coverage`](Self::date_coverage).
+    date_coverage: Vec<ros_madair_format::DateCoverage>,
 }
 
 /// Where DuckDB's spatial extension comes from. `json` is statically bundled
@@ -911,6 +952,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: Vec::new(),
+            date_coverage: Vec::new(),
         })
     }
 
@@ -986,6 +1028,7 @@ impl DuckReader {
         // its footer and its single row group), so existence / count / planning
         // questions cost no further requests. Only if the manifest lists it.
         let excluded_nodegroups = tier_exclusions([&head.manifest]);
+        let date_coverage = merged_date_coverage([&head.manifest], &excluded_nodegroups);
         layers::register_tier(&conn, &layers::excluded_models_of([&head.manifest]), &excluded_nodegroups)?;
         let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
         let text = text::TextState::register(
@@ -1010,6 +1053,7 @@ impl DuckReader {
             summary,
             text,
             layer_trust: vec![head.trust.clone()],
+            date_coverage,
         })
     }
 
@@ -1181,6 +1225,10 @@ impl DuckReader {
             has_resources,
             spatial,
             // The union of the remote tiers' field cuts, from the judged manifests.
+            date_coverage: merged_date_coverage(
+                heads.iter().map(|h| &h.manifest),
+                &excluded_nodegroups,
+            ),
             excluded_nodegroups,
             summary,
             text,
@@ -1747,6 +1795,8 @@ impl DuckReader {
         let mut excluded_nodegroups: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let mut layer_trust: Vec<LayerTrust> = Vec::with_capacity(dirs.len());
+        // Each layer's manifest (a slice layer: its SOURCE's), for `date_coverage`.
+        let mut layer_manifests: Vec<ros_madair_format::Manifest> = Vec::new();
         // The directories actually read, in stack order: a head is itself; a slice
         // ROOT expands to its `layer-<i>` directories.
         let mut stack: Vec<std::path::PathBuf> = Vec::with_capacity(dirs.len());
@@ -1765,6 +1815,7 @@ impl DuckReader {
                     if let Some(t) = check.manifest.as_ref().and_then(|m| m.tier.as_ref()) {
                         excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                     }
+                    layer_manifests.extend(check.manifest.clone());
                     layer_trust.push(LayerTrust::of(label, &check));
                     stack.push(dir.to_path_buf());
                     continue;
@@ -1795,6 +1846,7 @@ impl DuckReader {
                 {
                     excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                 }
+                layer_manifests.extend(check.source_manifests.get(i).and_then(|m| m.clone()));
                 layer_trust.push(LayerTrust {
                     source: path.display().to_string(),
                     slice_root: Some(root.display().to_string()),
@@ -1990,6 +2042,7 @@ impl DuckReader {
             has_grid,
             has_resources,
             spatial,
+            date_coverage: merged_date_coverage(&layer_manifests, &excluded_nodegroups),
             excluded_nodegroups,
             summary,
             text,
@@ -2007,6 +2060,96 @@ impl DuckReader {
     /// nothing to report — an empty slice means "unchecked", never "trusted".
     pub fn layer_trust(&self) -> &[LayerTrust] {
         &self.layer_trust
+    }
+
+    /// What the emitter could not put in the ordered store, per `date` / `edtf`
+    /// field that has values: how many values there are and how many of them no
+    /// range predicate or ordered facet can see (`unindexed`), with a few
+    /// examples; and how many of the indexed ones are marked approximate or
+    /// uncertain, or have an open end. What is unindexed is what alizarin does
+    /// not read: see `ros_madair_handlers::date_bounds`.
+    ///
+    /// From the layers' manifests, so it costs no read. What it is and is not:
+    ///
+    /// - counts are SUMMED over the layers as each was emitted: a record an
+    ///   overlay re-emits is counted in both, so on a layered reader these are
+    ///   upper bounds, exact on a single head;
+    /// - an offline slice reports its SOURCE head's counts (the slice holds a
+    ///   subset of those records);
+    /// - a field in a nodegroup, or of a model, that any layer's tier excludes
+    ///   has no entry (also when a full layer of the stack counted it); a tiered
+    ///   emit never counted it in the first place;
+    /// - empty for the glob openers ([`open`](Self::open) and friends), which
+    ///   read no manifest: empty there means "unknown", not "everything indexed".
+    pub fn date_coverage(&self) -> &[ros_madair_format::DateCoverage] {
+        &self.date_coverage
+    }
+
+    /// Which of `ids` have, on the dated field `node_id`, a value marked
+    /// approximate and/or uncertain: `id → (approximate, uncertain)`, only for
+    /// the records where at least one is set. A record with several values on
+    /// the field is marked if ANY of them is. One small read of the ordered
+    /// store; consult [`date_coverage_of`](Self::date_coverage_of) first to skip
+    /// it for a field with no qualified value.
+    ///
+    /// Tier: a field in a nodegroup some layer's tier excludes answers nothing,
+    /// and neither does a record of an excluded model — also when a full layer
+    /// of the stack still holds the rows (the composed `ordered_index` does).
+    pub fn date_qualifiers(
+        &self,
+        node_id: &str,
+        ids: &[String],
+    ) -> Result<HashMap<String, (bool, bool)>, DuckError> {
+        if !self.has_ordered || ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let list: Vec<String> = ids.iter().map(|i| format!("'{}'", sql_lit(i))).collect();
+        let mut tier_cut = String::new();
+        if !self.excluded_nodegroups.is_empty() {
+            let ngs: Vec<String> = self
+                .excluded_nodegroups
+                .iter()
+                .map(|n| format!("'{}'", sql_lit(n)))
+                .collect();
+            tier_cut.push_str(&format!(" AND nodegroup_id NOT IN ({})", ngs.join(", ")));
+        }
+        let excluded_models = self.excluded_models();
+        if !excluded_models.is_empty() {
+            // Which model a record is of is only in the entry table.
+            if !self.has_resources {
+                return Ok(HashMap::new());
+            }
+            let models: Vec<String> =
+                excluded_models.iter().map(|m| format!("'{}'", sql_lit(m))).collect();
+            // Every layer's entry rows where the reader is layered (the composed
+            // view keeps the topmost row only), else the one entry table.
+            let entries = if view_exists(&self.conn, layers::RESOURCES_ALL)? {
+                layers::RESOURCES_ALL
+            } else {
+                "resources"
+            };
+            tier_cut.push_str(&format!(
+                " AND resource_id NOT IN (SELECT resource_id FROM {entries} WHERE graph_id IN ({}))",
+                models.join(", ")
+            ));
+        }
+        let sql = format!(
+            "SELECT resource_id, bool_or(approximate), bool_or(uncertain) FROM ordered_index \
+             WHERE node_id = '{}' AND resource_id IN ({}) AND (approximate OR uncertain){tier_cut} \
+             GROUP BY resource_id",
+            sql_lit(node_id),
+            list.join(", ")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))
+        })?;
+        rows.collect::<Result<HashMap<_, _>, _>>().map_err(Into::into)
+    }
+
+    /// [`date_coverage`](Self::date_coverage) for one field, if it has an entry.
+    pub fn date_coverage_of(&self, node_id: &str) -> Option<&ros_madair_format::DateCoverage> {
+        self.date_coverage.iter().find(|c| c.node_id == node_id)
     }
 
     /// Whether the `concept_labels` view is registered — some layer carries a

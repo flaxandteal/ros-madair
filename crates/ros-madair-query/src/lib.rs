@@ -94,13 +94,30 @@ pub enum Expr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
     },
-    /// Ordered-scalar RANGE predicate on an `Ordered` node (date, A8). `lo`/`hi`
-    /// are the QUANTIZED endpoints (inclusive) — the caller quantizes raw values
-    /// into the head's key space with the SAME function the emitter used
-    /// (`alizarin_core::quantize`), exactly as a Concept filter names an interned
-    /// concept id, not a label. Matches on the exact `value_tags` index, so it is
-    /// NOT coarse: `qvalue BETWEEN lo AND hi`.
+    /// Ordered-scalar RANGE predicate on an `Ordered` node (date / edtf / number).
+    /// `lo`/`hi` are the QUANTIZED endpoints (inclusive) — the caller quantizes raw
+    /// values into the head's key space with the SAME function the emitter used
+    /// (`ros_madair_handlers::date_bounds` / `quantize_number`), exactly as a
+    /// Concept filter names an interned concept id, not a label. Exact, not coarse.
+    ///
+    /// - On a `number` field: the value lies in `[lo, hi]`.
+    /// - On a `date` / `edtf` field (FORMAT_VERSION 8): the value's days OVERLAP
+    ///   `[lo, hi]` — `lower <= hi AND upper >= lo`, an open (NULL) bound of the
+    ///   value matching on its side. A record dated `0812` (the whole year)
+    ///   matches "March to June 812". `lo` is the LOWER bound of the range's
+    ///   first value and `hi` the UPPER bound of its last, so "from 0812 to
+    ///   0812" covers the year; "in 812" is the range `[lower(0812), upper(0812)]`.
     Range { path: String, lo: i64, hi: i64 },
+    /// The value lies WHOLLY BEFORE `key` on an `Ordered` node: its upper bound
+    /// is `< key`. For "before X" on a dated field `key` is X's LOWER bound (so
+    /// a record dated `0812` is not before `0812-06`); on a `number` field it is
+    /// plain `value < key`. A value with an open upper bound is never before
+    /// anything.
+    Before { path: String, key: i64 },
+    /// The value lies WHOLLY AFTER `key`: its lower bound is `> key`. For "after
+    /// X" on a dated field `key` is X's UPPER bound; on a `number` field it is
+    /// `value > key`. A value with an open lower bound is never after anything.
+    After { path: String, key: i64 },
     /// Spatial bounding-box OVERLAP predicate on a `SpatialBbox` node (geometry,
     /// A8.2). The four fields are the query box's corners in the same lng/lat
     /// space the emitter stored. Selects resources whose geometry's bbox overlaps
@@ -1091,6 +1108,8 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
             ConceptOp::DescendantOrSelfOf => format!("{path} is {value} or a narrower concept"),
         },
         Expr::Range { path, lo, hi } => format!("{path} is between {lo} and {hi} (quantized)"),
+        Expr::Before { path, key } => format!("{path} is wholly before {key} (quantized)"),
+        Expr::After { path, key } => format!("{path} is wholly after {key} (quantized)"),
         Expr::Bbox {
             path,
             min_lng,
@@ -1220,6 +1239,8 @@ fn explain_leaf_ng(expr: &Expr, resolver: &PathResolver) -> Option<String> {
     match expr {
         Expr::Concept { path, .. }
         | Expr::Range { path, .. }
+        | Expr::Before { path, .. }
+        | Expr::After { path, .. }
         | Expr::Bbox { path, .. }
         | Expr::GridBox { path, .. } => resolver
             .resolve(path)

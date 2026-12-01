@@ -33,7 +33,8 @@ use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 pub mod facet;
 pub use facet::{
-    compile_facets, compile_facets_over, quantize_ordered, Capabilities, FacetPlan, FacetRow,
+    compile_facets, compile_facets_over, quantize_ordered, quantize_ordered_bounds, Capabilities,
+    FacetPlan, FacetRow,
 };
 
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown
@@ -362,6 +363,8 @@ fn check_tier(
         Expr::Not(inner) => check_tier(inner, graph, excluded, graphs, registry, expansion)?,
         Expr::Concept { path, .. }
         | Expr::Range { path, .. }
+        | Expr::Before { path, .. }
+        | Expr::After { path, .. }
         | Expr::Bbox { path, .. }
         | Expr::GridBox { path, .. } => check_alias(path)?,
         Expr::HasLink { path, .. } | Expr::OnLink { path, .. } => check_path(path)?,
@@ -1042,12 +1045,35 @@ impl<'a> Lowering<'a> {
                     path,
                     "range",
                 )?;
-                // Node-scoped range over the (node_id, q_ordered)-sorted ordered store, so
+                // Node-scoped range over the (node_id, q_lo, q_hi)-sorted ordered store, so
                 // the predicate zone-map-prunes instead of scanning the geo-clustered tile row.
+                Ok(Frag::sql(ordered_range_sql(
+                    "SELECT DISTINCT resource_id",
+                    "resource_id",
+                    node,
+                    *lo,
+                    *hi,
+                )))
+            }
+            Expr::Before { path, key } | Expr::After { path, key } => {
+                if !self.has_ordered {
+                    return Err(CompileError(format!(
+                        "before/after filter on '{path}' needs the melted ordered store — this \
+                         reader has no ordered_*.parquet (re-emit with the melt)"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::Ordered),
+                    path,
+                    "before/after",
+                )?;
                 Ok(Frag::sql(format!(
-                    "SELECT DISTINCT resource_id FROM ordered_index \
-                     WHERE node_id = '{}' AND q_ordered BETWEEN {lo} AND {hi}",
-                    sql_lit(&node.nodeid)
+                    "SELECT DISTINCT resource_id FROM ordered_index WHERE node_id = '{}' AND {}",
+                    sql_lit(&node.nodeid),
+                    ordered_side_cond(expr, *key)
                 )))
             }
             Expr::Bbox {
@@ -1420,9 +1446,28 @@ impl<'a> Lowering<'a> {
                     "range",
                 )?;
                 Ok(Frag::sql(format!(
-                    "t.tileid IN (SELECT tile_id FROM ordered_index \
-                     WHERE node_id = '{}' AND q_ordered BETWEEN {lo} AND {hi})",
-                    sql_lit(&node.nodeid)
+                    "t.tileid IN ({})",
+                    ordered_range_sql("SELECT tile_id", "tile_id", node, *lo, *hi)
+                )))
+            }
+            Expr::Before { path, key } | Expr::After { path, key } => {
+                if !self.has_ordered {
+                    return Err(CompileError(format!(
+                        "before/after filter on '{path}' inside on_tile needs the melted ordered store"
+                    )));
+                }
+                let (node, _) = resolve(graph, path)?;
+                expect_class(
+                    node,
+                    registry,
+                    |c| matches!(c, IndexClass::Ordered),
+                    path,
+                    "before/after",
+                )?;
+                Ok(Frag::sql(format!(
+                    "t.tileid IN (SELECT tile_id FROM ordered_index WHERE node_id = '{}' AND {})",
+                    sql_lit(&node.nodeid),
+                    ordered_side_cond(expr, *key)
                 )))
             }
             Expr::Bbox {
@@ -1586,13 +1631,17 @@ fn tile_nodegroup(
         }
         Expr::Concept { .. }
         | Expr::Range { .. }
+        | Expr::Before { .. }
+        | Expr::After { .. }
         | Expr::Bbox { .. }
         | Expr::HasLink { .. }
         | Expr::OnLink { .. } => {
             let path: &str = match expr {
-                Expr::Concept { path, .. } | Expr::Range { path, .. } | Expr::Bbox { path, .. } => {
-                    path
-                }
+                Expr::Concept { path, .. }
+                | Expr::Range { path, .. }
+                | Expr::Before { path, .. }
+                | Expr::After { path, .. }
+                | Expr::Bbox { path, .. } => path,
                 Expr::HasLink { path, .. } | Expr::OnLink { path, .. } => link_alias(path)?,
                 _ => unreachable!(),
             };
@@ -1953,6 +2002,8 @@ fn is_typed(expr: &Expr) -> bool {
         | Expr::Concept { .. }
         | Expr::HasLink { .. }
         | Expr::Range { .. }
+        | Expr::Before { .. }
+        | Expr::After { .. }
         | Expr::Bbox { .. }
         | Expr::GridBox { .. }
         | Expr::OnLink { .. }
@@ -2037,6 +2088,8 @@ fn first_coarse_path(expr: &Expr, spatial: bool) -> Option<&str> {
         }
         Expr::Concept { .. }
         | Expr::Range { .. }
+        | Expr::Before { .. }
+        | Expr::After { .. }
         | Expr::HasLink { .. }
         | Expr::Backlink { .. }
         | Expr::Text { .. }
@@ -2150,6 +2203,57 @@ fn expect_class(
             "'{path}' (datatype '{}') is not indexed for a {predicate} predicate",
             node.datatype
         )))
+    }
+}
+
+/// Whether an ordered node holds DATED values — `[q_lo, q_hi]` day bounds, read
+/// by `ros_madair_handlers::date_bounds` — rather than a point (`number`:
+/// `q_lo = q_hi`). The same test the emitter makes on the node's datatype.
+fn is_dated(node: &StaticNode) -> bool {
+    matches!(node.datatype.as_str(), "date" | "edtf")
+}
+
+/// The rows of `ordered_index` on `node` that a `Range [lo, hi]` matches, as a
+/// subquery selecting `col` (`head` is its first `SELECT …` clause, so the
+/// caller chooses `DISTINCT`).
+///
+/// A `number` is a point: `q_lo BETWEEN lo AND hi`, one scan, as before
+/// FORMAT_VERSION 8.
+///
+/// A dated value is the days it covers, and matches when they OVERLAP the
+/// range: `q_lo <= hi AND q_hi >= lo`, a NULL bound being open on its side.
+/// The open-bound rows are fetched by their own `UNION ALL` branch rather than
+/// `(q_lo <= hi OR q_lo IS NULL)` in one scan, and that is deliberate: an
+/// `OR … IS NULL` is not pushed into the Parquet scan, so the row-group min/max
+/// on `(q_lo, q_hi)` stop pruning (measured over HTTP on the 1M corpus: 239 kB
+/// in 23 requests against 99 kB in 5, on a field with no open value at all).
+/// The second branch finds the open rows by `open_ends > 0`: that column leads
+/// the store's sort, so its min/max prune the branch to the row groups that
+/// hold open rows — none, for a field without any.
+fn ordered_range_sql(head: &str, col: &str, node: &StaticNode, lo: i64, hi: i64) -> String {
+    let n = sql_lit(&node.nodeid);
+    if !is_dated(node) {
+        return format!(
+            "{head} FROM ordered_index WHERE node_id = '{n}' AND q_lo BETWEEN {lo} AND {hi}"
+        );
+    }
+    format!(
+        "{head} FROM (\
+         SELECT {col} FROM ordered_index WHERE node_id = '{n}' AND q_lo <= {hi} AND q_hi >= {lo} \
+         UNION ALL \
+         SELECT {col} FROM ordered_index WHERE node_id = '{n}' AND open_ends > 0 \
+           AND (q_lo IS NULL OR q_lo <= {hi}) AND (q_hi IS NULL OR q_hi >= {lo})\
+         ) o"
+    )
+}
+
+/// The one-sided comparison of a `Before` / `After` leaf: the WHOLE value is on
+/// that side of `key`. A NULL (open) bound compares to NULL, so such a value is
+/// neither before nor after — no extra branch needed.
+fn ordered_side_cond(expr: &Expr, key: i64) -> String {
+    match expr {
+        Expr::Before { .. } => format!("q_hi < {key}"),
+        _ => format!("q_lo > {key}"),
     }
 }
 

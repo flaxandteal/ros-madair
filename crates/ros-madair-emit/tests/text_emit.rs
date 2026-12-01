@@ -29,7 +29,18 @@ const RESOURCES: usize = 600;
 /// as produced by the emitter at commit 8b76387 — the last commit before the
 /// index existed (`ros-madair-emit <input> <out>`, default flags). If this test
 /// fails, an index-off emit no longer writes the bytes it used to.
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "5957f462c731db76";
+///
+/// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
+/// snapshot id, so this is NO LONGER the id of that older emitter's head and
+/// the pin no longer proves byte-identity with it (its last such value was
+/// `"5957f462c731db76"`, format 7). Against the format 7 emitter the same input
+/// differs in the manifest (`format_version`, the clm handler version), in the
+/// `ordered_*.parquet` files (interval columns) and, where SKOS XML states
+/// alternative labels or scope notes, in `concept_labels.parquet` (alizarin 153
+/// delivers them): checked file by file on the concept-labels corpus when this
+/// was taken. What the pin protects now: with the feature off, a later change
+/// that moves this output has to be noticed and explained here.
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "4903e8e9fb0f22ca";
 
 const WORDS: &[&str] = &[
     "abhainn", "Áth", "baile", "Béal", "caisleán", "droichead", "éan", "fada", "gleann",
@@ -229,7 +240,7 @@ fn index_on_is_deterministic_and_changes_nothing_else() {
     // The manifest lists the text store, at the unchanged format version.
     let m: serde_json::Value =
         serde_json::from_slice(&std::fs::read(a.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(m["format_version"], 7);
+    assert_eq!(m["format_version"], 8);
     assert!(m["artifacts"]
         .as_array()
         .unwrap()

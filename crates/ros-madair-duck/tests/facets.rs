@@ -48,6 +48,7 @@ const BUILT: u8 = 2; // Site.built — date
 const HEIGHT: u8 = 3; // Site.height — number
 const PARISH: u8 = 4; // Site.parish — link to Parish, P_WITHIN
 const SECRET: u8 = 5; // Site.secret — reference; the nodegroup a tier cuts
+const DATED: u8 = 6; // Site.dated — edtf: years, intervals, open ends (format 8)
 const SITES: u8 = 1; // Parish.sites — link to Site, P_CONTAINS
 
 const MED: &str = "c0000000-0000-4000-8000-000000000001";
@@ -165,6 +166,7 @@ fn graph_docs() -> Vec<(&'static str, Value)> {
                     ("height", "number", None),
                     ("parish", "resource-instance-list", Some(P_WITHIN)),
                     ("secret", "reference", None),
+                    ("dated", "edtf", None),
                 ],
             ),
         ),
@@ -244,16 +246,19 @@ fn links(ids: &[String]) -> Value {
 
 /// The base layer.
 ///
-/// | site | period (tiles)        | built        | height | parish     |
-/// |------|-----------------------|--------------|--------|------------|
-/// | 1    | [early]               | 1100         | 3.5    | 1          |
-/// | 2    | [early, late]         | 1450         | 10     | 1          |
-/// | 3    | [late], [post]        | 1480, 1700   |        | 1 and 2    |
-/// | 4    | [post]                | 1750         | 12.25  | 2          |
-/// | 5    | [medieval]            |              |        | (parish 2 `sites` -> 5) |
-/// | 6    |                       | 1990         | 99     | 3          |
-/// | 7    | [bronze]              | 800 BCE      |        |            |
-/// | 8    | [odd], [odd]          |              |        |            |
+/// | site | period (tiles)        | built        | height | parish     | dated (edtf, as written) |
+/// |------|-----------------------|--------------|--------|------------|--------------------------|
+/// | 1    | [early]               | 1100         | 3.5    | 1          | `1100` (the whole year)  |
+/// | 2    | [early, late]         | 1450         | 10     | 1          | `1450/1510`              |
+/// | 3    | [late], [post]        | 1480, 1700   |        | 1 and 2    | `../1200`, `1700-21`     |
+/// | 4    | [post]                | 1750         | 12.25  | 2          | `1750~`                  |
+/// | 5    | [medieval]            |              |        | (parish 2 `sites` -> 5) |             |
+/// | 6    |                       | 1990         | 99     | 3          | `1990/..`                |
+/// | 7    | [bronze]              | 800 BCE      |        |            | `[1100,1200]` (not read) |
+/// | 8    | [odd], [odd]          |              |        |            |                          |
+///
+/// `built` holds full days (points); `dated` is there for values that SPAN
+/// ordered-facet buckets.
 fn base_recs() -> Vec<Rec> {
     vec![
         rec(
@@ -265,6 +270,7 @@ fn base_recs() -> Vec<Rec> {
                 (HEIGHT, vec![json!(3.5)]),
                 (PARISH, vec![links(&[parish(1)])]),
                 (SECRET, vec![refs(&[HUSH])]),
+                (DATED, vec![json!("1100")]),
             ],
         ),
         rec(
@@ -275,6 +281,7 @@ fn base_recs() -> Vec<Rec> {
                 (BUILT, vec![json!("1450-01-01")]),
                 (HEIGHT, vec![json!(10.0)]),
                 (PARISH, vec![links(&[parish(1)])]),
+                (DATED, vec![json!("1450/1510")]),
             ],
         ),
         rec(
@@ -284,6 +291,7 @@ fn base_recs() -> Vec<Rec> {
                 (PERIOD, vec![refs(&[LATE]), refs(&[POST])]),
                 (BUILT, vec![json!("1480-06-01"), json!("1700-01-01")]),
                 (PARISH, vec![links(&[parish(1), parish(2)])]),
+                (DATED, vec![json!("../1200"), json!("1700-21")]),
             ],
         ),
         rec(
@@ -294,6 +302,7 @@ fn base_recs() -> Vec<Rec> {
                 (BUILT, vec![json!("1750-03-03")]),
                 (HEIGHT, vec![json!(12.25)]),
                 (PARISH, vec![links(&[parish(2)])]),
+                (DATED, vec![json!("1750~")]),
             ],
         ),
         rec(G_SITE, site(5), &[(PERIOD, vec![refs(&[MED])])]),
@@ -304,6 +313,7 @@ fn base_recs() -> Vec<Rec> {
                 (BUILT, vec![json!("1990-01-01")]),
                 (HEIGHT, vec![json!(99.0)]),
                 (PARISH, vec![links(&[parish(3)])]),
+                (DATED, vec![json!("1990/..")]),
             ],
         ),
         rec(
@@ -312,6 +322,7 @@ fn base_recs() -> Vec<Rec> {
             &[
                 (PERIOD, vec![refs(&[BRONZE])]),
                 (BUILT, vec![json!("-0800-01-01")]),
+                (DATED, vec![json!("[1100,1200]")]),
             ],
         ),
         rec(
@@ -648,6 +659,64 @@ fn expected_ranges(
         }
     }
     (counts, missing)
+}
+
+/// The dense range buckets a facet over the DATED field must return: a value
+/// counts in every bucket its `[lower, upper]` days overlap (an open start
+/// from the first bucket, an open end to the last); a value that cannot be
+/// read counts nowhere. Bounds are read HERE with the handlers' function.
+fn expected_spans(
+    ids: &[String],
+    state: &HashMap<String, Rec>,
+    boundaries: &[i64],
+) -> (Vec<u64>, u64) {
+    let bucket = |day: i64| boundaries.iter().filter(|b| **b <= day).count();
+    let mut counts = vec![0u64; boundaries.len() + 1];
+    let mut missing = 0;
+    for id in ids {
+        let mut hit: BTreeSet<usize> = BTreeSet::new();
+        for tile in state.get(id).and_then(|r| r.fields.get(&DATED)).into_iter().flatten() {
+            let Some(b) = tile.as_str().and_then(|s| ros_madair_handlers::date_bounds("edtf", s)) else {
+                continue;
+            };
+            let lo = b.lower.map(bucket).unwrap_or(0);
+            let hi = b.upper.map(bucket).unwrap_or(boundaries.len());
+            hit.extend(lo..=hi);
+        }
+        if hit.is_empty() {
+            missing += 1;
+        }
+        for k in hit {
+            counts[k] += 1;
+        }
+    }
+    (counts, missing)
+}
+
+/// The boundaries of the spanning facet in [`every_spec`]: mid-1100, 1200, 1500, 1800.
+fn dated_boundaries() -> Vec<i64> {
+    ["1100-07", "1200", "1500", "1800"]
+        .iter()
+        .map(|s| ros_madair_handlers::date_bounds("edtf", s).unwrap().lower.unwrap())
+        .collect()
+}
+
+/// Check the spanning date facet of a plan-equality run against the fixture
+/// table, and that it really spans (so the plans were compared on a facet
+/// whose rows unnest into several buckets).
+fn check_spanning(r: &FacetResult, ids: &[String], state: &HashMap<String, Rec>, what: &str) {
+    let want = expected_spans(ids, state, &dated_boundaries());
+    check_ranges(r, &dated_boundaries(), &want);
+    assert_eq!(
+        r.spans.as_deref(),
+        Some("a dated value counts in every bucket it overlaps"),
+        "{what}"
+    );
+    let with_value = ids.len() as u64 - want.1;
+    assert!(
+        want.0.iter().sum::<u64>() > with_value,
+        "{what}: the fixture must have values that span buckets: {want:?}"
+    );
 }
 
 fn check_ranges(r: &FacetResult, boundaries: &[i64], want: &(Vec<u64>, u64)) {
@@ -1502,6 +1571,12 @@ fn every_spec() -> Vec<FacetSpec> {
         link(by_property(P_WITHIN), None),
         concept(by_property(P_TYPE)),
         FacetSpec::Model,
+        // LAST, so the indices above are as they were: a date facet whose
+        // values span buckets (`check_spanning`).
+        FacetSpec::Ordered {
+            field: "dated".into(),
+            boundaries: dated_boundaries(),
+        },
     ]
 }
 
@@ -1579,6 +1654,15 @@ fn the_shorter_plans_answer_as_the_reference_plan_on_one_layer() {
         let r = assert_plans_agree(&duck, &q, &specs, name);
         if name == "no where" {
             assert_eq!(r.total, 8);
+            // The spanning date facet, against the fixture table: 1100 is in two
+            // buckets, 1450/1510 in two, the open start in three (up to the end of
+            // 1200), the open end in the last.
+            let ids: Vec<String> = (1..=8).map(site).collect();
+            let state = compose(&[&base_recs()]);
+            check_spanning(r.facets.last().unwrap(), &ids, &state, "one layer");
+            let counts: Vec<u64> = r.facets.last().unwrap().buckets.iter().map(|b| b.count).collect();
+            assert_eq!(counts, vec![2, 2, 2, 3, 1]);
+            assert_eq!(r.facets.last().unwrap().missing, 3, "sites 5 and 8, and the unreadable set of site 7");
         }
     }
 }
@@ -1597,8 +1681,17 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
         rec(
             G_SITE,
             site(4),
-            &[(BUILT, vec![Value::Null]), (PARISH, vec![links(&[])])],
+            &[
+                (BUILT, vec![Value::Null]),
+                (PARISH, vec![links(&[])]),
+                // …and its dated value is cleared too.
+                (DATED, vec![Value::Null]),
+            ],
         ),
+        // The open-ended value is closed (its NULL bound must be shadowed), and
+        // the open-start one of site 3 is replaced by a set nothing reads.
+        rec(G_SITE, site(6), &[(DATED, vec![json!("1990/2000")])]),
+        rec(G_SITE, site(3), &[(DATED, vec![json!("[1100,1200]"), json!("1700-21")])]),
         rec(
             G_SITE,
             site(9),
@@ -1606,6 +1699,7 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
                 (PERIOD, vec![refs(&[BRONZE])]),
                 (BUILT, vec![json!("1300-01-01")]),
                 (PARISH, vec![links(&[parish(3)])]),
+                (DATED, vec![json!("1300/1600")]),
             ],
         ),
         rec(G_WRECK, wreck(4), &[(PERIOD, vec![refs(&[LATE])])]),
@@ -1651,6 +1745,11 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
         !period.iter().any(|(k, _)| k == EARLY),
         "site 1 changed and site 2 cleared: no early medieval left: {period:?}"
     );
+    // The spanning date facet under the overlay: site 4's value cleared, site
+    // 6's open end closed, site 3's open start gone, site 9's interval added.
+    check_spanning(r.facets.last().unwrap(), &ids, &state, "overlay");
+    let counts: Vec<u64> = r.facets.last().unwrap().buckets.iter().map(|b| b.count).collect();
+    assert_eq!(counts, vec![1, 1, 2, 3, 1]);
 }
 
 /// The one way the entry-table plan differs: a resource the entry table lists
@@ -1776,6 +1875,7 @@ fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
                 got(&r.facets[5]),
                 expected(&ids, |id| id_values(&state, id, PARISH), |_| true, None)
             );
+            check_spanning(r.facets.last().unwrap(), &ids, &state, "full under tiered");
         }
     }
     // Every plan refuses the excluded field, an excluded model, and a class

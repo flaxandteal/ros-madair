@@ -331,7 +331,18 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 /// geometry, links and their title cache all present) by the emitter at commit
 /// b3b2ba5, the last before the cuts above reached the per-resource columns.
 /// They must not change an untiered head by a byte.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "112bf65c4b459cd3";
+///
+/// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
+/// snapshot id, so this is NO LONGER the id of that older emitter's head and
+/// the pin no longer proves byte-identity with it (its last such value was
+/// `"112bf65c4b459cd3"`, format 7). Against the format 7 emitter the same input
+/// differs in the manifest (`format_version`, the clm handler version), in the
+/// `ordered_*.parquet` files (interval columns) and, where SKOS XML states
+/// alternative labels or scope notes, in `concept_labels.parquet` (alizarin 153
+/// delivers them): checked file by file on the concept-labels corpus when this
+/// was taken. What the pin protects now: with the feature off, a later change
+/// that moves this output has to be noticed and explained here.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "c8a566cbe254cd4e";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

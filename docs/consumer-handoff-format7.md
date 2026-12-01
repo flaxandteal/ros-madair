@@ -1,5 +1,13 @@
 # Rós Madair — consumer handoff (format 6 → format 7)
 
+> **There is a format 8.** This note is the 6 → 7 step and stays as written for that step.
+> `docs/consumer-handoff-format8.md` is the 7 → 8 step: read this one first, then that one.
+> Three things said here are true of format 7 and **no longer true at format 8**: the
+> ordered store's columns are not unchanged (`q_ordered` is gone: `q_lo`, `q_hi`,
+> `approximate`, `uncertain`, `open_ends`), `quantizeOrdered` takes an optional fourth argument,
+> and item 3 of the checklist (nothing to change in the views or the draft tables) does not hold
+> for `ordered_index` and `draft_ordered`. Each place is marked below.
+
 For a downstream integrator moving from `0.1.0-alpha.34` (snapshot `format_version` 6) to the
 next release (`format_version` 7). Two kinds of consumer are covered:
 
@@ -55,7 +63,7 @@ A format-7 head emitted with the same command line as before (`ros-madair-emit <
 | `manifest.json` | same keys (`snapshot_id`, `format_version`, `base_uri`, `handlers`, `models`, `artifacts`, `budgets`); `artifacts[]` still `{path, bytes, sha256}` | `format_version` 7; the `handlers[]` entry for `reference` names alizarin-clm-core `2.0.0-alpha.152` (was `.146`) |
 | `tiles_<graphid>.parquet` | unchanged columns | |
 | `concepts_<graphid>.parquet` | unchanged columns | see the RdmCollection note below |
-| `ordered_<graphid>.parquet` | unchanged columns | |
+| `ordered_<graphid>.parquet` | unchanged columns | **changed at format 8** (see the format 8 note) |
 | `edges_<graphid>.parquet`, `redges_<graphid>.parquet` | unchanged columns | row order within the file differs from alpha.34 |
 | `grid_<graphid>.parquet` | unchanged columns | |
 | `resources_<graphid>.parquet` | unchanged columns | |
@@ -71,7 +79,7 @@ tiles_      resource_id, descriptor_name, nodegroup_id, tileid, parenttile_id, s
             cluster_key UBIGINT, ng_order BIGINT, geo_min_lng, geo_min_lat, geo_max_lng,
             geo_max_lat DOUBLE, data
 concepts_   resource_id, tile_id, nodegroup_id, node_id, concept_id
-ordered_    resource_id, tile_id, nodegroup_id, node_id, q_ordered BIGINT
+ordered_    resource_id, tile_id, nodegroup_id, node_id, q_ordered BIGINT          (format 8: q_lo, q_hi, …)
 edges_      src_resource, src_node, src_nodegroup, src_tile, target_resource      (redges_ the same)
 grid_       cell BIGINT, resource_id, descriptor, geo_descriptor, render_summary, render_fields
 resources_  resource_id, graph_id, legacyid, descriptor, cluster_key UBIGINT, geo_descriptor,
@@ -128,7 +136,7 @@ upgrade (the catalogue's `value_ids` column maps one to the other). Inputs with 
 | `cells_in_box(min_lng, min_lat, max_lng, max_lat)` | yes | unchanged (same cells) |
 | `Compiler.compileFacets(queryJson, facetsJson, has_catalog, has_edges, has_concept_index, has_ordered, has_grid, has_resources, spatial, entry_universe?)` → `FacetPlan` | – | new |
 | `FacetPlan.sql`, `FacetPlan.assemble(rowsJson)` | – | new |
-| `Compiler.quantizeOrdered(model, alias, raw)` → decimal string | – | new |
+| `Compiler.quantizeOrdered(model, alias, raw)` → decimal string | – | new (format 8 adds an optional `end`: `"lower"` \| `"upper"`) |
 | `Compiler.compileSearch(text, optionsJson, textIndex, has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial)` → SQL or `undefined` | – | new |
 | `new TextIndex(layersJson)`; `.viewSql`, `.layerCount`, `.footerSql(i)`, `.addFooters(i, rowsJson)`, `.gaps`, `.refusal`, `.require()`, `.stats` | – | new |
 | `Compiler.searchGaps(optionsJson, textIndex)`, `Compiler.textGaps(queryJson, textIndex)` → JSON array of `{layer, store, field}` | – | new |
@@ -282,7 +290,9 @@ the upgrade, and is stable after it.
 2. `files`/`viewsFiles` in `query-engine.mjs`: leave `summary.parquet` (and `text_*`,
    `concept_labels.parquet` if ever emitted) out of what is registered and fetched at open.
 3. Nothing to change in `viewsSql`, `tilesViewSql`, `gridViewSql`, the draft tables or the
-   `select` / `inBox` calls: same columns, same views, same `compile` signature.
+   `select` / `inBox` calls: same columns, same views, same `compile` signature. (True at 7.
+   At format 8 `ordered_index` and `draft_ordered` do change: see the format 8 note's
+   checklist.)
 4. `caps[0]` is true when `concept_catalog.parquet` exists, but no `concepts` view is created.
    That is harmless while only `concept … is` filters are compiled; a `descendant_or_self_of`
    filter or a roll-up facet needs `CREATE VIEW concepts AS SELECT * FROM

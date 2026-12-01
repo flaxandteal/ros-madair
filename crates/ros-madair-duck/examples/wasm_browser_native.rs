@@ -22,7 +22,7 @@ use alizarin_core::graph::StaticGraph;
 use ros_madair_compile::quantize_ordered;
 use ros_madair_duck::{DuckReader, SearchFilter, SearchOptions};
 use ros_madair_handlers::default_registry;
-use ros_madair_query::{FacetSpec, Query, TextField};
+use ros_madair_query::{Expr, FacetSpec, Query, TextField};
 use serde_json::{json, Value};
 
 fn die(msg: impl std::fmt::Display) -> ! {
@@ -126,9 +126,29 @@ fn main() {
         let answer: Result<Value, String> = match case["kind"].as_str() {
             Some("search") => search(ds, case, &registry),
             Some("ids") => {
-                let q: Query =
+                let mut q: Query =
                     serde_json::from_value(case["query"].clone()).unwrap_or_else(|e| die(e));
                 let g = ds.model_of(&q);
+                // `date`: a condition on a dated field as a person would say it
+                // (the page builds the same `where` with `quantizeOrdered`).
+                if let Some(d) = case.get("date") {
+                    let alias = d["alias"].as_str().unwrap_or_else(|| die(format!("{id}: date.alias")));
+                    let bounds = |k: &str| {
+                        let raw = d[k].as_str().unwrap_or_else(|| die(format!("{id}: date.{k}")));
+                        ros_madair_compile::quantize_ordered_bounds(g, alias, &registry, raw)
+                            .unwrap_or_else(|e| die(format!("{id}: {}", e.0)))
+                    };
+                    q.r#where = Some(match d["op"].as_str() {
+                        Some("range") => Expr::Range {
+                            path: alias.into(),
+                            lo: bounds("from").0,
+                            hi: bounds("to").1,
+                        },
+                        Some("before") => Expr::Before { path: alias.into(), key: bounds("value").0 },
+                        Some("after") => Expr::After { path: alias.into(), key: bounds("value").1 },
+                        other => die(format!("{id}: date.op {other:?}")),
+                    });
+                }
                 ds.reader
                     .resolve_ids_linked(&q, g, &ds.others(&g.graphid), &registry)
                     .map_err(|e| e.to_string())

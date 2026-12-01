@@ -91,7 +91,39 @@ pub use term_vectors::TERM_VECTORS_FILE;
 // a v7 reader answers existence/count questions from it; the version gates it so
 // "no row" from a v7 head means "no such relationship", not "an older emitter that
 // never wrote the file".
-pub const FORMAT_VERSION: u32 = 7;
+// v8 gives the ordered store (`ordered_<graphid>.parquet`) an upper bound and two
+// qualifier flags: `q_ordered` is gone, replaced by `q_lo`, `q_hi` (BIGINT,
+// nullable = open end), `approximate`, `uncertain` (BOOLEAN) and `open_ends` (TINYINT). A `date` / `edtf`
+// value is the days it covers (a bare year is 1 January to 31 December, INCLUSIVE),
+// not its first day; a `number` holds `q_lo = q_hi = value`. A range predicate on a
+// dated field is therefore an OVERLAP test (`q_lo <= hi AND q_hi >= lo`, a NULL
+// bound open), and a dated value counts in every facet bucket it overlaps. A v7
+// reader would fail on the missing `q_ordered`; a v8 reader of a v7 head would
+// find no `q_hi` — and, worse, hand-written SQL that still said `q_ordered BETWEEN`
+// against a renamed-in-place column would silently answer with first-day
+// semantics. The rename makes that a "no such column" and the version makes it a
+// refusal at open. The manifest also gains the additive `date_coverage` (what
+// could not be indexed; see [`DateCoverage`]). `docs/design/date-intervals.md`;
+// consumers: `docs/consumer-handoff-format8.md`. (This is the "EDTF `q_lo/q_hi`"
+// the v5 note above deferred; the edge `predicate` column and the entry-table
+// reconcile are still pending.)
+pub const FORMAT_VERSION: u32 = 8;
+
+/// The ordered store's columns (`ordered_<graphid>.parquet`, the `ordered_index`
+/// view), FORMAT_VERSION 8. One row per (tile, ordered node, value), sorted
+/// `(node_id, open_ends, q_lo, q_hi, resource_id, tile_id, nodegroup_id)`.
+///
+/// | column | type | meaning |
+/// |---|---|---|
+/// | `resource_id`, `tile_id`, `nodegroup_id`, `node_id` | VARCHAR | where the value is |
+/// | `q_lo` | BIGINT | `date`/`edtf`: first day the value can mean (days from 1970-01-01); `number`: the value, fixed-point. NULL = open or unknown start (`../0812`, `/0812`) |
+/// | `q_hi` | BIGINT | `date`/`edtf`: last day the value can mean, INCLUSIVE; `number`: equal to `q_lo`. NULL = open or unknown end (`0812/..`, `0812/`) |
+/// | `approximate` | BOOLEAN | an `edtf` value marked approximate (`~`, `%`); false for a `date` or a `number` |
+/// | `uncertain` | BOOLEAN | an `edtf` value marked uncertain (`?`, `%`); false for a `date` or a `number` |
+/// | `open_ends` | TINYINT | which bound is NULL: 0 none, 1 `q_lo`, 2 `q_hi`, 3 both. Redundant, and there for its row-group min/max: it leads the sort, so a node's open rows are together and `open_ends > 0` finds their row groups, which `IS NULL` cannot |
+pub const ORDERED_LOWER: &str = "q_lo";
+/// The ordered store's upper-bound column; see [`ORDERED_LOWER`].
+pub const ORDERED_UPPER: &str = "q_hi";
 
 /// The relationship summary's file name inside a head (and inside each layer dir
 /// of an offline slice). One file, two kinds of row, told apart by `src_node`:
@@ -273,7 +305,64 @@ pub struct Manifest {
     pub models: Vec<ModelManifest>,
     pub artifacts: Vec<ArtifactEntry>,
     pub budgets: Budgets,
+    /// What the emitter could and could not put in the ordered store for each
+    /// `date` / `edtf` field that had values (FORMAT_VERSION 8). Additive: absent
+    /// (and skipped in serialization) for a head with no dated values. See
+    /// [`DateCoverage`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub date_coverage: Vec<DateCoverage>,
 }
+
+/// One `date` / `edtf` field's coverage in the ordered store: how many values the
+/// emitter saw and how many it could not read into bounds
+/// (`ros_madair_handlers::date_bounds` returned `None`: for an `edtf` field the
+/// forms alizarin does not read — sets, seasons 25 to 41, long years, qualifiers
+/// inside a date; for a `date` field anything but a plain date). An unindexed
+/// value is still in the tile's `data` and hydrates as written; it just cannot
+/// match a range predicate or count in an ordered facet.
+///
+/// It also says how many of the INDEXED values are qualified or open-ended, so a
+/// reader knows whether the `approximate` / `uncertain` columns and NULL bounds
+/// of this field are ever set without scanning for them.
+///
+/// Counted AFTER the tier's row and field cuts: a field or a record the tier
+/// excludes contributes no count and no example, so this says nothing about what
+/// was withheld. Sorted by `(graph_id, node_id)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DateCoverage {
+    pub graph_id: String,
+    pub node_id: String,
+    /// The field's nodegroup, so a reader composing layers can drop the entry of
+    /// a field that ANOTHER layer's tier excludes.
+    pub nodegroup_id: String,
+    /// `"date"` or `"edtf"`.
+    pub datatype: String,
+    /// Non-null values of the field in this head.
+    pub values: u64,
+    /// How many of those are NOT in the ordered store.
+    pub unindexed: u64,
+    /// Up to [`DATE_COVERAGE_EXAMPLES`] distinct unindexed values (the
+    /// lexicographically smallest, each cut to 64 characters), so a publisher
+    /// can see what kind of value is being missed. Empty when `unindexed` is 0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<String>,
+    /// Indexed values marked approximate (`~`, `%`): rows with `approximate` set.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub approximate: u64,
+    /// Indexed values marked uncertain (`?`, `%`): rows with `uncertain` set.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uncertain: u64,
+    /// Indexed values with an open or unknown end: rows with a NULL `q_lo` or `q_hi`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub open_ended: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// How many example values a [`DateCoverage`] carries at most.
+pub const DATE_COVERAGE_EXAMPLES: usize = 5;
 
 impl Manifest {
     /// The model whose graph id is `graph_id`, if this snapshot carries it.
@@ -657,6 +746,7 @@ mod tests {
                 max_result_rows: 1000,
                 max_group_count: 500,
             },
+            date_coverage: Vec::new(),
         };
         let json = serde_json::to_string(&manifest).unwrap();
         assert!(!json.contains("snapshot_id"), "{json}");
@@ -688,6 +778,7 @@ mod tests {
                 max_result_rows: 1000,
                 max_group_count: 500,
             },
+            date_coverage: Vec::new(),
         };
         // None → the key never appears, so the manifest bytes (and snapshot_id)
         // are identical to a build that predates the field.
@@ -735,6 +826,7 @@ mod tests {
                 models: vec![],
                 artifacts: vec![],
                 budgets: Budgets { max_result_rows: 1000, max_group_count: 500 },
+                date_coverage: Vec::new(),
             }
         }
         // Each layer's id is a digest over its artifact hashes + its own manifest.

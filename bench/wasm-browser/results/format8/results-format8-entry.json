@@ -1,0 +1,5251 @@
+{
+ "label": "format8-entry",
+ "when": "2026-12-01T04:18:45.412Z",
+ "versions": {
+  "duckdb_wasm": "1.33.1-dev57.0",
+  "ros_madair_pkg": "0.1.0-alpha.34",
+  "ros_madair_wasm_bytes": 1964327,
+  "duckdb_eh_wasm_bytes": 35913747,
+  "playwright": "1.64.0",
+  "browser": "chromium",
+  "files": "register",
+  "http": "range",
+  "entry_universe": true,
+  "browser_version": "156.0.8078.4",
+  "page": {
+   "tokenizer": "rm-fold-1",
+   "tokens": [
+    "ogseth",
+    "fodi",
+    "rath",
+    "mor"
+   ]
+  },
+  "duckdb": "v1.5.4"
+ },
+ "extensionsFetched": [],
+ "engineBytesOnce": {
+  "/duckdb/": 36686970,
+  "/pkg/": 1964327,
+  "/ext/": 3218307
+ },
+ "layers": {
+  "zipf": [
+   {
+    "path": "concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 2677148
+   },
+   {
+    "path": "edges_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 263
+   },
+   {
+    "path": "redges_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 7082549
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 1940
+   },
+   {
+    "path": "text_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 69536855
+   },
+   {
+    "path": "tiles_9d000000-0000-4000-8000-000000000000.parquet",
+    "bytes": 68734026
+   }
+  ],
+  "aat": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 510834
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 686128
+   },
+   {
+    "path": "concepts_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 72485
+   },
+   {
+    "path": "edges_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 263
+   },
+   {
+    "path": "redges_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 41816
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 1940
+   },
+   {
+    "path": "tiles_aa700000-0000-4000-8000-000000000001.parquet",
+    "bytes": 268204
+   }
+  ],
+  "aat-synonyms": [
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 11002
+   }
+  ],
+  "mixed-base": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 753360
+   },
+   {
+    "path": "concepts_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 192
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709
+   },
+   {
+    "path": "edges_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "grid_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1492620
+   },
+   {
+    "path": "ordered_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 263
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 712709
+   },
+   {
+    "path": "redges_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 201
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 118455
+   },
+   {
+    "path": "resources_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1995
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2856
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 443910
+   },
+   {
+    "path": "text_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 1984
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4532214
+   },
+   {
+    "path": "tiles_b2000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4955
+   }
+  ],
+  "mixed-overlay": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 21453
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 5944
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 63184
+   }
+  ],
+  "mixed-overlay-notext": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 21453
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 63184
+   }
+  ],
+  "mixed-overlay-notes": [
+   {
+    "path": "concept_catalog.parquet",
+    "bytes": 3174
+   },
+   {
+    "path": "concept_labels.parquet",
+    "bytes": 3948
+   },
+   {
+    "path": "concepts_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11707
+   },
+   {
+    "path": "edges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "grid_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 223
+   },
+   {
+    "path": "ordered_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 21453
+   },
+   {
+    "path": "redges_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 3475
+   },
+   {
+    "path": "resources_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 4807
+   },
+   {
+    "path": "summary.parquet",
+    "bytes": 2652
+   },
+   {
+    "path": "text_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 11420
+   },
+   {
+    "path": "tiles_b1000000-0000-4000-8000-0000000000a0.parquet",
+    "bytes": 63184
+   }
+  ]
+ },
+ "results": [
+  {
+   "id": "zipf/text-stats",
+   "dataset": "zipf",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 250000; 3 fields; gaps []",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1556.5,
+   "coldMs": 0.5,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search rare (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "3 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000008be0 @ 8.667354",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1520.9000000953674,
+   "coldMs": 104,
+   "warmMs": 17.200000047683716,
+   "warmRuns": [
+    20,
+    17.200000047683716,
+    17.299999952316284
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search medium (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-00000002abc3 @ 13.224066",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1570.2999999523163,
+   "coldMs": 324.8000000715256,
+   "warmMs": 22.399999976158142,
+   "warmRuns": [
+    25.5,
+    30.200000047683716,
+    22.399999976158142
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 425984,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 425984,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search common (1 term)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-0000000383a5 @ 5.802403",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1570.3999999761581,
+   "coldMs": 186.79999995231628,
+   "warmMs": 48,
+   "warmRuns": [
+    67.30000007152557,
+    48,
+    55
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 1392640,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 1392640,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search 2 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000037a40 @ 13.490399",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1520.3999999761581,
+   "coldMs": 416.59999990463257,
+   "warmMs": 45,
+   "warmRuns": [
+    64.80000007152557,
+    46.199999928474426,
+    45
+   ],
+   "cold": {
+    "requests": 12,
+    "head": 0,
+    "bytes": 1818624,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 12,
+      "head": 0,
+      "bytes": 1818624,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search 3 terms",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000037a40 @ 13.616484",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1570.6000000238419,
+   "coldMs": 613.7999999523163,
+   "warmMs": 145.29999995231628,
+   "warmRuns": [
+    158.5,
+    148.5,
+    145.29999995231628
+   ],
+   "cold": {
+    "requests": 17,
+    "head": 0,
+    "bytes": 7405568,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 17,
+      "head": 0,
+      "bytes": 7405568,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search prefix (as-you-type)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000039494 @ 14.69074",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1578,
+   "coldMs": 435.1999999284744,
+   "warmMs": 48.60000002384186,
+   "warmRuns": [
+    68.19999992847443,
+    57.200000047683716,
+    48.60000002384186
+   ],
+   "cold": {
+    "requests": 12,
+    "head": 0,
+    "bytes": 1818624,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 12,
+      "head": 0,
+      "bytes": 1818624,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=title",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-000000032fc5 @ 5.731984",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1536.1999999284744,
+   "coldMs": 225.39999997615814,
+   "warmMs": 26.200000047683716,
+   "warmRuns": [
+    31.100000023841858,
+    38.39999997615814,
+    26.200000047683716
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 1556480,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 1556480,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor name",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "8 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-0000000310b9 @ 10.475329",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1589.8999999761581,
+   "coldMs": 528,
+   "warmMs": 33.40000009536743,
+   "warmRuns": [
+    39.299999952316284,
+    34.299999952316284,
+    33.40000009536743
+   ],
+   "cold": {
+    "requests": 18,
+    "head": 0,
+    "bytes": 2064384,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 18,
+      "head": 0,
+      "bytes": 2064384,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search with concept filter",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-0000000075b7 @ 11.576397",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1540.7000000476837,
+   "coldMs": 656.1000000238419,
+   "warmMs": 33.39999997615814,
+   "warmRuns": [
+    37.5,
+    38.199999928474426,
+    33.39999997615814
+   ],
+   "cold": {
+    "requests": 23,
+    "head": 0,
+    "bytes": 1015808,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 425984,
+      "size": 69536855
+     },
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 15,
+      "head": 0,
+      "bytes": 589824,
+      "size": 2677148
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/ids text filter",
+   "dataset": "zipf",
+   "kind": "ids",
+   "pass": true,
+   "why": "2501 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1551.5,
+   "coldMs": 335,
+   "warmMs": 16.09999990463257,
+   "warmRuns": [
+    16.40000009536743,
+    16.09999990463257,
+    16.300000071525574
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 442368,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 9,
+      "head": 0,
+      "bytes": 442368,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/ids text AND concept",
+   "dataset": "zipf",
+   "kind": "ids",
+   "pass": true,
+   "why": "509 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1580.8999999761581,
+   "coldMs": 712.1000000238419,
+   "warmMs": 24.899999976158142,
+   "warmRuns": [
+    29.799999952316284,
+    34.10000002384186,
+    24.899999976158142
+   ],
+   "cold": {
+    "requests": 24,
+    "head": 0,
+    "bytes": 1032192,
+    "errors": 0,
+    "files": {
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 15,
+      "head": 0,
+      "bytes": 589824,
+      "size": 2677148
+     },
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 9,
+      "head": 0,
+      "bytes": 442368,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/facet concept own-values, all docs",
+   "dataset": "zipf",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 250000; 5 of 5 buckets (top 50000, missing 0)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1579.6000000238419,
+   "coldMs": 2873.8000000715256,
+   "warmMs": 53.299999952316284,
+   "warmRuns": [
+    54.200000047683716,
+    53.299999952316284,
+    55.300000071525574
+   ],
+   "cold": {
+    "requests": 95,
+    "head": 0,
+    "bytes": 3129344,
+    "errors": 0,
+    "files": {
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 62,
+      "head": 0,
+      "bytes": 2539520,
+      "size": 2677148
+     },
+     "zipf/resources_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 33,
+      "head": 0,
+      "bytes": 589824,
+      "size": 7082549
+     }
+    },
+    "whole": [
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "95 requests"
+   ],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/facet concept + text filter",
+   "dataset": "zipf",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2501; 5 of 5 buckets (top 514, missing 0)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1551.2999999523163,
+   "coldMs": 1759.8000000715256,
+   "warmMs": 44.59999990463257,
+   "warmRuns": [
+    61.5,
+    47.200000047683716,
+    44.59999990463257
+   ],
+   "cold": {
+    "requests": 71,
+    "head": 0,
+    "bytes": 2981888,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 9,
+      "head": 0,
+      "bytes": 442368,
+      "size": 69536855
+     },
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 62,
+      "head": 0,
+      "bytes": 2539520,
+      "size": 2677148
+     }
+    },
+    "whole": [
+     "zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: zipf/concepts_9d000000-0000-4000-8000-000000000000.parquet",
+    "71 requests"
+   ],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/facet model + text filter",
+   "dataset": "zipf",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 62645; 1 of 1 buckets (top 62645, missing 0)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1532.3000000715256,
+   "coldMs": 1623,
+   "warmMs": 58.10000002384186,
+   "warmRuns": [
+    62.199999928474426,
+    59.39999997615814,
+    58.10000002384186
+   ],
+   "cold": {
+    "requests": 68,
+    "head": 0,
+    "bytes": 3964928,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 1425408,
+      "size": 69536855
+     },
+     "zipf/resources_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 62,
+      "head": 0,
+      "bytes": 2539520,
+      "size": 7082549
+     }
+    },
+    "whole": []
+   },
+   "flags": [
+    "68 requests"
+   ],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/facet concept roll-up (material)",
+   "dataset": "aat",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 20 of 4015 buckets (top 2000, missing 0)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582295,
+   "openMs": 1346.6000000238419,
+   "coldMs": 462.7000000476837,
+   "warmMs": 140.79999995231628,
+   "warmRuns": [
+    151.69999992847443,
+    152.20000004768372,
+    140.79999995231628
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 472650,
+    "errors": 0,
+    "files": {
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 510834
+     },
+     "aat/resources_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 41816
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40268,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/facet concept own-values (material)",
+   "dataset": "aat",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 20 of 3540 buckets (top 2, missing 0)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582295,
+   "openMs": 1331,
+   "coldMs": 356.2000000476837,
+   "warmMs": 10.5,
+   "warmRuns": [
+    10.5,
+    11,
+    11
+   ],
+   "cold": {
+    "requests": 10,
+    "head": 0,
+    "bytes": 554570,
+    "errors": 0,
+    "files": {
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/resources_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 41816
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 425984,
+      "size": 510834
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40268,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/facet concept roll-up (colour)",
+   "dataset": "aat",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 594 of 594 buckets (top 1333, missing 667)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582295,
+   "openMs": 1331.1000000238419,
+   "coldMs": 329.89999997615814,
+   "warmMs": 18.399999976158142,
+   "warmRuns": [
+    22.700000047683716,
+    21.299999952316284,
+    18.399999976158142
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 472650,
+    "errors": 0,
+    "files": {
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 510834
+     },
+     "aat/resources_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 41816
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40268,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/labels of one concept",
+   "dataset": "aat",
+   "kind": "labels",
+   "pass": true,
+   "why": "6 rows; languages en; kinds alt, note, pref",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582295,
+   "openMs": 1342,
+   "coldMs": 71.60000002384186,
+   "warmMs": 3.200000047683716,
+   "warmRuns": [
+    4.100000023841858,
+    3.200000047683716,
+    4
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "aat/concept_labels.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 686128
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40268,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/search refused (no text index)",
+   "dataset": "aat",
+   "kind": "search",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search needs the native text index — this reader has no text_*.parquet in any layer (emit with --text-index, or use the sidecar search this head was built for)",
+   "browserError": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582295,
+   "openMs": 1381,
+   "coldMs": 0.3999999761581421,
+   "warmMs": 0,
+   "warmRuns": [
+    0.10000002384185791,
+    0,
+    0.10000002384185791
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40268,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat/text-stats (no index)",
+   "dataset": "aat",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index false; docs 0; 0 fields; gaps [{\"layer\":0,\"store\":\"aa700000-0000-4000-8000-000000000001\"}]",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1582295,
+   "openMs": 1396.6000000238419,
+   "coldMs": 0,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 27,
+    "head": 9,
+    "bytes": 40268,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat+synonyms/labels, preferred label replaced by the overlay",
+   "dataset": "aat2",
+   "kind": "labels",
+   "pass": true,
+   "why": "6 rows; languages en; kinds alt, note, pref",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1593297,
+   "openMs": 1464.5,
+   "coldMs": 94,
+   "warmMs": 8.899999976158142,
+   "warmRuns": [
+    12.399999976158142,
+    8.899999976158142,
+    10.100000023841858
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "aat/concept_labels.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 686128
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 30,
+    "head": 10,
+    "bytes": 51271,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat+synonyms/labels, hidden label added by the overlay",
+   "dataset": "aat2",
+   "kind": "labels",
+   "pass": true,
+   "why": "12 rows; languages en; kinds alt, hidden, note, pref",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1593297,
+   "openMs": 1444.7999999523163,
+   "coldMs": 87.29999995231628,
+   "warmMs": 9.400000095367432,
+   "warmRuns": [
+    10.699999928474426,
+    9.400000095367432,
+    10.799999952316284
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 344064,
+    "errors": 0,
+    "files": {
+     "aat/concept_labels.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 686128
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 30,
+    "head": 10,
+    "bytes": 51271,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "aat+synonyms/facet concept roll-up (2 layers)",
+   "dataset": "aat2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2000; 20 of 4015 buckets (top 2000, missing 0)",
+   "refusal": "text search needs the native text index — none of the registered layers has a text_*.parquet (emit with --text-index)",
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels"
+   ],
+   "datasetBytes": 1593297,
+   "openMs": 1435.1000000238419,
+   "coldMs": 464.8000000715256,
+   "warmMs": 140.80000007152557,
+   "warmRuns": [
+    147.10000002384186,
+    151.89999997615814,
+    140.80000007152557
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 472650,
+    "errors": 0,
+    "files": {
+     "aat/concepts_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 112202,
+      "size": 72485
+     },
+     "aat/concept_catalog.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 344064,
+      "size": 510834
+     },
+     "aat/resources_aa700000-0000-4000-8000-000000000001.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 41816
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 30,
+    "head": 10,
+    "bytes": 51271,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/text-stats",
+   "dataset": "mixed",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 20040; 2 fields; gaps []",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2344.8000000715256,
+   "coldMs": 0.10000002384185791,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search 2 terms",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 10.007579",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2340.6999999284744,
+   "coldMs": 98,
+   "warmMs": 11.199999928474426,
+   "warmRuns": [
+    16.300000071525574,
+    22.899999976158142,
+    11.199999928474426
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 443910,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 443910,
+      "size": 443910
+     }
+    },
+    "whole": [
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+   ],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search field=title, model",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000000f @ 2.50291",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2342.100000023842,
+   "coldMs": 139.60000002384186,
+   "warmMs": 9.299999952316284,
+   "warmRuns": [
+    9.5,
+    10.300000071525574,
+    9.299999952316284
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 230918,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 230918,
+      "size": 443910
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search overlay-only term",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "0 hits, same order, max score difference 0",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2343.5,
+   "coldMs": 75.39999997615814,
+   "warmMs": 4.799999952316284,
+   "warmRuns": [
+    4.799999952316284,
+    4.800000071525574,
+    4.899999976158142
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 443910
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 8 of 8 buckets (top 6818, missing 1819)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2333.600000023842,
+   "coldMs": 283.40000009536743,
+   "warmMs": 16.100000023841858,
+   "warmRuns": [
+    21.899999976158142,
+    26.5,
+    16.100000023841858
+   ],
+   "cold": {
+    "requests": 7,
+    "head": 0,
+    "bytes": 212992,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept own-values",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 8 of 8 buckets (top 2273, missing 1819)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2375.5999999046326,
+   "coldMs": 271.8000000715256,
+   "warmMs": 9.600000023841858,
+   "warmRuns": [
+    10.699999928474426,
+    9.600000023841858,
+    9.700000047683716
+   ],
+   "cold": {
+    "requests": 7,
+    "head": 0,
+    "bytes": 212992,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up under Medieval",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 3 of 3 buckets (top 6817, missing 1819)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2399.100000023842,
+   "coldMs": 298.39999997615814,
+   "warmMs": 18.299999952316284,
+   "warmRuns": [
+    23.299999952316284,
+    28.800000071525574,
+    18.299999952316284
+   ],
+   "cold": {
+    "requests": 7,
+    "head": 0,
+    "bytes": 212992,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet ordered (date boundaries)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 5 of 5 buckets (top 3685, missing 2858); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2365.5,
+   "coldMs": 310.60000002384186,
+   "warmMs": 10.800000071525574,
+   "warmRuns": [
+    11.899999976158142,
+    10.800000071525574,
+    11.099999904632568
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 294912,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet link (parish, top 10)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 10 of 32 buckets (top 4038, missing 4000)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2380,
+   "coldMs": 350.5,
+   "warmMs": 8.799999952316284,
+   "warmRuns": [
+    9.200000047683716,
+    8.799999952316284,
+    9.399999976158142
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 245760,
+    "errors": 0,
+    "files": {
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 212992,
+      "size": 712709
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet model",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 1 of 1 buckets (top 20000, missing 0)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2374,
+   "coldMs": 172.30000007152557,
+   "warmMs": 9.100000023841858,
+   "warmRuns": [
+    10.599999904632568,
+    9.100000023841858,
+    10.5
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 200375,
+    "errors": 0,
+    "files": {
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet concept roll-up + text filter",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2309; 8 of 8 buckets (top 788, missing 209)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2365.8000000715256,
+   "coldMs": 285.5,
+   "warmMs": 14.600000023841858,
+   "warmRuns": [
+    18.299999952316284,
+    26.200000047683716,
+    14.600000023841858
+   ],
+   "cold": {
+    "requests": 9,
+    "head": 0,
+    "bytes": 540672,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 360448,
+      "size": 443910
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/4 facets + text AND concept filter, one request",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 786; 5 of 5 buckets (top 124, missing 115); 3 of 3 buckets (top 786, missing 0); 5 of 6 buckets (top 144, missing 155); 1 of 1 buckets (top 786, missing 0); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2396.100000023842,
+   "coldMs": 643.2000000476837,
+   "warmMs": 34.5,
+   "warmRuns": [
+    34.5,
+    36.5,
+    37.800000071525574
+   ],
+   "cold": {
+    "requests": 22,
+    "head": 0,
+    "bytes": 822967,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 81920,
+      "size": 443910
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 712709
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 118455,
+      "size": 118455
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/labels in two languages",
+   "dataset": "mixed",
+   "kind": "labels",
+   "pass": true,
+   "why": "3 rows; languages en, ga; kinds alt, pref",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2343.1999999284744,
+   "coldMs": 20.600000023841858,
+   "warmMs": 1.7000000476837158,
+   "warmRuns": [
+    2.399999976158142,
+    1.7000000476837158,
+    1.899999976158142
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/text-stats",
+   "dataset": "mixed2",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 20290; 2 fields; gaps []",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3162.2000000476837,
+   "coldMs": 0,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/search 2 terms",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000004e @ 10.067043",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3121.3000000715256,
+   "coldMs": 152.89999997615814,
+   "warmMs": 16.399999976158142,
+   "warmRuns": [
+    30.399999976158142,
+    17.800000071525574,
+    16.399999976158142
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 460294,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 443910,
+      "size": 443910
+     }
+    },
+    "whole": [
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+   ],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/search field=title, model",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000000f @ 2.509015",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3180.399999976158,
+   "coldMs": 186.89999997615814,
+   "warmMs": 13.5,
+   "warmRuns": [
+    16.200000047683716,
+    23.299999952316284,
+    13.5
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 247302,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 230918,
+      "size": 443910
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/search overlay-only term",
+   "dataset": "mixed2",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 8.8024",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3135.2000000476837,
+   "coldMs": 126.19999992847443,
+   "warmMs": 8.5,
+   "warmRuns": [
+    11.399999976158142,
+    20.600000023841858,
+    8.5
+   ],
+   "cold": {
+    "requests": 2,
+    "head": 0,
+    "bytes": 32768,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 443910
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 8 of 8 buckets (top 6881, missing 1823)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3189.4000000953674,
+   "coldMs": 384.7999999523163,
+   "warmMs": 24.40000009536743,
+   "warmRuns": [
+    35.60000002384186,
+    24.59999990463257,
+    24.40000009536743
+   ],
+   "cold": {
+    "requests": 11,
+    "head": 0,
+    "bytes": 396983,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept own-values",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 8 of 8 buckets (top 2324, missing 1823)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3135.7999999523163,
+   "coldMs": 366.90000009536743,
+   "warmMs": 18.90000009536743,
+   "warmRuns": [
+    22.200000047683716,
+    26.199999928474426,
+    18.90000009536743
+   ],
+   "cold": {
+    "requests": 11,
+    "head": 0,
+    "bytes": 396983,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up under Medieval",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 3 of 3 buckets (top 6790, missing 1823)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3165.5,
+   "coldMs": 382.5,
+   "warmMs": 25.600000023841858,
+   "warmRuns": [
+    38.300000071525574,
+    26,
+    25.600000023841858
+   ],
+   "cold": {
+    "requests": 11,
+    "head": 0,
+    "bytes": 396983,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (date boundaries)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 5 of 5 buckets (top 3694, missing 2865); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3132.2999999523163,
+   "coldMs": 459.60000002384186,
+   "warmMs": 19,
+   "warmRuns": [
+    22.700000047683716,
+    29,
+    19
+   ],
+   "cold": {
+    "requests": 14,
+    "head": 0,
+    "bytes": 495287,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet link (parish, top 10)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 10 of 33 buckets (top 4048, missing 4010)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3144.399999976158,
+   "coldMs": 450.8000000715256,
+   "warmMs": 16.700000047683716,
+   "warmRuns": [
+    20.799999952316284,
+    26,
+    16.700000047683716
+   ],
+   "cold": {
+    "requests": 13,
+    "head": 0,
+    "bytes": 429751,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     },
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 212992,
+      "size": 712709
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet model",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 1 of 1 buckets (top 20050, missing 0)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3185.6999999284744,
+   "coldMs": 196,
+   "warmMs": 16.299999952316284,
+   "warmRuns": [
+    26.300000071525574,
+    16.299999952316284,
+    18.5
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 200375,
+    "errors": 0,
+    "files": {
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet concept roll-up + text filter",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 2300; 8 of 8 buckets (top 789, missing 207)",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3146,
+   "coldMs": 345.10000002384186,
+   "warmMs": 21.899999976158142,
+   "warmRuns": [
+    22.699999928474426,
+    22.700000047683716,
+    21.899999976158142
+   ],
+   "cold": {
+    "requests": 10,
+    "head": 0,
+    "bytes": 557056,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 360448,
+      "size": 443910
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/4 facets + text AND concept filter, one request",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 789; 5 of 5 buckets (top 122, missing 115); 3 of 3 buckets (top 789, missing 0); 5 of 6 buckets (top 144, missing 157); 1 of 1 buckets (top 789, missing 0); keys -390809,-281237,-171664,-62091",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3162,
+   "coldMs": 753.4000000953674,
+   "warmMs": 43.39999997615814,
+   "warmRuns": [
+    58.800000071525574,
+    46,
+    43.39999997615814
+   ],
+   "cold": {
+    "requests": 24,
+    "head": 0,
+    "bytes": 855735,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 81920,
+      "size": 443910
+     },
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 118455,
+      "size": 118455
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 7,
+      "head": 0,
+      "bytes": 262144,
+      "size": 1492620
+     },
+     "mixed-base/edges_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 712709
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/labels in two languages",
+   "dataset": "mixed2",
+   "kind": "labels",
+   "pass": true,
+   "why": "3 rows; languages en, ga; kinds alt, pref",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3199.7999999523163,
+   "coldMs": 31.5,
+   "warmMs": 6,
+   "warmRuns": [
+    6.300000071525574,
+    7.099999904632568,
+    6
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search field=notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "browserError": "text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2333.7999999523163,
+   "coldMs": 0.2999999523162842,
+   "warmMs": 0,
+   "warmRuns": [
+    0.10000002384185791,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search fields=title+notes (notes not indexed): answered, gap reported",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000000000 @ 2.501907; field gaps [{\"field\":\"notes\",\"layer\":0,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2349.5999999046326,
+   "coldMs": 143.09999990463257,
+   "warmMs": 11,
+   "warmRuns": [
+    11,
+    16.5,
+    11.299999952316284
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 360448,
+    "errors": 0,
+    "files": {
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 360448,
+      "size": 443910
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/ids text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "browserError": "text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2328.899999976158,
+   "coldMs": 0.3999999761581421,
+   "warmMs": 0,
+   "warmRuns": [
+    0.09999990463256836,
+    0.10000002384185791,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet + NOT text filter on notes (not indexed): refused",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "browserError": "text search refused: 'notes' is not in the text index of any layer, so restricting the search to it could match nothing. Indexed: {\"descriptor\": \"description\"}, {\"descriptor\": \"name\"}, 'title'. To search it, re-emit the head with --text-fields notes (or --text-all-strings).",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2335,
+   "coldMs": 0.10000002384185791,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0.10000002384185791,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/search field=nonesuch (no such field): its own error",
+   "dataset": "mixed",
+   "kind": "search",
+   "pass": true,
+   "why": "refused by both",
+   "nativeError": "compile: search: unknown field alias 'nonesuch'",
+   "browserError": "search: unknown field alias 'nonesuch'",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2375.7999999523163,
+   "coldMs": 0.09999990463256836,
+   "warmMs": 0.10000002384185791,
+   "warmRuns": [
+    0.10000002384185791,
+    0.10000002384185791,
+    0.10000002384185791
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+notes overlay/search field=notes: overlay answers, base is a gap",
+   "dataset": "mixed-notes",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-000000001518 @ 6.427278; field gaps [{\"field\":\"notes\",\"layer\":0,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8915710,
+   "openMs": 3129.399999976158,
+   "coldMs": 82.90000009536743,
+   "warmMs": 7.199999928474426,
+   "warmRuns": [
+    10.700000047683716,
+    18.100000023841858,
+    7.199999928474426
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-overlay-notes/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 217381,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=body (store written before rm.text.fields)",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top 9d100000-0000-4000-8000-00000002f48f @ 7.906268",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1529.5,
+   "coldMs": 368,
+   "warmMs": 23.699999928474426,
+   "warmRuns": [
+    26.399999976158142,
+    31.600000023841858,
+    23.699999928474426
+   ],
+   "cold": {
+    "requests": 10,
+    "head": 0,
+    "bytes": 507904,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 10,
+      "head": 0,
+      "bytes": 507904,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "zipf/search field=descriptor description (no value anywhere; old store): no hits, not refused",
+   "dataset": "zipf",
+   "kind": "search",
+   "pass": true,
+   "why": "0 hits, same order, max score difference 0",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "text_index"
+   ],
+   "datasetBytes": 148033406,
+   "openMs": 1526.9000000953674,
+   "coldMs": 346.59999990463257,
+   "warmMs": 15.699999928474426,
+   "warmRuns": [
+    17.40000009536743,
+    15.699999928474426,
+    16.399999976158142
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 180224,
+    "errors": 0,
+    "files": {
+     "zipf/text_9d000000-0000-4000-8000-000000000000.parquet": {
+      "requests": 8,
+      "head": 0,
+      "bytes": 180224,
+      "size": 69536855
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 34,
+    "head": 8,
+    "bytes": 560228,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+unindexed overlay/text-stats (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "text_stats",
+   "pass": true,
+   "why": "index true; docs 20040; 2 fields; gaps [{\"layer\":1,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8904290,
+   "openMs": 3081.9000000953674,
+   "coldMs": 0.10000002384185791,
+   "warmMs": 0,
+   "warmRuns": [
+    0,
+    0,
+    0
+   ],
+   "cold": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "files": {},
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 83,
+    "head": 26,
+    "bytes": 205960,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+unindexed overlay/search 2 terms (gaps)",
+   "dataset": "mixed-gap",
+   "kind": "search",
+   "pass": true,
+   "why": "20 hits, same order, max score difference 0; top b1100000-0000-4000-8000-00000000004e @ 10.054975; gaps [{\"layer\":1,\"store\":\"b1000000-0000-4000-8000-0000000000a0\"}]",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8904290,
+   "openMs": 3087.100000023842,
+   "coldMs": 149.89999997615814,
+   "warmMs": 13.600000023841858,
+   "warmRuns": [
+    19.399999976158142,
+    29.600000023841858,
+    13.600000023841858
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 460294,
+    "errors": 0,
+    "files": {
+     "mixed-overlay-notext/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 443910,
+      "size": 443910
+     }
+    },
+    "whole": [
+     "mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+    ]
+   },
+   "flags": [
+    "read in full: mixed-base/text_b1000000-0000-4000-8000-0000000000a0.parquet"
+   ],
+   "open": {
+    "requests": 83,
+    "head": 26,
+    "bytes": 205960,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range, overlap (March to June 1200: years, seasons and intervals that cover it)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "443 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2332.3000000715256,
+   "coldMs": 153.20000004768372,
+   "warmMs": 5.399999976158142,
+   "warmRuns": [
+    6.399999976158142,
+    6.100000023841858,
+    5.399999976158142
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 114688,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date in one year (1450)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "310 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2318.7999999523163,
+   "coldMs": 111.10000002384186,
+   "warmMs": 5.799999952316284,
+   "warmRuns": [
+    5.800000071525574,
+    6.299999952316284,
+    5.799999952316284
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 98304,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range before every closed value (0300 to 0400: only open starts match)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "444 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2324,
+   "coldMs": 64.60000002384186,
+   "warmMs": 3.899999976158142,
+   "warmRuns": [
+    4.700000047683716,
+    4.699999928474426,
+    3.899999976158142
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range after every closed value (2100: only open ends match)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "223 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2366.399999976158,
+   "coldMs": 63.200000047683716,
+   "warmMs": 3.600000023841858,
+   "warmRuns": [
+    4.699999928474426,
+    3.600000023841858,
+    3.700000047683716
+   ],
+   "cold": {
+    "requests": 1,
+    "head": 0,
+    "bytes": 16384,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date range, an interval as the endpoint (1000/1100)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "1598 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2367.399999976158,
+   "coldMs": 155.5,
+   "warmMs": 6.5,
+   "warmRuns": [
+    7.299999952316284,
+    8,
+    6.5
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 114688,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date before 0700 (wholly before; no open end)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "1200 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2370,
+   "coldMs": 106.29999995231628,
+   "warmMs": 3.899999976158142,
+   "warmRuns": [
+    3.899999976158142,
+    3.899999976158142,
+    4.100000023841858
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 98304,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/date after 1900 (wholly after; no open start)",
+   "dataset": "mixed",
+   "kind": "ids",
+   "pass": true,
+   "why": "1156 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2379.100000023842,
+   "coldMs": 104.19999992847443,
+   "warmMs": 3,
+   "warmRuns": [
+    3.8000000715255737,
+    3,
+    3.5
+   ],
+   "cold": {
+    "requests": 2,
+    "head": 0,
+    "bytes": 32768,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet ordered (dated by century: a value counts in every bucket it overlaps)",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20000; 14 of 14 buckets (top 1777, missing 2312); keys -463858,-427334,-390809,-354285,-317761,-281237,-244712,-208188,-171664,-135140,-98615,-62091,-25567",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2324.7999999523163,
+   "coldMs": 278.89999997615814,
+   "warmMs": 13.399999976158142,
+   "warmRuns": [
+    14.100000023841858,
+    13.399999976158142,
+    14.5
+   ],
+   "cold": {
+    "requests": 8,
+    "head": 0,
+    "bytes": 278528,
+    "errors": 0,
+    "files": {
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 118455
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed/facet ordered (dated, quarter centuries) + date filter",
+   "dataset": "mixed",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 6818; 6 of 6 buckets (top 1939, missing 800); keys -354285,-345154,-336023,-326892,-317761",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8786192,
+   "openMs": 2376.1999999284744,
+   "coldMs": 330.39999997615814,
+   "warmMs": 14.399999976158142,
+   "warmRuns": [
+    17,
+    15,
+    14.399999976158142
+   ],
+   "cold": {
+    "requests": 11,
+    "head": 0,
+    "bytes": 425984,
+    "errors": 0,
+    "files": {
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 59,
+    "head": 18,
+    "bytes": 159216,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range, overlap (March to June 1200: years, seasons and intervals that cover it)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "445 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3148.6999999284744,
+   "coldMs": 249.19999992847443,
+   "warmMs": 13.699999928474426,
+   "warmRuns": [
+    16.700000047683716,
+    22.600000023841858,
+    13.699999928474426
+   ],
+   "cold": {
+    "requests": 6,
+    "head": 0,
+    "bytes": 147456,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date in one year (1450)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "310 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3172.2999999523163,
+   "coldMs": 205.69999992847443,
+   "warmMs": 9,
+   "warmRuns": [
+    10.100000023841858,
+    9.5,
+    9
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 131072,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range before every closed value (0300 to 0400: only open starts match)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "446 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3184.100000023842,
+   "coldMs": 159.70000004768372,
+   "warmMs": 8.100000023841858,
+   "warmRuns": [
+    8.699999928474426,
+    8.100000023841858,
+    8.100000023841858
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 49152,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range after every closed value (2100: only open ends match)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "223 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3151.3000000715256,
+   "coldMs": 159.39999997615814,
+   "warmMs": 7.799999952316284,
+   "warmRuns": [
+    8.399999976158142,
+    7.799999952316284,
+    8.600000023841858
+   ],
+   "cold": {
+    "requests": 3,
+    "head": 0,
+    "bytes": 49152,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date range, an interval as the endpoint (1000/1100)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "1602 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3117.7999999523163,
+   "coldMs": 252.89999997615814,
+   "warmMs": 11.899999976158142,
+   "warmRuns": [
+    15.800000071525574,
+    21.5,
+    11.899999976158142
+   ],
+   "cold": {
+    "requests": 6,
+    "head": 0,
+    "bytes": 147456,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 4,
+      "head": 0,
+      "bytes": 114688,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date before 0700 (wholly before; no open end)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "1116 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3126,
+   "coldMs": 198.20000004768372,
+   "warmMs": 5.199999928474426,
+   "warmRuns": [
+    6.100000023841858,
+    5.600000023841858,
+    5.199999928474426
+   ],
+   "cold": {
+    "requests": 5,
+    "head": 0,
+    "bytes": 131072,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 3,
+      "head": 0,
+      "bytes": 98304,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/date after 1900 (wholly after; no open start)",
+   "dataset": "mixed2",
+   "kind": "ids",
+   "pass": true,
+   "why": "1158 ids",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3176.4000000953674,
+   "coldMs": 199.30000007152557,
+   "warmMs": 6.399999976158142,
+   "warmRuns": [
+    8.5,
+    7.5,
+    6.399999976158142
+   ],
+   "cold": {
+    "requests": 4,
+    "head": 0,
+    "bytes": 65536,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 2,
+      "head": 0,
+      "bytes": 32768,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (dated by century: a value counts in every bucket it overlaps)",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 20050; 14 of 14 buckets (top 1694, missing 2318); keys -463858,-427334,-390809,-354285,-317761,-281237,-244712,-208188,-171664,-135140,-98615,-62091,-25567",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3127.5,
+   "coldMs": 419.3000000715256,
+   "warmMs": 21.700000047683716,
+   "warmRuns": [
+    26.600000023841858,
+    30.399999976158142,
+    21.700000047683716
+   ],
+   "cold": {
+    "requests": 13,
+    "head": 0,
+    "bytes": 478903,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-base/resources_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 200375,
+      "size": 118455
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  },
+  {
+   "id": "mixed+overlay/facet ordered (dated, quarter centuries) + date filter",
+   "dataset": "mixed2",
+   "kind": "facets",
+   "pass": true,
+   "why": "total 6881; 6 of 6 buckets (top 1944, missing 804); keys -354285,-345154,-336023,-326892,-317761",
+   "refusal": null,
+   "views": [
+    "tiles",
+    "edges",
+    "edges_rev",
+    "concept_index",
+    "ordered_index",
+    "grid",
+    "resources",
+    "concepts",
+    "concept_labels",
+    "text_index"
+   ],
+   "datasetBytes": 8910234,
+   "openMs": 3134,
+   "coldMs": 420.8000000715256,
+   "warmMs": 21.299999952316284,
+   "warmRuns": [
+    26.5,
+    31.800000071525574,
+    21.299999952316284
+   ],
+   "cold": {
+    "requests": 13,
+    "head": 0,
+    "bytes": 458752,
+    "errors": 0,
+    "files": {
+     "mixed-overlay/tiles_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 63184
+     },
+     "mixed-overlay/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 1,
+      "head": 0,
+      "bytes": 16384,
+      "size": 21453
+     },
+     "mixed-base/concepts_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 5,
+      "head": 0,
+      "bytes": 180224,
+      "size": 753360
+     },
+     "mixed-base/ordered_b1000000-0000-4000-8000-0000000000a0.parquet": {
+      "requests": 6,
+      "head": 0,
+      "bytes": 245760,
+      "size": 1492620
+     }
+    },
+    "whole": []
+   },
+   "flags": [],
+   "open": {
+    "requests": 86,
+    "head": 27,
+    "bytes": 211905,
+    "errors": 0,
+    "whole": []
+   },
+   "warm": {
+    "requests": 0,
+    "head": 0,
+    "bytes": 0,
+    "errors": 0,
+    "whole": []
+   }
+  }
+ ]
+}

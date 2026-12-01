@@ -229,7 +229,7 @@ fn an_unsigned_source_is_cut_by_default_recorded_as_unsigned_and_refused_under_s
 /// A slice manifest written before the verification fields existed still parses.
 #[test]
 fn a_slice_manifest_from_before_the_verification_fields_still_parses() {
-    let old = r#"{"format_version":7,"kind":"offline-slice",
+    let old = r#"{"format_version":8,"kind":"offline-slice",
         "derived_from":[{"url":"https://x/y","snapshot_id":"deadbeefdeadbeef"}],
         "seed_limit":10,"hop2_ref_cap":0,
         "layers":[{"dir":"layer-0","artifacts":[]}]}"#;

@@ -58,8 +58,8 @@ debug = true
 # version to move alizarin. alizarin-clm-core (handlers) is the same version from crates.io.
 # (No [patch] blocks: one registry source already unifies every alizarin-core in the graph.)
 # EXACT pin: a caret would resolve back to the semver-HIGHER 2.0.0-beta.9, so `=` forces the
-# alpha. alpha.152 is the newest line, PUBLISHED on crates.io (150 was skipped). a144's publish
+# alpha. alpha.153 is the newest line, PUBLISHED on crates.io (150 was skipped; 153 adds quantize_edtf). a144's publish
 # failed, fixed in a145/146; a149 was briefly built from a local release/2.0 [patch] while
 # unpublished — now removed. No [patch] block — one registry source unifies every alizarin-core
 # in the graph, and CI / a clean clone builds without the sibling checkout.
-alizarin-core = "=2.0.0-alpha.152"
+alizarin-core = "=2.0.0-alpha.153"
