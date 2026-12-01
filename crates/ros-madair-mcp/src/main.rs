@@ -63,6 +63,27 @@ fn main() {
             }
         }
     }
+    let memory = match config::memory(&args, &|k| std::env::var(k).ok()) {
+        Ok(m) => m,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(dir) = &memory.dir {
+        // Asked for and impossible is an error, not a silently read-only server.
+        if let Err(message) = session.attach_memory(dir, memory.key.as_deref()) {
+            eprintln!("ros-madair-mcp: cannot attach the memory directory: {message}");
+            std::process::exit(1);
+        }
+        let mem = session.memory.as_ref().unwrap();
+        eprintln!(
+            "ros-madair-mcp: memory: {} ({} remembered fact(s); {})",
+            dir.display(),
+            mem.facts().len(),
+            if mem.signed() { "signed" } else { "UNSIGNED: no --memory-key" }
+        );
+    }
     eprintln!(
         "ros-madair-mcp: {} layer(s), {} model(s); serving on stdio",
         config.layers.len(),
@@ -70,7 +91,7 @@ fn main() {
     );
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    if let Err(e) = protocol::serve(&session, stdin.lock(), stdout.lock()) {
+    if let Err(e) = protocol::serve(&mut session, stdin.lock(), stdout.lock()) {
         eprintln!("ros-madair-mcp: {e}");
         std::process::exit(1);
     }

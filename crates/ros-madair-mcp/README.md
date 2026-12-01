@@ -3,7 +3,7 @@
 An MCP server over a Rós Madair head. A model that has never seen the head
 queries it by guessing names; the server resolves the guesses or asks.
 
-Six tools. `overview`, `query`, `browse`, `get` start from a kind of record
+Six tools (seven with `--memory`). `overview`, `query`, `browse`, `get` start from a kind of record
 and a filter; `find` and `scene` start from a record's NAME, for a caller that
 uses the head as a memory (see "By name" below). Design, wire forms and
 measurements: `docs/design/llm-query-resolution.md`.
@@ -143,6 +143,29 @@ the events linked to it, optionally cut to a date window. The answer is cut to
 was left out. A name that is not `unique` is not packed: it comes back under
 `unresolved` with its candidates.
 
+`find` takes an optional `"near": <record id or exact name>`: candidates one
+link from that record are listed first and marked. It orders; it never makes an
+answer `unique`.
+
+## Writing: `remember` (only with `--memory`)
+
+```bash
+ros-madair-mcp --layer /data/head --graphs /data/input/graphs --memory /data/players/ysolde [--memory-key /keys/ysolde.key]
+```
+
+A server started with a memory directory has a seventh tool. `remember`
+records facts in a per-player contributing layer over the base (the base is
+never written): a value of a field of an existing record, or a new record.
+Everything is validated against the models and vocabularies first and refused,
+with the reason, rather than adjusted; a write is all or nothing. `forget` and
+`replaces` drop or correct the layer's OWN facts; a base fact cannot be
+retracted. Every read marks what came from the layer (`remembered`), so a
+caller can tell what it was told from what the base holds. Without
+`--memory-key` the layer is unsigned and the server says so; it then opens only
+under a policy that accepts unsigned layers (a strict server refuses the write
+and writes nothing). Without `--memory` the tool does not exist.
+Design and what was built: `docs/design/mcp-remember.md`.
+
 Both apply the tier exactly as the other tools do. Module docs:
 `src/entity.rs`, `src/scene.rs`. A scripted twelve-turn replay with call
 counts, bytes and latencies: `bench/mcp-scene/`.
@@ -150,7 +173,7 @@ counts, bytes and latencies: `bench/mcp-scene/`.
 ## Tests
 
 ```bash
-cargo test --release -j2 -p ros-madair-mcp --lib --test fields --test tools --test stdio --test scene
+cargo test --release -j2 -p ros-madair-mcp --lib --test fields --test tools --test stdio --test scene --test memory
 ```
 
 `tests/stdio.rs` spawns the binary against a head emitted in the test and

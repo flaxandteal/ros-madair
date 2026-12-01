@@ -224,6 +224,13 @@ pub struct Session {
     scopes: RefCell<HashMap<String, Rc<Scope>>>,
     labels: OnceCell<HashMap<String, String>>,
     excluded: OnceCell<HashSet<String>>,
+    /// The layers the server was opened on (a memory overlay is stacked on
+    /// these) and the policy they were judged by, for [`reload`](Self::reload).
+    base_layers: Vec<PathBuf>,
+    policy: TrustPolicy,
+    /// The memory directory, when the server was started with one
+    /// ([`attach_memory`](Self::attach_memory)). `None` = read-only.
+    pub memory: Option<crate::memory::Memory>,
 }
 
 fn slugify(name: &str) -> String {
@@ -387,7 +394,51 @@ impl Session {
             scopes: RefCell::new(HashMap::new()),
             labels: OnceCell::new(),
             excluded: OnceCell::new(),
+            base_layers: config.layers.clone(),
+            policy: config.policy.clone(),
+            memory: None,
         })
+    }
+
+    /// Open the base layers, with `overlay` (a memory generation) on top when
+    /// given, under the SAME policy the server was started with.
+    pub(crate) fn open_with(&self, overlay: Option<&Path>) -> Result<DuckReader, String> {
+        let mut refs: Vec<&Path> = self.base_layers.iter().map(PathBuf::as_path).collect();
+        refs.extend(overlay);
+        DuckReader::open_layers_with_policy(&refs, &self.policy).map_err(|e| match overlay {
+            Some(_) => format!(
+                "the stack does not open with the memory layer on it: {e} (an unsigned memory layer needs a policy that accepts unsigned layers; a signed one needs its key among the accepted signers)"
+            ),
+            None => e.to_string(),
+        })
+    }
+
+    /// Read through `reader` from now on, and drop what was derived from the
+    /// old reader's records (model counts, which fields take a text filter,
+    /// the per-field vocabulary scopes). The vocabulary and the label map are
+    /// the base's and are kept.
+    pub(crate) fn install(&mut self, reader: DuckReader, overlay: Option<&Path>) {
+        let counts: HashMap<String, u64> = match reader.models(None) {
+            SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => {
+                list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
+            }
+        };
+        for model in &mut self.models {
+            model.records = counts.get(&model.graph_id).copied();
+            for field in &mut model.fields {
+                field.text = ros_madair_handlers::text::is_text_datatype(&field.datatype)
+                    && reader.text_indexes_field(&model.graph_id, &field.node_id);
+            }
+        }
+        self.reader = reader;
+        self.layer_names = self.base_layers.iter().chain(overlay.map(Path::to_path_buf).iter()).map(|p| p.display().to_string()).collect();
+        self.scopes.borrow_mut().clear();
+    }
+
+    /// The base URI the first base layer's manifest states, if it has one.
+    pub fn base_uri(&self) -> Option<String> {
+        let bytes = self.reader.layer_trust().first()?.manifest_bytes()?;
+        serde_json::from_slice::<Value>(bytes).ok()?["base_uri"].as_str().map(String::from)
     }
 
     /// Turn the semantic channel on with `embedder`, if a layer carries term

@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "An MCP server (stdio) over a Rós Madair head: six tools (overview, query, browse, get, find, scene) that accept guessed names for models, fields, concepts and records and resolve them server side."
+description = "An MCP server (stdio) over a Rós Madair head: six read tools (overview, query, browse, get, find, scene) that accept guessed names for models, fields, concepts and records and resolve them server side, and an opt-in write tool (remember) that keeps a per-player layer."
 
 [lib]
 name = "ros_madair_mcp"
@@ -26,6 +26,11 @@ ros-madair-compile = { path = "../ros-madair-compile", version = "0.1.0-alpha.34
 ros-madair-handlers = { path = "../ros-madair-handlers", version = "0.1.0-alpha.34" }
 ros-madair-resolve = { path = "../ros-madair-resolve", version = "0.1.0-alpha.34" }
 alizarin-core.workspace = true
+# `remember` (a server started with --memory) re-emits its overlay with the
+# real emitter and signs it.
+ros-madair-emit = { path = "../ros-madair-emit", version = "0.1.0-alpha.34" }
+# Deterministic (v5) ids for remembered records and tiles.
+uuid = { version = "1", features = ["v5"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The term-vector contract (`Embedder`, the vector space a head's
@@ -47,7 +52,6 @@ name = "term_vectors_dump"
 required-features = ["vectors"]
 
 [dev-dependencies]
-ros-madair-emit = { path = "../ros-madair-emit", version = "0.1.0-alpha.34" }
 # The fixture head's hand-written concept catalogue (as the reader's own facet
 # tests write theirs).
 duckdb = { version = "1", features = ["bundled"] }
