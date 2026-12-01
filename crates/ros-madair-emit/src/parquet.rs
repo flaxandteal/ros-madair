@@ -216,7 +216,7 @@ pub struct ParquetModelSummary {
     pub edges: usize,
     /// Melted concept rows written to `concepts_<slug>.parquet` (one per node value).
     pub concepts: usize,
-    /// Melted ordered (date/edtf) rows written to `ordered_<slug>.parquet`.
+    /// Melted ordered (date/edtf/number) rows written to `ordered_<slug>.parquet`.
     pub ordered: usize,
     /// Grid-cell edge rows written to `grid_<slug>.parquet` (one per geo resource).
     pub grid: usize,
@@ -999,8 +999,18 @@ fn append_resource_rows(
     // prunes instead of scanning the geo-clustered tile row.
     // (resource, tile, nodegroup, node, concept_id)
     let mut concept_rows: Vec<(String, Option<String>, String, String, String)> = Vec::new();
-    // (resource, tile, nodegroup, node, q_ordered)
-    let mut ordered_rows: Vec<(String, Option<String>, String, String, i64)> = Vec::new();
+    // (resource, tile, nodegroup, node, q_lo, q_hi, approximate, uncertain)
+    #[allow(clippy::type_complexity)]
+    let mut ordered_rows: Vec<(
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        bool,
+        bool,
+    )> = Vec::new();
     for tile in tiles {
         // Tier FIELD CUT: a tile whose nodegroup is excluded (e.g. `contacts`,
         // `keyholders`) is dropped whole — no tile row, no melted concept/ordered rows,
@@ -1057,17 +1067,33 @@ fn append_resource_rows(
             match spec.class {
                 IndexClass::Ordered => {
                     // EVERY ordered node melts (not just the first): one row per node
-                    // in the ordered store, sorted (node_id, q_ordered) so a range
-                    // predicate zone-map-prunes instead of scanning q_ordered across
-                    // the geo-clustered tile row. Keys are RAW; the emitter owns the
+                    // in the ordered store, sorted (node_id, q_lo, q_hi) so a range
+                    // predicate zone-map-prunes instead of scanning across the
+                    // geo-clustered tile row. Keys are RAW; the emitter owns the
                     // quantizer per IndexClass::Ordered's contract — date/edtf →
-                    // days-from-civil, number → fixed-point (RM owns `number`;
-                    // alizarin-core does not classify it).
+                    // the days the value covers (`date_bounds`, the ONE reading the
+                    // query side also uses), number → fixed-point with
+                    // q_lo = q_hi (RM owns `number`; alizarin-core does not
+                    // classify it).
                     let q = match node.datatype.as_str() {
-                        "date" | "edtf" => spec
-                            .keys
-                            .first()
-                            .and_then(|k| alizarin_core::quantize::quantize_date(k)),
+                        "date" | "edtf" => {
+                            // Counted here: past the tier's row cut (the caller) and
+                            // field cut (the `continue` above), so an excluded field
+                            // or record leaves no count and no example.
+                            let bounds = spec
+                                .keys
+                                .first()
+                                .and_then(|k| ros_madair_handlers::date_bounds(k));
+                            stage.date_coverage.record(
+                                &graph.graphid,
+                                node_id,
+                                &tile.nodegroup_id,
+                                &node.datatype,
+                                value,
+                                bounds.is_some(),
+                            );
+                            bounds.map(|b| (b.lower, b.upper, b.approximate, b.uncertain))
+                        }
                         "number" => {
                             let decimals =
                                 ros_madair_handlers::number_scale(node_config_value(node).as_ref());
@@ -1075,16 +1101,20 @@ fn append_resource_rows(
                                 .first()
                                 .and_then(|k| k.parse::<f64>().ok())
                                 .and_then(|v| ros_madair_handlers::quantize_number(v, decimals))
+                                .map(|q| (Some(q), Some(q), false, false))
                         }
                         _ => None,
                     };
-                    if let Some(q) = q {
+                    if let Some((lo, hi, approximate, uncertain)) = q {
                         ordered_rows.push((
                             tile.resourceinstance_id.clone(),
                             tile.tileid.clone(),
                             tile.nodegroup_id.clone(),
                             node_id.clone(),
-                            q,
+                            lo,
+                            hi,
+                            approximate,
+                            uncertain,
                         ));
                     }
                 }
@@ -1213,11 +1243,20 @@ fn append_resource_rows(
             .concepts
             .append_row(params![model_slug, resource, tile, ng, node, concept, seq])?;
     }
-    for (resource, tile, ng, node, q) in &ordered_rows {
+    for (resource, tile, ng, node, lo, hi, approximate, uncertain) in &ordered_rows {
         let seq = stage.next_seq();
-        stage
-            .ordered
-            .append_row(params![model_slug, resource, tile, ng, node, q, seq])?;
+        stage.ordered.append_row(params![
+            model_slug,
+            resource,
+            tile,
+            ng,
+            node,
+            lo,
+            hi,
+            approximate,
+            uncertain,
+            seq
+        ])?;
     }
     Ok(())
 }
@@ -1253,6 +1292,80 @@ pub(crate) struct StageAppenders<'a> {
     appended_resources: usize,
     /// Next `seq` value (stage-wide, strictly increasing across all tables).
     seq: u64,
+    /// What could and could not be indexed, per dated field (`Manifest::date_coverage`).
+    date_coverage: DateCoverageCounts,
+}
+
+/// Per `(graph, node)` counts of `date` / `edtf` values seen and values that
+/// `ros_madair_handlers::date_bounds` could not read, with a few examples.
+#[derive(Default)]
+pub(crate) struct DateCoverageCounts {
+    fields: std::collections::BTreeMap<(String, String), DateCoverageCount>,
+}
+
+struct DateCoverageCount {
+    nodegroup_id: String,
+    datatype: String,
+    values: u64,
+    unindexed: u64,
+    /// The lexicographically smallest distinct unindexed values: independent of
+    /// ingest order, so the manifest (and the snapshot id) is reproducible.
+    examples: std::collections::BTreeSet<String>,
+}
+
+impl DateCoverageCounts {
+    fn record(
+        &mut self,
+        graph_id: &str,
+        node_id: &str,
+        nodegroup_id: &str,
+        datatype: &str,
+        value: &serde_json::Value,
+        indexed: bool,
+    ) {
+        let field = self
+            .fields
+            .entry((graph_id.to_string(), node_id.to_string()))
+            .or_insert_with(|| DateCoverageCount {
+                nodegroup_id: nodegroup_id.to_string(),
+                datatype: datatype.to_string(),
+                values: 0,
+                unindexed: 0,
+                examples: Default::default(),
+            });
+        field.values += 1;
+        if indexed {
+            return;
+        }
+        field.unindexed += 1;
+        let example: String = match value {
+            serde_json::Value::String(s) => s.chars().take(64).collect(),
+            other => other.to_string().chars().take(64).collect(),
+        };
+        if field.examples.len() < ros_madair_format::DATE_COVERAGE_EXAMPLES
+            || field.examples.last().is_some_and(|last| example < *last)
+        {
+            field.examples.insert(example);
+            if field.examples.len() > ros_madair_format::DATE_COVERAGE_EXAMPLES {
+                field.examples.pop_last();
+            }
+        }
+    }
+
+    pub(crate) fn into_manifest(self) -> Vec<ros_madair_format::DateCoverage> {
+        self.fields
+            .into_iter()
+            .map(|((graph_id, node_id), c)| ros_madair_format::DateCoverage {
+                graph_id,
+                node_id,
+                nodegroup_id: c.nodegroup_id,
+                datatype: c.datatype,
+                values: c.values,
+                unindexed: c.unindexed,
+                examples: c.examples.into_iter().collect(),
+            })
+            .collect()
+    }
 }
 
 impl<'a> StageAppenders<'a> {
@@ -1268,6 +1381,7 @@ impl<'a> StageAppenders<'a> {
             text_docs: stage.conn.appender("text_docs_stage")?,
             appended_resources: 0,
             seq: 0,
+            date_coverage: DateCoverageCounts::default(),
         })
     }
 
@@ -1293,8 +1407,9 @@ impl<'a> StageAppenders<'a> {
     /// Flush every pending row and release the appenders. Must run (and succeed)
     /// before the stage is queried; an un-finished drop would flush silently,
     /// swallowing any error.
-    fn finish(mut self) -> Result<(), EmitError> {
-        self.flush()
+    fn finish(mut self) -> Result<Vec<ros_madair_format::DateCoverage>, EmitError> {
+        self.flush()?;
+        Ok(self.date_coverage.into_manifest())
     }
 }
 
@@ -1350,7 +1465,8 @@ impl TileStage {
                nodegroup_id VARCHAR, node_id VARCHAR, concept_id VARCHAR, seq UBIGINT);
              CREATE TABLE ordered_stage (
                model_slug VARCHAR, resource_id VARCHAR, tile_id VARCHAR,
-               nodegroup_id VARCHAR, node_id VARCHAR, q_ordered BIGINT, seq UBIGINT);
+               nodegroup_id VARCHAR, node_id VARCHAR, q_lo BIGINT, q_hi BIGINT,
+               approximate BOOLEAN, uncertain BOOLEAN, seq UBIGINT);
              CREATE TABLE resources_stage (
                model_slug VARCHAR, resource_id VARCHAR, graph_id VARCHAR,
                legacyid VARCHAR, descriptor VARCHAR, cluster_key UBIGINT,
@@ -1539,13 +1655,16 @@ impl TileStage {
             .map_err(|e| format!("duckdb COPY (concepts): {e}"))?;
         let concepts = count("SELECT count(*) FROM concepts_stage WHERE model_slug = ?")? as usize;
 
-        // Melted ordered store: one row per (tile, date/edtf node, quantized value), sorted
-        // (node_id, q_ordered) so a Range predicate prunes instead of scanning the tile row.
+        // Melted ordered store (FORMAT_VERSION 8): one row per (tile, ordered node, value)
+        // with the value's lower and upper bound, sorted (node_id, q_lo, q_hi) so a Range
+        // predicate prunes instead of scanning the tile row. `q_hi` follows `q_lo` closely
+        // for dated values (and equals it for numbers), so its row-group min/max are
+        // near-sorted too and the `q_hi >= lo` half of an overlap test also prunes.
         let ordered_path = sibling("ordered");
         self.conn
             .execute_batch(&format!(
-                "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, q_ordered \
-                 FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, q_ordered, resource_id, tile_id, nodegroup_id, seq) \
+                "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, q_lo, q_hi, approximate, uncertain \
+                 FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, q_lo, q_hi, resource_id, tile_id, nodegroup_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 ordered_path.display()
             ))
@@ -2179,7 +2298,30 @@ pub fn emit_parquet_with_progress(
         }
     }
     // Commit the last partial batch before the stage is read by `write_model`.
-    appenders.finish()?;
+    let date_coverage = appenders.finish()?;
+    // Always said, on stderr, when a dated value was left out of the ordered store:
+    // an emit that quietly drops a tenth of a field's dates is the failure this is for.
+    for c in date_coverage.iter().filter(|c| c.unindexed > 0) {
+        let alias = models
+            .iter()
+            .find(|m| m.graph.graphid == c.graph_id)
+            .and_then(|m| m.graph.get_node_by_id(&c.node_id))
+            .and_then(|n| n.alias.clone())
+            .unwrap_or_else(|| c.node_id.clone());
+        eprintln!(
+            "ros-madair-emit: {} of {} {} values of '{alias}' (graph {}) are not in the ordered \
+             store: only YYYY[-MM[-DD]] is readable yet (e.g. {})",
+            c.unindexed,
+            c.values,
+            c.datatype,
+            c.graph_id,
+            c.examples
+                .iter()
+                .map(|e| format!("{e:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     // The tier's vocabulary cut: declared collections of the remaining fields,
     // plus what the staged concept store (already past the row and field cuts)
     // holds under fields that declare no collection. DFS numbers are not
@@ -2293,6 +2435,7 @@ pub fn emit_parquet_with_progress(
             max_result_rows: 1000,
             max_group_count: 500,
         },
+        date_coverage,
     };
     manifest.snapshot_id = ros_madair_format::snapshot_id(
         &manifest.artifacts,

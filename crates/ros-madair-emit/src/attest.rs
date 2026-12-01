@@ -292,6 +292,7 @@ pub fn seal_and_sign(
                 max_result_rows: 1000,
                 max_group_count: 500,
             },
+            date_coverage: Vec::new(),
         },
     };
     // Rebuild the self-describing parts so verify_head recomputes to this id.

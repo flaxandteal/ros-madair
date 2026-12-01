@@ -285,7 +285,8 @@ fn tile_row_parquet_carries_promoted_columns_and_chunks() {
         "q_ordered is no longer a tile-row column — it melts into the ordered store"
     );
 
-    // q_ordered now lives in the melted ordered store (sorted node_id, q_ordered).
+    // The date lives in the melted ordered store (sorted node_id, q_lo, q_hi), as
+    // the days it covers: `q_lo`..=`q_hi`, with the two qualifier flags (format 8).
     let ordered_path = path.with_file_name(format!("ordered_{}.parquet", talk.graph_id));
     assert!(
         ordered_path.exists(),
@@ -294,6 +295,7 @@ fn tile_row_parquet_carries_promoted_columns_and_chunks() {
     );
     let (obatches, _) = read_all(&ordered_path);
     let mut q_by_res: HashMap<String, i64> = HashMap::new();
+    let mut hi_by_res: HashMap<String, i64> = HashMap::new();
     for b in &obatches {
         let rid = col(b, "resource_id")
             .as_any()
@@ -303,18 +305,36 @@ fn tile_row_parquet_carries_promoted_columns_and_chunks() {
             .as_any()
             .downcast_ref::<StringArray>()
             .unwrap();
-        let q = col(b, "q_ordered")
+        assert!(
+            b.schema().column_with_name("q_ordered").is_none(),
+            "format 8 renamed q_ordered to q_lo"
+        );
+        let q = col(b, "q_lo")
             .as_any()
             .downcast_ref::<Int64Array>()
             .unwrap();
+        let hi = col(b, "q_hi")
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        for flag in ["approximate", "uncertain"] {
+            let f = col(b, flag)
+                .as_any()
+                .downcast_ref::<arrow::array::BooleanArray>()
+                .unwrap_or_else(|| panic!("{flag} is a BOOLEAN column"));
+            assert!((0..b.num_rows()).all(|i| f.is_valid(i) && !f.value(i)), "{flag}");
+        }
         for i in 0..b.num_rows() {
             if ng.value(i) == FOUNDED_NG && q.is_valid(i) {
                 q_by_res.insert(rid.value(i).to_string(), q.value(i));
+                hi_by_res.insert(rid.value(i).to_string(), hi.value(i));
             }
         }
     }
 
-    // The date node's q_ordered is exactly the head's day-quantization.
+    // A full day is a point: q_hi = q_lo.
+    assert_eq!(q_by_res, hi_by_res);
+    // The date node's q_lo is exactly the head's day-quantization.
     assert_eq!(q_by_res.get(R_POINT).copied(), quantize_date("2005-06-01"));
     assert_eq!(q_by_res.get(R_LSHAPE).copied(), quantize_date("2018-03-15"));
     assert_eq!(q_by_res.get(R_FAR).copied(), quantize_date("1850-01-01"));
@@ -329,21 +349,23 @@ fn tile_row_parquet_carries_promoted_columns_and_chunks() {
         );
     }
 
-    // The ordered store's footer carries row-group zone-map stats on q_ordered.
+    // The ordered store's footer carries row-group zone-map stats on both bounds.
     let file = std::fs::File::open(&ordered_path).unwrap();
     let meta = SerializedFileReader::new(file).unwrap().metadata().clone();
     assert!(meta.num_row_groups() >= 1);
-    let has_qstats = (0..meta.num_row_groups()).any(|g| {
-        let rg = meta.row_group(g);
-        (0..rg.num_columns()).any(|c| {
-            let cc = rg.column(c);
-            cc.column_path().string() == "q_ordered" && cc.statistics().is_some()
-        })
-    });
-    assert!(
-        has_qstats,
-        "the melted ordered store's q_ordered must carry row-group zone-map stats"
-    );
+    for bound in ["q_lo", "q_hi"] {
+        let has_qstats = (0..meta.num_row_groups()).any(|g| {
+            let rg = meta.row_group(g);
+            (0..rg.num_columns()).any(|c| {
+                let cc = rg.column(c);
+                cc.column_path().string() == bound && cc.statistics().is_some()
+            })
+        });
+        assert!(
+            has_qstats,
+            "the melted ordered store's {bound} must carry row-group zone-map stats"
+        );
+    }
 
     // Optional: drop the emitted file where a DuckDB smoke-check can read it.
     if let Ok(dst) = std::env::var("RM_PARQUET_OUT") {

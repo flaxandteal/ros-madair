@@ -229,7 +229,7 @@ fn index_on_is_deterministic_and_changes_nothing_else() {
     // The manifest lists the text store, at the unchanged format version.
     let m: serde_json::Value =
         serde_json::from_slice(&std::fs::read(a.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(m["format_version"], 7);
+    assert_eq!(m["format_version"], 8);
     assert!(m["artifacts"]
         .as_array()
         .unwrap()

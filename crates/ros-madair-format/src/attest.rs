@@ -1175,6 +1175,7 @@ mod tests {
                 max_result_rows: 1,
                 max_group_count: 1,
             },
+            date_coverage: Vec::new(),
         };
         m.snapshot_id = derive_snapshot_id(&m.artifacts, &manifest_digest_bytes(&m).unwrap());
         m

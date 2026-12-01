@@ -750,7 +750,7 @@ fn schema_sort_and_manifest_listing() {
 
     // Listed and hashed in the manifest like any artifact; no version bump.
     let m = manifest(&out);
-    assert_eq!(m["format_version"], 7);
+    assert_eq!(m["format_version"], 8);
     let entry = m["artifacts"]
         .as_array()
         .unwrap()
