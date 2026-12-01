@@ -776,7 +776,13 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 /// The snapshot id of the corpus emitted UNTIERED (flat layout) by the emitter
 /// at 94a8e49, before the cuts this file tests. None of them may change an
 /// untiered head by a byte.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "a0bf1dc1200b74e8";
+///
+/// It was `a0bf1dc1200b74e8` at 94a8e49. The only change since is to the text
+/// stores: their footer now lists the fields they index (`rm.text.fields`), so
+/// `text_*.parquet` differ by that key and the id with them. No other file of
+/// an emitted head changed (compared file by file on a 20,000-resource head:
+/// `bench/wasm-browser`).
+const SNAPSHOT_UNTIERED_BEFORE: &str = "1d5d787e5bda1a22";
 
 #[test]
 fn untiered_bytes_are_unchanged() {
