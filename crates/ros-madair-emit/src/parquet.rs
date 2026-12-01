@@ -2232,6 +2232,12 @@ pub fn emit_parquet_with_progress(
     drop(stage);
     let _ = fs::remove_dir_all(&scratch);
 
+    // The optional term vectors (`terms_vectors.parquet`): one per string this
+    // head carries, derived from the vocabulary files written above and the
+    // tier's remaining fields. Written only when a model is configured; a
+    // `*.parquet` in `out`, so the manifest below lists it.
+    crate::vectors::emit_step(out, &models, tier)?;
+
     // Self-describing manifest (A6/I6/P17) — retires the JS-hand-crafted one for
     // the on-device path. Same derivation as the sqlite head: a real snapshot_id
     // over the content-file hashes plus the manifest itself, the ACTUAL handler

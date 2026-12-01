@@ -92,6 +92,7 @@ mod manifest;
 mod parquet;
 mod text;
 mod tiervocab;
+pub mod vectors;
 
 #[cfg(feature = "attest")]
 pub use attest::{seal_and_sign, sign_head, sign_slice, verify_head, SigningIdentity};
@@ -144,3 +145,4 @@ pub use crate::parquet::{
     ParquetModelSummary, TierFilter,
 };
 pub use crate::text::TextIndexConfig;
+pub use ros_madair_format::TERM_VECTORS_FILE;
