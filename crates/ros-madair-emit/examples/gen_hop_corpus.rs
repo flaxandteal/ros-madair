@@ -184,7 +184,7 @@ impl M {
     /// (alias, datatype) of every non-root node, in node-index order.
     fn nodes(self) -> Vec<(&'static str, &'static str)> {
         let l = "resource-instance-list";
-        match self {
+        let nodes = match self {
             M::Building => vec![
                 ("footprint", "geojson-feature-collection"),
                 ("role", "concept"),
@@ -207,10 +207,60 @@ impl M {
             ],
             M::Sense => vec![("gloss_text", "string"), ("gloss", l), ("example", l)],
             M::Example => vec![("text", "string"), ("contributor", l)],
+        };
+        // `--dates`: appended AFTER the fixed nodes, so every existing node id is
+        // unchanged and a corpus generated without the flag is byte-identical.
+        let mut nodes = nodes;
+        if DATES.load(std::sync::atomic::Ordering::Relaxed) {
+            match self {
+                M::Building => nodes.push(("built", "edtf")),
+                M::Person => {
+                    nodes.push(("born", "date"));
+                    nodes.push(("height", "number"));
+                }
+                _ => {}
+            }
         }
+        nodes
     }
     fn node_index(self, alias: &str) -> usize {
         self.nodes().iter().position(|(a, _)| *a == alias).unwrap() + 1
+    }
+}
+
+/// Set by `--dates`: Building gains `built` (edtf), Person gains `born` (date)
+/// and `height` (number). Values come from their own generator, so the rest of
+/// the corpus (every id, link and count) is the same with and without the flag.
+static DATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn year4(y: i64) -> String {
+    format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs())
+}
+
+/// One `built` value: years -1200 to 812 (the consumer's chronology). About half
+/// bare years, a fifth year-months, a fifth days, and 12% in EDTF forms that are
+/// not plain `YYYY[-MM[-DD]]` (seasons, qualifiers, unspecified digits, intervals).
+fn edtf_val(rng: &mut Rng) -> String {
+    let y = rng.range(0, 2012) as i64 - 1200;
+    let (mo, d) = (rng.range(1, 12), rng.range(1, 28));
+    let r = rng.f();
+    if r < 0.50 {
+        year4(y)
+    } else if r < 0.70 {
+        format!("{}-{mo:02}", year4(y))
+    } else if r < 0.88 {
+        format!("{}-{mo:02}-{d:02}", year4(y))
+    } else {
+        match rng.below(8) {
+            0 => format!("{}-21", year4(y)),
+            1 => format!("{}~", year4(y)),
+            2 => format!("{}?", year4(y)),
+            3 => format!("{}XX", &year4(y)[..year4(y).len() - 2]),
+            4 => format!("{}/{}", year4(y), year4(y + 12)),
+            5 => format!("../{}", year4(y)),
+            6 => format!("{}-{mo:02}~", year4(y)),
+            _ => format!("{}-01/{}", year4(y), year4(y + 10)),
+        }
     }
 }
 
@@ -418,6 +468,7 @@ fn main() -> std::io::Result<()> {
                 i += 1;
                 seed = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(42);
             }
+            "--dates" => DATES.store(true, std::sync::atomic::Ordering::Relaxed),
             other => {
                 eprintln!("unknown arg {other}");
                 std::process::exit(2);
@@ -426,7 +477,7 @@ fn main() -> std::io::Result<()> {
         i += 1;
     }
     let (Some(edges_target), Some(out)) = (edges_target, out) else {
-        eprintln!("usage: gen_hop_corpus --edges N --out DIR [--seed 42]");
+        eprintln!("usage: gen_hop_corpus --edges N --out DIR [--seed 42] [--dates]");
         std::process::exit(2);
     };
 
@@ -469,12 +520,15 @@ fn main() -> std::io::Result<()> {
     let mut c1_shelters_in_box: u64 = 0;
 
     let model_rng = |m: M| Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(m.tag() as u64));
+    let dates = DATES.load(std::sync::atomic::Ordering::Relaxed);
+    let date_rng = |m: M| Rng::new(seed.wrapping_mul(7919).wrapping_add(1000 + m.tag() as u64));
 
     // --- Building ---
     {
         let m = M::Building;
         let mut rng = model_rng(m);
         let mut w = ResWriter::new(&resources, m)?;
+        let mut drng = date_rng(m);
         let mut nodes = BufWriter::new(File::create(csv.join("nodes_Building.csv"))?);
         writeln!(nodes, "id,name,role,lng,lat")?;
         let wsum: f64 = CENTRES.iter().map(|c| c.2).sum();
@@ -524,6 +578,9 @@ fn main() -> std::io::Result<()> {
                 vals.push((4, links_val(M::Policy, &ins)));
                 b_has_insured[i] = true;
             }
+            if dates {
+                vals.push((5, format!("\"{}\"", edtf_val(&mut drng))));
+            }
             w.push(&resource_json(m, i, &name, &vals))?;
             writeln!(nodes, "{},{name},{role},{lng},{lat}", m.rid(i))?;
             for t in &kh {
@@ -550,6 +607,7 @@ fn main() -> std::io::Result<()> {
         let mut rng = model_rng(m);
         let mut w = ResWriter::new(&resources, m)?;
         let mut nodes = simple_nodes(&csv, m)?;
+        let mut drng = date_rng(m);
         for i in 0..n(m) {
             let k_mo = rng.range(0, 2);
             let mo = distinct_picks(&mut rng, n(M::Organisation), k_mo, None);
@@ -573,6 +631,11 @@ fn main() -> std::io::Result<()> {
             }
             if !lives.is_empty() {
                 vals.push((4, links_val(M::Building, &lives)));
+            }
+            if dates {
+                let (y, mo, d) = (drng.range(1900, 2010), drng.range(1, 12), drng.range(1, 28));
+                vals.push((5, format!("\"{y:04}-{mo:02}-{d:02}\"")));
+                vals.push((6, format!("{:.1}", 140.0 + drng.below(601) as f64 / 10.0)));
             }
             w.push(&resource_json(m, i, &name, &vals))?;
             writeln!(nodes, "{},{name}", m.rid(i))?;
