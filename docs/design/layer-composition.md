@@ -125,3 +125,30 @@ rule is broken. The check is one query at open over the per-layer tile sources: 
 reported as `(nodegroup_id, layers, resources)`. Only the overlays are scanned in full (two
 columns); the base is probed. It needs the per-layer sources kept on the reader after open,
 which they are not today.
+
+## Decision (2026-12-01): each layer declares how it composes — provisional
+
+Decided by the owner, with the stated reservation that this "might not be the best plan":
+**return to it** before the layering semantics are treated as settled or relied on by a
+release note.
+
+- A layer declares one of two modes in its manifest. A **contributing** layer composes by
+  tile, as alizarin does (cardinality-n: distinct tile ids all survive; the same tile id
+  replaces; cardinality-1: topmost per `(nodegroup, parent tile)`, children re-parented).
+  An **edit** layer replaces a resource's whole nodegroup, as the reader does today, which
+  is the only way a stack can remove an entry.
+- A manifest that declares nothing keeps today's behaviour (edit).
+- `hydrate_layers` and the query views must then give the same answer for the same stack.
+
+Why it is provisional, and what to weigh when returning to it:
+
+- Two rules in one stack is more to explain and to get wrong; a single rule with an
+  explicit removal marker (a tombstone tile) would be simpler to state, at the cost of a
+  new tile kind that alizarin does not have.
+- The mode is per layer, but the need may be per nodegroup or per field (one owner's layer
+  may contribute to some lists and correct others).
+- Per-tile shadowing needs the tile id in every derived store. The text postings do not
+  carry it, so this is a format change (it can share the format 8 bump while that is
+  unreleased).
+- Layered reads were made faster under the current rule; the tile-keyed rule is unmeasured.
+- Consumers that compose before emit (cairn-world) are unaffected either way.
