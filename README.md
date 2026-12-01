@@ -328,6 +328,18 @@ This section is deliberately blunt: the spatial layer and the Aonach Mór
 "Responder" enrichment were explored iteratively and are **not settled**. Read
 this before building on either.
 
+- **Layer precedence is positional, not by authority.** In a stack the topmost
+  layer holding any tile for a `(resource_id, nodegroup_id)` pair hides every
+  lower layer's tiles for that pair: the whole nodegroup of that resource, all of
+  its tiles, with no merge of individual fields or values. The order is the order
+  the reader was opened with, one order for the whole stack. There is no rule of
+  the form "layer F is authoritative for cost, layer O for status". Two owners
+  can therefore share a resource only if their facts sit in *different
+  nodegroups*; if both write the same nodegroup, whichever is higher in the stack
+  replaces the other entirely. This is a modelling constraint to settle when the
+  models are cut, not something the reader can resolve later. (Models and
+  resources themselves do compose across layers: each is the union of the
+  nodegroups and tiles the stacked layers hold.)
 - **Spatial ownership is UNDECIDED — and the shipped code conflicts with the
   recorded decision.** An earlier decision (memory `spatial-via-flatbush-not-
   geoclustering`) said spatial is *not* RM's job: a standalone R-tree (flatbush)
