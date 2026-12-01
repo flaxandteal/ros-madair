@@ -747,6 +747,8 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
     })
     .expect_err("no such field");
     assert!(!format!("{err:?}").contains(NG_SECRET), "{err:?}");
+    // The wording a consumer sees: with the cut graph the field is unknown…
+    assert_eq!(err.to_string(), "compile: unknown path alias 'zqnodealias_concept'");
     // With the FULL graph the reader still refuses it, from the manifest.
     let full_graph = load(&building_graph());
     let denied = duck
@@ -761,6 +763,14 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         )
         .expect_err("denied");
     assert!(format!("{denied:?}").contains("out of scope"), "{denied:?}");
+    // …and with the full graph it is the tier refusal, which names the nodegroup.
+    assert_eq!(
+        denied.to_string(),
+        format!(
+            "compile: denied: 'zqnodealias_concept' is out of scope for this tier \
+             (nodegroup '{NG_SECRET}' was excluded at emit)"
+        )
+    );
     // …and a field of the nodegroup BELOW it, which the tier did not list: the
     // manifest records the applied cut. (`Not` so that an empty answer could
     // not pass for a refusal.)
