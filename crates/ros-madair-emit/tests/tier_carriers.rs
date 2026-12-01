@@ -16,8 +16,11 @@
 //! positive control.
 //!
 //! Also pinned: what a tiered head DOES still say about an excluded field (its
-//! nodegroup id, in the manifest's own declaration and in the nodegroup-interval
-//! sidecar) and about an excluded record (its id, as the target of a kept link).
+//! nodegroup id, in the manifest's own declaration and nowhere else) and about
+//! an excluded record (its id, as the target of a kept link).
+//!
+//! The whole-head version of this — every name, label and id a tier excludes,
+//! with the model graphs copied in — is `ros-madair-duck/tests/tier_absence.rs`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -291,9 +294,10 @@ fn per_resource_columns_carry_nothing_of_an_excluded_field_or_model() {
 /// change is a decision:
 ///
 /// - the excluded NODEGROUP id: in `manifest.tier` (the head's declaration of
-///   its own scope) and, when `nodegroup_hierarchical_order` is on, in the
-///   `tiles_<graph>.nodegroup_intervals.json` sidecar, which lists every
-///   nodegroup of the model;
+///   its own scope) only. The `tiles_<graph>.nodegroup_intervals.json` sidecar
+///   (written when `nodegroup_hierarchical_order` is on) lists and numbers the
+///   REMAINING nodegroups, so it gives neither the id nor the count of the
+///   excluded ones;
 /// - the excluded MODEL id: in `manifest.tier`;
 /// - the id of an excluded model's record that a KEPT link field points at: in
 ///   the kept tile's `data` and in the edge stores. The link is the kept
@@ -304,8 +308,13 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
     let sidecar = format!("tiles_{G_BUILDING}.nodegroup_intervals.json");
     assert_eq!(
         files_containing(&tiered, NG_CLOSED),
-        BTreeSet::from(["manifest.json".to_string(), sidecar])
+        BTreeSet::from(["manifest.json".to_string()])
     );
+    let intervals = |head: &Path| -> Value {
+        serde_json::from_slice(&std::fs::read(head.join(&sidecar)).unwrap()).unwrap()
+    };
+    assert_eq!(intervals(&tiered), json!({NG_OPEN: [0, 0]}));
+    assert_eq!(intervals(&_full), json!({NG_OPEN: [0, 0], NG_CLOSED: [1, 1]}));
     assert_eq!(
         files_containing(&tiered, G_PERSON),
         BTreeSet::from(["manifest.json".to_string()])

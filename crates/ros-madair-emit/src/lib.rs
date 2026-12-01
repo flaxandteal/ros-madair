@@ -92,6 +92,7 @@ mod labels;
 mod manifest;
 mod parquet;
 mod text;
+mod tiercut;
 mod tiervocab;
 
 #[cfg(feature = "attest")]
