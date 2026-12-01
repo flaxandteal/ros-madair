@@ -247,3 +247,67 @@ fn descriptions_rank_by_scope_note_and_never_resolve() {
     );
     assert!(describe(&bare, "the precious yellow metal", &all, 5).is_none());
 }
+
+/// **Hidden labels** (`skos:hiddenLabel`: a known misspelling, a legacy name)
+/// are matched exactly as an alternative label is and are never what an item
+/// is called.
+#[test]
+fn a_hidden_label_matches_like_an_alternative_one_and_is_never_the_display_label() {
+    let pref = LabelKind::Preferred;
+    let build = |weak: LabelKind| {
+        Index::build(
+            vec![
+                Item::new("metals").label(pref, "Metals"),
+                // The weak label is stated FIRST, before the preferred one.
+                Item::new("mercury").label(weak, "hydrargyrum").label(pref, "mercury").parent("metals"),
+                Item::new("silver").label(pref, "silver").parent("metals"),
+                // No preferred label: an alternative and a weak one, weak first.
+                Item::new("tin").label(weak, "stannum").label(LabelKind::Alternative, "tin").parent("metals"),
+                // Nothing but the weak label.
+                Item::new("c-lead").label(weak, "plumbum").parent("metals"),
+                Item::new("under-lead").label(pref, "galena").parent("c-lead"),
+            ],
+            &IndexOptions::default(),
+        )
+    };
+    let hidden = build(LabelKind::Hidden);
+    let alt = build(LabelKind::Alternative);
+    let p = Params::default();
+
+    // Matching: the same outcome and the same scores as an alternative label.
+    for guess in ["hydrargyrum", "hydrargirum", "stannum", "plumbum"] {
+        let h = resolve(&hidden, &Guess::new(guess), &p, &all, 20);
+        let a = resolve(&alt, &Guess::new(guess), &p, &all, 20);
+        assert_eq!(h.status, a.status, "{guess}");
+        assert_eq!(ids(&hidden, &h), ids(&alt, &a), "{guess}");
+        let (ch, ca) = (h.candidates[0], a.candidates[0]);
+        assert_eq!((ch.score, ch.leaf, ch.lexical), (ca.score, ca.leaf, ca.lexical), "{guess}");
+        // ...and the candidate says which kind of label it was.
+        let via = &hidden.item(ch.item).labels[ch.via.unwrap()];
+        assert_eq!(via.kind, LabelKind::Hidden, "{guess}");
+        assert_eq!(via.kind.as_str(), "hidden label");
+    }
+    let out = resolve(&hidden, &Guess::new("hydrargyrum"), &p, &all, 20);
+    assert_eq!(out.status, Status::Resolved);
+    assert_eq!(ids(&hidden, &out), ["mercury"]);
+
+    // Display: preferred, else the first label that is not hidden, else the id.
+    let at = |ix: &Index, id: &str| ix.position(id).unwrap();
+    assert_eq!(hidden.label(at(&hidden, "mercury")), "mercury");
+    assert_eq!(hidden.label(at(&hidden, "tin")), "tin");
+    assert_eq!(hidden.label(at(&hidden, "c-lead")), "c-lead", "only hidden labels: shown by id");
+    // (An alternative label in the same position IS a display fallback.)
+    assert_eq!(alt.label(at(&alt, "tin")), "stannum");
+    assert_eq!(alt.label(at(&alt, "c-lead")), "plumbum");
+    // ...including where an item is shown as CONTEXT of another: its path.
+    let under = at(&hidden, "under-lead");
+    for path in hidden.paths(under, 8) {
+        let shown = hidden.render(&path);
+        assert!(!shown.contains("plumbum"), "{shown}");
+        assert!(shown.contains("c-lead"), "{shown}");
+    }
+    // No display label of any item is one of the hidden strings.
+    for i in 0..hidden.len() {
+        assert!(!["hydrargyrum", "stannum", "plumbum"].contains(&hidden.label(i)), "{}", hidden.label(i));
+    }
+}

@@ -18,15 +18,20 @@
 //! read from `RdmConcept::alt_labels` / `scope_note`, which alizarin fills from
 //! a `SkosConcept` (2.0.0-alpha.153 on): every alternative label, and the first
 //! scope note per language. `RdmConcept` has no field for hidden labels, so the
-//! emitter writes no `hidden` row — the kind exists for layers that add them
-//! (see `docs/alizarin-handoff-edtf-skos.md`, section 9).
+//! emitter writes no `hidden` row today — the kind exists for layers that add
+//! them, and for the day alizarin carries them (see
+//! `docs/alizarin-handoff-edtf-skos.md`, section 9). Everything downstream of
+//! that one missing field is in place: [`hidden_labels_of`] is the single place
+//! a concept's hidden labels are read, it returns none, and what it returns is
+//! written as `hidden` rows attached to the catalogue rows like every other
+//! kind (so a tier's vocabulary cut removes them with their concept).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use alizarin_core::rdm_cache::RdmCache;
+use alizarin_core::rdm_cache::{RdmCache, RdmConcept};
 use arrow::array::{Int32Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
@@ -83,6 +88,28 @@ fn real_id(id: &str) -> Option<String> {
     (!id.is_empty() && id != "__pending__").then(|| id.to_string())
 }
 
+/// A concept's hidden labels (`skos:hiddenLabel`: known misspellings and legacy
+/// forms, matched by a resolver and never displayed), as `(language, text)`.
+///
+/// **None today.** alizarin's `RdmConcept` (2.0.0-alpha.153) has no field for
+/// them: `skos_to_rdm_collection` copies a `SkosConcept`'s alternative labels
+/// and drops its hidden ones. The emitter does not go round the cache to fetch
+/// them. When `RdmConcept` gains the field asked for in
+/// `docs/alizarin-handoff-edtf-skos.md` section 9 (`hidden_labels`, shaped as
+/// `alt_labels` is), this body becomes the same flattening the caller does for
+/// `alt_labels`, and nothing else in the workspace has to change.
+///
+/// The tests of this module supply labels here (per concept id) to exercise
+/// everything after this point.
+fn hidden_labels_of(concept: &RdmConcept) -> Vec<(String, String)> {
+    #[cfg(test)]
+    if let Some(injected) = tests::injected_hidden(&concept.id) {
+        return injected;
+    }
+    let _ = concept;
+    Vec::new()
+}
+
 /// Project the catalogue rows into label rows, sorted and de-duplicated.
 /// `collection_labels` supplies each collection's own label per language (the
 /// SKOS forms have that; the `RdmCache` keeps one name only).
@@ -126,6 +153,13 @@ pub(crate) fn build_concept_labels(
                 if !alt.is_empty() {
                     rows.push(row(lang, "alt", alt, None));
                 }
+            }
+        }
+        // No value id, as for an alternative label: a hidden label is a way to
+        // FIND a concept, not a value a tile may store.
+        for (lang, text) in hidden_labels_of(concept) {
+            if !text.is_empty() {
+                rows.push(row(&lang, "hidden", &text, None));
             }
         }
         for (lang, note) in &concept.scope_note {
@@ -249,7 +283,223 @@ pub(crate) fn write_concept_labels(rows: &[LabelRow], path: &Path) -> Result<usi
 mod tests {
     use super::*;
     use alizarin_core::rdm_cache::{RdmCollection, RdmConcept, RdmValue};
+    use std::cell::RefCell;
     use std::collections::HashMap;
+
+    thread_local! {
+        /// Concept id -> the hidden labels [`hidden_labels_of`] gives for it, on
+        /// this test's thread only.
+        static HIDDEN: RefCell<HashMap<String, Vec<(String, String)>>> = RefCell::new(HashMap::new());
+    }
+
+    pub(super) fn injected_hidden(concept_id: &str) -> Option<Vec<(String, String)>> {
+        HIDDEN.with(|h| h.borrow().get(concept_id).cloned())
+    }
+
+    /// State hidden labels as alizarin's cache would if it carried them, for
+    /// the life of the guard.
+    struct Hidden;
+    impl Hidden {
+        fn set(labels: &[(&str, &str, &str)]) -> Hidden {
+            HIDDEN.with(|h| {
+                let mut h = h.borrow_mut();
+                h.clear();
+                for (concept, lang, text) in labels {
+                    h.entry(concept.to_string())
+                        .or_default()
+                        .push((lang.to_string(), text.to_string()));
+                }
+            });
+            Hidden
+        }
+    }
+    impl Drop for Hidden {
+        fn drop(&mut self) {
+            HIDDEN.with(|h| h.borrow_mut().clear());
+        }
+    }
+
+    fn scratch_file(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rm-labels-unit-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Whether any row of the Parquet file at `path`, decoded and cast to text,
+    /// contains `token` (the labels file is zstd: raw bytes show no string).
+    fn file_contains(path: &Path, token: &str) -> bool {
+        let n: i64 = duckdb::Connection::open_in_memory()
+            .unwrap()
+            .query_row(
+                &format!(
+                    "SELECT count(*) FROM read_parquet('{}') t WHERE contains(CAST(t AS VARCHAR), '{token}')",
+                    path.display()
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        n > 0
+    }
+
+    /// `c1: root -> { a -> { x }, b }`, `c2: other -> { y }`.
+    fn two_collections() -> RdmCache {
+        let mut c1 = RdmCollection::with_name("c1".into(), "One".into());
+        c1.add_concept(concept("root", &[], &["a", "b"]));
+        let mut a = concept("a", &["root"], &["x"]);
+        a.alt_labels.insert("en".into(), vec!["ay".into()]);
+        a.scope_note.insert("en".into(), "First.".into());
+        c1.add_concept(a);
+        c1.add_concept(concept("b", &["root"], &[]));
+        c1.add_concept(concept("x", &["a"], &[]));
+        c1.add_concept(concept("orphan", &["root"], &[]));
+        let mut c2 = RdmCollection::with_name("c2".into(), "Two".into());
+        c2.add_concept(concept("other", &[], &["y"]));
+        c2.add_concept(concept("y", &["other"], &[]));
+        let mut cache = RdmCache::new();
+        cache.add_collection(c1);
+        cache.add_collection(c2);
+        cache
+    }
+
+    /// With nothing supplied (alizarin today) there is no `hidden` row, and the
+    /// rows are exactly what they are with the hidden step removed.
+    #[test]
+    fn no_hidden_label_no_hidden_row() {
+        let cache = two_collections();
+        let (catalog, _) = crate::parquet::build_concept_catalog(&cache);
+        let rows = build_concept_labels(&cache, &catalog, &BTreeMap::new());
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r.kind != "hidden"));
+        // Supplying them changes nothing but the hidden rows themselves.
+        let _h = Hidden::set(&[("a", "en", "eh")]);
+        let with = build_concept_labels(&cache, &catalog, &BTreeMap::new());
+        let without: Vec<LabelRow> = with.iter().filter(|r| r.kind != "hidden").cloned().collect();
+        assert_eq!(without, rows);
+        assert_eq!(with.len(), rows.len() + 1);
+    }
+
+    /// Hidden labels become `hidden` rows: after the alternative labels and
+    /// before the note, by language then text, one per distinct text, none for
+    /// an empty one, with the concept's tree columns and no value id.
+    #[test]
+    fn hidden_labels_become_hidden_rows() {
+        let _h = Hidden::set(&[
+            ("a", "ga", "á"),
+            ("a", "en", "eh"),
+            ("a", "en", "ae"),
+            ("a", "en", "eh"),
+            ("a", "en", ""),
+            // The catalogue does not carry this concept (no top concept reaches it).
+            ("orphan", "en", "orfan"),
+            // A concept whose only other label is its preferred one.
+            ("y", "en", "why"),
+        ]);
+        let cache = two_collections();
+        let (catalog, _) = crate::parquet::build_concept_catalog(&cache);
+        let rows = build_concept_labels(&cache, &catalog, &BTreeMap::new());
+        let of = |coll: &str, concept: &str| -> Vec<(&str, &str, &str)> {
+            rows.iter()
+                .filter(|r| r.collection_id == coll && r.concept_id == concept)
+                .map(|r| (r.kind, r.lang.as_str(), r.text.as_str()))
+                .collect()
+        };
+        assert_eq!(
+            of("c1", "a"),
+            vec![
+                ("pref", "en", "A"),
+                ("alt", "en", "ay"),
+                ("hidden", "en", "ae"),
+                ("hidden", "en", "eh"),
+                ("hidden", "ga", "á"),
+                ("note", "en", "First."),
+            ]
+        );
+        assert_eq!(of("c2", "y"), vec![("pref", "en", "Y"), ("hidden", "en", "why")]);
+        assert!(!rows.iter().any(|r| r.concept_id == "orphan" || r.text == "orfan"));
+        for r in rows.iter().filter(|r| r.kind == "hidden") {
+            assert_eq!(r.value_id, None);
+            let pref = rows
+                .iter()
+                .find(|p| p.kind == "pref" && p.collection_id == r.collection_id && p.concept_id == r.concept_id)
+                .unwrap();
+            assert_eq!((&r.parent_id, r.depth), (&pref.parent_id, pref.depth));
+        }
+        // The file takes them with no schema change, in file order.
+        let dir = scratch_file("hidden-rows");
+        let path = dir.join(ros_madair_format::CONCEPT_LABELS_FILE);
+        assert_eq!(write_concept_labels(&rows, &path).unwrap(), rows.len());
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT concept_id, lang, text, value_id IS NULL FROM read_parquet('{}') WHERE kind = 'hidden'",
+                path.display()
+            ))
+            .unwrap();
+        let read: Vec<(String, String, String, bool)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            read,
+            vec![
+                ("a".into(), "en".into(), "ae".into(), true),
+                ("a".into(), "en".into(), "eh".into(), true),
+                ("a".into(), "ga".into(), "á".into(), true),
+                ("y".into(), "en".into(), "why".into(), true),
+            ]
+        );
+
+        // Term vectors: a hidden label is a LABEL-channel string, as an
+        // alternative label is (so it can be matched by meaning); never a note.
+        let mut strings = crate::vectors::TermStrings::default();
+        crate::vectors::vocabulary_term_strings(&dir, &mut strings).unwrap();
+        for t in ["ae", "eh", "á", "why", "ay"] {
+            assert!(strings.labels.contains(t), "{t}");
+            assert!(!strings.notes.contains(t), "{t}");
+        }
+        assert_eq!(strings.notes.iter().collect::<Vec<_>>(), vec!["First."]);
+    }
+
+    /// **Tier cut and absence.** The labels are derived from the tier's kept
+    /// catalogue rows, so the hidden labels of a concept the cut drops are in no
+    /// row and nowhere in the written file; those of a concept it keeps stay.
+    #[test]
+    fn a_tier_cut_takes_a_dropped_concepts_hidden_labels_with_it() {
+        const KEPT: &str = "zzkeptmisspelling";
+        const DROPPED: &str = "zzdroppedmisspelling";
+        const DROPPED_GA: &str = "zzlitriúmícheart";
+        let _h = Hidden::set(&[("x", "en", KEPT), ("y", "en", DROPPED), ("y", "ga", DROPPED_GA)]);
+        let cache = two_collections();
+        let (catalog, _) = crate::parquet::build_concept_catalog(&cache);
+        let none = BTreeMap::new();
+
+        let dir = scratch_file("tier-absence");
+        let full = dir.join("full.parquet");
+        write_concept_labels(&build_concept_labels(&cache, &catalog, &none), &full).unwrap();
+        // The tier's remaining fields declare c1 only; nothing is observed
+        // under a field without a pick-list. c2 goes, whole.
+        let declared: HashSet<String> = ["c1".to_string()].into();
+        let kept = crate::tiervocab::cut_catalog(catalog, &cache, &declared, &HashSet::new());
+        assert!(kept.iter().all(|r| r.collection_id == "c1") && !kept.is_empty());
+        let rows = build_concept_labels(&cache, &kept, &none);
+        let tiered = dir.join("tiered.parquet");
+        write_concept_labels(&rows, &tiered).unwrap();
+
+        for token in [KEPT, DROPPED, DROPPED_GA] {
+            assert!(file_contains(&full, token), "control: {token} is in the untiered labels");
+        }
+        assert!(file_contains(&tiered, KEPT), "a kept concept keeps its hidden label");
+        for token in [DROPPED, DROPPED_GA] {
+            assert!(!rows.iter().any(|r| r.text.contains(token)), "{token} is in a tiered row");
+            assert!(!file_contains(&tiered, token), "{token} is in the tiered labels file");
+            let raw = fs::read(&tiered).unwrap();
+            assert!(!raw.windows(token.len()).any(|w| w == token.as_bytes()), "{token} in raw bytes");
+        }
+        assert!(!rows.iter().any(|r| r.collection_id == "c2"));
+    }
 
     fn concept(id: &str, broader: &[&str], narrower: &[&str]) -> RdmConcept {
         let mut pref_label = BTreeMap::new();

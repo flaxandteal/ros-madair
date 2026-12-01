@@ -122,10 +122,14 @@ pub fn collection_item_id(id: &str) -> String {
 }
 
 impl Vocab {
+    /// A concept's display label: its first preferred label (in the session's
+    /// language order), else its first alternative one. Never a hidden label:
+    /// those are for matching a guess, and a concept with nothing else has no
+    /// display label (callers then show its id).
     pub fn label(&self, id: &str) -> Option<&str> {
         self.concepts
             .get(id)
-            .and_then(|c| c.labels.first())
+            .and_then(|c| c.labels.iter().find(|(k, _)| *k != LabelKind::Hidden))
             .map(|l| l.1.as_str())
     }
 
@@ -699,8 +703,13 @@ impl Session {
             concepts.entry(id).or_default().note = Some(texts.join(" "));
         }
         for info in concepts.values_mut() {
-            // Stable: preferred labels (already language-ranked) before the rest.
-            info.labels.sort_by_key(|(k, _)| *k != LabelKind::Preferred);
+            // Stable: preferred labels (already language-ranked) first, hidden
+            // labels last, so no display fallback ever lands on a hidden one.
+            info.labels.sort_by_key(|(k, _)| match k {
+                LabelKind::Preferred => 0,
+                LabelKind::Hidden => 2,
+                _ => 1,
+            });
         }
         // Parents from the DFS intervals: the nearest enclosing interval. A
         // concept with several rows (one per collection it belongs to) gets a

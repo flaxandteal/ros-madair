@@ -91,7 +91,7 @@ reaches `concept_labels.parquet`:
 | preferred labels | every language |
 | alternative labels (`skos:altLabel`) | all |
 | scope notes (`skos:scopeNote`) | the first per language |
-| hidden labels (`skos:hiddenLabel`) | **none**: alizarin parses them and drops them on the way to its `RdmCache`, which the emitter writes labels from. A `hidden` row can only come from a labels-only overlay |
+| hidden labels (`skos:hiddenLabel`) | **none yet, pending alizarin**: alizarin 153 parses them from SKOS XML and from `SkosCollection` JSON onto its `SkosConcept` and drops them on the way to its `RdmCache` (`RdmConcept` has no field), which the emitter writes labels from. The emitter does not go round the cache. Everything after it is ready (`hidden` rows, tier cut, layers, resolver: matched like an alternative label, never displayed), so they arrive with an alizarin bump; see `docs/alizarin-handoff-edtf-skos.md`, section 9. Until then a `hidden` row can only come from a labels-only overlay |
 | `skos:definition` | none (not read by alizarin) |
 
 - The emitter's own loader for the `RdmCollection` JSON form (`{id, name,
