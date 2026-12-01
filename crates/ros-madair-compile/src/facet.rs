@@ -77,8 +77,9 @@ pub struct FacetRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Shape {
     Concept,
-    /// The quantized boundaries; `key` is the bucket index (0..=len).
-    Ordered(Vec<i64>),
+    /// The quantized boundaries; `key` is the bucket index (0..=len). The flag
+    /// is set for a dated field, whose values count in every bucket they overlap.
+    Ordered(Vec<i64>, bool),
     Resource,
     Model,
 }
@@ -106,7 +107,7 @@ impl FacetPlan {
             .shapes
             .iter()
             .map(|s| match s {
-                Shape::Ordered(b) => vec![0; b.len() + 1],
+                Shape::Ordered(b, _) => vec![0; b.len() + 1],
                 _ => Vec::new(),
             })
             .collect();
@@ -137,7 +138,7 @@ impl FacetPlan {
                         Shape::Concept => FacetKey::Concept(key),
                         Shape::Resource => FacetKey::Resource(key),
                         Shape::Model => FacetKey::Model(key),
-                        Shape::Ordered(_) => {
+                        Shape::Ordered(..) => {
                             let slot = key
                                 .parse::<usize>()
                                 .ok()
@@ -170,7 +171,7 @@ impl FacetPlan {
                 let mut out = std::mem::take(&mut buckets[i]);
                 let mut count = bucket_count[i];
                 match shape {
-                    Shape::Ordered(bounds) => {
+                    Shape::Ordered(bounds, _) => {
                         out = dense[i]
                             .iter()
                             .enumerate()
@@ -197,6 +198,8 @@ impl FacetPlan {
                     buckets: out,
                     bucket_count: count,
                     missing: total.saturating_sub(with_value[i]),
+                    spans: matches!(shape, Shape::Ordered(_, true))
+                        .then(|| ros_madair_query::facet::FACET_SPANS_NOTE.to_string()),
                 }
             })
             .collect();
@@ -347,19 +350,39 @@ pub fn compile_facets_over(
     Ok(FacetPlan { sql, shapes })
 }
 
-/// Quantize a raw boundary for an `Ordered` facet (or a `Range` filter) on the
-/// field `alias` of `graph`, with the SAME function the emitter used for that
-/// field: a `date` / `edtf` field takes `YYYY[-MM[-DD]]` (days from 1970-01-01,
-/// a bare year or month meaning its FIRST day), a `number` field takes a decimal
-/// (fixed-point at the node's `decimals`, default 6). A boundary is the first
+/// Quantize a raw boundary for an `Ordered` facet on the field `alias` of
+/// `graph`: the LOWER end of [`quantize_ordered_bounds`]. A boundary is the first
 /// key of the bucket above it, so "the 1800s" is the boundaries `"1800"`,
-/// `"1900"`.
+/// `"1900"` (each its 1 January).
 pub fn quantize_ordered(
     graph: &StaticGraph,
     alias: &str,
     registry: &ExtensionTypeRegistry,
     raw: &str,
 ) -> Result<i64, CompileError> {
+    quantize_ordered_bounds(graph, alias, registry, raw).map(|(lower, _)| lower)
+}
+
+/// Quantize a raw value for an ordered field into the `(lower, upper)` keys it
+/// covers, with the SAME function the emitter used for that field:
+///
+/// - a `date` / `edtf` field takes what `ros_madair_handlers::date_bounds`
+///   reads (today `YYYY[-MM[-DD]]`): `lower` is the value's first day and
+///   `upper` its last, in days from 1970-01-01 — `"0812"` is
+///   `(0812-01-01, 0812-12-31)`;
+/// - a `number` field takes a decimal, fixed-point at the node's `decimals`
+///   (default 6): `lower == upper`.
+///
+/// How the two ends are used: a `Range` from A to B is
+/// `lo = lower(A), hi = upper(B)` (so "from 0812 to 0812", or "in 812", covers
+/// the whole year); `Before X` takes `lower(X)`; `After X` takes `upper(X)`; a
+/// facet boundary takes `lower`.
+pub fn quantize_ordered_bounds(
+    graph: &StaticGraph,
+    alias: &str,
+    registry: &ExtensionTypeRegistry,
+    raw: &str,
+) -> Result<(i64, i64), CompileError> {
     let node = resolve_node(graph, alias)?;
     if !matches!(index_class(node, registry), IndexClass::Ordered) {
         return Err(CompileError(format!(
@@ -368,12 +391,16 @@ pub fn quantize_ordered(
         )));
     }
     let key = match key_space(node) {
-        KeySpace::Date => alizarin_core::quantize::quantize_date(raw),
+        // A query endpoint with an open end has no key to compare with; none is
+        // readable today, and one would be a different predicate, not a range.
+        KeySpace::Date => ros_madair_handlers::date_bounds(raw)
+            .and_then(|b| Some((b.lower?, b.upper?))),
         KeySpace::Number(scale) => raw
             .trim()
             .parse::<f64>()
             .ok()
-            .and_then(|v| ros_madair_handlers::quantize_number(v, scale)),
+            .and_then(|v| ros_madair_handlers::quantize_number(v, scale))
+            .map(|q| (q, q)),
         KeySpace::Other(_) => None,
     };
     key.ok_or_else(|| {
@@ -547,23 +574,47 @@ impl Cx<'_> {
                     )));
                 }
                 let nodes: Vec<&str> = found.iter().map(|n| n.nodeid.as_str()).collect();
-                // Bucket k = the number of boundaries <= the value.
-                let mut case = String::from("CASE");
-                for (k, b) in boundaries.iter().enumerate() {
-                    case.push_str(&format!(" WHEN q_ordered < {b} THEN {k}"));
-                }
-                case.push_str(&format!(" ELSE {} END", boundaries.len()));
-                Ok(Lowered {
-                    ctes: vec![format!(
+                // Bucket k = the number of boundaries <= the key.
+                let bucket_of = |col: &str, null_first: bool| {
+                    let mut case = String::from("CASE");
+                    if null_first {
+                        case.push_str(&format!(" WHEN {col} IS NULL THEN 0"));
+                    }
+                    for (k, b) in boundaries.iter().enumerate() {
+                        case.push_str(&format!(" WHEN {col} < {b} THEN {k}"));
+                    }
+                    case.push_str(&format!(" ELSE {} END", boundaries.len()));
+                    case
+                };
+                // A dated value is the days it covers: it counts in every bucket
+                // from its lower bound's to its upper bound's (an open lower bound
+                // reaches the first bucket, an open upper bound the last). A number
+                // is a point, in exactly one bucket.
+                let spans = spaces.first() == Some(&KeySpace::Date);
+                let cte = if spans {
+                    format!(
+                        "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, \
+                         CAST(unnest(range({lo}, {hi} + 1)) AS VARCHAR) AS key FROM ordered_index \
+                         WHERE {} AND resource_id {IN_BASE})",
+                        id_cond("node_id", &nodes),
+                        lo = bucket_of("q_lo", true),
+                        hi = bucket_of("q_hi", false),
+                    )
+                } else {
+                    format!(
                         "{f} AS MATERIALIZED (SELECT DISTINCT resource_id, \
                          CAST({case} AS VARCHAR) AS key FROM ordered_index \
                          WHERE {} AND resource_id {IN_BASE})",
-                        id_cond("node_id", &nodes)
-                    )],
+                        id_cond("node_id", &nodes),
+                        case = bucket_of("q_lo", false),
+                    )
+                };
+                Ok(Lowered {
+                    ctes: vec![cte],
                     key_filter: String::new(),
                     limit: None,
                     labels: false,
-                    shape: Shape::Ordered(boundaries.clone()),
+                    shape: Shape::Ordered(boundaries.clone(), spans),
                 })
             }
             FacetSpec::Link { field, limit } => {
@@ -1016,12 +1067,30 @@ mod tests {
             field: "built".into(),
             boundaries: vec![-5, 10],
         }]);
+        // `built` is dated: a value counts from its lower bound's bucket to its
+        // upper bound's, an open lower bound reaching the first bucket.
         assert!(
-            p.sql
-                .contains("CASE WHEN q_ordered < -5 THEN 0 WHEN q_ordered < 10 THEN 1 ELSE 2 END"),
+            p.sql.contains(
+                "CAST(unnest(range(\
+                 CASE WHEN q_lo IS NULL THEN 0 WHEN q_lo < -5 THEN 0 WHEN q_lo < 10 THEN 1 ELSE 2 END, \
+                 CASE WHEN q_hi < -5 THEN 0 WHEN q_hi < 10 THEN 1 ELSE 2 END + 1)) AS VARCHAR) AS key"
+            ),
             "{}",
             p.sql
         );
+        // `height` is a number: one bucket per value, the pre-format-8 statement.
+        let p = plan(&[FacetSpec::Ordered {
+            field: "height".into(),
+            boundaries: vec![-5, 10],
+        }]);
+        assert!(
+            p.sql.contains(
+                "CAST(CASE WHEN q_lo < -5 THEN 0 WHEN q_lo < 10 THEN 1 ELSE 2 END AS VARCHAR) AS key"
+            ),
+            "{}",
+            p.sql
+        );
+        assert!(!p.sql.contains("q_hi"), "{}", p.sql);
         for bad in [vec![], vec![3, 3], vec![5, 1]] {
             assert!(plan_with(
                 &ALL,
@@ -1052,7 +1121,25 @@ mod tests {
             quantize_ordered(&g, "height", &registry, "12.5").unwrap(),
             1250
         );
-        assert!(quantize_ordered(&g, "built", &registry, "soon").is_err());
+        // Both ends: a bare year is its first and its last day; a number is a point.
+        assert_eq!(
+            quantize_ordered_bounds(&g, "built", &registry, "0812").unwrap(),
+            (
+                alizarin_core::quantize::quantize_date("0812-01-01").unwrap(),
+                alizarin_core::quantize::quantize_date("0812-12-31").unwrap()
+            )
+        );
+        assert_eq!(
+            quantize_ordered_bounds(&g, "height", &registry, "12.5").unwrap(),
+            (1250, 1250)
+        );
+        // What the emitter would not index is not a query endpoint either.
+        for unreadable in ["soon", "0812?", "0812-21", "1850-01/1860", "2004-06~", "812"] {
+            assert!(
+                quantize_ordered(&g, "built", &registry, unreadable).is_err(),
+                "{unreadable}"
+            );
+        }
         assert!(quantize_ordered(&g, "period", &registry, "1900").is_err());
     }
 
@@ -1134,6 +1221,7 @@ mod tests {
                 ],
                 bucket_count: 5,
                 missing: 3,
+                spans: None,
             }
         );
         let range = |lo, hi| FacetKey::Range { lo, hi };
@@ -1148,6 +1236,8 @@ mod tests {
                 ],
                 bucket_count: 3,
                 missing: 6,
+                // `built` is dated.
+                spans: Some("a dated value counts in every bucket it overlaps".into()),
             }
         );
         assert!(p

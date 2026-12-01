@@ -130,6 +130,8 @@ pub fn uses_text(expr: &crate::Expr) -> bool {
         Expr::Concept { .. }
         | Expr::HasLink { .. }
         | Expr::Range { .. }
+        | Expr::Before { .. }
+        | Expr::After { .. }
         | Expr::Bbox { .. }
         | Expr::GridBox { .. }
         | Expr::Backlink { .. }
