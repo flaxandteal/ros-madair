@@ -150,6 +150,8 @@ pub struct Index {
     items: Vec<Item>,
     by_id: HashMap<String, usize>,
     pub(crate) lex: Lex,
+    /// The distinct label strings, in the order `lex` and `entries` number them.
+    pub(crate) strings: Vec<String>,
     pub(crate) entries: Vec<Vec<Entry>>,
     pub(crate) owners: HashMap<u32, Vec<Owner>>,
     parents: Vec<Vec<u32>>,
@@ -265,6 +267,7 @@ impl Index {
             items,
             by_id,
             lex,
+            strings,
             entries,
             owners,
             parents,
@@ -314,6 +317,12 @@ impl Index {
 
     pub fn position(&self, id: &str) -> Option<usize> {
         self.by_id.get(id).copied()
+    }
+
+    /// The distinct label strings of the index, exactly as the items gave them:
+    /// what a vector table is looked up by (see [`crate::vector`]).
+    pub fn strings(&self) -> &[String] {
+        &self.strings
     }
 
     /// Whether any item carries a scope note (so descriptions can be matched).

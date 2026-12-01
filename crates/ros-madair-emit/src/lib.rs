@@ -116,6 +116,7 @@ mod text;
 mod tiercut;
 mod tiergraph;
 mod tiervocab;
+pub mod vectors;
 
 #[cfg(feature = "attest")]
 pub use attest::{seal_and_sign, sign_head, sign_slice, verify_head, SigningIdentity};
@@ -169,3 +170,4 @@ pub use crate::parquet::{
 };
 pub use crate::text::TextIndexConfig;
 pub use crate::tiergraph::tier_graph;
+pub use ros_madair_format::TERM_VECTORS_FILE;

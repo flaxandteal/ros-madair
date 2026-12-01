@@ -17,6 +17,7 @@ members = [
     "crates/ros-madair-duck",
     "crates/ros-madair-resolve",
     "crates/ros-madair-mcp",
+    "crates/ros-madair-embed",
 ]
 default-members = [
     "crates/ros-madair-handlers",

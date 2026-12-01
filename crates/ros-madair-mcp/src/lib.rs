@@ -12,11 +12,13 @@
 //! See `docs/design/llm-query-resolution.md`.
 
 pub mod config;
+pub mod describe;
 pub mod explain;
 pub mod fields;
 pub mod protocol;
 pub mod request;
 pub mod resolve;
+pub mod semantic;
 pub mod session;
 pub mod slots;
 pub mod tools;

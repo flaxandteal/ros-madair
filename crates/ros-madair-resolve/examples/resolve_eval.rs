@@ -15,6 +15,10 @@
 //!  3. the shipped defaults: by group and by class, the ambiguity-rule figures,
 //!     the Gold cases, and how the `accept` threshold behaves.
 //!
+//! Its loaders and metrics are `pub` because `vector_eval.rs`, beside it,
+//! includes this file as a module to measure the vector channel on the same
+//! data.
+//!
 //! The dev/test split is the spike's (MD5 of the query, first byte even = dev).
 //! Ranks are pessimistic, as there: a tie with a wrong candidate counts against.
 
@@ -31,23 +35,23 @@ use serde_json::Value;
 
 // ---------------------------------------------------------------- data
 
-struct Row {
-    id: String,
-    label: String,
-    qualifier: String,
-    alt: Vec<String>,
-    onto: Vec<String>,
-    note: String,
-    parent: Option<String>,
-    synthetic: bool,
-    source: String,
+pub struct Row {
+    pub id: String,
+    pub label: String,
+    pub qualifier: String,
+    pub alt: Vec<String>,
+    pub onto: Vec<String>,
+    pub note: String,
+    pub parent: Option<String>,
+    pub synthetic: bool,
+    pub source: String,
 }
 
-fn s(v: &Value, k: &str) -> String {
+pub fn s(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_string()
 }
 
-fn load_concepts(dir: &Path) -> Vec<Row> {
+pub fn load_concepts(dir: &Path) -> Vec<Row> {
     let f = std::fs::File::open(dir.join("data/aat_materials_colors.jsonl.gz")).expect("vocabulary");
     let mut text = String::new();
     flate2::read::GzDecoder::new(f)
@@ -99,7 +103,7 @@ fn load_concepts(dir: &Path) -> Vec<Row> {
     rows
 }
 
-fn load_schema(dir: &Path) -> Vec<Row> {
+pub fn load_schema(dir: &Path) -> Vec<Row> {
     std::fs::read_to_string(dir.join("data/schema.jsonl"))
         .expect("schema")
         .lines()
@@ -134,7 +138,7 @@ fn load_schema(dir: &Path) -> Vec<Row> {
 /// Build the matcher's index from rows; `alt`/`onto` switch those labels on.
 /// `alt_kind` is what an alt label is (a concept's alternative label, or a
 /// schema alias).
-fn build(rows: &[Row], alt: bool, onto: bool, alt_kind: LabelKind) -> Index {
+pub fn build(rows: &[Row], alt: bool, onto: bool, alt_kind: LabelKind) -> Index {
     let items = rows
         .iter()
         .map(|r| {
@@ -158,15 +162,15 @@ fn build(rows: &[Row], alt: bool, onto: bool, alt_kind: LabelKind) -> Index {
     Index::build(items, &IndexOptions::default())
 }
 
-struct Query {
-    cls: String,
-    q: String,
-    ctx: Option<String>,
-    targets: Vec<usize>,
-    dev: bool,
+pub struct Query {
+    pub cls: String,
+    pub q: String,
+    pub ctx: Option<String>,
+    pub targets: Vec<usize>,
+    pub dev: bool,
 }
 
-fn load_queries(path: &Path) -> Vec<(String, String, Option<String>, Vec<String>)> {
+pub fn load_queries(path: &Path) -> Vec<(String, String, Option<String>, Vec<String>)> {
     std::fs::read_to_string(path)
         .expect("queries")
         .lines()
@@ -185,12 +189,12 @@ fn load_queries(path: &Path) -> Vec<(String, String, Option<String>, Vec<String>
         .collect()
 }
 
-fn is_dev(cls: &str, q: &str, ctx: &Option<String>) -> bool {
+pub fn is_dev(cls: &str, q: &str, ctx: &Option<String>) -> bool {
     let key = format!("{cls}|{q}|{}", ctx.as_deref().unwrap_or(""));
     md5(key.as_bytes())[0] % 2 == 0
 }
 
-fn concept_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
+pub fn concept_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
     let mut by_label: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, r) in rows.iter().enumerate() {
         by_label.entry(r.label.to_lowercase()).or_default().push(i);
@@ -241,7 +245,7 @@ fn concept_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
         .collect()
 }
 
-fn schema_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
+pub fn schema_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
     let mut paths: HashMap<String, usize> = HashMap::new();
     for (i, r) in rows.iter().enumerate() {
         paths.insert(format!("{}:{}", r.source, norm(&index.path_string(i))), i);
@@ -276,14 +280,14 @@ fn schema_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
 
 /// A spike query as a guess: a context column is `under`; a `/` path in the
 /// query text is the same thing as the wire form's `>` path.
-fn guess_of(q: &Query) -> Guess {
+pub fn guess_of(q: &Query) -> Guess {
     match &q.ctx {
         Some(ctx) => Guess::new(q.q.clone()).under(ctx.clone()),
         None => Guess::new(text_of(&q.q)),
     }
 }
 
-fn text_of(q: &str) -> String {
+pub fn text_of(q: &str) -> String {
     if q.contains('/') {
         q.replace('/', " > ")
     } else {
@@ -293,7 +297,7 @@ fn text_of(q: &str) -> String {
 
 // ---------------------------------------------------------------- metrics
 
-fn group_of(c: &str) -> &'static str {
+pub fn group_of(c: &str) -> &'static str {
     if c.ends_with("bare") {
         "bare"
     } else if c.ends_with("para") || c == "s-graph" {
@@ -307,16 +311,16 @@ fn group_of(c: &str) -> &'static str {
     }
 }
 
-fn is_bare(c: &str) -> bool {
+pub fn is_bare(c: &str) -> bool {
     c.ends_with("bare")
 }
 
-fn is_ctx_homonym(c: &str) -> bool {
+pub fn is_ctx_homonym(c: &str) -> bool {
     (c.starts_with("homo-") || c.starts_with("gold-")) && !is_bare(c) && !c.ends_with("para")
 }
 
 /// Pessimistic rank of the best target.
-fn rank_of(scores: &[f32], targets: &[usize]) -> usize {
+pub fn rank_of(scores: &[f32], targets: &[usize]) -> usize {
     targets
         .iter()
         .map(|&t| {
@@ -331,7 +335,7 @@ fn rank_of(scores: &[f32], targets: &[usize]) -> usize {
 }
 
 /// Bare homonym: (the top is a sense, the senses fill the top places alone).
-fn bare_eval(scores: &[f32], targets: &[usize]) -> (bool, bool) {
+pub fn bare_eval(scores: &[f32], targets: &[usize]) -> (bool, bool) {
     let tmin = targets.iter().map(|&t| scores[t]).fold(f32::INFINITY, f32::min);
     let tmax = targets.iter().map(|&t| scores[t]).fold(f32::NEG_INFINITY, f32::max);
     let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -343,22 +347,22 @@ fn bare_eval(scores: &[f32], targets: &[usize]) -> (bool, bool) {
     (top1, allk)
 }
 
-struct Res {
-    rank: usize,
-    top1: bool,
-    top5: bool,
+pub struct Res {
+    pub rank: usize,
+    pub top1: bool,
+    pub top5: bool,
     /// The exact-tie set (no accept threshold), as item indices.
-    tied: Vec<usize>,
+    pub tied: Vec<usize>,
     /// Leaf evidence of the top candidate.
-    top_leaf: f32,
-    top_item: Option<usize>,
+    pub top_leaf: f32,
+    pub top_item: Option<usize>,
 }
 
-fn run(index: &Index, queries: &[Query], params: &Params) -> Vec<Res> {
+pub fn run(index: &Index, queries: &[Query], params: &Params) -> Vec<Res> {
     run_with(index, queries, params, &guess_of)
 }
 
-fn run_with(index: &Index, queries: &[Query], params: &Params, guess: &dyn Fn(&Query) -> Guess) -> Vec<Res> {
+pub fn run_with(index: &Index, queries: &[Query], params: &Params, guess: &dyn Fn(&Query) -> Guess) -> Vec<Res> {
     // The tie rule alone, as the spike measured it: no accept threshold.
     let open = Params { accept: 0.0, ..*params };
     queries
@@ -390,7 +394,7 @@ fn run_with(index: &Index, queries: &[Query], params: &Params, guess: &dyn Fn(&Q
         .collect()
 }
 
-fn mean(v: impl Iterator<Item = bool>) -> f64 {
+pub fn mean(v: impl Iterator<Item = bool>) -> f64 {
     let v: Vec<bool> = v.collect();
     if v.is_empty() {
         return f64::NAN;
@@ -399,13 +403,13 @@ fn mean(v: impl Iterator<Item = bool>) -> f64 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Half {
+pub enum Half {
     All,
     Dev,
     Test,
 }
 
-fn keep(q: &Query, half: Half) -> bool {
+pub fn keep(q: &Query, half: Half) -> bool {
     match half {
         Half::All => true,
         Half::Dev => q.dev,
@@ -413,10 +417,10 @@ fn keep(q: &Query, half: Half) -> bool {
     }
 }
 
-const GROUPS: [&str; 5] = ["name", "context", "bare", "describe", "onto"];
+pub const GROUPS: [&str; 5] = ["name", "context", "bare", "describe", "onto"];
 
 /// `group -> (n, top-1, top-5)`.
-fn by_group(queries: &[Query], res: &[Res], half: Half) -> BTreeMap<&'static str, (usize, f64, f64)> {
+pub fn by_group(queries: &[Query], res: &[Res], half: Half) -> BTreeMap<&'static str, (usize, f64, f64)> {
     let mut out = BTreeMap::new();
     for g in GROUPS {
         let idx: Vec<usize> = (0..queries.len())
@@ -437,7 +441,7 @@ fn by_group(queries: &[Query], res: &[Res], half: Half) -> BTreeMap<&'static str
     out
 }
 
-fn group_row(name: &str, queries: &[Query], res: &[Res], half: Half) -> String {
+pub fn group_row(name: &str, queries: &[Query], res: &[Res], half: Half) -> String {
     let g = by_group(queries, res, half);
     let cells: Vec<String> = GROUPS
         .iter()
@@ -448,7 +452,7 @@ fn group_row(name: &str, queries: &[Query], res: &[Res], half: Half) -> String {
     format!("| {name} | {} | **{m:.2}** |", cells.join(" | "))
 }
 
-fn group_head(queries: &[Query], half: Half) -> String {
+pub fn group_head(queries: &[Query], half: Half) -> String {
     let res: Vec<Res> = Vec::new();
     let _ = res;
     let mut cols = Vec::new();
@@ -466,12 +470,12 @@ fn group_head(queries: &[Query], half: Half) -> String {
 }
 
 /// The tuning objective of the spike: mean over the groups of top-1.
-fn objective(queries: &[Query], res: &[Res], half: Half) -> f64 {
+pub fn objective(queries: &[Query], res: &[Res], half: Half) -> f64 {
     let g = by_group(queries, res, half);
     g.values().map(|x| x.1).sum::<f64>() / g.len() as f64
 }
 
-fn class_table(queries: &[Query], res: &[Res], half: Half) -> String {
+pub fn class_table(queries: &[Query], res: &[Res], half: Half) -> String {
     let mut classes: Vec<&str> = Vec::new();
     for q in queries {
         if !classes.contains(&q.cls.as_str()) {
@@ -496,7 +500,7 @@ fn class_table(queries: &[Query], res: &[Res], half: Half) -> String {
     out
 }
 
-fn ambiguity(queries: &[Query], res: &[Res], half: Half) -> String {
+pub fn ambiguity(queries: &[Query], res: &[Res], half: Half) -> String {
     let (mut bare, mut bare_exact, mut bare_complete) = (0, 0, 0);
     let (mut ctx, mut ctx_ok) = (0, 0);
     let (mut control, mut control_flag) = (0, 0);
@@ -854,7 +858,7 @@ fn main() {
 
 // ---------------------------------------------------------------- md5 (for the spike's split only)
 
-fn md5(input: &[u8]) -> [u8; 16] {
+pub fn md5(input: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5,
         9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6,

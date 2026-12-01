@@ -13,10 +13,10 @@ use std::collections::BTreeMap;
 
 use ros_madair_duck::{PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow};
 use ros_madair_query::{ConceptOp, Expr, FacetSpec, FieldRef, Measure, ModelRef, Query};
-use ros_madair_resolve::{decide_ranked, describe, ranked, score, Candidate, Guess, LabelKind, Status};
+use ros_madair_resolve::{describe, ranked, score, Candidate, Guess, LabelKind, Status};
 use serde_json::json;
 
-use crate::fields::{resolve_field, resolve_model, FieldPick, ModelPick, Want};
+use crate::fields::{resolve_field_with, resolve_model_with, FieldPick, ModelPick, Want};
 use crate::request::{ConceptOpIn, GExpr, GFacet, GuessKind, GuessSpec, QueryRequest, Scalar, Slot, ValueSlot};
 use crate::session::{Scope, Session};
 use crate::slots::{CandidateOut, Log, Pick, ResolvedSlot, SlotReport, SlotStatus, CANDIDATE_CAP};
@@ -64,6 +64,16 @@ pub fn concept_candidate(scope: &Scope, i: usize, matched: &str) -> CandidateOut
     c
 }
 
+/// What a note-channel hit matched: the term's scope note, or, for a term
+/// that has none, its label standing in for one.
+fn note_wording(scope: &Scope, i: usize) -> &'static str {
+    if scope.index.item(i).note.is_some() {
+        "scope note"
+    } else {
+        "label (it has no scope note)"
+    }
+}
+
 fn matched_text(scope: &Scope, c: &Candidate, names: &[String]) -> String {
     let mut out = match c.via {
         Some(l) => {
@@ -96,12 +106,13 @@ impl<'a> Resolver<'a> {
     }
 
     fn model(&mut self, slot: &crate::request::ModelSlot, path: &str) -> Result<Pick<ModelPick>, String> {
-        resolve_model(
+        resolve_model_with(
             &self.session.models,
             slot,
             path,
             &self.session.params,
             &self.session.expansion,
+            Some(&self.session.semantic),
             &mut self.log,
         )
     }
@@ -113,7 +124,7 @@ impl<'a> Resolver<'a> {
         want: Want,
         path: &str,
     ) -> Result<Pick<FieldPick>, String> {
-        resolve_field(
+        resolve_field_with(
             &self.session.models,
             scope,
             slot,
@@ -122,6 +133,7 @@ impl<'a> Resolver<'a> {
             &self.session.params,
             &self.session.expansion,
             self.session.reader.excluded_nodegroups(),
+            Some(&self.session.semantic),
             &mut self.log,
         )
     }
@@ -180,6 +192,32 @@ impl<'a> Resolver<'a> {
         let scope_size = (0..scope.index.len()).filter(|&i| scope.in_scope(i)).count();
         let browse_hint = format!("`browse` with this model and field walks the vocabulary of {field_names}.");
 
+        // The semantic channel, when the session has one: the stored vectors
+        // of this scope's strings (kept for the session, like the scope).
+        let semantic = &self.session.semantic;
+        let vectors = semantic.index_vectors(&scope.index, true);
+        if let (GuessKind::Description, Some(iv)) = (spec.kind, vectors.as_deref()) {
+            // By meaning, against scope notes (a term with none stands in
+            // with its label). Still never resolved: a list to choose from.
+            let found = semantic.notes(&scope.index, Some(iv), &names, &in_scope, CANDIDATE_CAP);
+            self.log.pending.push(
+                SlotReport::new(path, SlotStatus::Described)
+                    .guess(&names, &hints)
+                    .note("matched by meaning against scope notes, best first; a description is never resolved for you. Choose one and pass its id.")
+                    .candidates(
+                        found
+                            .iter()
+                            .map(|c| {
+                                let mut out = concept_candidate(&scope, c.item, note_wording(&scope, c.item));
+                                out.extra.insert("match".into(), json!("note-vector"));
+                                out
+                            })
+                            .collect(),
+                    ),
+            );
+            crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
+            return Ok(Pick::Pending);
+        }
         if spec.kind == GuessKind::Description {
             if !scope.index.has_notes() {
                 self.log.pending.push(
@@ -205,9 +243,15 @@ impl<'a> Resolver<'a> {
         for h in &hints {
             guess = guess.under(h.clone());
         }
-        let scores = score(&scope.index, &guess, &self.session.params);
+        let (scores, params) = semantic.score(&scope.index, vectors.as_deref(), &guess, &self.session.params);
         let all = ranked(&scope.index, &scores, &in_scope);
-        let outcome = decide_ranked(&all, &self.session.params, CANDIDATE_CAP);
+        // Blended: what spelling alone says is the referee (it may veto a
+        // resolution, never grant one).
+        let blended = vectors.is_some() && semantic.is_active();
+        let spelt = blended
+            .then(|| ranked(&scope.index, &score(&scope.index, &guess, &self.session.params), &in_scope));
+        let decision = semantic.decide(&all, &params, spelt.as_deref(), &self.session.params, &guess, CANDIDATE_CAP);
+        let outcome = decision.outcome;
         match outcome.status {
             Status::Resolved => {
                 let c = &outcome.candidates[0];
@@ -226,7 +270,8 @@ impl<'a> Resolver<'a> {
                     records: Some(scope.records[c.item]),
                 });
                 crate::explain::alternatives(
-                    &mut self.log, path, &names, &hints, c, &scope.index, &self.session.params, &in_scope,
+                    &mut self.log, path, &names, &hints, c, &scope.index, &self.session.params,
+                    Some(semantic), vectors.as_deref(), &in_scope,
                     &|_| {}, &|i| concept_candidate(&scope, i, "").to_json(),
                 );
                 Ok(Pick::Done(id))
@@ -235,12 +280,22 @@ impl<'a> Resolver<'a> {
                 self.log.pending.push(
                     SlotReport::new(path, SlotStatus::Ambiguous)
                         .guess(&names, &hints)
-                        .note("these match equally; choose by path and records and pass the id, or add \"under\".")
+                        .note(if decision.disagreement {
+                            crate::semantic::DISAGREEMENT_NOTE
+                        } else {
+                            "these match equally; choose by path and records and pass the id, or add \"under\"."
+                        })
                         .candidates(
                             outcome
                                 .candidates
                                 .iter()
-                                .map(|c| concept_candidate(&scope, c.item, &matched_text(&scope, c, &names)))
+                                .map(|c| {
+                                    let mut out = concept_candidate(&scope, c.item, &matched_text(&scope, c, &names));
+                                    if blended {
+                                        out.extra.insert("match".into(), json!(semantic.evidence(c).as_str()));
+                                    }
+                                    out
+                                })
                                 .collect(),
                         ),
                 );
@@ -248,13 +303,35 @@ impl<'a> Resolver<'a> {
                 Ok(Pick::Pending)
             }
             Status::Unmatched => {
-                let mut list: Vec<CandidateOut> = all
-                    .iter()
-                    .take(CANDIDATE_CAP)
-                    .map(|c| concept_candidate(&scope, c.item, &matched_text(&scope, c, &names)))
-                    .collect();
+                // With the semantic channel: the nearest by spelling and by
+                // meaning, merged by rank, each saying which found it.
+                let offers = semantic.offers(&scope.index, vectors.as_deref(), &all, &names, &hints, &in_scope, CANDIDATE_CAP);
+                let mut list: Vec<CandidateOut> = match &offers {
+                    Some(offers) => offers
+                        .iter()
+                        .map(|o| {
+                            let how = if o.evidence == ros_madair_resolve::Evidence::NoteVector {
+                                note_wording(&scope, o.candidate.item).to_string()
+                            } else {
+                                matched_text(&scope, &o.candidate, &names)
+                            };
+                            let mut out = concept_candidate(&scope, o.candidate.item, &how);
+                            out.extra.insert("match".into(), json!(o.evidence.as_str()));
+                            out
+                        })
+                        .collect(),
+                    None => all
+                        .iter()
+                        .take(CANDIDATE_CAP)
+                        .map(|c| concept_candidate(&scope, c.item, &matched_text(&scope, c, &names)))
+                        .collect(),
+                };
                 let mut report = SlotReport::new(path, SlotStatus::Unmatched).guess(&names, &hints);
-                if scope_size == 0 {
+                if offers.is_some() && scope_size > 0 {
+                    report = report.note(format!(
+                        "nothing in the vocabulary of {field_names} ({scope_size} concepts) matches by spelling. Listed: the nearest by spelling and by meaning (\"match\" says which found each: its label or its scope note); none was chosen for you. Pick by path and records, or try other names. {browse_hint}"
+                    ));
+                } else if scope_size == 0 {
                     report = report.note(format!(
                         "{field_names} has no values in this head and no vocabulary declared for it that the head carries."
                     ));
@@ -294,7 +371,12 @@ impl<'a> Resolver<'a> {
                         "{elsewhere} concept(s) with this name exist in the head's vocabulary but outside this field's scope; they are not offered."
                     ));
                 }
+                let by_meaning = offers.is_some();
                 self.log.pending.push(report.candidates(list));
+                if by_meaning {
+                    // A list by meaning often holds a term and its broader term.
+                    crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
+                }
                 Ok(Pick::Pending)
             }
         }

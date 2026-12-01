@@ -299,6 +299,11 @@ pub struct BrowseRequest {
     pub field: Option<FieldSlot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concept: Option<ValueSlot>,
+    /// Free text: list what is NEAREST this description instead of walking a
+    /// level. With `model` and `field`, that field's vocabulary; with `model`,
+    /// its fields; alone, the whole vocabulary and every model's fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub describe: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

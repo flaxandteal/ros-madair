@@ -54,6 +54,9 @@ pub use text::{SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextGap, BM
 mod vocab;
 pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
 
+mod term_vectors;
+pub use term_vectors::{LayerVectorStatus, LayerVectors, TermVectorLoad, TermVectors};
+
 mod summary;
 pub use summary::{
     FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
@@ -681,6 +684,9 @@ pub struct DuckReader {
     /// `concept_labels.parquet`): collection membership, every label in every
     /// language, scope notes. See [`has_concept_labels`](Self::has_concept_labels).
     has_concept_labels: bool,
+    /// Per layer of the stack, its `terms_vectors.parquet` if it has one (local
+    /// layers only). Read on demand by [`term_vectors`](Self::term_vectors).
+    term_vector_files: Vec<Option<String>>,
     /// Whether an `edges` view is registered (sibling `edges_*.parquet` next to
     /// the tiles glob) — drives `Expr::OnLink` path predicates. Absent for a head
     /// with no links; an OnLink then errors rather than mis-compiling.
@@ -882,6 +888,7 @@ impl DuckReader {
             has_catalog: false,
             // Registered with the catalogue it sits beside (`with_catalog`).
             has_concept_labels: false,
+            term_vector_files: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -980,6 +987,7 @@ impl DuckReader {
             conn,
             has_catalog,
             has_concept_labels,
+            term_vector_files: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1148,6 +1156,7 @@ impl DuckReader {
             conn,
             has_catalog,
             has_concept_labels,
+            term_vector_files: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1949,6 +1958,7 @@ impl DuckReader {
             conn,
             has_catalog,
             has_concept_labels,
+            term_vector_files: dirs.iter().map(|d| term_vectors::in_dir(d)).collect(),
             has_edges,
             has_concept_index,
             has_ordered,

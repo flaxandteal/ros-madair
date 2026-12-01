@@ -22,6 +22,12 @@ alizarin-core.workspace = true
 geojson = "0.24"
 ros-madair-handlers = { path = "../ros-madair-handlers", version = "0.1.0-alpha.34" }
 ros-madair-format = { path = "../ros-madair-format", version = "0.1.0-alpha.34" }
+# `onto::label_forms` only: the forms an ontology term is matched by name
+# under, so the term vectors cover the strings a resolver looks up. Pure.
+ros-madair-resolve = { path = "../ros-madair-resolve", version = "0.1.0-alpha.34" }
+# The ONNX embedding supplier for `terms_vectors.parquet`. Optional, and heavy
+# (ONNX Runtime): only the `vectors` feature pulls it in.
+ros-madair-embed = { path = "../ros-madair-embed", version = "0.1.0-alpha.34", optional = true, features = ["onnx"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -56,6 +62,10 @@ attest = [
     "dep:getrandom",
     "ros-madair-format/attest",
 ]
+# Embed a head's strings at emit (`--vectors-model <dir>`): links ONNX Runtime
+# and the HF tokenizer. Off by default; the writer itself
+# (`vectors::add_term_vectors`, any `Embedder`) is always built.
+vectors = ["dep:ros-madair-embed"]
 
 [dev-dependencies]
 # So the Parquet-emit integration test can read its own output back and assert
