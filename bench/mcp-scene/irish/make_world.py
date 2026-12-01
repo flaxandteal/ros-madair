@@ -7,14 +7,47 @@ written from crates/ros-madair-mcp/tests/support/scene_world.rs) and writes
   <out>/REVIEW-strings.md                        every string, source -> Irish, doubts flagged
   <out>/ground_truth.json                        names by id, for scoring
 
+    make_world.py <src> <out> [--bilingual] [--corrections FILE | --no-corrections]
+                              [--strings-json FILE]
+
+--bilingual      keep the fixture's `en` beside the draft `ga` wherever the input
+                 format has a slot per language (tile strings, vocabulary labels and
+                 notes, collection labels, the model name, card and
+                 widget labels). What has ONE slot: node names stay English (they sit
+                 beside the English aliases); the record descriptors (name, description)
+                 are Irish (docs/design/bilingual.md says why).
+--corrections    a reviewer's corrections (written by site/apply_review.py), applied over
+                 the tables below by string id. Default: corrections.json beside this
+                 script, if it exists.
+--strings-json   also write every string with its STABLE ID (see `sid` below) as JSON:
+                 what the review site lists and what a correction names.
+
 ALL THE IRISH HERE IS AN UNVERIFIED MACHINE DRAFT. `doubt` marks what the
 author (a language model) was least sure of; the absence of a mark is not a
-claim of correctness.
-"""
-import json, os, sys, uuid, copy
+claim of correctness. A string a reviewer has passed or corrected is marked
+`reviewed` instead (corrections.json).
 
-SRC = sys.argv[1]
-OUT = sys.argv[2]
+String ids (stable: they name a key of a table in this file, never a position):
+  model/<English name>            field/<English name>        collection/<English name>
+  concept/<English pref label>    concept/<…>/alt/<English alt label>    concept/<…>/note
+  record/<model>/<nn>/name        record/<model>/<nn>/description
+  string/<first 10 hex of sha1(English source)>               account/event/<nn>
+"""
+import argparse, hashlib, json, os, sys, uuid, copy
+
+_ap = argparse.ArgumentParser()
+_ap.add_argument("src"); _ap.add_argument("out")
+_ap.add_argument("--bilingual", action="store_true")
+_ap.add_argument("--corrections"); _ap.add_argument("--no-corrections", action="store_true")
+_ap.add_argument("--strings-json")
+ARGS = _ap.parse_args() if __name__ == "__main__" else None
+SRC = ARGS.src if ARGS else None
+OUT = ARGS.out if ARGS else None
+BILINGUAL = bool(ARGS and ARGS.bilingual)
+
+# What the player tier cuts (the emit flags of bench/mcp-scene/results/blind-irish.md).
+EXCLUDED_MODEL = "b6000000-0000-4000-8000-0000000000a0"       # Informant
+EXCLUDED_NODEGROUP = "b1700000-0000-4000-8000-00000000000a"   # Person / Secret Notes
 
 # (english source, irish, doubt or "")
 MODELS = {
@@ -170,55 +203,184 @@ def ga(text):
     return {"ga": {"direction": "ltr", "value": text}}
 
 
+def sid_string(en):
+    return "string/" + hashlib.sha1(en.encode("utf-8")).hexdigest()[:10]
+
+
+# ---- corrections: a reviewer's changes, by string id -----------------------
+REVIEWED = {}  # sid -> {"status": "ok" | "change", "note": str}
+
+
+def draft(sid):
+    """The current Irish draft of a world string, by id (KeyError if there is none)."""
+    return _slot(sid)[0]()
+
+
+def set_draft(sid, text):
+    _slot(sid)[1](text)
+
+
+def _slot(sid):
+    p = sid.split("/")
+
+    def cell(table, key, i):
+        row = table[key]
+
+        def put(text):
+            table[key] = row[:i] + (text,) + row[i + 1:]
+        return (lambda: row[i]), put
+    kind = p[0]
+    if kind in ("model", "field", "collection") and len(p) == 2:
+        return cell({"model": MODELS, "field": FIELDS, "collection": COLLECTIONS}[kind], p[1], 0)
+    if kind == "concept" and len(p) == 2:
+        return cell(CONCEPTS, p[1], 0)
+    if kind == "concept" and len(p) == 4 and p[2] == "alt":
+        ir, doubt, alts, note = CONCEPTS[p[1]]
+        i = [a[0] for a in alts].index(p[3])
+
+        def put(text):
+            new = list(alts)
+            new[i] = (alts[i][0], text, alts[i][2])
+            CONCEPTS[p[1]] = (ir, doubt, new, note)
+        return (lambda: alts[i][1]), put
+    if kind == "concept" and len(p) == 3 and p[2] == "note":
+        ir, doubt, alts, note = CONCEPTS[p[1]]
+        if note is None:
+            raise KeyError(sid)
+
+        def put(text):
+            CONCEPTS[p[1]] = (ir, doubt, alts, (note[0], text, note[2]))
+        return (lambda: note[1]), put
+    if kind == "record" and len(p) == 4 and p[3] in ("name", "description"):
+        if p[3] == "description" and not RECORDS[p[1]][p[2]][4]:
+            raise KeyError(sid)
+        return cell(RECORDS[p[1]], p[2], 1 if p[3] == "name" else 4)
+    if kind == "string" and len(p) == 2:
+        for en in STRINGS:
+            if sid_string(en) == sid:
+                return cell(STRINGS, en, 0)
+    if kind == "account" and len(p) == 3 and p[1] == "event":
+        return cell(NEW_ACCOUNTS, p[2], 1)
+    raise KeyError(sid)
+
+
+def apply_corrections(path):
+    """Apply corrections.json over the tables. A correction whose `was` is not
+    the table's current draft is stale: refuse, rather than overwrite a string
+    that has moved since the reviewer saw it."""
+    doc = json.load(open(path, encoding="utf-8"))
+    n = 0
+    for sid, c in sorted(doc.get("strings", {}).items()):
+        try:
+            cur = draft(sid)
+        except (KeyError, ValueError, IndexError):
+            continue  # not a world string (a question, a sample, interface text)
+        if c.get("ga") and c["ga"] != cur:
+            if c.get("was") is not None and c["was"] != cur:
+                sys.exit(f"corrections: {sid} was reviewed as {c['was']!r} but the draft is now {cur!r}; refusing")
+            set_draft(sid, c["ga"])
+            n += 1
+        REVIEWED[sid] = {"status": c.get("status", "change" if c.get("ga") else "ok"), "note": c.get("note", "")}
+    return n
+
+
 def main():
+    corrections = None if ARGS.no_corrections else (
+        ARGS.corrections or os.path.join(os.path.dirname(os.path.abspath(__file__)), "corrections.json"))
+    if corrections and os.path.exists(corrections):
+        print(f"{apply_corrections(corrections)} corrections applied from {corrections}; {len(REVIEWED)} strings reviewed")
+    elif ARGS.corrections:
+        sys.exit(f"no such file: {ARGS.corrections}")
+
     inp = os.path.join(OUT, "input")
     for d in ("graphs", "vocabularies"):
         os.makedirs(os.path.join(inp, d), exist_ok=True)
-    review = []  # (section, source, irish, doubt)
+    review = []  # rows, in the order written
+
+    def row(sid, sec, src, ir, doubt, **where):
+        new = src.startswith("NEW: ")
+        review.append({"id": sid, "section": sec, "source": src, "ga": ir, "doubt": doubt, "new": new,
+                       "where": {k: v for k, v in where.items() if v}})
 
     # ---- graphs: model and field display names; aliases stay (identifiers)
     gdir = os.path.join(SRC, "graphs")
+    field_where = {}
     for fn in sorted(os.listdir(gdir)):
         doc = json.load(open(os.path.join(gdir, fn)))
         for g in doc["graph"]:
             en = g["name"]
-            g["name"] = MODELS[en][0]
-            g["root"]["name"] = MODELS[en][0]
-            review.append(("Model names", en, MODELS[en][0], MODELS[en][1]))
+            if BILINGUAL:
+                # The model name has a slot per language. Node names and the root's do
+                # not (a plain string in alizarin): they stay English, and the field
+                # names go where Arches keeps a translatable field label, the card
+                # (per nodegroup) and the widget (per node).
+                g["name"] = {"en": en, "ga": MODELS[en][0]}
+                cards, widgets = [], []
+            else:
+                g["name"] = MODELS[en][0]
+                g["root"]["name"] = MODELS[en][0]
+            row(f"model/{en}", "Model names", en, MODELS[en][0], MODELS[en][1], graph=g["graphid"])
             for n in g["nodes"]:
                 name = n["name"]
                 if name == en:
-                    n["name"] = MODELS[en][0]
+                    if not BILINGUAL:
+                        n["name"] = MODELS[en][0]
                 elif name.endswith(" group"):
-                    n["name"] = FIELDS[name[:-6]][0] + " (grúpa)"
+                    f = name[:-6]
+                    if BILINGUAL:
+                        cards.append({
+                            "active": True, "cardid": str(uuid.uuid5(NS, "card/" + n["nodeid"])),
+                            "component_id": "f05e4d3a-53c1-11e8-b0ea-784f435179ea", "constraints": [],
+                            "graph_id": g["graphid"], "helpenabled": False, "helptext": {"en": ""},
+                            "helptitle": {"en": ""}, "instructions": {"en": ""},
+                            "name": {"en": f, "ga": FIELDS[f][0]}, "nodegroup_id": n["nodegroup_id"],
+                            "sortorder": n.get("sortorder"), "visible": True})
+                    else:
+                        n["name"] = FIELDS[f][0] + " (grúpa)"
                 else:
-                    n["name"] = FIELDS[name][0]
+                    field_where.setdefault(name, []).append(
+                        {"graph": g["graphid"], "nodegroup": n["nodegroup_id"], "node": n["nodeid"], "alias": n["alias"]})
+                    if BILINGUAL:
+                        widgets.append({
+                            "card_id": str(uuid.uuid5(NS, "card/" + n["nodegroup_id"])), "config": {},
+                            "id": str(uuid.uuid5(NS, "widget/" + n["nodeid"])),
+                            "label": {"en": name, "ga": FIELDS[name][0]}, "node_id": n["nodeid"],
+                            "sortorder": 0, "visible": True, "widget_id": "10000000-0000-0000-0000-000000000001"})
+                    else:
+                        n["name"] = FIELDS[name][0]
+            if BILINGUAL:
+                g["cards"], g["cards_x_nodes_x_widgets"] = cards, widgets
         json.dump(doc, open(os.path.join(inp, "graphs", fn), "w"), ensure_ascii=False)
     for en, (ir, doubt) in FIELDS.items():
-        review.append(("Field names", en, ir, doubt))
+        row(f"field/{en}", "Field names", en, ir, doubt, fields=field_where.get(en))
 
     # ---- vocabulary
     vocab = json.load(open(os.path.join(SRC, "vocabularies", "vocab.json")))
     concept_names = {}
+
+    def both(orig, new):
+        """`new` (the ga slot) beside the fixture's own languages, or alone."""
+        return {**orig, **new} if BILINGUAL else new
     for coll in vocab:
         en = coll["prefLabels"]["en"]["value"]
-        coll["prefLabels"] = {"ga": {"id": "", "value": COLLECTIONS[en][0]}}
-        review.append(("Vocabulary names", en, COLLECTIONS[en][0], COLLECTIONS[en][1]))
+        coll["prefLabels"] = both(coll["prefLabels"], {"ga": {"id": "", "value": COLLECTIONS[en][0]}})
+        row(f"collection/{en}", "Vocabulary names", en, COLLECTIONS[en][0], COLLECTIONS[en][1], collection=coll["id"])
         for cid, c in coll["concepts"].items():
             en = c["prefLabels"]["en"]["value"]
             ir, doubt, alts, note = CONCEPTS[en]
-            c["prefLabels"] = {"ga": {"id": str(uuid.uuid5(NS, f"{cid}/{ir}/ga")), "value": ir}}
+            c["prefLabels"] = both(c["prefLabels"], {"ga": {"id": str(uuid.uuid5(NS, f"{cid}/{ir}/ga")), "value": ir}})
             concept_names[cid] = ir
-            review.append(("Vocabulary terms", en, ir, doubt))
-            c.pop("altLabels", None)
-            c.pop("scopeNotes", None)
+            row(f"concept/{en}", "Vocabulary terms", en, ir, doubt, concept=cid, collection=coll["id"])
+            en_alts, en_notes = c.pop("altLabels", None) or {}, c.pop("scopeNotes", None) or {}
             if alts:
-                c["altLabels"] = {"ga": [{"id": "", "value": a[1]} for a in alts]}
+                c["altLabels"] = both(en_alts, {"ga": [{"id": "", "value": a[1]} for a in alts]})
                 for a in alts:
-                    review.append(("Vocabulary terms (alternative labels)", a[0], a[1], a[2]))
+                    row(f"concept/{en}/alt/{a[0]}", "Vocabulary terms (alternative labels)", a[0], a[1], a[2],
+                        concept=cid, collection=coll["id"])
             if note:
-                c["scopeNotes"] = {"ga": [{"id": "", "value": note[1]}]}
-                review.append(("Vocabulary scope notes", note[0], note[1], note[2]))
+                c["scopeNotes"] = both(en_notes, {"ga": [{"id": "", "value": note[1]}]})
+                row(f"concept/{en}/note", "Vocabulary scope notes", note[0], note[1], note[2],
+                    concept=cid, collection=coll["id"])
     json.dump(vocab, open(os.path.join(inp, "vocabularies", "vocab.json"), "w"), ensure_ascii=False)
 
     # ---- resources
@@ -229,11 +391,20 @@ def main():
         for r in doc["business_data"]["resources"]:
             ri = r["resourceinstance"]
             rid = ri["resourceinstanceid"]
-            en_name, name, ndoubt, en_desc, desc, ddoubt = RECORDS[slug][rid[-2:]]
+            nn = rid[-2:]
+            en_name, name, ndoubt, en_desc, desc, ddoubt = RECORDS[slug][nn]
             assert ri["name"] == en_name, (ri["name"], en_name)
-            review.append((f"Record names ({slug})", en_name, name, ndoubt))
+            row(f"record/{slug}/{nn}/name", f"Record names ({slug})", en_name, name, ndoubt,
+                resource=rid, graph=ri["graph_id"])
             if desc:
-                review.append((f"Descriptions ({slug})", en_desc, desc, ddoubt))
+                row(f"record/{slug}/{nn}/description", f"Descriptions ({slug})", en_desc, desc, ddoubt,
+                    resource=rid, graph=ri["graph_id"])
+            # The descriptors have ONE slot: alizarin flattens a language-keyed
+            # `descriptors` on load ("en", else the lowest key) and the emitter writes
+            # that one name and description. In the bilingual head the slot is given to
+            # the Irish (it is the draft under review, and the descriptions are where its
+            # inflected forms are); the English name is still in the record's label tile.
+            # An English description has nowhere to go: it is in --strings-json only.
             ri["name"] = name
             ri["descriptors"] = {"ga": {"name": name, "description": desc, "map_popup": ""}}
             truth["names"][rid] = name
@@ -242,19 +413,23 @@ def main():
                     if isinstance(v, dict) and "en" in v:
                         en = v["en"]["value"]
                         if en == en_name:
-                            t["data"][k] = ga(name)
+                            t["data"][k] = {**v, **ga(name)} if BILINGUAL else ga(name)
                         else:
                             ir, doubt = STRINGS[en]
-                            t["data"][k] = ga(ir)
-                            review.append((f"Field text ({slug}: {name})", en, ir, doubt))
-            if slug == "event" and rid[-2:] in NEW_ACCOUNTS:
-                en, ir, doubt = NEW_ACCOUNTS[rid[-2:]]
+                            t["data"][k] = {**v, **ga(ir)} if BILINGUAL else ga(ir)
+                            row(sid_string(en), f"Field text ({slug}: {name})", en, ir, doubt, resource=rid,
+                                graph=ri["graph_id"], nodegroup=t["nodegroup_id"], node=k)
+            if slug == "event" and nn in NEW_ACCOUNTS:
+                en, ir, doubt = NEW_ACCOUNTS[nn]
                 graph = ri["graph_id"]
+                node = graph[:2] + "500000-0000-4000-8000-00000000000b"
+                # No English original: the tile holds the Irish alone in either mode.
                 r["tiles"].append({
                     "tileid": "50" + rid[2:], "nodegroup_id": graph[:2] + "500000-0000-4000-8000-00000000000a",
                     "parenttile_id": None, "resourceinstance_id": rid, "sortorder": 0, "provisionaledits": None,
-                    "data": {graph[:2] + "500000-0000-4000-8000-00000000000b": ga(ir)}})
-                review.append((f"Field text ({slug}: {name})", en, ir, doubt))
+                    "data": {node: ga(ir)}})
+                row(f"account/event/{nn}", f"Field text ({slug}: {name})", en, ir, doubt, resource=rid,
+                    graph=graph, nodegroup=graph[:2] + "500000-0000-4000-8000-00000000000a", node=node)
         os.makedirs(os.path.join(inp, "resources", slug), exist_ok=True)
         json.dump(doc, open(os.path.join(inp, "resources", slug, "r.json"), "w"), ensure_ascii=False)
 
@@ -263,7 +438,8 @@ def main():
     # ---- the review table
     seen, lines = set(), []
     section = None
-    for sec, src, ir, doubt in review:
+    for r in review:
+        sec, src, ir, doubt = r["section"], r["source"], r["ga"], r["doubt"]
         if (sec, src, ir) in seen:
             continue
         seen.add((sec, src, ir))
@@ -271,10 +447,32 @@ def main():
             lines.append(f"\n### {sec}\n\n| source (English) | Irish (draft) | doubt |\n|---|---|---|")
             section = sec
         esc = lambda s: s.replace("|", "\\|")
-        lines.append(f"| {esc(src)} | {esc(ir)} | {('**' + esc(doubt) + '**') if doubt else ''} |")
+        rv = REVIEWED.get(r["id"])
+        if rv:
+            mark = f"reviewed ({rv['status']})" + (f": {esc(rv['note'])}" if rv["note"] else "")
+        else:
+            mark = ("**" + esc(doubt) + "**") if doubt else ""
+        lines.append(f"| {esc(src)} | {esc(ir)} | {mark} |")
     open(os.path.join(OUT, "REVIEW-strings.md"), "w").write("\n".join(lines) + "\n")
-    n_doubt = sum(1 for _, _, _, d in review if d)
+    n_doubt = sum(1 for r in review if r["doubt"])
     print(f"{len(seen)} strings, {n_doubt} with a doubt flagged")
 
+    if ARGS.strings_json:
+        # One entry per id (the model's name is also its first record tile's label, a
+        # string used twice has one id): the places are collected in `where`.
+        by_id = {}
+        for r in review:
+            e = by_id.setdefault(r["id"], {**r, "where": []})
+            if r["where"]:
+                e["where"].append(r["where"])
+        for sid, e in by_id.items():
+            assert draft(sid) == e["ga"], sid
+            if sid in REVIEWED:
+                e["reviewed"] = REVIEWED[sid]
+        json.dump({"bilingual": BILINGUAL, "excluded_model": EXCLUDED_MODEL, "excluded_nodegroup": EXCLUDED_NODEGROUP,
+                   "strings": list(by_id.values())},
+                  open(ARGS.strings_json, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
-main()
+
+if __name__ == "__main__":
+    main()

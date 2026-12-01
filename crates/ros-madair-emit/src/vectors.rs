@@ -113,7 +113,14 @@ pub fn schema_term_strings(
     exclude_nodegroups: &HashSet<String>,
     out: &mut TermStrings,
 ) {
-    let name = graph.display_name();
+    // English, else the lowest language tag (the manifest slug's rule), not
+    // `display_name()`, whose choice among several languages is not stable.
+    let name = {
+        let t = &graph.name.translations;
+        let mut all: Vec<(&String, &String)> = t.iter().collect();
+        all.sort();
+        t.get("en").cloned().or_else(|| all.first().map(|(_, v)| (*v).clone())).unwrap_or_default()
+    };
     out.label(&name);
     out.label(&slug_words(&name));
     for class in ontology::model_classes(graph) {

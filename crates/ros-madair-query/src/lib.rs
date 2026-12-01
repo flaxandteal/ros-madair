@@ -676,6 +676,34 @@ impl fmt::Display for QueryError {
 
 impl std::error::Error for QueryError {}
 
+/// A model's name in the caller's languages: the graph `name` in the first of
+/// `languages` it is written in (a tag answers for its subtags), else English,
+/// else its lowest language tag. With no languages that is the emitter's rule
+/// for the manifest slug. Never `StaticGraph::display_name`: for a name written
+/// in several languages that returns whichever key the map yielded first when
+/// the graph was read, which differs from one process to the next.
+pub fn graph_name_in(graph: &StaticGraph, languages: &[&str]) -> String {
+    let t = &graph.name.translations;
+    let under = |want: &str| {
+        let mut hits: Vec<(&String, &String)> = t
+            .iter()
+            .filter(|(k, _)| k.as_str() == want || k.starts_with(&format!("{want}-")))
+            .collect();
+        hits.sort();
+        hits.first().map(|(_, v)| (*v).clone())
+    };
+    languages
+        .iter()
+        .find_map(|l| under(l))
+        .or_else(|| under("en"))
+        .or_else(|| {
+            let mut all: Vec<(&String, &String)> = t.iter().collect();
+            all.sort();
+            all.first().map(|(_, v)| (*v).clone())
+        })
+        .unwrap_or_default()
+}
+
 /// Slug derivation matching `ros-madair-emit` (lowercase, runs of
 /// non-alphanumerics collapsed to single hyphens, trimmed).
 fn emit_slug(name: &str) -> String {
@@ -1005,7 +1033,7 @@ impl ModelCatalog {
         }
         paths.sort_by(|a, b| a.path.cmp(&b.path));
 
-        let name = graph.display_name();
+        let name = graph_name_in(graph, &[]);
         ModelCatalog {
             model: emit_slug(&name),
             graph_id: graph.graph_id().to_string(),
@@ -1282,6 +1310,31 @@ fn explain_leaf_ng(expr: &Expr, resolver: &PathResolver) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_graph_name_in_several_languages_is_chosen_by_rule_not_by_map_order() {
+        let graph = |name: serde_json::Value| -> StaticGraph {
+            serde_json::from_value(serde_json::json!({
+                "graphid": "g", "name": name,
+                "root": {"nodeid": "r", "name": "R", "datatype": "semantic", "graph_id": "g"},
+                "nodes": [{"nodeid": "r", "name": "R", "datatype": "semantic", "graph_id": "g"}],
+                "nodegroups": [], "edges": [],
+            }))
+            .unwrap()
+        };
+        // Read many times: the map's iteration order differs, the answer must not.
+        for _ in 0..32 {
+            let g = graph(serde_json::json!({"ga": "Duine", "en": "Person", "ga-IE": "Duine (IE)", "de": "Person (de)"}));
+            assert_eq!(graph_name_in(&g, &[]), "Person", "no preference: English");
+            assert_eq!(graph_name_in(&g, &["ga"]), "Duine", "the exact tag before a regional one");
+            assert_eq!(graph_name_in(&g, &["gd", "de"]), "Person (de)", "the first language it has");
+            assert_eq!(graph_name_in(&g, &["gd"]), "Person", "none of them: English");
+            let no_english = graph(serde_json::json!({"ga": "Duine", "de": "Mensch"}));
+            assert_eq!(graph_name_in(&no_english, &[]), "Mensch", "no English: the lowest tag");
+            assert_eq!(graph_name_in(&no_english, &["ga-IE"]), "Mensch", "a regional tag does not take its parent's");
+        }
+        assert_eq!(graph_name_in(&graph(serde_json::json!("Plain")), &["ga"]), "Plain");
+    }
     use std::fs;
     use std::path::PathBuf;
 

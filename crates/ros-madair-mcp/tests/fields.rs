@@ -27,7 +27,7 @@ fn models() -> Vec<Model> {
         .map(|(_, v)| {
             let mut g: StaticGraph = serde_json::from_value(v["graph"][0].clone()).unwrap();
             g.build_indices();
-            Model::from_graph(g, &registry, None)
+            Model::from_graph(g, &registry, None, &[])
         })
         .collect()
 }

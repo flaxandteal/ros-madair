@@ -869,6 +869,29 @@ fn concept_bucket_labels_follow_the_callers_languages() {
 }
 
 #[test]
+fn the_hydration_label_map_follows_the_callers_languages() {
+    let head = emit("label-map-langs", &base_recs(), None, true);
+    write_labels(
+        &head,
+        &[
+            (EARLY, "en", "pref", "Early medieval"),
+            (EARLY, "ga", "pref", "An Mheánaois Luath"),
+            (LATE, "en", "pref", "Late medieval"),
+        ],
+    );
+    let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    let plain = duck.concept_labels().unwrap();
+    assert_eq!(plain[EARLY], "Early medieval");
+    assert_eq!(duck.concept_labels_in(&[]).unwrap(), plain, "no languages: the catalogue's map");
+    let ga = duck.concept_labels_in(&["ga"]).unwrap();
+    assert_eq!(ga[EARLY], "An Mheánaois Luath");
+    assert_eq!(ga[LATE], "Late medieval", "no Irish label: English");
+    assert_eq!(ga[BRONZE], "Bronze Age", "not in the labels view: the catalogue's label stays");
+    assert_eq!(ga.len(), plain.len(), "the same ids, relabelled");
+    assert_eq!(duck.concept_labels_in(&["en"]).unwrap()[EARLY], "Early medieval");
+}
+
+#[test]
 fn rollup_counts_each_resource_once_per_ancestor() {
     let head = base_head();
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();

@@ -76,11 +76,22 @@ pub struct Model {
 
 impl Model {
     /// Describe one model graph (`records` from the layers' summaries, if known).
-    pub fn from_graph(graph: StaticGraph, registry: &ExtensionTypeRegistry, records: Option<u64>) -> Model {
-        let name = graph.display_name();
+    ///
+    /// `languages`: the session's, best first. The name is the graph's in the
+    /// first of them it is written in (then English, then its lowest tag); the
+    /// slug is always made from the English-first name, as the emitter makes the
+    /// manifest's, so it does not change with `--lang`.
+    pub fn from_graph(
+        graph: StaticGraph,
+        registry: &ExtensionTypeRegistry,
+        records: Option<u64>,
+        languages: &[String],
+    ) -> Model {
+        let langs: Vec<&str> = languages.iter().map(String::as_str).collect();
+        let name = ros_madair_query::graph_name_in(&graph, &langs);
         Model {
             graph_id: graph.graph_id().to_string(),
-            slug: slugify(&name),
+            slug: slugify(&ros_madair_query::graph_name_in(&graph, &[])),
             classes: ontology::model_classes(&graph),
             fields: fields_of(&graph, registry),
             records,
@@ -406,11 +417,13 @@ impl Session {
             return Err("no model graph found (give --graphs <dir>)".into());
         }
         let counts = model_counts(&reader);
+        let languages: Vec<String> =
+            if config.languages.is_empty() { vec!["en".into()] } else { config.languages.clone() };
         let mut models: Vec<Model> = graphs
             .into_iter()
             .map(|graph| {
                 let records = counts.get(graph.graph_id()).copied();
-                Model::from_graph(graph, &registry, records)
+                Model::from_graph(graph, &registry, records, &languages)
             })
             .collect();
         // A string field takes a text filter only if some layer's text index
@@ -424,11 +437,7 @@ impl Session {
             reader,
             registry,
             models,
-            languages: if config.languages.is_empty() {
-                vec!["en".into()]
-            } else {
-                config.languages.clone()
-            },
+            languages,
             expansion: config.expansion.clone(),
             params: Params::default(),
             semantic: crate::semantic::SemanticState::not_configured(),
@@ -724,7 +733,10 @@ impl Session {
     /// The concept id → label map hydration renders references with.
     pub fn labels(&self) -> Result<&HashMap<String, String>, String> {
         if self.labels.get().is_none() {
-            let map = self.reader.concept_labels().map_err(|e| e.to_string())?;
+            // In the session's languages: a record's concept values then read as
+            // `browse` and `find` label the same concepts.
+            let langs: Vec<&str> = self.languages.iter().map(String::as_str).collect();
+            let map = self.reader.concept_labels_in(&langs).map_err(|e| e.to_string())?;
             let _ = self.labels.set(map);
         }
         Ok(self.labels.get().unwrap())
