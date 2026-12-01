@@ -32,8 +32,12 @@ use crate::session::Config;
 pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]\n\
        [--strict] [--signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]\n\
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
+       [--memory <dir> [--memory-key <file>]]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
-       RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS\n\
+       RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
+       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY\n\
+--memory makes the server writable: it gains the `remember` tool, which keeps a per-player layer\n\
+in that directory (signed with --memory-key when given). Without it the server is read-only.\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
 
 fn lists(v: &Value, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
@@ -104,6 +108,35 @@ pub fn vectors(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<
     })
 }
 
+/// Where the server may write, if anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MemoryConfig {
+    /// `None` = read-only: no `remember` tool.
+    pub dir: Option<PathBuf>,
+    /// The key the memory layer is signed with; `None` = it is left unsigned.
+    pub key: Option<PathBuf>,
+}
+
+/// Read `--memory` / `--memory-key` (or their environment variables) out of
+/// the same arguments [`parse`] takes.
+pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<MemoryConfig, String> {
+    let (mut dir, mut key): (Option<String>, Option<String>) = (None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--memory" => dir = Some(it.next().cloned().ok_or("--memory needs a directory")?),
+            "--memory-key" => key = Some(it.next().cloned().ok_or("--memory-key needs a key file")?),
+            _ => {}
+        }
+    }
+    let dir = dir.or_else(|| env("RM_MCP_MEMORY")).filter(|d| !d.trim().is_empty());
+    let key = key.or_else(|| env("RM_MCP_MEMORY_KEY")).filter(|k| !k.trim().is_empty());
+    if key.is_some() && dir.is_none() {
+        return Err("--memory-key was given without --memory".into());
+    }
+    Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from) })
+}
+
 /// Parse `args` (without the program name), falling back to `env`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
     let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) = (vec![], vec![], vec![]);
@@ -120,7 +153,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--expansion" => expansion = Some(value("--expansion")?),
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
-            "--vectors-model" | "--vectors-threads" => {
+            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),

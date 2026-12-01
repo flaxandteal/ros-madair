@@ -1153,7 +1153,14 @@ computes the observed vocabulary of every concept field the first time a term
 matches (a facet per field, cached for the session), which on a large head is
 the cost noted under "Not covered" below.
 
-A write tool is designed, not built: `docs/design/mcp-remember.md`.
+Added with the write tool: `find` takes `near` (a record the thing meant is
+linked to: those candidates first, marked, status unchanged), and a `scene`
+that holds a value under `undated` is no longer `complete` (`undated_count`).
+
+**`remember`** (only on a server started with `--memory <dir>`): facts as tiles
+in a per-player contributing layer over the base, validated and refused rather
+than coerced, with every read marking what came from it. See
+`docs/design/mcp-remember.md`, "As built".
 
 ## Not covered
 

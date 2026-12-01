@@ -172,6 +172,32 @@ fn a_role_lists_every_record_that_carries_the_term_and_picks_none() {
     assert!(v["next"].as_str().unwrap().contains("not proof"), "{v}");
 }
 
+/// A context record orders the candidates and settles nothing.
+#[test]
+fn near_puts_the_candidates_linked_to_a_record_first_and_never_makes_one_unique() {
+    let s = gm();
+    // Two innkeepers; Dunmor Hale lives at Marrow Ford, Brannoc Reed at the Eel.
+    let v = ok(&s, "find", json!({"name": "the innkeeper", "near": place(4)}));
+    assert_eq!(names(&v["candidates"]), ["Dunmor Hale", "Brannoc Reed"], "{v}");
+    assert_eq!(v["candidates"][0]["near"], true, "{v}");
+    assert!(v["candidates"][1].get("near").is_none(), "{v}");
+    assert_eq!(v["status"], "candidates", "one near candidate is still a candidate: {v}");
+    assert_eq!((&v["near"]["name"], &v["near"]["linked_candidates"]), (&json!("Marrow Ford"), &json!(1)), "{v}");
+    // By name, and from the other end of the link.
+    let v = ok(&s, "find", json!({"name": "the innkeeper", "near": "The Gilded Eel"}));
+    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    // It does not outrank a name that is the guess word for word.
+    let v = ok(&s, "find", json!({"name": "Brannoc", "near": place(3)}));
+    assert_eq!(names(&v["candidates"]), ["Brannoc Vale", "Brannoc Reed"], "{v}");
+    assert_eq!(v["status"], "candidates", "{v}");
+    let v = ok(&s, "find", json!({"name": "Brannoc Reed", "near": place(3)}));
+    assert_eq!((&v["status"], &v["candidates"][0]["name"]), (&json!("unique"), &json!("Brannoc Reed")), "{v}");
+    // A context that is not one readable record is said, not guessed at.
+    let v = ok(&s, "find", json!({"name": "the innkeeper", "near": "Brannoc"}));
+    assert!(v["near"]["ignored"].as_str().unwrap().contains("candidates"), "{v}");
+    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+}
+
 #[test]
 fn a_description_ranks_the_record_found_in_most_ways_first() {
     let s = gm();
@@ -343,8 +369,13 @@ fn a_term_reached_by_meaning_adds_candidates_and_never_settles_anything() {
 fn a_scene_holds_fields_links_both_ways_and_the_dated_entries_in_order() {
     let s = gm();
     let v = ok(&s, "scene", json!({"about": "The Gilded Eel"}));
-    assert_eq!(v["complete"], true, "{v}");
+    // Nothing was cut, but one dated value could not be placed in order, and
+    // the answer says so where a caller checks first.
+    assert_eq!((&v["complete"], &v["undated_count"]), (&json!(false), &json!(1)), "{v}");
     assert!(v.get("truncated").is_none() && v.get("unresolved").is_none(), "{v}");
+    let whole = ok(&s, "scene", json!({"about": "Hollowmere"}));
+    assert_eq!(whole["complete"], true, "{whole}");
+    assert!(whole.get("undated_count").is_none(), "{whole}");
     let e = &v["entities"][0];
     assert_eq!(
         (&e["id"], &e["name"], &e["model"]),
@@ -544,7 +575,8 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
     let s = gm();
     let args = |budget: u32| json!({"about": [person(1), person(2), place(2)], "hops": 2, "budget": budget});
     let whole = ok(&s, "scene", args(24_000));
-    assert_eq!(whole["complete"], true, "{whole}");
+    // Nothing cut; not complete only for the one value that is not a date.
+    assert_eq!((&whole["complete"], &whole["undated_count"]), (&json!(false), &json!(1)), "{whole}");
     assert!(whole.get("truncated").is_none(), "{whole}");
     let full_size = whole["budget"]["used"].as_u64().unwrap();
     let count = |v: &Value, key: &str| v[key].as_array().map_or(0, Vec::len) as u64;
@@ -710,38 +742,87 @@ struct Made {
     tool: &'static str,
     ms: f64,
     bytes: usize,
-    /// Without the constant `source` (and `semantic`) blocks.
+    /// Without the `source` (and `semantic`) blocks.
     content_bytes: usize,
+    /// For `remember`: the server's own split (validate, emit, sign, reload)
+    /// and the facts in the layer afterwards.
+    write: Option<(Value, u64)>,
 }
 
-struct Meter<'a> {
-    s: &'a Session,
+/// A player's server with a memory directory: the full head under the player
+/// tier, and the session reopened on demand (a restart).
+struct Meter {
+    s: Session,
+    dir: std::path::PathBuf,
     turn: usize,
     made: Vec<Made>,
+    restarts_ms: Vec<f64>,
 }
 
-impl Meter<'_> {
+fn player_server(dir: &std::path::Path) -> Session {
+    let mut s = stacked();
+    s.attach_memory(dir, None).expect("attach memory");
+    s
+}
+
+impl Meter {
+    fn new(tag: &str) -> Meter {
+        let dir = fixture::scratch(tag);
+        Meter { s: player_server(&dir), dir, turn: 0, made: Vec::new(), restarts_ms: Vec::new() }
+    }
+
     fn call(&mut self, tool: &'static str, args: Value) -> Value {
         let started = Instant::now();
-        let v = call(self.s, tool, args.clone()).unwrap_or_else(|e| panic!("turn {} {tool} {args}: {e}", self.turn));
+        let v = ros_madair_mcp::tools::call_mut(&mut self.s, tool, args.clone())
+            .unwrap_or_else(|e| panic!("turn {} {tool} {args}: {e}", self.turn));
         // What the protocol sends: the answer as one JSON text.
         let text = v.to_string();
         let ms = started.elapsed().as_secs_f64() * 1e3;
         let mut content = v.clone();
         content.as_object_mut().unwrap().remove("source");
         content.as_object_mut().unwrap().remove("semantic");
-        self.made.push(Made { turn: self.turn, tool, ms, bytes: text.len(), content_bytes: content.to_string().len() });
+        // The server's timings are of the run, not of the answer.
+        let write = (tool == "remember").then(|| (v["memory"]["ms"].clone(), v["memory"]["facts"].as_u64().unwrap_or(0)));
+        if let Some(m) = content.get_mut("memory").and_then(Value::as_object_mut) {
+            m.remove("ms");
+        }
+        self.made.push(Made { turn: self.turn, tool, ms, bytes: text.len(), content_bytes: content.to_string().len(), write });
         // No answer of the player's server may hold what its tier withholds.
         assert_withholds(&format!("turn {}", self.turn), &v);
         v
+    }
+
+    /// A `remember` the server must refuse: the refusal, as a call made.
+    fn refused(&mut self, args: Value) -> String {
+        let started = Instant::now();
+        let e = match ros_madair_mcp::tools::call_mut(&mut self.s, "remember", args.clone()) {
+            Err(e) => e,
+            Ok(v) => panic!("turn {} remember {args}: answered {v}", self.turn),
+        };
+        let bytes = json!({"error": e}).to_string().len();
+        self.made.push(Made { turn: self.turn, tool: "remember", ms: started.elapsed().as_secs_f64() * 1e3, bytes, content_bytes: bytes, write: None });
+        e
+    }
+
+    /// Stop the server and start another on the same base and memory directory.
+    fn restart(&mut self) {
+        let started = Instant::now();
+        // The directory has one writer: the old server goes first.
+        let fresh = {
+            let old = std::mem::replace(&mut self.s, stacked());
+            drop(old);
+            player_server(&self.dir)
+        };
+        self.s = fresh;
+        self.restarts_ms.push(started.elapsed().as_secs_f64() * 1e3);
     }
 }
 
 /// What a player would be misled by, as found while replaying: `(turn, what)`.
 type Findings = Vec<(usize, String)>;
 
-/// The twelve turns. Each is one player question; the calls it makes are the
-/// ones a player agent following the server's instructions would.
+/// Turns 1 to 12: lookups only. Each is one player question; the calls it
+/// makes are the ones a player agent following the server's instructions would.
 fn play(m: &mut Meter, findings: &mut Findings) {
     // 1. "Who is Brannoc?" Two people: the answer is a question. The player
     //    means the one at the inn.
@@ -764,12 +845,14 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     findings.push((1, "Brannoc Reed's `handler` link points at a record the player's tier does not hold: the pack shows the id with `\"unreadable\": true`, counts it in `unreadable_links` and sets `complete: false`. The player learns that he HAS a handler, which the tier leaves in the kept field by design (the head itself keeps that id); whether that is acceptable for a game is the publisher's call, not something the server can hide".into()));
     assert_eq!(timeline(&v).first().unwrap().1, "Brannoc Reed", "his birth, not his group's founding");
 
-    // 2. "Who is the innkeeper?" There are two in the world.
+    // 2. "Who is the innkeeper?" There are two in the world; the party is at
+    //    the Gilded Eel, and says so.
     m.turn = 2;
-    let v = m.call("find", json!({"name": "the innkeeper"}));
+    let v = m.call("find", json!({"name": "the innkeeper", "near": eel}));
     assert_eq!(v["status"], "candidates");
     assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"]);
-    findings.push((2, "\"the innkeeper\" lists every innkeeper in the world (two), not the one where the party is: `find` has no notion of the current place. The status is `candidates`, so nothing is chosen, but the first listed is not \"the one here\"".into()));
+    assert_eq!(v["candidates"][0]["near"], true);
+    findings.push((2, "\"the innkeeper\" is two people. With `near` (the inn the party is in) the one linked to it is listed first and marked; WITHOUT it the order is the head's, and the first listed is not \"the one here\". Either way the status is `candidates`: a caller that takes the first without reading `near` is guessing".into()));
 
     // 3. "What do I know about the Gilded Eel?" One call, by name.
     m.turn = 3;
@@ -781,8 +864,8 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     assert_eq!(names(&group(e, "linked_from", "lives_in")["from"]), ["Brannoc Reed"]);
     assert_eq!(timeline(&v).iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["The Founding Feast", "The Ferrymen's Moot"]);
     assert_eq!(v["undated"][0]["what"], "A Quiet Bargain");
-    assert_eq!(v["complete"], true);
-    findings.push((3, "\"A Quiet Bargain\" (dated \"some night after rain\") is under `undated`, outside the timeline: a player reading only `timeline` misses an event at the inn. `complete` is true, since nothing was cut".into()));
+    assert_eq!((&v["complete"], &v["undated_count"]), (&json!(false), &json!(1)));
+    findings.push((3, "\"A Quiet Bargain\" (dated \"some night after rain\") is under `undated`, outside the timeline: a player reading only `timeline` misses an event at the inn. The pack now says so up front (`complete: false`, `undated_count: 1`); before, `complete` was true".into()));
 
     // 4. "That ruined tower: what happened there?"
     m.turn = 4;
@@ -864,6 +947,96 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     assert_eq!(v["candidates"][0]["name"], "Brannoc Reed");
 }
 
+/// Turns 13 to 20: the player learns things, corrects itself, reads them back
+/// mixed with canon, the server restarts, and it tries to unsay a base fact.
+/// Leaves the memory empty, so a pass can be repeated.
+fn play_memory(m: &mut Meter, findings: &mut Findings) {
+    let vale = person(2);
+    // 13. Ysolde tells of a crossing by night, and says the warden is one of
+    //     the Ferrymen. A new event (four field groups) and a link on a base
+    //     record, in one call.
+    m.turn = 13;
+    let v = m.call("remember", json!({"facts": [
+        {"about": {"new": {"model": {"guess": "event"}, "name": "The Night Crossing"}},
+         "set": {"when": "0812-04", "took_place_at": "Marrow Ford", "participants": ["Ysolde Marr", "Dunmor Hale"], "account": "Three boats crossed without lamps."},
+         "note": "Ysolde, at the Eel"},
+        {"about": vale, "set": {"member_of": "The Ferrymen"}, "note": "Ysolde, at the Eel"}
+    ]}));
+    assert_eq!(v["remembered"].as_array().unwrap().len(), 2);
+    assert_eq!(v["memory"]["facts"], 5);
+    assert!(v["memory"]["unsigned"].is_string(), "no key was given, and the answer says so");
+    let crossing = v["remembered"][0]["id"].as_str().unwrap().to_string();
+    let membership = v["remembered"][1]["tiles"][0]["tile"].as_str().unwrap().to_string();
+
+    // 14. "They call the other innkeeper Dun the Deaf."
+    m.turn = 14;
+    let v = m.call("remember", json!({"facts": [{"about": "Dunmor Hale", "set": {"epithet": "Dun the Deaf"}}]}));
+    let nickname = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
+
+    // 15. Misheard: it is "Dun the Deep". A correction of its own fact.
+    m.turn = 15;
+    let v = m.call("remember", json!({"facts": [{"about": person(5), "set": {"epithet": "Dun the Deep"}, "replaces": nickname}]}));
+    assert_eq!(v["remembered"][0]["replaced"], json!([nickname]));
+    assert_eq!(v["memory"]["facts"], 6);
+
+    // 16. "What do we know of Marrow Ford?" Canon and rumour in one pack.
+    m.turn = 16;
+    let v = m.call("scene", json!({"about": "Marrow Ford"}));
+    let e = &v["entities"][0];
+    let at = group(e, "linked_from", "took_place_at")["from"].as_array().unwrap();
+    let mark = |name: &str| at.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("{v}")).get("remembered").cloned();
+    assert_eq!(mark("The Night Crossing"), Some(json!("link")));
+    assert_eq!(mark("Skirmish at Marrow Ford"), None);
+    let line: Vec<(String, Option<Value>)> =
+        v["timeline"].as_array().unwrap().iter().map(|e| (e["what"].as_str().unwrap().to_string(), e.get("remembered").cloned())).collect();
+    assert_eq!(line, [("Skirmish at Marrow Ford".to_string(), None), ("The Night Crossing".to_string(), Some(json!(true)))]);
+    assert!(e.get("remembered").is_none(), "nothing was remembered ON the ford itself");
+    findings.push((16, "in the pack of Marrow Ford the remembered event is marked on its link (`\"remembered\": \"link\"`) and on its timeline entry (`true`); the base's skirmish carries no mark. The marks are per link and per entry: a caller that reads names out of `linked_from` without the key beside them cannot tell rumour from canon".into()));
+
+    // 17. "Who is Dun the Deaf?" Nobody, any more. "Dun the Deep?"
+    m.turn = 17;
+    let v = m.call("find", json!({"name": "Dun the Deaf"}));
+    assert!(v["candidates"].as_array().unwrap().iter().all(|c| c["match"] != "alias" && c.get("exact").is_none()));
+    let v = m.call("find", json!({"name": "Dun the Deep"}));
+    assert_eq!(v["status"], "unique");
+    let c = &v["candidates"][0];
+    assert_eq!((&c["name"], &c["match"], &c["remembered"]), (&json!("Dunmor Hale"), &json!("alias"), &json!("facts")));
+    findings.push((17, "`find` resolves \"Dun the Deep\" to Dunmor Hale as `unique` on an alias the PLAYER remembered. It is marked `\"remembered\": \"facts\"`, which says the record carries remembered facts, not that this match rests on one: `find` does not know which value matched".into()));
+
+    // 18. "What do we know of Brannoc Vale?" His membership is hearsay; where
+    //     he lives is canon.
+    m.turn = 18;
+    let v = m.call("scene", json!({"about": [vale]}));
+    let e = &v["entities"][0];
+    assert_eq!(group(e, "links", "member_of")["to"][0]["remembered"], "link");
+    assert!(group(e, "links", "lives_in")["to"][0].get("remembered").is_none());
+    assert_eq!(e["remembered"], json!({"facts": [{"tile": membership, "fields": {"member_of": {"id": world::group(1), "name": "The Ferrymen"}}, "note": "Ysolde, at the Eel"}]}));
+
+    // 19. The server is restarted. "What was that night crossing?"
+    m.turn = 19;
+    m.restart();
+    let v = m.call("scene", json!({"about": "The Night Crossing"}));
+    let e = &v["entities"][0];
+    assert_eq!(e["id"], crossing.as_str());
+    assert_eq!(e["remembered"]["record"], true);
+    assert_eq!(e["fields"], json!({"account": "Three boats crossed without lamps.", "when": "0812-04"}));
+    assert_eq!(names(&group(e, "links", "participants")["to"]), ["Ysolde Marr", "Dunmor Hale"]);
+    assert_eq!(v["timeline"][0]["remembered"], true);
+
+    // 20. "Forget that Brannoc Vale lives at Cael Tower." That is the base's.
+    m.turn = 20;
+    let base_tile = format!("{P_LIVES_IN}0{}", &vale[2..]);
+    let e = m.refused(json!({"forget": [base_tile]}));
+    assert!(e.contains("cannot be retracted"));
+    findings.push((20, "a player cannot unsay a base fact: `forget` of a base tile is refused, in words. The only way to hold \"he no longer lives there\" is a further remembered fact beside the base's, and for a list-valued field both then read as true".into()));
+
+    // Not a turn: empty the memory, so that the next pass starts as this one did.
+    m.turn = 0;
+    let all: Vec<String> = m.s.memory.as_ref().unwrap().facts().iter().map(|f| f.tile_id.clone()).collect();
+    let v = m.call("remember", json!({"forget": all}));
+    assert_eq!(v["memory"]["facts"], 0);
+}
+
 /// Three of the questions answered with the four older tools only, as a
 /// player agent would have had to: `(turn, calls, bytes, ms)`.
 fn baseline(s: &Session) -> Vec<(usize, usize, usize, f64)> {
@@ -940,51 +1113,94 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-/// Twelve turns against the player's server (the full head under the player
-/// tier). Asserts the answers, that no turn needs more than two calls, and
-/// that no answer holds anything the tier withholds; measures the rest.
+fn stats(ms: impl Iterator<Item = f64>) -> (f64, f64, f64, usize) {
+    let mut ms: Vec<f64> = ms.collect();
+    ms.sort_by(f64::total_cmp);
+    (percentile(&ms, 0.5), percentile(&ms, 0.95), ms.last().copied().unwrap_or(0.0), ms.len())
+}
+
+/// What one more remembered fact costs when the layer already holds `n`:
+/// `(n, total ms, emit ms, reload ms)` for each size in `sizes`. The layer is
+/// filled with epithets on one person, fifty a call.
+fn remember_cost(sizes: &[usize]) -> Vec<(usize, f64, f64, f64)> {
+    let mut s = player_server(&fixture::scratch("scene-cost"));
+    let mut out = Vec::new();
+    let mut have = 0usize;
+    for &size in sizes {
+        while have < size {
+            let n = (size - have).min(50);
+            let facts: Vec<Value> =
+                (have..have + n).map(|k| json!({"about": person(3), "set": {"epithet": format!("byname number {k}")}})).collect();
+            ros_madair_mcp::tools::call_mut(&mut s, "remember", json!({"facts": facts})).expect("fill");
+            have += n;
+        }
+        // One more fact, three times: the middle one is reported.
+        let mut runs: Vec<(f64, f64, f64)> = (0..3)
+            .map(|r| {
+                let started = Instant::now();
+                let v = ros_madair_mcp::tools::call_mut(&mut s, "remember", json!({"facts": [{"about": person(4), "set": {"epithet": format!("probe {size} {r}")}}]})).expect("probe");
+                let total = started.elapsed().as_secs_f64() * 1e3;
+                let tile = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
+                let ms = &v["memory"]["ms"];
+                let out = (total, ms["emit"].as_f64().unwrap(), ms["reload"].as_f64().unwrap());
+                ros_madair_mcp::tools::call_mut(&mut s, "remember", json!({"forget": [tile]})).expect("unprobe");
+                out
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.push((size, runs[1].0, runs[1].1, runs[1].2));
+    }
+    out
+}
+
+/// Twenty turns against a player's server (the full head under the player
+/// tier, with a memory directory): twelve of lookups, eight that remember,
+/// correct, read back and restart. Asserts the answers, that no turn needs
+/// more than two calls, and that no answer holds anything the tier withholds;
+/// measures the rest.
 #[test]
 fn a_scripted_game_scene_takes_at_most_two_calls_a_turn() {
-    let s = stacked();
     let mut findings = Findings::new();
     // Cold: the first pass loads the vocabulary, the field scopes and labels.
-    let mut cold = Meter { s: &s, turn: 0, made: Vec::new() };
+    let mut cold = Meter::new("scene-memory");
     play(&mut cold, &mut findings);
-    let mut warm = Meter { s: &s, turn: 0, made: Vec::new() };
+    play_memory(&mut cold, &mut findings);
+    let mut warm = Meter { s: std::mem::replace(&mut cold.s, stacked()), dir: cold.dir.clone(), turn: 0, made: Vec::new(), restarts_ms: Vec::new() };
     let mut again = Findings::new();
     for _ in 0..5 {
         play(&mut warm, &mut again);
+        play_memory(&mut warm, &mut again);
     }
-    let turns = 12usize;
+    let turns = 20usize;
     let per_turn: Vec<usize> = (1..=turns).map(|t| cold.made.iter().filter(|c| c.turn == t).count()).collect();
-    assert_eq!(per_turn, [2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1]);
-    let calls = cold.made.len();
-    assert_eq!(calls, 15);
-    // The answers are the same every pass: the bytes are a property of the
-    // head and the script, not of the run.
-    let bytes: Vec<usize> = cold.made.iter().map(|c| c.bytes).collect();
-    for pass in warm.made.chunks(calls) {
-        assert_eq!(pass.iter().map(|c| c.bytes).collect::<Vec<_>>(), bytes);
+    assert_eq!(per_turn, [2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1]);
+    let in_turns = |made: &[Made]| made.iter().filter(|c| c.turn > 0).count();
+    let calls = in_turns(&cold.made);
+    assert_eq!(calls, 24);
+    // The answers are the same every pass (timings and the layer paths in
+    // `source` aside): the bytes are a property of the head and the script.
+    let bytes: Vec<usize> = cold.made.iter().map(|c| c.content_bytes).collect();
+    for pass in warm.made.chunks(cold.made.len()) {
+        assert_eq!(pass.iter().map(|c| c.content_bytes).collect::<Vec<_>>(), bytes);
     }
-    baseline(&s);
-    let base = baseline(&s);
+    baseline(&warm.s);
+    let base = baseline(&warm.s);
     assert_eq!(base.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>(), [(1, 7), (3, 7), (5, 2)]);
 
     let Ok(path) = std::env::var("RM_SCENE_REPORT") else { return };
-    let stats = |made: &[Made]| {
-        let mut ms: Vec<f64> = made.iter().map(|c| c.ms).collect();
-        ms.sort_by(f64::total_cmp);
-        (percentile(&ms, 0.5), percentile(&ms, 0.95), ms.last().copied().unwrap_or(0.0))
-    };
-    let (c50, c95, cmax) = stats(&cold.made);
-    let (w50, w95, wmax) = stats(&warm.made);
-    let total: usize = bytes.iter().sum();
-    let content: usize = cold.made.iter().map(|c| c.content_bytes).sum();
+    let reads = |made: &[Made]| stats(made.iter().filter(|c| c.turn > 0 && c.write.is_none() && c.tool != "remember").map(|c| c.ms));
+    let (c50, c95, cmax, cn) = reads(&cold.made);
+    let (w50, w95, wmax, wn) = reads(&warm.made);
+    let writes: Vec<&Made> = cold.made.iter().chain(warm.made.iter()).filter(|c| c.write.is_some()).collect();
+    let (r50, r95, rmax, rn) = stats(writes.iter().map(|c| c.ms));
+    let part = |key: &str| stats(writes.iter().filter_map(|c| c.write.as_ref().and_then(|w| w.0[key].as_f64())));
+    let total: usize = cold.made.iter().filter(|c| c.turn > 0).map(|c| c.bytes).sum();
+    let content: usize = cold.made.iter().filter(|c| c.turn > 0).map(|c| c.content_bytes).sum();
     let mut md = String::new();
     md.push_str("# MCP scripted game scene: results\n\n");
-    md.push_str("Written by `crates/ros-madair-mcp/tests/scene.rs`\n(`a_scripted_game_scene_takes_at_most_two_calls_a_turn`) with `RM_SCENE_REPORT` set; see the README\nbeside this file. The head is the 21-record fixture world of `tests/support/scene_world.rs`, opened\nas a stack: the full head under the player tier. Calls are in process (no stdio). Counts and bytes\nare deterministic; latencies are of one run on one machine.\n\n");
+    md.push_str("Written by `crates/ros-madair-mcp/tests/scene.rs`\n(`a_scripted_game_scene_takes_at_most_two_calls_a_turn`) with `RM_SCENE_REPORT` set; see the README\nbeside this file. The head is the 21-record fixture world of `tests/support/scene_world.rs`, opened\nas a player's server: the full head under the player tier, with an (unsigned) memory directory.\nCalls are in process (no stdio). Counts and bytes are deterministic; latencies are of one run on\none machine.\n\n");
     md.push_str(&format!(
-        "| | |\n|---|---|\n| turns | {turns} |\n| tool calls | {calls} |\n| calls per turn | {:.2} (max {}) |\n",
+        "| | |\n|---|---|\n| turns | {turns} (12 of lookups, 8 that remember, correct, read back and restart) |\n| tool calls | {calls} |\n| calls per turn | {:.2} (max {}) |\n",
         calls as f64 / turns as f64,
         per_turn.iter().max().unwrap()
     ));
@@ -993,46 +1209,49 @@ fn a_scripted_game_scene_takes_at_most_two_calls_a_turn() {
         total as f64 / turns as f64,
         content as f64 / turns as f64
     ));
-    md.push_str(&format!(
-        "| latency per call, first pass (cold session; n = {}) | p50 {c50:.1} ms, p95 {c95:.1} ms, max {cmax:.1} ms |\n",
-        cold.made.len()
-    ));
-    md.push_str(&format!(
-        "| latency per call, passes 2 to 6 (n = {}) | p50 {w50:.1} ms, p95 {w95:.1} ms, max {wmax:.1} ms |\n\n",
-        warm.made.len()
-    ));
+    md.push_str(&format!("| latency per READ call, first pass (cold session; n = {cn}) | p50 {c50:.1} ms, p95 {c95:.1} ms, max {cmax:.1} ms |\n"));
+    md.push_str(&format!("| latency per READ call, passes 2 to 6 (n = {wn}) | p50 {w50:.1} ms, p95 {w95:.1} ms, max {wmax:.1} ms |\n"));
+    md.push_str(&format!("| latency per `remember` call that wrote (all passes, the clean-up call included; n = {rn}) | p50 {r50:.1} ms, p95 {r95:.1} ms, max {rmax:.1} ms |\n"));
+    let (e50, e95, _, _) = part("emit");
+    let (l50, l95, _, _) = part("reload");
+    let (v50, v95, _, _) = part("validate");
+    md.push_str(&format!("| of which: validate / re-emit the overlay / reopen the stack | p50 {v50:.1} / {e50:.1} / {l50:.1} ms; p95 {v95:.1} / {e95:.1} / {l95:.1} ms |\n"));
+    let (s50, _, smax, sn) = stats(cold.restarts_ms.iter().chain(warm.restarts_ms.iter()).copied());
+    md.push_str(&format!("| restart (open the stack, replay the journal, attach; n = {sn}) | p50 {s50:.1} ms, max {smax:.1} ms |\n\n"));
     md.push_str("## Per turn\n\n| turn | calls | tools | bytes | first pass ms | later passes ms (median) |\n|---|---|---|---|---|---|\n");
-    for t in 1..=turns {
-        let mine: Vec<&Made> = cold.made.iter().filter(|c| c.turn == t).collect();
+    let later_of = |t: usize| {
         let mut later: Vec<f64> = warm
             .made
-            .chunks(calls)
+            .chunks(cold.made.len())
             .map(|pass| pass.iter().filter(|c| c.turn == t).map(|c| c.ms).sum::<f64>())
             .collect();
         later.sort_by(f64::total_cmp);
+        later[later.len() / 2]
+    };
+    for t in 1..=turns {
+        let mine: Vec<&Made> = cold.made.iter().filter(|c| c.turn == t).collect();
         md.push_str(&format!(
             "| {t} | {} | {} | {} | {:.1} | {:.1} |\n",
             mine.len(),
             mine.iter().map(|c| c.tool).collect::<Vec<_>>().join(", "),
             mine.iter().map(|c| c.bytes).sum::<usize>(),
             mine.iter().map(|c| c.ms).sum::<f64>(),
-            later[later.len() / 2],
+            later_of(t),
         ));
     }
-    md.push_str("\n## Against the four older tools\n\nThe same question answered with `query` and `get` only (scripted for three of the twelve turns;\n`overview` and any `browse` to learn the field names are NOT counted, and the ids a turn starts\nfrom are taken as known). Times are of a warm session on both sides (the second run of the old\nscript; the median later pass of the new one).\n\n| turn | calls before | bytes before | ms before | calls now | bytes now | ms now |\n|---|---|---|---|---|---|---|\n");
+    md.push_str("\nTurn 19 is read after a restart; the restart itself is in the table above, not in the turn.\n");
+    md.push_str("\n## What one `remember` costs as the layer grows\n\nEvery call re-emits the WHOLE overlay from the journal and reopens the stack. One more fact (an\nepithet on a person) when the layer already holds n facts; the median of three.\n\n| facts in the layer | whole call ms | re-emit ms | reopen ms |\n|---|---|---|---|\n");
+    for (n, total, emit, reload) in remember_cost(&[0, 10, 100, 500, 1000, 2000]) {
+        md.push_str(&format!("| {n} | {total:.0} | {emit:.0} | {reload:.0} |\n"));
+    }
+    md.push_str("\n## Against the four older tools\n\nThe same question answered with `query` and `get` only (scripted for three of the turns;\n`overview` and any `browse` to learn the field names are NOT counted, and the ids a turn starts\nfrom are taken as known). Times are of a warm session on both sides (the second run of the old\nscript; the median later pass of the new one).\n\n| turn | calls before | bytes before | ms before | calls now | bytes now | ms now |\n|---|---|---|---|---|---|---|\n");
     for (t, n, b, ms) in &base {
         let mine: Vec<&Made> = cold.made.iter().filter(|c| c.turn == *t).collect();
-        let mut later: Vec<f64> = warm
-            .made
-            .chunks(calls)
-            .map(|pass| pass.iter().filter(|c| c.turn == *t).map(|c| c.ms).sum::<f64>())
-            .collect();
-        later.sort_by(f64::total_cmp);
         md.push_str(&format!(
             "| {t} | {n} | {b} | {ms:.1} | {} | {} | {:.1} |\n",
             mine.len(),
             mine.iter().map(|c| c.bytes).sum::<usize>(),
-            later[later.len() / 2]
+            later_of(*t)
         ));
     }
     md.push_str("\n## What a player would be misled by\n\nFound while replaying; each is asserted or detected by the test.\n\n");

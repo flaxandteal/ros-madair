@@ -64,6 +64,10 @@ pub struct FindRequest {
     pub model: Option<ModelSlot>,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// A record (id, or a name `find` calls unique) the thing meant is
+    /// connected to: candidates linked to it, either way, come first.
+    #[serde(default)]
+    pub near: Option<String>,
 }
 
 /// Which channel found a candidate. Ordered best evidence first.
@@ -138,6 +142,9 @@ impl Found {
         }
         if !self.also.is_empty() {
             o.insert("also".into(), json!(self.also));
+        }
+        if let Some(mark) = s.memory.as_ref().and_then(|m| m.mark(&self.id)) {
+            o.insert("remembered".into(), json!(mark));
         }
         Value::Object(o)
     }
@@ -702,14 +709,70 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
             }
         }
     };
-    let found = lookup(s, &names, only.as_deref(), limit)?;
+    // With a context record, rank everything gathered before cutting to the limit.
+    let mut found = lookup(s, &names, only.as_deref(), if req.near.is_some() { MAX_FOUND } else { limit })?;
+    let mut near_note: Option<Value> = None;
+    let mut linked: HashSet<String> = HashSet::new();
+    if let Some(near) = req.near.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        match crate::scene::subject_of(s, near)? {
+            Ok((id, _)) => {
+                // One link away, either direction.
+                let tiles = s.reader.resource_tiles(&id).map_err(|e| e.to_string())?;
+                let entry = s.entries(std::slice::from_ref(&id))?;
+                if let Some(m) = entry.get(&id).and_then(|e| e.model) {
+                    let (by_alias, _) = crate::tools::links_of(&s.models[m], &tiles);
+                    for (alias, ids) in by_alias {
+                        if s.models[m].field(&alias).is_some_and(|f| s.denied(f).is_none()) {
+                            linked.extend(ids);
+                        }
+                    }
+                }
+                let incoming = s.reader.links_to(std::slice::from_ref(&id), 2_000).map_err(|e| e.to_string())?;
+                linked.extend(incoming.links.into_iter().map(|l| l.src_resource));
+                // A stable move to the front, below any name that is the guess
+                // word for word: a hint orders, it settles nothing.
+                let lead = found.candidates.iter().take_while(|c| c.exact && c.how <= How::Alias).count();
+                let (mut close, far): (Vec<Found>, Vec<Found>) = found.candidates.split_off(lead).into_iter().partition(|c| linked.contains(&c.id));
+                let n = close.len();
+                close.extend(far);
+                found.candidates.extend(close);
+                near_note = Some(json!({
+                    "id": id,
+                    "name": entry.get(&id).and_then(|e| e.name.clone()),
+                    "linked_candidates": n,
+                    "note": "candidates one link from this record are marked \"near\" and listed first; the status is unchanged",
+                }));
+            }
+            Err(why) => {
+                near_note = Some(json!({"ignored": format!("\"near\" is not one readable record ({}): candidates are in their usual order", why["status"].as_str().unwrap_or("unmatched"))}));
+            }
+        }
+        let over = found.candidates.len().saturating_sub(limit);
+        found.candidates.truncate(limit);
+        found.more += over;
+    }
     let mut out = Map::new();
     out.insert("name".into(), if names.len() == 1 { json!(names[0]) } else { json!(names) });
     out.insert("status".into(), json!(found.status.as_str()));
     out.insert(
         "candidates".into(),
-        Value::Array(found.candidates.iter().map(|f| f.to_json(s)).collect()),
+        Value::Array(
+            found
+                .candidates
+                .iter()
+                .map(|f| {
+                    let mut v = f.to_json(s);
+                    if linked.contains(&f.id) {
+                        v["near"] = json!(true);
+                    }
+                    v
+                })
+                .collect(),
+        ),
     );
+    if let Some(n) = near_note {
+        out.insert("near".into(), n);
+    }
     if found.more > 0 {
         out.insert("more".into(), json!(found.more));
     }

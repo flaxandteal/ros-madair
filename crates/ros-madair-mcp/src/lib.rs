@@ -14,6 +14,9 @@
 //! name may mean, across models, as candidates) and [`scene`] (`scene`: a
 //! bounded bundle of fields, links and dated entries about a few records).
 //!
+//! A server started with a memory directory also has [`memory`] (`remember`):
+//! facts written to a per-player contributing layer over the base.
+//!
 //! See `docs/design/llm-query-resolution.md`.
 
 pub mod config;
@@ -21,6 +24,7 @@ pub mod describe;
 pub mod entity;
 pub mod explain;
 pub mod fields;
+pub mod memory;
 pub mod protocol;
 pub mod request;
 pub mod resolve;

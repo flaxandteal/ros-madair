@@ -2139,6 +2139,7 @@ dependencies = [
  "ros-madair-resolve",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
