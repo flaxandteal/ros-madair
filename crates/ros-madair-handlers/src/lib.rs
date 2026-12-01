@@ -201,6 +201,97 @@ pub fn cells_in_box(
     Ok(cells)
 }
 
+/// The days a `date` / `edtf` value covers, and how it was qualified — what the
+/// ordered store holds for a dated value (`q_lo`, `q_hi`, `approximate`,
+/// `uncertain`) and what a query endpoint is quantised to.
+///
+/// This is the shape `docs/alizarin-handoff-edtf-skos.md` (section 1.3) asks
+/// alizarin to provide as `alizarin_core::quantize::quantize_edtf`. RM owns it
+/// only until that lands; see [`date_bounds`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DateBounds {
+    /// First day the value can mean, in days from 1970-01-01 (proleptic
+    /// Gregorian). `None` = open or unknown start.
+    pub lower: Option<i64>,
+    /// Last day the value can mean, INCLUSIVE, in the same space (`"1860"` is
+    /// 1860-12-31). `None` = open or unknown end.
+    pub upper: Option<i64>,
+    /// `~` or `%` anywhere in the value. The bounds are as written, not widened.
+    pub approximate: bool,
+    /// `?` or `%` anywhere in the value. The bounds are as written, not widened.
+    pub uncertain: bool,
+}
+
+/// THE reading of a `date` / `edtf` value, for the emitter (what goes into the
+/// ordered store) and for the query side (what a range endpoint means) alike.
+/// `None` = the value cannot be read: the emitter does not index it and counts it
+/// (`Manifest::date_coverage`), and a query endpoint is refused.
+///
+/// # What is read today, and where the boundary is
+///
+/// Only a string that is WHOLLY `YYYY[-MM[-DD]]`: an optional leading `-`, a
+/// four-digit year, a two-digit month, a two-digit day that exists in that
+/// month, and — after a full day only — a time suffix (`T…` or a space, then a
+/// digit), which is ignored exactly as alizarin ignores it. `lower` is
+/// `alizarin_core::quantize::quantize_date`, `upper` is `quantize_date_upper`,
+/// both flags are false, and neither bound is ever `None`.
+///
+/// Everything else is unreadable: seasons (`0812-21`), qualifiers (`0812?`,
+/// `-0400~`, `2004-06~`), unspecified digits (`08XX`, `0812-XX`), intervals and
+/// open ends (`0800/0812`, `../0812`, `1850-01/1860`). That includes the forms
+/// alizarin-core alpha.152 would hand back as a bare year because the year
+/// happens to parse (`1850-01/1860`, `2004-06~`, `0812-XX`): storing those would
+/// put a wrong date in the index, so this function checks the whole string
+/// before it asks alizarin for a day number.
+///
+/// **This is deliberately not an EDTF parser.** Reading EDTF is alizarin's
+/// (the hand-off above), because RM's index has to agree with alizarin's own
+/// summaries of the same values: two readers would be two answers. When
+/// `quantize_edtf` is published, the body of this function becomes a call to
+/// it and nothing else changes — the store already has the upper bound, the
+/// nullable ends and the two flags, and every caller goes through here.
+pub fn date_bounds(raw: &str) -> Option<DateBounds> {
+    let (date, time) = match raw.find(['T', ' ']) {
+        Some(at) => {
+            // A time suffix follows a full day, and starts with a digit.
+            let time = &raw[at + 1..];
+            if !time.starts_with(|c: char| c.is_ascii_digit()) {
+                return None;
+            }
+            (&raw[..at], Some(time))
+        }
+        None => (raw, None),
+    };
+    let unsigned = date.strip_prefix('-').unwrap_or(date);
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<&str> = unsigned.split('-').collect();
+    let shaped = match parts.as_slice() {
+        [y] => digits(y, 4) && time.is_none(),
+        [y, m] => digits(y, 4) && digits(m, 2) && time.is_none(),
+        [y, m, d] => digits(y, 4) && digits(m, 2) && digits(d, 2),
+        _ => false,
+    };
+    if !shaped {
+        return None;
+    }
+    let lower = alizarin_core::quantize::quantize_date(date)?;
+    let upper = alizarin_core::quantize::quantize_date_upper(date)?;
+    if parts.len() == 3 {
+        // A day the month does not have (`0812-02-30`): alizarin would roll it
+        // into the next month. The month's own last day is the test.
+        let month = &date[..date.len() - 3];
+        if lower > alizarin_core::quantize::quantize_date_upper(month)? {
+            return None;
+        }
+    }
+    Some(DateBounds {
+        lower: Some(lower),
+        upper: Some(upper),
+        approximate: false,
+        uncertain: false,
+    })
+}
+
 /// The built-in `number` handler: a `number` node is [`IndexClass::Ordered`],
 /// its value melted into the node-keyed `ordered_*` store and range-queryable.
 /// Keys are the RAW numeric string; the emitter quantizes them via
@@ -395,6 +486,160 @@ mod tests {
         // Numeric order survives the encoding — the whole point of a zone-map.
         assert!(quantize_number(1.0, 6).unwrap() < quantize_number(1.000_001, 6).unwrap());
         assert!(quantize_number(-5.0, 2).unwrap() < quantize_number(-4.99, 2).unwrap());
+    }
+
+    fn day(s: &str) -> i64 {
+        alizarin_core::quantize::quantize_date(s).unwrap_or_else(|| panic!("{s}"))
+    }
+
+    fn plain(lower: &str, upper: &str) -> Option<DateBounds> {
+        Some(DateBounds {
+            lower: Some(day(lower)),
+            upper: Some(day(upper)),
+            approximate: false,
+            uncertain: false,
+        })
+    }
+
+    /// Every row of the table in `docs/alizarin-handoff-edtf-skos.md` 1.4, with
+    /// TODAY's expected result: the plain rows give their bounds, every other
+    /// row is unreadable. When alizarin's `quantize_edtf` replaces the body of
+    /// `date_bounds`, the `None` rows become the bounds the hand-off lists.
+    #[test]
+    fn date_bounds_reads_plain_forms_and_nothing_else() {
+        // Plain: year, year before 0, year 0, month, day.
+        assert_eq!(date_bounds("0812"), plain("0812-01-01", "0812-12-31"));
+        assert_eq!(date_bounds("-0400"), plain("-0400-01-01", "-0400-12-31"));
+        assert_eq!(date_bounds("0000"), plain("0000-01-01", "0000-12-31"));
+        assert_eq!(date_bounds("0000").unwrap().lower, Some(-719_528));
+        assert_eq!(date_bounds("0812-03"), plain("0812-03-01", "0812-03-31"));
+        assert_eq!(date_bounds("0812-03-15"), plain("0812-03-15", "0812-03-15"));
+        // A time suffix after a full day is ignored, as alizarin ignores it.
+        assert_eq!(
+            date_bounds("0812-03-15T10:30:00Z"),
+            plain("0812-03-15", "0812-03-15")
+        );
+        assert_eq!(
+            date_bounds("2024-02-29 00:00:00"),
+            plain("2024-02-29", "2024-02-29")
+        );
+
+        for unreadable in [
+            // Seasons.
+            "0812-21",
+            "0812-22",
+            "0812-23",
+            "0812-24",
+            // Uncertain, approximate, both.
+            "0812?",
+            "-0400~",
+            "0812%",
+            // Qualified month: alizarin alpha.152 reads this as the whole year.
+            "2004-06~",
+            // Unspecified digits; `0812-XX` is read by alizarin as the year 812.
+            "08XX",
+            "0812-XX",
+            "0812-03-XX",
+            // Intervals; the mixed-precision one is read by alizarin as 1850.
+            "0800/0812",
+            "1850-01/1860",
+            "-1188~/-0188~",
+            // Open and unknown ends.
+            "../0812",
+            "0812/..",
+            "/0812",
+            "0812/",
+            // Out of the hand-off's scope too.
+            "[1667,1668]",
+            "{1667,1668}",
+            "0812-25",
+            "Y12000",
+            "1950S2",
+            "2004-06-11?",
+            // Not the shape at all.
+            "",
+            "812",
+            "12000",
+            "0812-3",
+            "0812-03-5",
+            "0812-13",
+            "0812-00",
+            "0812-03-00",
+            "0812-03-32",
+            "0812-02-30",
+            "0813-02-29",
+            "0812-03-15-01",
+            " 0812",
+            "0812 ",
+            "0812T10:00",
+            "0812-03T10:00",
+            "0812-03-15Tnoon",
+            "0812-03-15 or so",
+            "--0812",
+            "+0812",
+            "circa 812",
+        ] {
+            assert_eq!(date_bounds(unreadable), None, "{unreadable:?} must be unreadable");
+        }
+        // The three misread forms really are misread by alizarin today — which
+        // is why the check above cannot be delegated to it yet.
+        for (misread, year) in [("1850-01/1860", "1850"), ("2004-06~", "2004"), ("0812-XX", "0812")] {
+            assert_eq!(
+                alizarin_core::quantize::quantize_date(misread),
+                alizarin_core::quantize::quantize_date(year),
+                "{misread}: if this fails alizarin has changed; revisit date_bounds"
+            );
+        }
+    }
+
+    /// The consumer's range: every year from -2000 to 1000, as a year, as each of
+    /// its months and as each of its days. Year 0 and the leap years on both
+    /// sides of it are inside the range.
+    #[test]
+    fn date_bounds_are_contiguous_and_monotonic_from_minus_2000_to_1000() {
+        let year4 = |y: i64| format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs());
+        let leap = |y: i64| y.rem_euclid(4) == 0 && (y.rem_euclid(100) != 0 || y.rem_euclid(400) == 0);
+        let b = |s: &str| {
+            let b = date_bounds(s).unwrap_or_else(|| panic!("{s} must be readable"));
+            assert!(!b.approximate && !b.uncertain, "{s}");
+            (b.lower.unwrap(), b.upper.unwrap())
+        };
+        let mut next_day = b("-2000").0; // the day each value must start on
+        for y in -2000..=1000i64 {
+            let ys = year4(y);
+            let (ylo, yhi) = b(&ys);
+            assert_eq!(ylo, next_day, "{ys} starts the day after {} ends", y - 1);
+            assert_eq!(yhi - ylo + 1, if leap(y) { 366 } else { 365 }, "{ys}");
+            for m in 1..=12i64 {
+                let ms = format!("{ys}-{m:02}");
+                let (mlo, mhi) = b(&ms);
+                assert_eq!(mlo, next_day, "{ms}");
+                let len = match m {
+                    2 if leap(y) => 29,
+                    2 => 28,
+                    4 | 6 | 9 | 11 => 30,
+                    _ => 31,
+                };
+                assert_eq!(mhi - mlo + 1, len, "{ms}");
+                for d in 1..=len {
+                    let ds = format!("{ms}-{d:02}");
+                    let (dlo, dhi) = b(&ds);
+                    assert_eq!((dlo, dhi), (next_day, next_day), "{ds}");
+                    next_day += 1;
+                }
+                assert_eq!(mhi, next_day - 1, "{ms} ends on its last day");
+                // The day after the month's last does not exist.
+                assert_eq!(date_bounds(&format!("{ms}-{:02}", len + 1)), None, "{ms}");
+            }
+            assert_eq!(yhi, next_day - 1, "{ys} ends on its last day");
+        }
+        // Leap years either side of year 0, and the centuries that are not.
+        for (y, is_leap) in [(-400, true), (-100, false), (-4, true), (-1, false), (0, true), (4, true), (100, false), (400, true)] {
+            assert_eq!(date_bounds(&format!("{}-02-29", year4(y))).is_some(), is_leap, "{y}");
+        }
+        // Anchors: year 0 starts on day -719528; 1970-01-01 is day 0.
+        assert_eq!(b("0000").0, -719_528);
+        assert_eq!(b("1970-01-01"), (0, 0));
     }
 
     #[test]
