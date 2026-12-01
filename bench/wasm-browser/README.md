@@ -182,6 +182,7 @@ nothing a case reads).
 | `results-facet-default-tiles` | `tiles` | `compileFacets(…, false)`: every run before this pass | 78 of 78 |
 | `results-facet-default-auto` | `auto` (the default) | `setLayers`, then `compileFacets(…)` with the argument omitted | 78 of 78 |
 | `results-facet-default-entry` | `entry` | `compileFacets(…, true)`: the override | 78 of 78 |
+| `results-merged-auto` | `auto` | the same, on the tree merged with the fourth pass (100 cases) | 100 of 100 |
 
 In `auto` the compiler chose the entry table for all seven datasets, including `aat2`, whose
 second layer is a labels-only overlay with no manifest (left out of the rule: it holds none of
@@ -229,6 +230,17 @@ this pass; "default" is `facet_counts` now (the reader chose the entry table on 
 "reference" is `facet_counts_reference_plan`. All gave the same answers. The filtered cases are
 one statement under every plan and did not move (role in a bbox of 10,000 Buildings at 10M:
 37.7 / 38.5 / 37.9).
+
+**After the merge with the fourth pass** (`results-merged-auto`): the 100 cases, every head
+re-emitted by the merged tree (per-tile text postings; `mixed-overlay-contrib` with `--compose
+contribute`), `--facet-base auto`: **100 of 100 agree with the native reader**, and the compiler
+chose the entry table for all eight datasets, the contributing stack included (entry rows are
+keyed by resource alone, so the mode does not enter the rule). The requests are those of the
+table above (zipf 95 / 3056 KiB; mixed roll-up 7 / 208; mixed + overlay 11 / 388). Over the
+contributing overlay an unfiltered concept facet is 15 requests / 1009 KiB, where the fourth
+pass, with the tile base, measured 16 / 5,239: the tile-id column it fetched for the base set is
+no longer read. Only `auto` was run on the merged tree; the three-way comparison is the one
+above.
 
 ## Results, fourth pass: layers that declare how they compose
 
