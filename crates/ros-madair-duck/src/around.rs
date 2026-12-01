@@ -163,6 +163,24 @@ impl DuckReader {
         if held.is_empty() || keys.is_empty() {
             return Ok(out);
         }
+        // A stack with a CONTRIBUTING layer is composed per record, layer by
+        // layer (`resource_tiles`): the composed `tiles` view holds the right
+        // tiles, but a child of a tile such a layer superseded has to be
+        // re-parented, which only the in-memory composition does. One read per
+        // record instead of one for all; an edit stack takes the batch below.
+        if self.composes_by_tile() {
+            for id in &held {
+                let mut tiles = self.resource_tiles(id)?;
+                if tiles.is_empty() {
+                    continue;
+                }
+                tiles.sort_by(|a, b| {
+                    (&a.nodegroup_id, a.sortorder, &a.tileid).cmp(&(&b.nodegroup_id, b.sortorder, &b.tileid))
+                });
+                out.insert(id.clone(), tiles);
+            }
+            return Ok(out);
+        }
         keys.sort_unstable();
         let field_cut = match self.excluded_nodegroups.is_empty() {
             true => String::new(),

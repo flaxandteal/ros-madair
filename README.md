@@ -373,24 +373,46 @@ This section is deliberately blunt: the spatial layer and the Aonach Mór
 "Responder" enrichment were explored iteratively and are **not settled**. Read
 this before building on either.
 
-- **Layer precedence is positional, not by authority.** In a stack the topmost
-  layer holding any tile for a `(resource_id, nodegroup_id)` pair hides every
-  lower layer's tiles for that pair: the whole nodegroup of that resource, all of
-  its tiles, with no merge of individual fields or values. The order is the order
-  the reader was opened with, one order for the whole stack. There is no rule of
-  the form "layer F is authoritative for cost, layer O for status". Two owners
-  can therefore share a resource only if their facts sit in *different
-  nodegroups*; if both write the same nodegroup, whichever is higher in the stack
-  replaces the other entirely. This is a modelling constraint to settle when the
-  models are cut, not something the reader can resolve later. (Models and
-  resources themselves do compose across layers: each is the union of the
-  nodegroups and tiles the stacked layers hold.) This is not alizarin's
-  `composeResourceLayers`: there an upper layer's tile under a new tile id is
-  *added* to a cardinality-n nodegroup, where a stack replaces the lower tiles;
-  `docs/design/layer-composition.md` lists the cases that differ and what a
-  publisher does about them. A stack can say where two layers write the same
-  nodegroup of a resource (`DuckReader::multi_writer_nodegroups`), and refuse
-  to open if any do (`require_single_writer`).
+- **Layer precedence is positional, not by authority; how a layer composes is
+  declared per layer, and that is PROVISIONAL.** The order of a stack is the
+  order the reader was opened with, one order for the whole stack. There is no
+  rule of the form "layer F is authoritative for cost, layer O for status". Each
+  layer hides what is below it in one of two ways, declared in its manifest
+  (`compose`, emitter `--compose edit|contribute`; absent = edit, which is every
+  head emitted before the declaration existed):
+  - an **edit** layer replaces: where it holds any tile for a
+    `(resource_id, nodegroup_id)` pair it hides every lower layer's tiles for
+    that pair, the whole nodegroup of that resource, with no merge of individual
+    fields or values. Two owners stacking edit layers can share a resource only
+    if their facts sit in *different nodegroups*;
+  - a **contributing** layer adds, by tile, as alizarin's
+    `composeResourceLayers` does: its tiles are unioned with those below, a tile
+    with the same tile id replaces the lower one, and a cardinality-1 nodegroup
+    keeps only the topmost tile (per parent tile). It cannot remove an entry.
+
+  The mode holds in every stacked read: tiles, links, ranges and date intervals,
+  text, facets, `hydrate`, `hydrate_layers`, the HTTP openers and offline
+  slices. The mode is per LAYER; the need may turn out to be per
+  `(resource, nodegroup)` (one layer adding to some lists and correcting
+  others), and the declaration may change before a release relies on it.
+  **Limitations**, in short: a contributing layer cannot remove or clear an
+  entry except by reusing its tile id; over HTTP it makes every query read the
+  lower layers' tile-id columns (an unfiltered facet on a 7 MB head: 0.7 MB
+  with an edit overlay, 5.2 MB with a contributing one), which composing before
+  emit does not; alizarin keeps the lowest-`sortorder`
+  tile of a cardinality-1 nodegroup where a contributing stack keeps the topmost
+  layer's; cardinality is read from the contributing layer's manifest, not from
+  a graph; text below a contributing layer is composed tile by tile only for
+  heads emitted with the postings' `tile_id` column (re-emit older heads);
+  `hydrate_layers` now renders what the queries see, which for a stack of
+  undeclared layers is the overlay's tiles only where it used to show the union;
+  and a reader built before the declaration ignores it. Models and resources
+  themselves compose across layers either way (each is the union of the
+  nodegroups the stacked layers hold). `docs/design/layer-composition.md` has
+  the cases, the rule for a stack that mixes modes, and the differences from
+  alizarin that remain. A stack can say where two layers write the same
+  nodegroup of a resource (`DuckReader::multi_writer_nodegroups`), and refuse to
+  open if any do (`require_single_writer`).
 - **Spatial ownership is UNDECIDED — and the shipped code conflicts with the
   recorded decision.** An earlier decision (memory `spatial-via-flatbush-not-
   geoclustering`) said spatial is *not* RM's job: a standalone R-tree (flatbush)

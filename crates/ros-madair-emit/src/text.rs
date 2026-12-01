@@ -128,7 +128,7 @@ impl TextIndexConfig {
 pub(crate) const STAGE_DDL: &str = "
     CREATE TABLE text_stage (
       model_slug VARCHAR, term VARCHAR, resource_id VARCHAR, nodegroup_id VARCHAR,
-      node_id VARCHAR, tf INTEGER, dl INTEGER, seq UBIGINT);
+      node_id VARCHAR, tile_id VARCHAR, tf INTEGER, dl INTEGER, seq UBIGINT);
     CREATE TABLE text_docs_stage (
       model_slug VARCHAR, resource_id VARCHAR, node_id VARCHAR, dl INTEGER);
     CREATE TABLE text_fields_stage (model_slug VARCHAR, node_id VARCHAR);";
@@ -157,18 +157,33 @@ fn value_strings(value: &serde_json::Value) -> Vec<&str> {
     }
 }
 
-/// One field of one resource, accumulated over its tiles: term → occurrences,
-/// and the field's total token count.
+/// One field of one resource: per TILE KEY, term → occurrences; and the field's
+/// total token count over all its tiles.
+///
+/// The tile key is the tile's id where a resource can hold SEVERAL tiles of the
+/// field's nodegroup — a cardinality-n nodegroup, or one nested under a parent
+/// nodegroup ([`keyed_by_tile`]) — so that a stacked reader can hide one tile's
+/// words when a higher layer replaces that tile and keep the words of the
+/// field's other tiles (`docs/design/layer-composition.md`). It is `None` for a
+/// top-level cardinality-1 nodegroup (one tile per resource: the
+/// `(resource, nodegroup)` pair already names it) and for the descriptors,
+/// which is what keeps the column from costing anything for such fields: a
+/// tile id per posting is as large as the rest of the posting.
 #[derive(Default)]
 struct FieldTokens {
-    tf: BTreeMap<String, i32>,
+    tf: BTreeMap<Option<String>, BTreeMap<String, i32>>,
     dl: i32,
 }
 
 impl FieldTokens {
-    fn add(&mut self, text: &str) {
+    fn add(&mut self, tile_id: Option<&str>, text: &str) {
         for token in tokenize(text) {
-            *self.tf.entry(token).or_insert(0) += 1;
+            *self
+                .tf
+                .entry(tile_id.map(str::to_string))
+                .or_default()
+                .entry(token)
+                .or_insert(0) += 1;
             self.dl += 1;
         }
     }
@@ -196,11 +211,13 @@ pub(crate) fn append_resource_postings(
                 fields
                     .entry((DESCRIPTOR_NODEGROUP.to_string(), field.to_string()))
                     .or_default()
-                    .add(text);
+                    .add(None, text);
             }
         }
     }
     if cfg.all_string_nodes || !cfg.fields.is_empty() {
+        // Per nodegroup: are its postings keyed by tile?
+        let mut keyed: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
         for tile in r.tiles.iter().flatten() {
             // The tier FIELD cut. Must stay the first thing done with a tile.
             if exclude_nodegroups.contains(tile.nodegroup_id.as_str()) {
@@ -228,7 +245,10 @@ pub(crate) fn append_resource_postings(
                     .entry((tile.nodegroup_id.clone(), node_id.clone()))
                     .or_default();
                 for s in value_strings(value) {
-                    entry.add(s);
+                    let by_tile = *keyed
+                        .entry(tile.nodegroup_id.as_str())
+                        .or_insert_with(|| keyed_by_tile(graph, &tile.nodegroup_id));
+                    entry.add(tile.tileid.as_deref().filter(|_| by_tile), s);
                 }
             }
         }
@@ -241,14 +261,30 @@ pub(crate) fn append_resource_postings(
         stage
             .text_docs
             .append_row(params![model_slug, rid, node, tokens.dl])?;
-        for (term, tf) in &tokens.tf {
-            let seq = stage.next_seq();
-            stage.text.append_row(params![
-                model_slug, term, rid, nodegroup, node, tf, tokens.dl, seq
-            ])?;
+        for (tile_id, terms) in &tokens.tf {
+            for (term, tf) in terms {
+                let seq = stage.next_seq();
+                stage.text.append_row(params![
+                    model_slug, term, rid, nodegroup, node, tile_id, tf, tokens.dl, seq
+                ])?;
+            }
         }
     }
     Ok(())
+}
+
+/// Whether the postings of `nodegroup_id` carry their tile's id: a resource can
+/// hold more than one tile of it (cardinality-n, or nested under a parent
+/// nodegroup, where there is one tile per parent tile). A nodegroup the graph
+/// does not know is keyed, to be safe.
+pub(crate) fn keyed_by_tile(graph: &StaticGraph, nodegroup_id: &str) -> bool {
+    match graph.get_nodegroup_by_id(nodegroup_id) {
+        Some(ng) => {
+            ng.cardinality.as_deref() == Some("n")
+                || ng.parentnodegroup_id.as_deref().is_some_and(|p| !p.is_empty())
+        }
+        None => true,
+    }
 }
 
 /// The corpus statistics of one model's staged postings (see [`TextStats`]).
@@ -399,7 +435,8 @@ pub(crate) fn write_text_store(
     };
     let fields = (!fields.is_empty()).then_some(fields.as_slice());
     let copy = format!(
-        "COPY (SELECT term, resource_id, '{gid}' AS graph_id, nodegroup_id, node_id, tf, dl \
+        "COPY (SELECT term, resource_id, '{gid}' AS graph_id, nodegroup_id, node_id, tf, dl, \
+                      tile_id \
          FROM text_stage WHERE model_slug = '{slug}' \
          ORDER BY term, resource_id, nodegroup_id, node_id, seq) \
          TO '{path}' (FORMAT PARQUET, ROW_GROUP_SIZE {row_group_size}, \

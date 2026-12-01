@@ -351,7 +351,23 @@ fn overview(s: &Session) -> Result<Value, String> {
     // write one field group of the same record.
     if let Some(report) = s.multi_writer_report()? {
         out["source"]["multi_writer_nodegroups"] = report;
-        out["source"]["multi_writer_note"] = json!("for the records counted, more than one layer holds this field group; the upper layer's values are the ones seen (it replaces the lower layer's whole group, it does not add to it)");
+        // What "more than one writer" means depends on how the upper layers
+        // declared they compose (`manifest.compose`).
+        let contributing: Vec<usize> = s
+            .reader
+            .layer_compose()
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, c)| c.contributes())
+            .map(|(i, _)| i)
+            .collect();
+        out["source"]["multi_writer_note"] = if contributing.is_empty() {
+            json!("for the records counted, more than one layer holds this field group; the upper layer's values are the ones seen (it replaces the lower layer's whole group, it does not add to it)")
+        } else {
+            out["source"]["contributing_layers"] = json!(contributing);
+            json!("for the records counted, more than one layer holds this field group; a layer listed in contributing_layers adds its entries to those of the layers below it (replacing only an entry it restates), any other upper layer replaces the lower layers' whole group")
+        };
     }
     Ok(out)
 }

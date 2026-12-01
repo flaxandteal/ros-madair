@@ -381,10 +381,19 @@ pub fn text_tokenizer_id() -> String {
 /// it, whether it can be searched, and its statistics.
 ///
 /// `layers_json` is a JSON array, one object per layer:
-/// `{"text": [urls], "tiles": [urls], "resources": [urls], "tilesHive": false}`
+/// `{"text": [urls], "tiles": [urls], "resources": [urls], "tilesHive": false,
+///   "compose": <the layer's manifest.compose, or absent>}`
 /// (every key optional). `tiles` / `resources` are needed even for a layer with
 /// no text store: they are what hides the text of a record an overlay re-emits,
 /// and what reveals a layer that holds records but no index (`gaps`).
+///
+/// `compose` is how the layer composes with those below it (absent = edit).
+/// Under a CONTRIBUTING layer the postings below it are hidden tile by tile,
+/// which needs their `tile_id` column: run `tileIdSql(i)` for each layer with a
+/// text store and pass its two answers to `setTileId(i, hasColumn, anySet)`
+/// before reading `viewSql` or compiling a search. A layer not so marked is treated as lacking the column (its
+/// postings are then hidden by `(resource, nodegroup)`, as under an edit
+/// layer). If `prepareSql` is not empty, run its statements before the view.
 #[wasm_bindgen]
 pub struct TextIndex {
     layers: Vec<ros_madair_compile::text_search::TextLayer>,
@@ -412,6 +421,37 @@ impl TextIndex {
             &std::collections::HashSet::new(),
         )
         .map(|select| format!("CREATE VIEW text_index AS {select}"))
+    }
+
+    /// The statements to run BEFORE creating the view (a JSON array of SQL
+    /// strings; `[]` for most stacks): what `LayerStack.prepareSql` returns for
+    /// the same layers. Idempotent, so running both is harmless.
+    #[wasm_bindgen(getter, js_name = prepareSql)]
+    pub fn prepare_sql(&self) -> String {
+        let statements = ros_madair_compile::text_search::text_stack(&self.layers).prepare_sql();
+        serde_json::to_string(&statements).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// The statement that says what layer `layer`'s text files hold of the
+    /// `tile_id` column, from their footers — one row, two booleans:
+    /// `has_column`, `any_set` — or `undefined` for a layer with no text store.
+    /// Pass both to `setTileId`.
+    #[wasm_bindgen(js_name = tileIdSql)]
+    pub fn tile_id_sql(&self, layer: usize) -> Option<String> {
+        let files = &self.layers.get(layer)?.text_files;
+        (!files.is_empty()).then(|| ros_madair_compile::text_search::has_tile_id_sql(files))
+    }
+
+    /// Record what `tileIdSql(layer)` answered: whether the layer's text files
+    /// carry `tile_id` (`has_column`: what a contributing layer above hides its
+    /// postings by) and whether any posting has one (`any_set`: a field may then
+    /// have a posting per tile, and `compileSearch` sums them).
+    #[wasm_bindgen(js_name = setTileId)]
+    pub fn set_tile_id(&mut self, layer: usize, has_column: bool, any_set: bool) {
+        if let Some(l) = self.layers.get_mut(layer) {
+            l.has_tile_id = has_column;
+            l.tile_ids_set = has_column && any_set;
+        }
     }
 
     /// Number of layers.
@@ -528,6 +568,9 @@ impl TextIndex {
                 resources_src: (!resources.is_empty()).then(|| src(&resources, false)),
                 text_files,
                 stores,
+                compose: layer_compose(layer)?,
+                has_tile_id: false,
+                tile_ids_set: false,
             });
         }
         Ok(TextIndex {
@@ -852,6 +895,7 @@ impl Compiler {
             filter_select: filter_select.as_deref(),
             stats: &index.stats,
             excluded_nodegroups: &std::collections::HashSet::new(),
+            split_postings: ros_madair_compile::text_search::split_postings(&index.layers),
         })
         .map(|sql| (sql, gaps))
         .map_err(|e| e.0)
@@ -985,6 +1029,170 @@ pub fn compile(
 #[wasm_bindgen(js_name = conceptLabelsViewSql)]
 pub fn concept_labels_view_sql(layers_json: &str) -> Result<Option<String>, JsError> {
     concept_labels_view(layers_json).map_err(|e| JsError::new(&e))
+}
+
+/// A layer object's `compose` key: the layer's `manifest.compose`, verbatim
+/// (absent or `null` = edit).
+fn layer_compose(
+    layer: &serde_json::Value,
+) -> Result<ros_madair_handlers::compose::LayerCompose, String> {
+    match layer.get("compose") {
+        None | Some(serde_json::Value::Null) => Ok(Default::default()),
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|e| format!("layers JSON: `compose` is not a manifest compose block: {e}")),
+    }
+}
+
+/// **The layered views of a stack of heads**: the `CREATE VIEW` statements
+/// that compose the layers' stores as the native reader's `open_layers` /
+/// `open_http_layers` does (`ros_madair_compile::layering`), each layer hiding
+/// what is below it as its manifest declares (`compose`: edit, the default, or
+/// contribute).
+///
+/// `layers_json` is a JSON array, base first, one object per layer:
+///
+/// ```json
+/// {"compose": <manifest.compose or absent>,
+///  "tiles": [urls], "tilesHive": false,
+///  "edges": [urls], "redges": [urls], "concepts": [urls], "ordered": [urls],
+///  "grid": [urls], "resources": [urls]}
+/// ```
+///
+/// every key optional; the page names the files from each layer's manifest
+/// artifact list (`concepts` are the melted `concepts_<graph>.parquet` stores,
+/// not `concept_catalog.parquet`). Run `prepareSql`'s statements, then
+/// `viewsSql`'s. The views are `tiles`, `edges`, `edges_rev`, `concept_index`,
+/// `ordered_index`, `grid`, `resources` — those with a file in some layer.
+///
+/// NOT built here: the text index (`TextIndex`, which takes the same `compose`
+/// key), the vocabulary labels (`conceptLabelsViewSql`), the concept catalogue
+/// (`concepts`: for more than one catalogue layer the native reader reads the
+/// catalogues to band them, which is not SQL text), the per-layer relationship
+/// summaries, and any tier refusal (the browser runtime enforces none).
+#[wasm_bindgen]
+pub struct LayerStack {
+    stack: ros_madair_compile::layering::Stack,
+    /// Per store, the `(rank, source)` of the layers that hold it.
+    stores: Vec<(&'static str, Vec<(usize, String)>)>,
+}
+
+/// `(JSON key, view name)` of the stores a [`LayerStack`] composes besides tiles.
+const STACK_STORES: [(&str, &str); 6] = [
+    ("edges", "edges"),
+    ("redges", "edges_rev"),
+    ("concepts", "concept_index"),
+    ("ordered", "ordered_index"),
+    ("grid", "grid"),
+    ("resources", "resources"),
+];
+
+#[wasm_bindgen]
+impl LayerStack {
+    #[wasm_bindgen(constructor)]
+    pub fn new(layers_json: &str) -> Result<LayerStack, JsError> {
+        Self::parse(layers_json).map_err(|e| JsError::new(&e))
+    }
+
+    /// The statements to run BEFORE the views, as a JSON array of SQL strings.
+    /// Empty unless a contributing layer declares nested cardinality-1
+    /// nodegroups: then they build the temp table the views read
+    /// (`_rm_hidden_tiles`), reading that layer's tile keys and probing the
+    /// lower layers' for those nodegroups.
+    #[wasm_bindgen(getter, js_name = prepareSql)]
+    pub fn prepare_sql(&self) -> String {
+        serde_json::to_string(&self.stack.prepare_sql()).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// The `CREATE VIEW` statements, as a JSON array of SQL strings.
+    #[wasm_bindgen(getter, js_name = viewsSql)]
+    pub fn views_sql(&self) -> String {
+        serde_json::to_string(&self.views()).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Whether some layer above the base contributes (so the tile-keyed forms
+    /// of the views are in use).
+    #[wasm_bindgen(getter)]
+    pub fn contributing(&self) -> bool {
+        self.stack.any_contributing()
+    }
+}
+
+impl LayerStack {
+    fn parse(layers_json: &str) -> Result<LayerStack, String> {
+        use ros_madair_compile::layering::{Layer, Stack};
+        use ros_madair_compile::text_search::file_list;
+        let val: serde_json::Value =
+            serde_json::from_str(layers_json).map_err(|e| format!("layers JSON: {e}"))?;
+        let arr = val
+            .as_array()
+            .ok_or("layers JSON: expected an array of layer objects")?;
+        let src = |layer: &serde_json::Value, key: &str, hive: bool| -> Result<Option<String>, String> {
+            let urls: Vec<String> = match layer.get(key) {
+                None | Some(serde_json::Value::Null) => Vec::new(),
+                Some(serde_json::Value::Array(a)) => a
+                    .iter()
+                    .map(|u| {
+                        u.as_str()
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("layers JSON: `{key}` must hold strings"))
+                    })
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(format!("layers JSON: `{key}` must be an array")),
+            };
+            if urls.is_empty() {
+                return Ok(None);
+            }
+            let list = file_list(&urls);
+            Ok(Some(if hive {
+                format!("read_parquet({list}, hive_partitioning=true, union_by_name=true)")
+            } else {
+                format!("read_parquet({list}, union_by_name=true)")
+            }))
+        };
+        let mut layers = Vec::with_capacity(arr.len());
+        let mut stores: Vec<(&'static str, Vec<(usize, String)>)> =
+            STACK_STORES.iter().map(|(_, view)| (*view, Vec::new())).collect();
+        for (rank, layer) in arr.iter().enumerate() {
+            let hive = layer
+                .get("tilesHive")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            layers.push(Layer {
+                rank,
+                compose: layer_compose(layer)?,
+                tiles: src(layer, "tiles", hive)?,
+            });
+            for (i, (key, _)) in STACK_STORES.iter().enumerate() {
+                if let Some(s) = src(layer, key, false)? {
+                    stores[i].1.push((rank, s));
+                }
+            }
+        }
+        Ok(LayerStack { stack: Stack::new(layers), stores })
+    }
+
+    fn views(&self) -> Vec<String> {
+        use ros_madair_compile::layering::{shadow_set_union, EDGE_KEYS, MELT_KEYS};
+        let mut out = Vec::new();
+        if self.stack.layers().iter().any(|l| l.tiles.is_some()) {
+            out.push(format!("CREATE VIEW tiles AS {}", self.stack.tiles_select()));
+        }
+        for (view, layers) in &self.stores {
+            if layers.is_empty() {
+                continue;
+            }
+            let select = match *view {
+                "edges" | "edges_rev" => self.stack.derived_select(layers, EDGE_KEYS, "*"),
+                "concept_index" | "ordered_index" => {
+                    self.stack.derived_select(layers, MELT_KEYS, "*")
+                }
+                // One row per resource: the topmost layer's, whatever the modes.
+                _ => shadow_set_union(layers, &["resource_id"], "*"),
+            };
+            out.push(format!("CREATE VIEW {view} AS {select}"));
+        }
+        out
+    }
 }
 
 /// The pure core of [`concept_labels_view_sql`] (a `JsError` cannot be built off
@@ -1310,6 +1518,79 @@ mod tests {
               "value": "{\"docs\":4,\"fields\":{\"__name\":{\"docs\":4,\"len\":8}}}" },
         ])
         .to_string()
+    }
+
+    #[test]
+    fn a_layer_stack_builds_every_layered_view_by_the_declared_modes() {
+        let layer = |dir: &str, compose: serde_json::Value| {
+            json!({
+                "compose": compose,
+                "tiles": [format!("https://h/{dir}/tiles_g.parquet")],
+                "edges": [format!("https://h/{dir}/edges_g.parquet")],
+                "redges": [format!("https://h/{dir}/redges_g.parquet")],
+                "concepts": [format!("https://h/{dir}/concepts_g.parquet")],
+                "ordered": [format!("https://h/{dir}/ordered_g.parquet")],
+                "grid": [format!("https://h/{dir}/grid_g.parquet")],
+                "resources": [format!("https://h/{dir}/resources_g.parquet")],
+            })
+        };
+        // Undeclared layers: the edit views, nothing to prepare.
+        let edit = LayerStack::parse(
+            &json!([layer("base", json!(null)), layer("over", json!(null))]).to_string(),
+        )
+        .unwrap();
+        assert!(!edit.contributing());
+        assert_eq!(edit.prepare_sql(), "[]");
+        let views = edit.views();
+        let names: Vec<&str> = views
+            .iter()
+            .map(|v| v.strip_prefix("CREATE VIEW ").unwrap().split(' ').next().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["tiles", "edges", "edges_rev", "concept_index", "ordered_index", "grid", "resources"]
+        );
+        assert!(views.iter().all(|v| !v.contains("_rm_t")), "edit: no tile-keyed anti-join");
+        // A contributing overlay: tile-keyed in the tile-derived views, and the
+        // resource-keyed stores unchanged.
+        let compose = json!({"mode": "contribute", "single_nodegroups": ["one"],
+                             "single_nested_nodegroups": ["kid"]});
+        let stack = LayerStack::parse(
+            &json!([layer("base", json!(null)), layer("over", compose)]).to_string(),
+        )
+        .unwrap();
+        assert!(stack.contributing());
+        let prepare: Vec<String> = serde_json::from_str(&stack.prepare_sql()).unwrap();
+        assert_eq!(prepare.len(), 3, "{prepare:?}");
+        let contributing = stack.views();
+        for (i, name) in names.iter().enumerate() {
+            let tile_keyed = contributing[i].contains("_rm_t");
+            assert_eq!(tile_keyed, !matches!(*name, "grid" | "resources"), "{name}");
+        }
+        assert_eq!(contributing[5..], views[5..], "grid and resources do not depend on the mode");
+        assert!(contributing[1].contains("src_tile AS _rm_t"), "{}", contributing[1]);
+        assert!(contributing[0].contains("_rm_hidden_tiles"), "{}", contributing[0]);
+        // A malformed declaration is refused, not read as edit.
+        assert!(LayerStack::parse(&json!([{"compose": {"mode": "append"}}]).to_string()).is_err());
+    }
+
+    #[test]
+    fn a_text_index_under_a_contributing_layer_needs_the_tile_ids() {
+        let layers = json!([
+            { "text": ["https://h/base/text_g.parquet"], "tiles": ["https://h/base/tiles_g.parquet"] },
+            { "text": ["https://h/over/text_g.parquet"], "tiles": ["https://h/over/tiles_g.parquet"],
+              "compose": {"mode": "contribute"} },
+        ])
+        .to_string();
+        let mut index = TextIndex::parse(&layers).unwrap();
+        assert!(index.tile_id_sql(0).unwrap().contains("parquet_metadata"));
+        let by_pair = index.view_sql().unwrap();
+        assert!(!by_pair.contains("_rm_t"), "unmarked: hidden by pair: {by_pair}");
+        index.set_tile_id(0, true, true);
+        index.set_tile_id(1, true, false);
+        let by_tile = index.view_sql().unwrap();
+        assert!(by_tile.contains("ht._rm_t = base.tile_id"), "{by_tile}");
+        assert_eq!(index.prepare_sql(), "[]");
     }
 
     fn layered_index() -> TextIndex {

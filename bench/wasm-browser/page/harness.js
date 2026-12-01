@@ -10,7 +10,7 @@
 
 import * as duckdb from '@duckdb/duckdb-wasm';
 import initCompiler, {
-  Compiler, TextIndex, conceptLabelsViewSql, entryRowsSql, tokenize, textTokenizerId,
+  Compiler, LayerStack, TextIndex, conceptLabelsViewSql, entryRowsSql, tokenize, textTokenizerId,
 } from 'ros-madair';
 
 const WARM_RUNS = 3;
@@ -32,34 +32,14 @@ const plain = v => (typeof v === 'bigint' ? (Number.isSafeInteger(Number(v)) ? N
   : v && typeof v.toArray === 'function' ? [...v.toArray()].map(plain) : v);
 const rowsOf = table => table.toArray().map(r => Object.fromEntries(Object.entries(r.toJSON()).map(([k, v]) => [k, plain(v)])));
 
-// ---- Layer composition for the structured stores -------------------------
-// The wasm package composes `text_index` (TextIndex.viewSql) and
-// `concept_labels` (conceptLabelsViewSql) over layers. It has NO export for the
-// other views, so a page with more than one layer has to write them. These are
-// ports of the native reader's `shadow_set_union` / `shadow_set_union_under`
-// (crates/ros-madair-duck/src/lib.rs): the topmost layer that carries a key
-// supplies all of that key's rows.
-function shadowSetUnion(layers, keys, cols = '*') {
-  return layers.map((src, i) => {
-    const higher = layers.slice(i + 1);
-    if (!higher.length) return `SELECT ${cols} FROM ${src} base`;
-    const keysOf = higher.map(g => `SELECT ${keys.join(', ')} FROM ${g}`).join(' UNION ALL ');
-    const on = keys.map(k => `h.${k} = base.${k}`).join(' AND ');
-    return `SELECT ${cols} FROM ${src} base WHERE NOT EXISTS (SELECT 1 FROM (${keysOf}) h WHERE ${on})`;
-  }).join('\nUNION ALL BY NAME\n');
-}
-// `layers` / `tiles`: [{ rank, src }], base first.
-function shadowSetUnionUnder(layers, [resource, nodegroup], tiles) {
-  return layers.map(({ rank, src }, i) => {
-    const higher = [
-      ...layers.slice(i + 1).map(l => `SELECT ${resource} AS _rm_r, ${nodegroup} AS _rm_ng FROM ${l.src}`),
-      ...tiles.filter(t => t.rank > rank).map(t => `SELECT resource_id AS _rm_r, nodegroup_id AS _rm_ng FROM ${t.src}`),
-    ];
-    if (!higher.length) return `SELECT * FROM ${src} base`;
-    return `SELECT base.* FROM ${src} base LEFT JOIN (SELECT DISTINCT _rm_r, _rm_ng FROM (${higher.join(' UNION ALL ')})) h `
-      + `ON h._rm_r = base.${resource} AND h._rm_ng = base.${nodegroup} WHERE h._rm_r IS NULL`;
-  }).join('\nUNION ALL BY NAME\n');
-}
+// ---- Layer composition ----------------------------------------------------
+// The wasm package composes every layered view: `LayerStack` the structured
+// stores (tiles, edges, edges_rev, concept_index, ordered_index, grid,
+// resources), `TextIndex` the text postings, `conceptLabelsViewSql` the
+// vocabulary labels. Each takes the layer's `compose` block from its manifest
+// (absent = an edit layer), so a contributing overlay composes here as it does
+// in the native reader. (This page used to carry hand ports of the native
+// `shadow_set_union` / `shadow_set_union_under` for the structured stores.)
 
 // Open one dataset in a database of its own.
 async function openDataset(name) {
@@ -88,31 +68,27 @@ async function openDataset(name) {
       for (const f of files) await db.registerFileURL(name(f), here(`heads/${layer}/${f}`), duckdb.DuckDBDataProtocol.HTTP, false);
     }
     const of = prefix => files.filter(f => f.startsWith(prefix) && f.endsWith('.parquet')).map(name);
-    layers.push({ name: layer, of });
+    // How the layer composes with those below it: its manifest's `compose`
+    // (read by run.mjs into site.json, so the page's requests are the stores').
+    layers.push({ name: layer, of, compose: site.compose?.[layer] ?? null });
   }
   const src = files => `read_parquet([${files.map(lit).join(', ')}], union_by_name=true)`;
   const ranked = prefix => layers.map((l, rank) => ({ rank, files: l.of(prefix) }))
     .filter(l => l.files.length).map(l => ({ rank: l.rank, src: src(l.files) }));
-  const tiles = ranked('tiles_');
-  await conn.query(`CREATE VIEW tiles AS ${shadowSetUnion(tiles.map(l => l.src), ['resource_id', 'nodegroup_id'])}`);
-  const views = { tiles: true };
   if (site.metadataCache) await conn.query('SET parquet_metadata_cache = true');
-  for (const [view, prefix, keys] of [
-    ['edges', 'edges_', ['src_resource', 'src_nodegroup']],
-    ['edges_rev', 'redges_', ['src_resource', 'src_nodegroup']],
-    ['concept_index', 'concepts_', ['resource_id', 'nodegroup_id']],
-    ['ordered_index', 'ordered_', ['resource_id', 'nodegroup_id']],
-  ]) {
-    const ls = ranked(prefix);
-    if (!ls.length) continue;
-    await conn.query(`CREATE VIEW ${view} AS ${shadowSetUnionUnder(ls, keys, tiles)}`);
-    views[view] = true;
-  }
-  for (const [view, prefix] of [['grid', 'grid_'], ['resources', 'resources_']]) {
-    const ls = ranked(prefix);
-    if (!ls.length) continue;
-    await conn.query(`CREATE VIEW ${view} AS ${shadowSetUnion(ls.map(l => l.src), ['resource_id'])}`);
-    views[view] = true;
+  // The structured stores, composed by the package from each layer's files and
+  // its declared mode.
+  const stack = new LayerStack(JSON.stringify(layers.map(l => ({
+    compose: l.compose,
+    tiles: l.of('tiles_'), edges: l.of('edges_'), redges: l.of('redges_'),
+    concepts: l.of('concepts_'), ordered: l.of('ordered_'),
+    grid: l.of('grid_'), resources: l.of('resources_'),
+  }))));
+  for (const sql of JSON.parse(stack.prepareSql)) await conn.query(sql);
+  const views = {};
+  for (const sql of JSON.parse(stack.viewsSql)) {
+    await conn.query(sql);
+    views[/^CREATE VIEW (\w+) /.exec(sql)[1]] = true;
   }
   // The interval catalogue. The native reader composes several layers'
   // catalogues into bands (`register_layered_concepts`); that is not ported
@@ -128,8 +104,17 @@ async function openDataset(name) {
   if (labelsSql) { await conn.query(labelsSql); views.concept_labels = true; }
   // The text index, composed by the package; its footers checked.
   const textIndex = new TextIndex(JSON.stringify(layers.map(l => ({
-    text: l.of('text_'), tiles: l.of('tiles_'), resources: l.of('resources_'),
+    text: l.of('text_'), tiles: l.of('tiles_'), resources: l.of('resources_'), compose: l.compose,
   }))));
+  // Whether each layer's postings carry `tile_id` (what a contributing layer
+  // above hides them by), then anything the stack has to prepare.
+  for (let i = 0; i < textIndex.layerCount; i++) {
+    const sql = textIndex.tileIdSql(i);
+    if (!sql) continue;
+    const [row] = await q(sql);
+    textIndex.setTileId(i, row.has_column === true, row.any_set === true);
+  }
+  for (const sql of JSON.parse(textIndex.prepareSql)) await conn.query(sql);
   const textSql = textIndex.viewSql;
   if (textSql) { await conn.query(textSql); views.text_index = true; }
   for (let i = 0; i < textIndex.layerCount; i++) {
@@ -143,16 +128,16 @@ async function openDataset(name) {
   // per layer, answered from the Parquet footers). The harness serves heads it
   // emitted itself; a real page passes the manifest it has verified.
   if (site.facetBase === 'auto') {
-    const stack = [];
+    const facts = [];
     for (const l of layers) {
       // A layer with none of the stores a facet reads (a labels-only overlay)
       // cannot change the answer: leave it out, as the native reader does.
       if (!['tiles_', 'resources_', 'edges_', 'redges_', 'concepts_', 'ordered_'].some(p => l.of(p).length)) continue;
       const res = await fetch(here(`heads/${l.name}/manifest.json`), { cache: 'no-store' });
       const sql = entryRowsSql(JSON.stringify(l.of('resources_')));
-      stack.push({ manifest: res.ok ? await res.text() : null, entryRows: sql ? String((await q(sql))[0].n) : 0 });
+      facts.push({ manifest: res.ok ? await res.text() : null, entryRows: sql ? String((await q(sql))[0].n) : 0 });
     }
-    compiler.setLayers(JSON.stringify(stack));
+    compiler.setLayers(JSON.stringify(facts));
   }
   // has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial
   const caps = [!!views.concepts, !!views.edges, !!views.concept_index, !!views.ordered_index, !!views.grid, false];

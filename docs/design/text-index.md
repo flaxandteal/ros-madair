@@ -25,7 +25,8 @@ exists for three things a sidecar cannot give:
 ## The store
 
 One optional file per model, `text_<graphid>.parquet`, one **posting** per
-(term, resource, field):
+(term, resource, field) — per (term, resource, field, tile) for a field that
+can have several tiles per resource (see `tile_id`):
 
 | column | type | |
 |---|---|---|
@@ -35,11 +36,20 @@ One optional file per model, `text_<graphid>.parquet`, one **posting** per
 | `nodegroup_id` | VARCHAR | the field's nodegroup, or `__descriptor` |
 | `node_id` | VARCHAR | a string node's id, or `__name` / `__description` |
 | `tf` | INTEGER | occurrences of the term in that field of that resource |
-| `dl` | INTEGER | the field's length in tokens for that resource |
+| `dl` | INTEGER | the field's length in tokens for that resource (over all its tiles) |
+| `tile_id` | VARCHAR | the tile the posting came from, for a field whose nodegroup is cardinality-n or nested under a parent nodegroup; NULL for a top-level cardinality-1 nodegroup and for the descriptors |
 
-Rows are sorted by `(term, resource_id, nodegroup_id, node_id)`. A resource
-with several tiles of one nodegroup has one posting per field (`tf`, `dl`
-summed over the tiles). `graph_id` is a column because a descriptor posting
+Rows are sorted by `(term, resource_id, nodegroup_id, node_id)`. `tile_id` was
+added inside format 8 (2026-12-01, `docs/design/layer-composition.md`): it is
+what lets a stacked reader hide ONE tile's words under a contributing layer.
+Where it is set, a resource with several tiles of the nodegroup has one posting
+per tile (`tf` per tile; `dl` still the field's whole length), and a reader
+sums `tf` over the tiles — the ranked search groups by (resource, field) for
+this, and only when a store of the stack has a tile id set (read from the
+footers at open) or a layer is contributing; otherwise its statement is the one
+it always ran. Where it is NULL the posting is the field's, as before (a top-level
+cardinality-1 nodegroup has one tile per resource). A store written before the
+column existed reads as all NULL. `graph_id` is a column because a descriptor posting
 belongs to no nodegroup, so model scope cannot be read off `nodegroup_id`.
 
 Indexed fields: the resource descriptors `name` and `description` (the values

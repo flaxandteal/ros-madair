@@ -897,16 +897,28 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 /// protects from here on: a change to the tier cuts (or anything else) that
 /// moves an UNTIERED head has to be noticed and explained here.
 ///
-/// Re-taken a fourth time when the emitter's own `RdmCollection` JSON loader
-/// was retired and this corpus's four collections became `SkosCollection` JSON
-/// (`skos_fixture`; `4e402cdfba6ec396` was the last value with that loader).
-/// The one difference that moves it: each collection's own row in
-/// `concept_labels.parquet` has `lang = 'en'` where the old form's bare `name`
-/// gave an empty language. Checked file by file on the concept-labels tier
-/// corpus (`ros-madair-emit`'s `concept_labels` test) and on the 5,563-concept
-/// AAT head: old loader against the SKOS path, every other file is
-/// byte-identical and no other label row differs.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "3010edacf4af6697";
+/// Re-taken a fourth time (`4e402cdfba6ec396` before), for two changes that met
+/// in one merge:
+///
+/// - `feat/layer-compose-mode` (alone: `76f7d23632eaee23`): the text postings
+///   gained a `tile_id` column (inside the unreleased format 8), and the
+///   postings of a field whose nodegroup is cardinality-n or nested are now one
+///   row per tile, so the `text_*.parquet` files of this corpus differ. NOT
+///   checked file by file against the previous emitter; what was checked is
+///   that a head with no text index is byte-identical (`ros-madair-emit`'s
+///   `tier_carriers::untiered_bytes_are_unchanged`, whose pin did not move).
+/// - the retirement of the emitter's own `RdmCollection` JSON loader (alone:
+///   `3010edacf4af6697`): this corpus's four collections became `SkosCollection`
+///   JSON (`skos_fixture`), and each collection's own row in
+///   `concept_labels.parquet` has `lang = 'en'` where the old form's bare `name`
+///   gave an empty language. Checked file by file on the concept-labels tier
+///   corpus (`ros-madair-emit`'s `concept_labels` test) and on the
+///   5,563-concept AAT head, old loader against the SKOS path: every other file
+///   is byte-identical and no other label row differs.
+///
+/// The value below is the two together. It was taken from this test on the
+/// merged tree and was NOT itself compared with either parent file by file.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "536821bff1dac9f5";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

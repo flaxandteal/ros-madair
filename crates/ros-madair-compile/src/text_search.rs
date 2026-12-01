@@ -19,11 +19,14 @@ use ros_madair_handlers::text::{
 };
 use ros_madair_query::{Descriptor, Expr, ModelRef, OntologyExpansion, Query, TextField};
 
+use crate::layering::{Layer, Stack};
 use crate::text::term_cond;
+use ros_madair_handlers::compose::LayerCompose;
 use crate::{graphs_of_class, sql_lit, CompileError};
 
 /// The columns of a postings row, in store order.
-pub const TEXT_COLS: &str = "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl";
+pub const TEXT_COLS: &str =
+    "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl, tile_id";
 
 /// BM25 term-frequency saturation.
 pub const BM25_K1: f64 = 1.2;
@@ -41,6 +44,40 @@ pub struct TextLayer {
     pub tiles_src: Option<String>,
     /// Table-source expression over the layer's entry table.
     pub resources_src: Option<String>,
+    /// How the layer composes with those below it (`manifest.compose`).
+    pub compose: LayerCompose,
+    /// The layer's text files carry the `tile_id` column (a head written before
+    /// the column existed does not). Without it the layer's postings cannot be
+    /// hidden tile by tile: a contributing layer above hides them by pair.
+    pub has_tile_id: bool,
+    /// Some posting of the layer HAS a tile id, i.e. a field may have several
+    /// postings per term (one per tile). `false` when the column is absent or
+    /// all NULL. See [`split_postings`].
+    pub tile_ids_set: bool,
+}
+
+/// The statement that says what the text files `files` hold of the `tile_id`
+/// column, from their footers: one row, two BOOLEANs — `has_column` (some file
+/// has the column: [`TextLayer::has_tile_id`]) and `any_set` (some posting has
+/// a value, or a file does not say: [`TextLayer::tile_ids_set`]). Run it once
+/// per layer that has text files.
+pub fn has_tile_id_sql(files: &[String]) -> String {
+    format!(
+        "SELECT count(*) > 0 AS has_column, \
+                coalesce(bool_or(stats_null_count IS NULL OR stats_null_count < num_values), \
+                         false) AS any_set \
+         FROM parquet_metadata({}) WHERE path_in_schema = 'tile_id'",
+        file_list(files)
+    )
+}
+
+/// Whether a field can have MORE THAN ONE posting per term in the composed
+/// `text_index` of `layers`: some layer writes postings per tile, or a
+/// contributing layer adds its postings of a field to a lower layer's. The
+/// ranked search then sums them per field ([`SearchSpec::split_postings`]);
+/// otherwise it reads each posting as the field's, as it always did.
+pub fn split_postings(layers: &[TextLayer]) -> bool {
+    layers.iter().any(|l| l.tile_ids_set) || layers.iter().skip(1).any(|l| l.compose.contributes())
 }
 
 /// A layer's resources that no text store covers: layer `layer` (stack index,
@@ -94,11 +131,19 @@ pub fn text_gaps(layers: &[TextLayer]) -> Vec<TextGap> {
 /// view (wrap it as `CREATE VIEW text_index AS …`). `None` when no layer has a
 /// text store.
 ///
-/// A lower layer's posting is hidden when a HIGHER layer carries the tile it
-/// came from (`resource_id`, `nodegroup_id`), or the resource's entry row for a
-/// descriptor posting — whether or not that higher layer has a text store, so
-/// text an overlay cleared does not stay findable. `excluded` is the reader's
-/// tier field cut: rows of those nodegroups are dropped from every layer.
+/// A lower layer's posting is hidden with the tile it came from — as the
+/// layers above declare ([`crate::layering`]): an edit layer hides the
+/// `(resource_id, nodegroup_id)` it holds a tile for, a contributing layer the
+/// `(resource_id, tile_id)` it restates and the pairs of its cardinality-1
+/// nodegroups — or, for a descriptor posting, by a higher layer's entry row for
+/// the resource. A posting with no `tile_id` (a field that is one tile per
+/// resource; a store from before the column) is hidden by ANY tile a
+/// contributing layer holds in its pair. Whether or not that higher layer has a text store, so text an
+/// overlay cleared does not stay findable. `excluded` is the reader's tier
+/// field cut: rows of those nodegroups are dropped from every layer.
+///
+/// A stack that uses [`crate::layering::HIDDEN_TILES`] must have run
+/// [`crate::layering::Stack::prepare_sql`] first.
 pub fn text_index_select(layers: &[TextLayer], excluded: &HashSet<String>) -> Option<String> {
     let cut = if excluded.is_empty() {
         String::new()
@@ -113,45 +158,117 @@ pub fn text_index_select(layers: &[TextLayer], excluded: &HashSet<String>) -> Op
                 .join(", ")
         )
     };
+    let stack = text_stack(layers);
     let mut parts = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         if layer.text_files.is_empty() {
             continue;
         }
-        let mut higher = Vec::new();
+        // What the layers above hide of THIS layer's postings.
+        //
+        // - `strict`: pairs that hide every posting of the pair — an edit
+        //   layer's tiles, a contributing layer's cardinality-1 nodegroups, and
+        //   (the descriptors) any higher layer's entry row.
+        // - `loose`: a contributing layer's other pairs. They hide only a
+        //   posting with NO tile id: one the emitter wrote for a field that is
+        //   one tile per resource, or a store from before the column existed.
+        //   Such a posting cannot be matched tile by tile, so any tile above it
+        //   in its pair supersedes it.
+        // - `tiles`: the `(resource, tile id)` a contributing layer restates.
+        let mut strict = Vec::new();
+        let mut loose = Vec::new();
+        let mut tiles = Vec::new();
         for above in &layers[i + 1..] {
-            if let Some(tiles) = &above.tiles_src {
-                higher.push(format!("SELECT resource_id, nodegroup_id FROM {tiles}"));
+            if let Some(src) = &above.tiles_src {
+                let h = crate::layering::hides(&above.compose, src, crate::layering::TILE_KEYS);
+                let named = |s: String| s.replace(" AS _rm_r", "").replace(" AS _rm_ng", "");
+                strict.extend(h.pairs.into_iter().map(named));
+                if !h.tiles.is_empty() {
+                    loose.push(format!("SELECT resource_id, nodegroup_id FROM {src}"));
+                    tiles.extend(h.tiles);
+                }
             }
             if let Some(resources) = &above.resources_src {
-                higher.push(format!(
+                strict.push(format!(
                     "SELECT resource_id, '{DESCRIPTOR_NODEGROUP}' AS nodegroup_id \
                      FROM {resources}"
                 ));
             }
         }
+        if stack.uses_hidden_tiles() && layers[i + 1..].iter().any(|l| l.compose.contributes()) {
+            tiles.push(format!(
+                "SELECT resource_id AS _rm_r, tile_id AS _rm_t FROM {} WHERE layer = {i}",
+                crate::layering::HIDDEN_TILES
+            ));
+        }
         let mut conds = Vec::new();
         if !cut.is_empty() {
             conds.push(cut.clone());
         }
-        if !higher.is_empty() {
-            conds.push(format!(
+        let not_in = |pairs: &[String], extra: &str| {
+            format!(
                 "NOT EXISTS (SELECT 1 FROM ({}) h WHERE h.resource_id = base.resource_id \
-                 AND h.nodegroup_id = base.nodegroup_id)",
-                higher.join(" UNION ALL ")
-            ));
+                 AND h.nodegroup_id = base.nodegroup_id){extra}",
+                pairs.join(" UNION ALL ")
+            )
+        };
+        if !strict.is_empty() {
+            conds.push(not_in(&strict, ""));
+        }
+        let mut join = String::new();
+        if layer.has_tile_id {
+            if !loose.is_empty() {
+                conds.push(format!("(base.tile_id IS NOT NULL OR {})", not_in(&loose, "")));
+            }
+            // The tile-keyed part: a left anti-join on the small set of restated
+            // tiles (a NULL tile id matches nothing).
+            if !tiles.is_empty() {
+                join = format!(
+                    " LEFT JOIN (SELECT DISTINCT _rm_r, _rm_t FROM ({})) ht \
+                     ON ht._rm_r = base.resource_id AND ht._rm_t = base.tile_id",
+                    tiles.join(" UNION ALL ")
+                );
+                conds.push("ht._rm_r IS NULL".to_string());
+            }
+        } else if !loose.is_empty() {
+            // No tile id in this layer's files at all: every posting is loose.
+            conds.push(not_in(&loose, ""));
         }
         let filter = if conds.is_empty() {
             String::new()
         } else {
             format!(" WHERE {}", conds.join(" AND "))
         };
+        // A file written before the column existed reads it as NULL.
+        let cols = TEXT_COLS
+            .split(", ")
+            .map(|c| match (c, layer.has_tile_id) {
+                ("tile_id", false) => "NULL::VARCHAR AS tile_id".to_string(),
+                (c, _) => format!("base.{c}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         parts.push(format!(
-            "SELECT {TEXT_COLS} FROM read_parquet({}, union_by_name=true) base{filter}",
+            "SELECT {cols} FROM read_parquet({}, union_by_name=true) base{join}{filter}",
             file_list(&layer.text_files)
         ));
     }
     (!parts.is_empty()).then(|| parts.join("\nUNION ALL\n"))
+}
+
+/// The layers as a composition stack: rank = position.
+pub fn text_stack(layers: &[TextLayer]) -> Stack {
+    Stack::new(
+        layers
+            .iter()
+            .enumerate()
+            .map(|(rank, l)| Layer {
+                rank,
+                compose: l.compose.clone(),
+                tiles: l.tiles_src.clone(),
+            })
+            .collect(),
+    )
 }
 
 /// The statement that reads the tokeniser id and statistics from the footers of
@@ -608,6 +725,9 @@ pub struct SearchSpec<'a> {
     pub stats: &'a TextStats,
     /// The reader's tier field cut: naming one of these fields is refused.
     pub excluded_nodegroups: &'a HashSet<String>,
+    /// A field may have several postings per term ([`split_postings`]): sum
+    /// them per (resource, field) before scoring.
+    pub split_postings: bool,
 }
 
 /// The ranked search statement: the resources in which EVERY term occurs, best
@@ -690,12 +810,18 @@ pub fn search_sql(spec: &SearchSpec<'_>) -> Result<Option<String>, CompileError>
         }
         let ti = arms.len();
         let cond = term_cond(term, prefix);
-        arms.push(if prefix {
+        // One row per (resource, field). A prefix term matches several tokens,
+        // and with `split_postings` a field's postings are per TILE (and, under
+        // a contributing layer, may come from more than one layer): `tf` is
+        // summed, `dl` is the largest length a layer recorded for the field.
+        // Otherwise a posting IS the field's and is read as it stands.
+        arms.push(if prefix || spec.split_postings {
             format!(
                 "SELECT {ti} AS ti, resource_id, any_value(graph_id) AS graph_id, node_id, \
-                 sum(tf)::DOUBLE AS tf, any_value(dl)::DOUBLE AS dl \
+                 sum(tf)::DOUBLE AS tf, {dl}(dl)::DOUBLE AS dl \
                  FROM text_index WHERE {scope}{cond} \
-                 GROUP BY resource_id, nodegroup_id, node_id"
+                 GROUP BY resource_id, nodegroup_id, node_id",
+                dl = if spec.split_postings { "max" } else { "any_value" }
             )
         } else {
             format!(
@@ -768,7 +894,51 @@ mod tests {
             stores: stores.iter().map(|s| s.to_string()).collect(),
             tiles_src: tiles.map(str::to_string),
             resources_src: res.map(str::to_string),
+            compose: Default::default(),
+            has_tile_id: true,
+            tile_ids_set: false,
         }
+    }
+
+    #[test]
+    fn a_contributing_layer_hides_postings_by_tile() {
+        use ros_madair_handlers::compose::ComposeMode;
+        let mut layers = [
+            layer(&["b/text_g.parquet"], &["g"], Some("T0"), Some("R0")),
+            layer(&["o/text_g.parquet"], &["g"], Some("T1"), Some("R1")),
+        ];
+        layers[1].compose = LayerCompose {
+            mode: ComposeMode::Contribute,
+            single_nodegroups: vec!["one".into()],
+            single_nested_nodegroups: vec![],
+        };
+        let sql = text_index_select(&layers, &HashSet::new()).unwrap();
+        let base = sql.split("UNION ALL\n").next().unwrap();
+        // By tile id; by pair only for the cardinality-1 nodegroups and the
+        // descriptors.
+        assert!(base.contains("SELECT resource_id AS _rm_r, tileid AS _rm_t FROM T1"), "{base}");
+        assert!(base.contains("ht._rm_t = base.tile_id"), "{base}");
+        assert!(
+            base.contains("SELECT resource_id, nodegroup_id FROM T1 WHERE nodegroup_id IN ('one')"),
+            "{base}"
+        );
+        assert!(base.contains("FROM R1"), "{base}");
+        // A posting with no tile id is hidden by any tile of its pair above.
+        assert!(
+            base.contains(
+                "(base.tile_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM (\
+                 SELECT resource_id, nodegroup_id FROM T1) h"
+            ),
+            "{base}"
+        );
+        // Postings written before `tile_id` cannot be split by tile: the
+        // contributing layer hides them by pair, and the column reads as NULL.
+        layers[0].has_tile_id = false;
+        let sql = text_index_select(&layers, &HashSet::new()).unwrap();
+        let base = sql.split("UNION ALL\n").next().unwrap();
+        assert!(base.contains("NULL::VARCHAR AS tile_id"), "{base}");
+        assert!(base.contains("AND NOT EXISTS (SELECT 1 FROM (SELECT resource_id, nodegroup_id FROM T1) h"), "{base}");
+        assert!(!base.contains("_rm_t"), "{base}");
     }
 
     #[test]
@@ -1106,6 +1276,7 @@ mod tests {
             filter_select: Some("SELECT resource_id FROM x"),
             stats: &stats,
             excluded_nodegroups: &none,
+            split_postings: false,
         };
         assert_eq!(search_sql(&spec("  ,, ", false, 5)).unwrap(), None);
         assert_eq!(search_sql(&spec("mor", false, 0)).unwrap(), None);
@@ -1117,6 +1288,35 @@ mod tests {
         assert!(sql.contains("2.5::DOUBLE"), "avgdl inline: {sql}");
         assert!(sql.contains("greatest(10.0, df.df)"), "{sql}");
         assert!(sql.trim_end().ends_with("LIMIT 5"), "{sql}");
+        // An exact term reads each posting as the field's; only the prefix arm
+        // is grouped …
+        assert_eq!(sql.matches("GROUP BY resource_id, nodegroup_id, node_id").count(), 1, "{sql}");
+        assert!(sql.contains("tf::DOUBLE AS tf, dl::DOUBLE AS dl"), "{sql}");
+        // … unless a field may have several postings per term (per tile, or per
+        // layer under a contributing one): then every arm sums them.
+        let split = SearchSpec { split_postings: true, ..spec("Aonach Mó", true, 5) };
+        let sql = search_sql(&split).unwrap().unwrap();
+        assert_eq!(sql.matches("GROUP BY resource_id, nodegroup_id, node_id").count(), 2, "{sql}");
+        assert_eq!(sql.matches("sum(tf)::DOUBLE AS tf, max(dl)::DOUBLE AS dl").count(), 2, "{sql}");
+    }
+
+    #[test]
+    fn postings_are_split_per_tile_or_by_a_contributing_layer() {
+        use ros_madair_handlers::compose::ComposeMode;
+        let mut layers = [
+            layer(&["b/text_g.parquet"], &["g"], Some("T0"), None),
+            layer(&["o/text_g.parquet"], &["g"], Some("T1"), None),
+        ];
+        assert!(!split_postings(&layers), "no tile ids, edit layers: one posting per field");
+        layers[0].tile_ids_set = true;
+        assert!(split_postings(&layers), "a layer writes postings per tile");
+        layers[0].tile_ids_set = false;
+        layers[1].compose.mode = ComposeMode::Contribute;
+        assert!(split_postings(&layers), "a contributing layer adds postings to a field");
+        // The base's own declaration has nothing below it to add to.
+        layers[1].compose.mode = ComposeMode::Edit;
+        layers[0].compose.mode = ComposeMode::Contribute;
+        assert!(!split_postings(&layers));
     }
 
     #[test]
@@ -1133,6 +1333,7 @@ mod tests {
             filter_select: None,
             stats: &stats,
             excluded_nodegroups: &none,
+            split_postings: false,
         })
         .unwrap_err();
         assert!(err.0.contains("set `model`"), "{}", err.0);
