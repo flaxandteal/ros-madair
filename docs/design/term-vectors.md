@@ -449,6 +449,13 @@ right answers from 0.64 to 0.84, because a label reached by meaning with a
 right answer is either well above it or was not in the first ten anyway; it
 is set where "nothing close" stops rising.
 
+The point the rule does NOT take, and the owner may prefer: **0.76 / 0.62**
+loses nothing anywhere (concepts 297, descriptions 54, schema 108, fields by
+meaning 28: each ABOVE the unfloored figure) and answers 40 of 59 "nothing
+close" instead of 44. It is the choice if no right answer may be traded.
+Its price is the headline case: `perspex` then lists at least one stray term
+(flyspeck, on its note at 0.63). Both are a line in `rm-embed.json`.
+
 Rejected: a floor RELATIVE to the guess's own distribution (z-score of a
 candidate's cosine over the whole vocabulary), tried in a simulation of the
 shortlist before the absolute floor was built. At the setting that answered
@@ -485,6 +492,106 @@ calls above go from `candidates` to `unmatched` with nothing listed; `Sable
 Wren` on the full head stays `unique` (it is a record's name) and loses its
 unrelated companion; every other `find` is unchanged. The museum run's 40
 calls are unchanged but for `perspex` (20 candidates → none).
+
+## A larger model
+
+*2026-12-01. Three other models through the same emit, the same queries and
+the same floor rule. The default was NOT changed. Model files were fetched
+from Hugging Face into `rm-bench-data/term-vectors/model/` (outside the
+repository); per-model reports were written by `vectors_eval.sh` with
+`OUT=`/`FLOOR=` and are not committed.*
+
+| | bge-small-en-v1.5 (default) | bge-base-en-v1.5 | gte-base | multilingual-e5-small |
+|---|---:|---:|---:|---:|
+| dimension, pooling | 384, cls | 768, cls | 768, mean | 384, mean |
+| `model.onnx` (+ tokenizer) | 133 MB (0.7) | 436 MB (0.7) | 436 MB (0.7) | 470 MB (17) |
+| `terms_vectors.parquet`, AAT head (21,239 strings) | 6.44 MB | 11.29 MB | 10.81 MB | 5.94 MB |
+| the head (1.58 MB without vectors) | 8.03 MB | 12.88 MB | 12.39 MB | 7.52 MB |
+| emit of the vectors (20 cores) | 71 s | 311 s | 310 s | 118 s |
+| server: model load / reading the vectors | 0.54 s / 70 ms | 2.0 s / 130 ms | 2.3 s / 190 ms | 2.6 s / 80 ms |
+| one text embedded | 3.8 ms | 11.3 ms | 11–17 ms (machine busy) | 4.7 ms |
+| matcher, score + rank one guess, median | 12 ms | 25 ms | 26 ms | — |
+| server time per call, the re-run's 40 calls, median | 16 ms | 30 ms | 30–44 ms | 22 ms |
+| floor by the rule (label / note) | 0.74 / 0.64 | 0.76 / 0.52 | 0.84 / 0.82 | 0.84 / 0.82 |
+
+The binary is the same for every model (`ros-madair-mcp` 37.4 MB, 61.9 MB
+with `--features vectors`).
+
+offered@10, no floor → with that model's floor:
+
+| set (n) | bge-small | bge-base | gte-base | multilingual-e5-small |
+|---|---|---|---|---|
+| all concept queries (328) | 294 → 293 | 299 → 299 | 301 → 302 | 294 → 293 |
+| blind descriptions (74) | 51 → 50 | 57 → 57 | 58 → 59 | 52 → 51 |
+| unstored synonyms, no alternative labels (18) | 3 → 2 | 5 → 4 | 4 → 3 | 3 → 2 |
+| all schema queries (128) | 104 → 106 | 109 → 110 | 102 → 104 | 94 → 98 |
+| fields by meaning (40) | 26 → 26 | 28 → 28 | 25 → 25 | 18 → 21 |
+| no right answer, answered "nothing close" (vocabulary + schema) | 30 of 39 + 14 of 20 | 26 of 39 + 9 of 20 | 25 of 38 + 12 of 20 | 6 of 38 + 3 of 20 |
+
+Ranking alone (top-1 / top-5 / top-10 of the right term, pessimistic):
+
+| | bge-small | bge-base | gte-base | multilingual-e5-small |
+|---|---|---|---|---|
+| descriptions, routed (74) | 0.39 / 0.65 / 0.81 | 0.45 / 0.77 / 0.84 | 0.36 / 0.72 / 0.82 | 0.42 / 0.68 / 0.73 |
+| unstored synonyms by LABEL blend (18) | 0.11 / 0.11 / 0.17 | 0.06 / 0.11 / 0.22 | 0.06 / 0.11 / 0.17 | 0.11 / 0.11 / 0.11 |
+| unstored synonyms by NOTE vector (18) | 0.11 / 0.17 / 0.22 | 0.11 / 0.39 / 0.50 | 0.11 / 0.39 / 0.44 | 0.11 / 0.22 / 0.39 |
+| misspellings, label blend, top-1 (22) | 0.95 | 0.77 | 0.95 | 1.00 |
+| fields by meaning, note vectors (40) | 0.42 / 0.60 / 0.72 | 0.47 / 0.75 / 0.82 | 0.53 / 0.62 / 0.78 | 0.35 / 0.45 / 0.60 |
+
+What it says:
+
+- **A base model is better at descriptions, by 6 to 7 of 74 at ten, and at
+  nothing else by much.** Concepts overall +5 to +7 of 328; schema +5
+  (bge-base) or −2 (gte-base).
+- **No model finds trade names.** `perspex` → polymethyl methacrylate is in
+  no model's first ten by label (cosine 0.54 under bge-small, against 0.73
+  for perspiration). The best is 5 of 18 offered (bge-base). The larger
+  models do rank the synonym's SCOPE NOTE better (top-10 0.50 against 0.22):
+  a note often names the synonym. A single-word guess is name-led, so little
+  of that reaches the list.
+- **`perspex` after the floor**: bge-small and gte-base answer nothing close.
+  bge-base lists five unrelated terms on their notes at 0.52–0.53, because
+  the rule puts its note floor at 0.52 (its description gains sit low on its
+  scale, and the rule protects them); multilingual-e5-small lists two. A
+  larger model does not make the answer more honest: by the same rule the
+  default says "nothing close" to 44 of 59 no-answer guesses, bge-base to 35,
+  gte-base to 37 of 58.
+- bge-base ranks a misspelling's target first less often (0.77 against 0.95)
+  because its lookalike similarities are higher; resolution is on spelling
+  and is not affected, the order of a list is.
+- multilingual-e5-small is no better in English and its similarities are too
+  compressed to floor (9 of 58). It was run with `query: ` on guesses and
+  NOTHING on the stored strings (the file format has one prefix per query
+  channel and none for what is stored; e5 wants `passage: ` there), so this
+  is not a fair run of e5, only of e5 as this format can use it. Irish
+  labels were not measured with any model.
+
+**The cheap fix for trade names is not a model.** The caller's own other
+names, measured on the same 18 with NO alternative labels in the head
+(`resolve_eval`, `queries/synonym_alternates.psv`, lexical matcher only):
+
+| | resolved right | resolved wrong | right term in the first 5 |
+|---|---:|---:|---:|
+| the guess as written, no vectors | 0 | 7 | 1 of 18 |
+| the guess as written, best model (bge-base), offered | 0 | not counted | 5 of 18 within ten |
+| with the caller's alternates (`["perspex", "acrylic", "polymethyl methacrylate"]`) | 12 | 0 | 18 of 18 (6 as ties to choose from) |
+| alternative labels stored in the head | 15 | 1 | 15 of 18 |
+
+In the blind re-run the model did exactly this unprompted on its next call
+and got its answer. The "nothing close" note now asks for it.
+
+**Recommendation: keep bge-small as the default.** A base model costs 3.3×
+the model file, 1.7× the vector file (the head goes 8.0 → 12.9 MB), 4.4× the
+emit, 4× the start and about 2× per call, for 6 or 7 more of 74 descriptions
+found and nothing for trade names; and its floor separates worse. If a
+deployment lives on descriptions (a vocabulary with good scope notes, callers
+that describe rather than name) bge-base is the one to opt into: best on
+descriptions, synonyms by note and schema. It needs its floors in
+`rm-embed.json` (`"floor_label": 0.76, "floor_note": 0.52`, or a higher note
+floor if junk matters more than description recall: 0.56 answers 44 of 59
+"nothing close" and costs 6 of its 28 fields by meaning, 8 of 110 schema
+hits and 2 of its 4 synonyms). Synonyms are better bought with alternative
+labels in the head, or the caller's alternates, than with dimensions.
 
 ## In the MCP server
 
@@ -558,9 +665,18 @@ does not carry, were embedded directly and quantised the same way.
 - **Other languages.** Every label in every language gets a vector from an
   English model. Irish labels were not evaluated; the vectors of non-English
   strings from `bge-small-en` should not be trusted.
-- **Other models.** One model. The format takes any; mean pooling is
-  implemented and was not exercised with a real model. A larger model might
-  lift the description channel.
+- **Other models**: three were run ("A larger model"); none became the
+  default, and their floors are not compiled in (`Floor::for_model` knows
+  bge-small only; another model needs `floor_label` / `floor_note` in its
+  `rm-embed.json`, or runs unfloored and says so). e5-style models cannot be
+  given their passage prefix.
+- **The floor on other data.** It was read from one vocabulary (AAT materials
+  and colours), one schema set, and no-answer guesses written by its author
+  after the fault was known. Whether 0.74 / 0.64 is right for a vocabulary
+  of place names or people is not known. Scope notes of another style
+  (terse, or none) move the note scale.
+- **A model chooses from the shorter lists** no better or worse than from the
+  long ones: not measured. The blind test was replayed, not rerun.
 - **Real Arches data**, and a vocabulary without scope notes. The gain is
   mostly the note channel: a head whose vocabulary has no notes gets the
   label channel only (paraphrases: top-10 17%).
