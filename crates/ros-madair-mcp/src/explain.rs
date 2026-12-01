@@ -7,9 +7,10 @@
 //! - [`relate`]: candidates offered for a choice where one is a broader term of
 //!   another say so, since choosing the broader one includes the narrower.
 
-use ros_madair_resolve::{decide_ranked, ranked, score, Candidate, Guess, Index, Params, Scores, Status};
+use ros_madair_resolve::{decide_ranked, ranked, score, Candidate, Guess, Index, IndexVectors, Params, Scores, Status};
 use serde_json::{json, Map, Value};
 
+use crate::semantic::SemanticState;
 use crate::session::Scope;
 use crate::slots::{Log, SlotReport, CANDIDATE_CAP};
 
@@ -26,6 +27,12 @@ const AMBIGUOUS_SHOWN: usize = 3;
 ///
 /// A name in none of the three resolves to the same candidate as `used`.
 /// Nothing is recorded for a one-name guess.
+///
+/// Each name goes through the SAME decision the slot itself went through
+/// ([`SemanticState::resolve_alone`]): with the semantic channel (`semantic`,
+/// and the `vectors` of `index`) a name alone resolves only where spelling
+/// alone resolves it too, so "would have meant X" is never something a vector
+/// granted. `params` are the session's lexical parameters.
 #[allow(clippy::too_many_arguments)]
 pub fn alternatives(
     log: &mut Log,
@@ -35,6 +42,8 @@ pub fn alternatives(
     winner: &Candidate,
     index: &Index,
     params: &Params,
+    semantic: Option<&SemanticState>,
+    vectors: Option<&IndexVectors>,
     in_scope: &dyn Fn(usize) -> bool,
     adjust: &dyn Fn(&mut Scores),
     brief: &dyn Fn(usize) -> Value,
@@ -52,9 +61,14 @@ pub fn alternatives(
         for h in hints {
             guess = guess.under(h.clone());
         }
-        let mut scores = score(index, &guess, params);
-        adjust(&mut scores);
-        let outcome = decide_ranked(&ranked(index, &scores, in_scope), params, CANDIDATE_CAP);
+        let outcome = match semantic {
+            Some(s) => s.resolve_alone(index, vectors, &guess, params, in_scope, adjust, CANDIDATE_CAP),
+            None => {
+                let mut scores = score(index, &guess, params);
+                adjust(&mut scores);
+                decide_ranked(&ranked(index, &scores, in_scope), params, CANDIDATE_CAP)
+            }
+        };
         match outcome.status {
             Status::Unmatched => no_match.push(name),
             Status::Resolved if outcome.candidates[0].item == winner.item => {}

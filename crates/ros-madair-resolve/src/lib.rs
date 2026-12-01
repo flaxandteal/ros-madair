@@ -41,9 +41,14 @@ pub mod lex;
 pub mod matcher;
 pub mod onto;
 pub mod text;
+pub mod vector;
 
 pub use index::{Ancestor, Index, IndexOptions, Item, Label, LabelKind};
 pub use matcher::{
-    decide_ranked, describe, ranked, resolve, score, Candidate, Decay, Guess, Outcome, Params,
-    Scores, Status, TIE_EPS, TIE_LEAF_SLACK,
+    decide_ranked, describe, ranked, resolve, score, score_with, Candidate, Decay, Guess, Outcome,
+    Params, Scores, Status, TIE_EPS, TIE_LEAF_SLACK,
+};
+pub use vector::{
+    decide_blended, describe_by_vector, is_description_like, query_texts, shortlist, Evidence,
+    IndexVectors, Offer, QueryVectors, Semantic, Shortlist,
 };

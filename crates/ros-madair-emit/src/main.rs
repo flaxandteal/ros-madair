@@ -19,6 +19,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI] \
                      [--partition-by-nodegroup] [--no-render-cache] [--no-concept-labels] \
                      [--memory-limit SIZE] \
+                     [--vectors-model MODEL_DIR [--vectors-threads N]] \
                      [--text-index] [--text-fields ALIAS,ALIAS...] [--text-all-strings] \
                      [--tier NAME [--exclude-nodegroup NG]... [--exclude-model GRAPHID]... \
                      [--include-resources IDS_FILE]] \
@@ -178,12 +179,94 @@ fn pubkey_command(_args: &[String]) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// `ros-madair-emit vectors <head_dir> --model <model_dir> [--data <data_dir>]`
+/// — add (or replace) `terms_vectors.parquet` in an already emitted head and
+/// rebuild its manifest. `--data` is the emit input directory, for the schema
+/// strings (model and field names); without it only the vocabulary is
+/// embedded. The snapshot id changes, so sign the head again afterwards.
+fn vectors_command(args: &[String]) -> ExitCode {
+    let usage = "usage: ros-madair-emit vectors <head_dir> --model <model_dir> [--data <data_dir>] [--threads <n>]";
+    let Some(head) = args.get(2) else {
+        eprintln!("{usage}");
+        return ExitCode::from(2);
+    };
+    let mut data: Option<String> = None;
+    let mut i = 3;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--model" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    std::env::set_var(ros_madair_emit::vectors::MODEL_ENV, v);
+                }
+            }
+            "--threads" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    std::env::set_var(ros_madair_emit::vectors::THREADS_ENV, v);
+                }
+            }
+            "--data" => {
+                i += 1;
+                data = args.get(i).cloned();
+            }
+            other => {
+                eprintln!("unknown flag {other:?}\n{usage}");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+    let started = std::time::Instant::now();
+    let embedder = match ros_madair_emit::vectors::embedder_from_env() {
+        Ok(Some(e)) => e,
+        Ok(None) => {
+            eprintln!("no model given\n{usage}");
+            return ExitCode::from(2);
+        }
+        Err(e) => {
+            eprintln!("vectors: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let loaded = started.elapsed();
+    match ros_madair_emit::vectors::add_term_vectors(Path::new(head), data.as_deref().map(Path::new), embedder.as_ref()) {
+        Ok((Some(stats), stale)) => {
+            println!(
+                "{}: {} label + {} note vectors, model {} ({} d), {} bytes; model load {:.2}s, embedding {:.2}s, total {:.2}s",
+                ros_madair_emit::TERM_VECTORS_FILE,
+                stats.labels,
+                stats.notes,
+                stats.space.model,
+                stats.space.dim,
+                stats.bytes,
+                loaded.as_secs_f64(),
+                stats.embed_seconds,
+                started.elapsed().as_secs_f64()
+            );
+            if stale {
+                eprintln!("the snapshot id changed: attestations.json is now stale; run `ros-madair-emit sign` again");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok((None, _)) => {
+            println!("this head carries no string to embed; no file written");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("vectors: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("sign") => return sign_command(&args),
         Some("verify") => return verify_command(&args),
         Some("pubkey") => return pubkey_command(&args),
+        Some("vectors") => return vectors_command(&args),
         _ => {}
     }
 
@@ -357,6 +440,25 @@ fn main() -> ExitCode {
             // default; this omits it, giving the head an emitter without the file
             // would have written.
             "--no-concept-labels" => std::env::set_var("ROS_MADAIR_EMIT_CONCEPT_LABELS", "0"),
+            // The opt-in term vectors (`terms_vectors.parquet`): one embedding per
+            // string the head carries, from the model in this directory
+            // (`model.onnx`, `tokenizer.json`, `rm-embed.json`). Needs a build
+            // with the `vectors` feature; without it the emit refuses rather
+            // than silently writing no vectors.
+            "--vectors-model" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    eprintln!("--vectors-model needs a model directory");
+                    return ExitCode::FAILURE;
+                };
+                std::env::set_var(ros_madair_emit::vectors::MODEL_ENV, v);
+            }
+            "--vectors-threads" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    std::env::set_var(ros_madair_emit::vectors::THREADS_ENV, v);
+                }
+            }
             // The opt-in native full-text index (`text_<graphid>.parquet`), via env
             // like the scale levers above (see `TextIndexConfig::from_env`):
             //  --text-index        index the resource descriptors (name, description);

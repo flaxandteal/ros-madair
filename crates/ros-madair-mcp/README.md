@@ -22,6 +22,15 @@ ros-madair-mcp --layer /data/head --graphs /data/input/graphs
 | `--signer <z6Mk…>` (repeat) | `RM_MCP_SIGNERS` (`,`-separated) | pinned publisher keys; implies strict |
 | `--lang <en,ga>` | `RM_MCP_LANG` | display languages, best first (default `en`) |
 | `--expansion <file.json>` | `RM_MCP_EXPANSION` | `{"sub_classes": {"<IRI>": ["<IRI>"]}, "sub_properties": {…}, "inverse_properties": {"<IRI>": "<IRI>"}}` |
+| `--vectors-model <dir>` | `RM_MCP_VECTORS_MODEL` | embedding model directory (`model.onnx`, `tokenizer.json`, `rm-embed.json`): turns on the semantic channel for layers that carry `terms_vectors.parquet` from the same model. Needs a build with `--features vectors` |
+| `--vectors-threads <n>` | `RM_MCP_VECTORS_THREADS` | model threads (default: the runtime's choice) |
+
+With a model and vectors, a guess that does not resolve comes back with
+candidates ranked by meaning as well as spelling (`match`: `lexical`,
+`label-vector`, `note-vector`), and `browse` takes `"describe": "<text>"`. A
+vector never resolves a guess. Without them the server matches by spelling
+only and says so (`semantic` in `overview` and in every reply that lists
+candidates). See `docs/design/term-vectors.md`.
 
 Without `--strict` the reader's permissive policy applies: only a layer proven
 altered is refused. A layer the policy refuses stops the server before it

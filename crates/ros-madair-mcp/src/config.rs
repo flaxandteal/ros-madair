@@ -4,6 +4,7 @@
 //! ```text
 //! ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]
 //!                [--strict --signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]
+//!                [--vectors-model <dir> [--vectors-threads <n>]]
 //! ```
 //!
 //! | flag | environment | meaning |
@@ -14,6 +15,8 @@
 //! | `--signer <key>` (repeat) | `RM_MCP_SIGNERS` (`,`-separated) | pinned publisher keys (multibase `z6Mk…`); implies `--strict` |
 //! | `--lang <a,b>` | `RM_MCP_LANG` | display languages, best first (default `en`) |
 //! | `--expansion <file>` | `RM_MCP_EXPANSION` | JSON `{"sub_classes": {...}, "sub_properties": {...}, "inverse_properties": {...}}` |
+//! | `--vectors-model <dir>` | `RM_MCP_VECTORS_MODEL` | the embedding model directory (`model.onnx`, `tokenizer.json`, `rm-embed.json`) for the semantic channel; needs a build with the `vectors` feature. Read by [`vectors`], not [`parse`] |
+//! | `--vectors-threads <n>` | `RM_MCP_VECTORS_THREADS` | model threads (default: the runtime's choice) |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
 //! policy applies: only a layer proven altered is refused.
@@ -28,8 +31,9 @@ use crate::session::Config;
 
 pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]\n\
        [--strict] [--signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]\n\
+       [--vectors-model <dir> [--vectors-threads <n>]]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
-       RM_MCP_LANG, RM_MCP_EXPANSION\n\
+       RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
 
 fn lists(v: &Value, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
@@ -65,6 +69,41 @@ pub fn parse_expansion(text: &str) -> Result<OntologyExpansion, String> {
     })
 }
 
+/// The semantic channel's configuration: which model directory, how many
+/// threads. Separate from [`Config`] because the channel is optional and is
+/// turned on after the session opens ([`crate::session::Session::enable_vectors`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VectorsConfig {
+    /// `None` = no model: the server is lexical only.
+    pub model: Option<PathBuf>,
+    /// 0 = the runtime's choice.
+    pub threads: usize,
+}
+
+/// Read `--vectors-model` / `--vectors-threads` (or their environment
+/// variables) out of the same arguments [`parse`] takes.
+pub fn vectors(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<VectorsConfig, String> {
+    let (mut model, mut threads): (Option<String>, Option<String>) = (None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--vectors-model" => model = Some(it.next().cloned().ok_or("--vectors-model needs a directory")?),
+            "--vectors-threads" => threads = Some(it.next().cloned().ok_or("--vectors-threads needs a number")?),
+            _ => {}
+        }
+    }
+    let model = model.or_else(|| env("RM_MCP_VECTORS_MODEL")).filter(|m| !m.trim().is_empty());
+    let threads = threads.or_else(|| env("RM_MCP_VECTORS_THREADS"));
+    let threads = match threads {
+        Some(t) => t.trim().parse::<usize>().map_err(|_| format!("--vectors-threads: '{t}' is not a number"))?,
+        None => 0,
+    };
+    Ok(VectorsConfig {
+        model: model.map(PathBuf::from),
+        threads,
+    })
+}
+
 /// Parse `args` (without the program name), falling back to `env`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
     let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) = (vec![], vec![], vec![]);
@@ -79,6 +118,11 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--strict" => strict = true,
             "--lang" => lang = Some(value("--lang")?),
             "--expansion" => expansion = Some(value("--expansion")?),
+            // The semantic channel's flags are read by `vectors`; here they
+            // are only stepped over.
+            "--vectors-model" | "--vectors-threads" => {
+                value(a)?;
+            }
             "--help" | "-h" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument '{other}'\n{USAGE}")),
         }

@@ -203,6 +203,10 @@ pub struct Session {
     pub languages: Vec<String>,
     pub expansion: OntologyExpansion,
     pub params: Params,
+    /// The semantic channel of resolution (an embedding model plus the layers'
+    /// term vectors). Absent unless [`enable_vectors`](Self::enable_vectors)
+    /// found both; see [`crate::semantic`].
+    pub semantic: crate::semantic::SemanticState,
     layer_names: Vec<String>,
     vocab: OnceCell<Vocab>,
     scopes: RefCell<HashMap<String, Rc<Scope>>>,
@@ -357,11 +361,23 @@ impl Session {
             },
             expansion: config.expansion.clone(),
             params: Params::default(),
+            semantic: crate::semantic::SemanticState::not_configured(),
             layer_names: config.layers.iter().map(|p| p.display().to_string()).collect(),
             vocab: OnceCell::new(),
             scopes: RefCell::new(HashMap::new()),
             labels: OnceCell::new(),
         })
+    }
+
+    /// Turn the semantic channel on with `embedder`, if a layer carries term
+    /// vectors in its space. Returns whether it is now active; when it is not,
+    /// `semantic.status_json()` says why and resolution stays lexical.
+    pub fn enable_vectors(
+        &mut self,
+        embedder: Box<dyn ros_madair_format::term_vectors::Embedder>,
+    ) -> Result<bool, String> {
+        self.semantic = crate::semantic::SemanticState::enable(&self.reader, embedder)?;
+        Ok(self.semantic.is_active())
     }
 
     /// Whether any model or field carries an ontology class or property. When

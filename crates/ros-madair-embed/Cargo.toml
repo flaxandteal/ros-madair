@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "ros-madair-embed"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The embedding supplier for Rós Madair term vectors: run a sentence-embedding model from a LOCAL ONNX file (ONNX Runtime + the HF tokenizer). Opt-in: the heavy dependencies are behind the `onnx` feature, which the emitter and the MCP server turn on with their own `vectors` feature."
+
+[dependencies]
+ros-madair-format = { path = "../ros-madair-format", version = "0.1.0-alpha.34" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# ONNX Runtime. `download-binaries` fetches the prebuilt static library AT BUILD
+# TIME (pyke's CDN); set ORT_LIB_LOCATION to link a local build instead. Nothing
+# is downloaded at run time: the model is a file path the caller gives.
+# Pinned: rc.14 and later need rustc 1.92, above this workspace's toolchain pin.
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-rustls"], optional = true }
+# The Hugging Face tokenizer, read from the model's own `tokenizer.json`.
+# `fancy-regex` (pure Rust) instead of the default oniguruma C build; no
+# progress bars, no hub client.
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
+
+[features]
+default = []
+onnx = ["dep:ort", "dep:tokenizers"]

@@ -28,6 +28,23 @@ ros-madair-resolve = { path = "../ros-madair-resolve", version = "0.1.0-alpha.34
 alizarin-core.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The term-vector contract (`Embedder`, the vector space a head's
+# `terms_vectors.parquet` names). Light: no model here.
+ros-madair-format = { path = "../ros-madair-format", version = "0.1.0-alpha.34" }
+# The ONNX embedding supplier, for the semantic channel of resolution. Optional
+# and heavy (ONNX Runtime): only the `vectors` feature pulls it in.
+ros-madair-embed = { path = "../ros-madair-embed", version = "0.1.0-alpha.34", optional = true, features = ["onnx"] }
+
+[features]
+default = []
+# `--vectors-model <dir>`: embed guesses with a local ONNX model and match them
+# against the layers' `terms_vectors.parquet`. Without this feature the server
+# is lexical only and says so.
+vectors = ["dep:ros-madair-embed"]
+
+[[example]]
+name = "term_vectors_dump"
+required-features = ["vectors"]
 
 [dev-dependencies]
 ros-madair-emit = { path = "../ros-madair-emit", version = "0.1.0-alpha.34" }
