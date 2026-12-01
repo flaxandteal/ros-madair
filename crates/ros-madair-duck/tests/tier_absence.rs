@@ -466,6 +466,96 @@ fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
     out
 }
 
+/// The emit input directory of the head built under `tag` (see [`head`]).
+fn input_of(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("rm-tierabsence-{tag}-in-{}", std::process::id()))
+}
+
+/// Add `terms_vectors.parquet` to an emitted head the way the CLI's
+/// `vectors <head> --data <input>` does, with the model-free supplier. `data`
+/// is the FULL emit input (every graph, excluded ones included): what the head
+/// may be given vectors for must come from the head's own manifest and labels
+/// file, not from what the input offers.
+fn add_vectors(head: &Path, data: &Path) {
+    let embedder = ros_madair_format::term_vectors::HashingEmbedder::new("toy-model", 16);
+    ros_madair_emit::vectors::add_term_vectors(head, Some(data), &embedder).expect("vectors");
+    assert!(head.join(ros_madair_emit::TERM_VECTORS_FILE).is_file());
+}
+
+/// Every STRING the tier excludes that the vector file would hold a key for if
+/// it were embedded, exactly as the emitter forms it: an excluded model's name
+/// and slug words; the name, alias-as-words and description of every node of
+/// an excluded model, an excluded nodegroup or a nodegroup below one; and the
+/// vocabulary only excluded fields declare. `(what, string)`.
+fn excluded_strings() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (_, id, doc) in graphs() {
+        let g = &doc["graph"][0];
+        let whole = id == G_X;
+        if whole {
+            let name = g["name"].as_str().unwrap();
+            out.push(("excluded model: name".into(), name.to_string()));
+            out.push(("excluded model: slug words".into(), name.to_lowercase()));
+        }
+        for n in g["nodes"].as_array().unwrap() {
+            let ng = n["nodegroup_id"].as_str().unwrap_or_default();
+            if !(whole || ng == NG_SECRET || ng == NG_CHILD) {
+                continue;
+            }
+            let of = if whole { "excluded model" } else { "excluded field" };
+            out.push((format!("{of}: node name"), n["name"].as_str().unwrap().to_string()));
+            out.push((format!("{of}: node alias as words"), n["alias"].as_str().unwrap().replace('_', " ")));
+            if let Some(d) = n["description"].as_str() {
+                out.push((format!("{of}: node description"), d.to_string()));
+            }
+        }
+    }
+    for (what, text) in [
+        ("collection name", "Zqsecretcoll Name"),
+        ("concept label", "Zqsecretconcept Label"),
+        ("alt label", "zqsecretalt"),
+        ("scope note", "zqsecretscope note"),
+        ("collection name", "Zqlistcoll Name"),
+        ("concept label", "Zqlistconcept Label"),
+        ("collection name", "Zqxcoll Name"),
+        ("concept label", "Zqxconcept Label"),
+    ] {
+        out.push((format!("excluded vocabulary: {what}"), text.to_string()));
+    }
+    out
+}
+
+/// The vector file stores a HASH of each string, not the string, so the token
+/// scan cannot see it. This looks for the key of every excluded string
+/// instead, anywhere in the head.
+fn check_no_vector_of_an_excluded_string(full: &Path, tiered: &Path) {
+    use ros_madair_format::term_vectors::term_key;
+    let strings = excluded_strings();
+    let keys: Vec<String> = strings.iter().map(|s| term_key(&s.1)).collect();
+    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let what = |key: &str| -> String {
+        let i = keys.iter().position(|k| k == key).unwrap();
+        format!("{} {:?}", strings[i].0, strings[i].1)
+    };
+    // Control: the untiered head has a vector for every one of them, and the
+    // tiered head for what it keeps.
+    let in_full = absence_scan::scan(full, &key_refs);
+    let unseen: Vec<String> =
+        keys.iter().filter(|k| !in_full.contains_key(*k)).map(|k| what(k)).collect();
+    assert!(unseen.is_empty(), "control: no vector in the untiered head for {unseen:?}");
+    let kept: Vec<String> =
+        ["Building", "Kind", "kind", "Periods", "Iron Age", "Person"].iter().map(|s| term_key(s)).collect();
+    let kept_refs: Vec<&str> = kept.iter().map(String::as_str).collect();
+    assert_eq!(absence_scan::scan(tiered, &kept_refs).len(), kept.len(), "kept strings have vectors");
+
+    let hits = absence_scan::scan(tiered, &key_refs);
+    assert!(
+        hits.is_empty(),
+        "the tiered head holds vectors of strings it excludes:\n{}",
+        absence_scan::table(&hits, &what)
+    );
+}
+
 fn describe(token: &str) -> String {
     SENTINELS
         .iter()
@@ -490,6 +580,10 @@ fn check_absent(tag: &str, partitioned: bool) {
     assert!(unseen.is_empty(), "control: not found in the untiered head: {unseen:?}");
 
     let tiered = head(&format!("{tag}-tiered"), Some(&tier()), partitioned);
+    // Both heads get term vectors, the tiered one from the FULL input.
+    add_vectors(&full, &input_of(&format!("{tag}-full")));
+    add_vectors(&tiered, &input_of(&format!("{tag}-full")));
+    check_no_vector_of_an_excluded_string(&full, &tiered);
     let hits = absence_scan::scan(&tiered, &tokens());
     let allowed = allowed();
     let permits = |token: &str, file: &str| -> Option<&(String, String)> {
