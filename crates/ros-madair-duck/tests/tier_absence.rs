@@ -423,8 +423,10 @@ fn tier() -> TierFilter {
 /// The graph of one model as a publisher puts it into a head: cut for the tier.
 /// `None` = the model is not published in this head.
 fn published_graph(doc: &Value, tier: Option<&TierFilter>) -> Option<Value> {
-    let _ = tier;
-    Some(doc.clone())
+    match tier {
+        Some(t) => ros_madair_emit::tier_graph(doc, t).expect("the graph can be cut"),
+        None => Some(doc.clone()),
+    }
 }
 
 /// Emit the corpus (text index over every string, a render field on an excluded
@@ -655,13 +657,62 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         )
         .expect_err("denied");
     assert!(format!("{denied:?}").contains("out of scope"), "{denied:?}");
-    // …and a field UNDER the excluded nodegroup, which the tier did not list.
-    let child = duck
-        .hydrate(HALL, &graph, &["en"])
-        .expect("hydrate on the cut graph");
-    let dump = child.to_string();
+    // Hydration over the cut graph renders the kept fields and nothing else.
+    let tree = duck.hydrate(HALL, &graph, &["en"]).expect("hydrate on the cut graph");
+    let dump = tree.to_string();
     assert!(dump.contains("granary"), "{dump}");
     assert!(!dump.to_lowercase().contains("zq"), "{dump}");
+}
+
+/// The snapshot id of the corpus emitted UNTIERED (flat layout) by the emitter
+/// at 94a8e49, before the cuts this file tests. None of them may change an
+/// untiered head by a byte.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "a0bf1dc1200b74e8";
+
+#[test]
+fn untiered_bytes_are_unchanged() {
+    let full = head("pin-full", None, false);
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(full.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["snapshot_id"], SNAPSHOT_UNTIERED_BEFORE);
+}
+
+/// How often the one allowed residual about an excluded MODEL occurs: the id of
+/// its record, once per link a kept field holds to it — in that tile's `data`
+/// and as `target_resource` of one row in each edge store. Nothing else of the
+/// record (its model, its name) is in the head.
+#[test]
+fn a_kept_link_to_an_excluded_models_record_is_its_id_once_per_link() {
+    let tiered = head("residual-tiered", Some(&tier()), false);
+    let count = |file: &str, col: &str| -> i64 {
+        duckdb::Connection::open_in_memory()
+            .unwrap()
+            .query_row(
+                &format!(
+                    "SELECT count(*) FROM read_parquet('{}') WHERE contains(CAST({col} AS VARCHAR), '{XREC1}')",
+                    tiered.join(file).display()
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(count(&format!("tiles_{G_BUILDING}.parquet"), "data"), 1);
+    assert_eq!(count(&format!("edges_{G_BUILDING}.parquet"), "target_resource"), 1);
+    assert_eq!(count(&format!("redges_{G_BUILDING}.parquet"), "target_resource"), 1);
+    // The summary counts that link under "target not in this head", unnamed.
+    let unnamed: i64 = duckdb::Connection::open_in_memory()
+        .unwrap()
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM read_parquet('{}') WHERE src_node = '{N_OWNER}' AND tgt_graph IS NULL",
+                tiered.join("summary.parquet").display()
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(unnamed, 1);
 }
 
 /// What `manifest.tier` says: the tier's name and the excluded ids — the
