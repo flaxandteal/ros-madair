@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "An MCP server (stdio) over a Rós Madair head: four tools (overview, query, browse, get) that accept guessed names for models, fields and concepts and resolve them server side."
+description = "An MCP server (stdio) over a Rós Madair head: six tools (overview, query, browse, get, find, scene) that accept guessed names for models, fields, concepts and records and resolve them server side."
 
 [lib]
 name = "ros_madair_mcp"

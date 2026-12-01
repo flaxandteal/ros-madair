@@ -1213,6 +1213,27 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         assert_eq!(duck.resolve_ids(&kept, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
         let any = duck.search("zqxrecord", &ros_madair_duck::SearchOptions::default()).expect("search");
         assert!(any.hits.is_empty(), "{name}: {:?}", any.hits);
+        // The by-resource reads that apply the tier themselves (`around`):
+        // a name scan does not list the excluded model's records;
+        let named = duck.resources_named(&["zqxrecord".to_string()], 50).expect("scan");
+        assert!(named.is_empty(), "{name}: {named:?}");
+        // a batched tile read leaves its record out (it does not fail the
+        // read of the kept one beside it) and reads no excluded nodegroup;
+        let many = duck.resource_tiles_many(&[XREC1.to_string(), HALL.to_string()]).expect("tiles");
+        assert_eq!(many.keys().map(String::as_str).collect::<Vec<_>>(), [HALL], "{name}");
+        let groups: BTreeSet<&str> = many[HALL].iter().map(|t| t.nodegroup_id.as_str()).collect();
+        assert_eq!(groups, BTreeSet::from([NG_OPEN]), "{name}");
+        // and "who links to these" names no source of the excluded model and
+        // no link held by an excluded field, while the kept link is there.
+        let ids: Vec<String> = [URSULA, HALL, BARN, XREC1, XREC2].iter().map(|s| s.to_string()).collect();
+        let into = duck.links_to(&ids, 1000).expect("links");
+        assert!(into.complete, "{name}");
+        assert!(into.links.iter().all(|l| l.src_graph != G_X && l.src_node != N_SLINK), "{name}: {:?}", into.links);
+        assert!(
+            into.links.iter().any(|l| l.src_resource == HALL && l.src_node == N_OWNER && l.target_resource == URSULA),
+            "{name}: {:?}",
+            into.links
+        );
     }
 }
 

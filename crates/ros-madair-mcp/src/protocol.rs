@@ -85,10 +85,10 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
             };
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
             // `get` also takes the bare record id.
-            if !(args.is_null() || args.is_object() || (name == "get" && args.is_string())) {
+            if !(args.is_null() || args.is_object() || (matches!(name, "get" | "find" | "scene") && args.is_string())) {
                 return Some(error(id, -32602, "invalid params: \"arguments\" must be an object"));
             }
-            if !["overview", "query", "browse", "get"].contains(&name) {
+            if !["overview", "query", "browse", "get", "find", "scene"].contains(&name) {
                 return Some(error(id, -32602, format!("unknown tool '{name}'")));
             }
             let started = std::time::Instant::now();

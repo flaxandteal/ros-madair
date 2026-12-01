@@ -197,6 +197,17 @@ impl Scope {
     }
 }
 
+/// One record's entry row, as [`Session::entries`] gives it.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub graph_id: String,
+    /// Index into the session's models; `None` when the server was not given
+    /// the record's model graph.
+    pub model: Option<usize>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+}
+
 pub struct Session {
     pub reader: DuckReader,
     pub registry: ExtensionTypeRegistry,
@@ -212,6 +223,7 @@ pub struct Session {
     vocab: OnceCell<Vocab>,
     scopes: RefCell<HashMap<String, Rc<Scope>>>,
     labels: OnceCell<HashMap<String, String>>,
+    excluded: OnceCell<HashSet<String>>,
 }
 
 fn slugify(name: &str) -> String {
@@ -374,6 +386,7 @@ impl Session {
             vocab: OnceCell::new(),
             scopes: RefCell::new(HashMap::new()),
             labels: OnceCell::new(),
+            excluded: OnceCell::new(),
         })
     }
 
@@ -421,10 +434,15 @@ impl Session {
     /// reader's words.
     pub fn denied_model(&self, m: usize) -> Option<String> {
         let id = &self.models[m].graph_id;
-        self.reader
-            .excluded_models()
+        self.excluded()
             .contains(id)
             .then(|| format!("denied: model '{id}' is out of scope for this tier (excluded model)"))
+    }
+
+    /// The models some layer's tier excludes (`DuckReader::excluded_models`),
+    /// read once: the stack does not change while the session is open.
+    pub fn excluded(&self) -> &HashSet<String> {
+        self.excluded.get_or_init(|| self.reader.excluded_models())
     }
 
     /// A resolved model slot, or the refusal when a model it names is excluded.
@@ -438,6 +456,59 @@ impl Session {
             }
         }
         Ok(pick)
+    }
+
+    /// What each of `ids` is: its model, display name and description, from the
+    /// entry table. A record of a model some layer's tier excludes is LEFT OUT
+    /// (the reader's by-id lookups return what the layers hold, and a full
+    /// layer under a tiered one still holds it), and so is an id no layer has.
+    /// This is the only way a tool may name a record it was not asked for.
+    pub fn entries(&self, ids: &[String]) -> Result<HashMap<String, Entry>, String> {
+        let mut out = HashMap::new();
+        let excluded = self.excluded();
+        let mut wanted: Vec<String> = ids.to_vec();
+        wanted.sort();
+        wanted.dedup();
+        for chunk in wanted.chunks(500) {
+            for (id, (graph_id, _, name, description)) in
+                self.reader.resource_entries(chunk).map_err(|e| e.to_string())?
+            {
+                if excluded.contains(&graph_id) {
+                    continue;
+                }
+                out.insert(
+                    id,
+                    Entry {
+                        model: self.model_index(&graph_id),
+                        graph_id,
+                        name: name.filter(|n| !n.trim().is_empty()),
+                        description: description.filter(|d| !d.trim().is_empty()),
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Drop from `names` (record id → display name) every record of a model
+    /// some layer's tier excludes. A name gathered from a tile's title cache or
+    /// from `DuckReader::descriptors` is whatever the layers hold; a full
+    /// layer under a tiered one holds the names the tier leaves out. Nothing
+    /// is read when no model is excluded.
+    pub fn withhold_excluded_names(&self, names: &mut HashMap<String, String>) -> Result<(), String> {
+        let excluded = self.excluded();
+        if excluded.is_empty() || names.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<String> = names.keys().cloned().collect();
+        for chunk in ids.chunks(500) {
+            for (id, (graph_id, ..)) in self.reader.resource_entries(chunk).map_err(|e| e.to_string())? {
+                if excluded.contains(&graph_id) {
+                    names.remove(&id);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The nodegroups more than one layer writes for the same resource

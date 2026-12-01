@@ -564,6 +564,10 @@ whole by `get`, which lists its top-level fields instead.
 | `browse` | `{model}`: its fields (alias, name, path, datatype, which filter it takes, class, property, link targets with counts, and for concept fields the observed and declared scope sizes). `{model, field}`: the top of that field's vocabulary with roll-up counts; `+ concept`: the terms directly beneath it. `{concept}` alone: what is beneath it in the whole vocabulary, without counts. `limit`, `offset` | a page and `more` |
 | `get` | `id` (or the id string alone), optional `fields` (aliases or guesses) | the record; with `fields`, only the tiles of those fields' nodegroups are hydrated and only those fields returned; links as `{"id", "name"}` |
 
+Two more tools were added later for a caller that starts from a record's name
+rather than a model and a filter (a game character consulting the head as its
+memory); see "By name: `find` and `scene`" at the end of this note.
+
 The schemas are in `ros_madair_mcp::tools::tool_list`. The server
 `instructions` (`tools::instructions`) are the system prompt above with one
 line added: when unsure of a name, give two or three alternative names. Both
@@ -1074,6 +1078,79 @@ named by meaning) for a head with scope notes and field descriptions, and
 only partly otherwise: the AAT test head's model has two fields and no
 descriptions, so item 6 was measured on the spike's schema set, not on a
 rerun of the blind test.
+
+## By name: `find` and `scene`
+
+*2026-12-01.* The four tools assume the caller knows what KIND of record it
+wants. A caller that uses the head as a memory starts from a name ("Brannoc",
+"the innkeeper", "that ruined tower") and wants what is known about it; with
+the four tools that is a `query` per model to find it, a `get`, a `query` per
+linking field to see what points at it, and a `get` per event for its date:
+seven calls for one record in the fixture world (`bench/mcp-scene/`).
+
+**`find`** (`src/entity.rs`): `{name, model?, limit?}`. Candidates across every
+model, gathered through the text index (the record's name; every indexed
+field), the entry table's descriptions, and the vocabulary (a term the words
+name, then the records carrying it on any concept field); the name evidence is
+scored by the same matcher as every other guess. Each candidate says what found
+it. The rules:
+
+- `unique` needs exactly one record whose name or alias IS the guess word for
+  word (case, accents, punctuation and a leading article aside). A near
+  spelling, however close and however alone, is a candidate. So is a record
+  found through a term, a description or other text.
+- A term that is itself the guess word for word, carried by another record, is
+  a second reading and keeps an exact name from being `unique` ("Tower": the
+  kind of two places).
+- A record found in more ways ranks above one found in fewer, after the names
+  the spelling bears out.
+- Term vectors add candidates at the end of the list (`concept-vector`: a term
+  reached by meaning) and change nothing else: not the status, not the order
+  of what spelling found. The stored vectors are of vocabulary terms and field
+  names; record names have none, so vectors reach a record only through a term
+  it carries.
+- A head with no text index answers from a scan of the entry table's names and
+  says that descriptions and other text were not searched.
+
+**`scene`** (`src/scene.rs`): `{about, budget?, hops?, before?/after?/in?}`. One
+bounded bundle about up to eight records, given by id or by a name `find` calls
+`unique` (any other name comes back under `unresolved` with its candidates, and
+nothing is packed for it). Per record: its own values by field alias; `links`
+out, grouped by field with the ontology property and each target's id, name and
+model; `linked_from`, grouped by the other model's field. Across them a
+`timeline`: the records' own dated values and those of the EVENTS one link away
+(models whose root class is a CIDOC-CRM temporal entity; every dated neighbour
+when no model carries such a class), oldest first. A window is read exactly as
+`query` reads a date condition on the same field (the test compares the two
+over sixteen windows); entries left out that reach across the boundary are
+named under `window.straddling`, and values that are not readable as dates are
+listed under `undated`. `hops: 2` adds the linked records with their own links.
+
+The answer is cut to `budget` characters (default 6,000) in a fixed order
+(nearby records, the oldest timeline entries, candidates, link targets, long
+text, fields, records); every cut is counted in `truncated`, a shortened list
+says `more`, and `complete` is false when anything was left out.
+
+**Tier.** A record of an excluded model is never a candidate and never named
+as a link target (the link shows the id and `"unreadable": true`, which is all
+a tiered head holds of it); it is not listed under `linked_from`, `nearby` or
+the timeline; a field in an excluded nodegroup is absent. Writing the tests for
+this showed that `get` and a link facet named such a record when a full head
+lies under the tiered one (the names came from `DuckReader::descriptors`, which
+answers for whatever the layers hold): both now withhold it
+(`Session::withhold_excluded_names`).
+
+**Reader additions** (`ros-madair-duck/src/around.rs`), each applying the tier
+itself: `links_to` (who links to these records, from the reverse edge store),
+`resource_tiles_many` (the tiles of several records in two statements), and
+`resources_named` (the name scan).
+
+**Not measured**: either tool on a head of realistic size. In particular `find`
+computes the observed vocabulary of every concept field the first time a term
+matches (a facet per field, cached for the session), which on a large head is
+the cost noted under "Not covered" below.
+
+A write tool is designed, not built: `docs/design/mcp-remember.md`.
 
 ## Not covered
 

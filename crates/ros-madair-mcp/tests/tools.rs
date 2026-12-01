@@ -1014,6 +1014,7 @@ fn a_tier_excluded_model_is_refused_by_name_in_a_stack() {
         ("query", json!({"model": "person", "text": "anyone"})),
         ("browse", json!({"model": "person"})),
         ("get", json!({"id": person(1)})),
+        ("find", json!({"name": "anyone", "model": "person"})),
     ] {
         let e = match call(&s, tool, args.clone()) {
             Err(e) => e,
@@ -1029,6 +1030,16 @@ fn a_tier_excluded_model_is_refused_by_name_in_a_stack() {
     assert_eq!(v["source"]["excluded_models"], json!([G_PERSON]));
     let v = ok(&s, "query", json!({"model": "site", "count_only": true}));
     assert_eq!(v["count"], 5, "{v}");
+    // By name the excluded model's record is not found, though the lower layer
+    // holds it under that name; `scene` refuses it by id in the same words and
+    // does not list it among what links to the parish.
+    let v = ok(&s, "find", json!({"name": "Áine"}));
+    assert_eq!(v["status"], "unmatched", "{v}");
+    let v = ok(&s, "scene", json!({"about": [person(1), parish(1)]}));
+    assert_eq!(v["unresolved"], json!([{"about": person(1), "status": "denied", "reason": want}]), "{v}");
+    assert_eq!(v["entities"][0]["id"], parish(1), "{v}");
+    let text = v["entities"].to_string();
+    assert!(!text.contains("Áine") && !text.contains(&person(1)) && !text.contains("lives_in"), "{v}");
 }
 
 /// The overview's `source` says which nodegroups more than one layer writes
