@@ -45,6 +45,13 @@ pub mod attest;
 #[cfg(all(not(target_arch = "wasm32"), feature = "attest"))]
 pub mod verify;
 
+/// The optional term-vector side file (`terms_vectors.parquet`): its layout, the
+/// footer metadata that names its vector space, the string key, the
+/// quantisation, and the [`term_vectors::Embedder`] contract a supplier
+/// implements. Additive and opt-in; no `FORMAT_VERSION` bump.
+pub mod term_vectors;
+pub use term_vectors::TERM_VECTORS_FILE;
+
 /// The on-disk FORMAT version (P17), stamped into every artifact and gated by
 /// every reader. Bump it whenever the head schema, the chunk framing, or the
 /// manifest shape changes in a way an older reader would MISread rather than
