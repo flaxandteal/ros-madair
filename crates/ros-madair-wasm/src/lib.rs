@@ -65,6 +65,12 @@ pub struct Compiler {
     /// [`Compiler::set_layers`]; `false` until then (the statement as it always
     /// was).
     reference_grade: bool,
+    /// The caller's languages, best first ([`Compiler::set_languages`]); empty
+    /// until then (every label as the head's single-label stores hold it).
+    languages: Vec<String>,
+    /// Whether the page registered the `concept_labels` view: without it a
+    /// facet's labels stay the catalogue's, whatever the languages.
+    has_concept_labels: bool,
 }
 
 #[wasm_bindgen]
@@ -80,7 +86,70 @@ impl Compiler {
             registry: ros_madair_handlers::default_registry(),
             entry_universe: Err(NO_LAYERS.to_string()),
             reference_grade: false,
+            languages: Vec::new(),
+            has_concept_labels: false,
         })
+    }
+
+    /// Set the languages this compiler answers in, best first
+    /// (`languages_json`: a JSON array of language tags, `["ga", "en"]`; `[]`
+    /// clears it), and say whether the page registered the `concept_labels`
+    /// view ([`conceptLabelsViewSql`](concept_labels_view_sql)).
+    ///
+    /// What it changes, and nothing else:
+    /// - [`compileFacets`](Compiler::compile_facets): each concept bucket's
+    ///   `label` is the concept's preferred label in the first of these
+    ///   languages it has one in (then English, then its lowest language tag),
+    ///   read from `concept_labels`. Without the view, or with no languages,
+    ///   the label is the catalogue's one label, as before.
+    /// - [`schemaLabels`](Compiler::schema_labels): model, field and field-group
+    ///   names in these languages.
+    ///
+    /// What it does NOT change, because the head holds one string or no
+    /// language tag there: a record's display name and description
+    /// (`resources.descriptor`), link titles (`render_summary`), and the text
+    /// index (a posting does not record the language of the word, so
+    /// [`compileSearch`](Compiler::compile_search) searches every language).
+    /// A localised string of a tile (`{"en": …, "ga": …}`) is not this
+    /// package's to pick: the page reads `tiles.data` and renders it.
+    #[wasm_bindgen(js_name = setLanguages)]
+    pub fn set_languages(
+        &mut self,
+        languages_json: &str,
+        has_concept_labels: bool,
+    ) -> Result<(), JsError> {
+        self.languages = parse_languages(languages_json).map_err(|e| JsError::new(&e))?;
+        self.has_concept_labels = has_concept_labels;
+        Ok(())
+    }
+
+    /// The languages given to [`setLanguages`](Compiler::set_languages), as a
+    /// JSON array (`[]` until it is called).
+    #[wasm_bindgen(getter)]
+    pub fn languages(&self) -> String {
+        serde_json::to_string(&self.languages).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// The names of the models and their fields in the languages given to
+    /// [`setLanguages`](Compiler::set_languages), as JSON:
+    ///
+    /// ```json
+    /// {"<graph id>": {"name": "Duine", "lang": "ga",
+    ///   "fields": {"<alias>": {"name": "Ról", "lang": "ga", "from": "widget"}},
+    ///   "groups": {"<nodegroup id>": {"name": "Ról", "lang": "ga", "from": "card"}}}}
+    /// ```
+    ///
+    /// A model's name is the graph's `name`; a field's is its widget label
+    /// (`cards_x_nodes_x_widgets[].label`), a field group's its card's `name`:
+    /// the three places an Arches graph has a name per language. Each is the
+    /// first of the languages it is written in, else English, else its lowest
+    /// language tag, and `lang` is the one given. A field with no widget (or a
+    /// group with no card) gets the node's `name`, which has no language:
+    /// `"lang": null, "from": "node"`. Nothing here is read from the head: the
+    /// graphs are the ones the page constructed this compiler with.
+    #[wasm_bindgen(js_name = schemaLabels)]
+    pub fn schema_labels(&self) -> String {
+        self.schema_labels_value().to_string()
     }
 
     /// Tell the compiler what the page's layer stack is, so
@@ -201,7 +270,7 @@ impl Compiler {
         spatial: bool,
         entry_universe: Option<bool>,
     ) -> Result<FacetPlan, JsError> {
-        self.lower_facets(
+        self.lower_facets_labelled(
             query_json,
             facets_json,
             ros_madair_compile::facet::Capabilities {
@@ -704,7 +773,118 @@ impl FacetPlan {
     }
 }
 
+/// A JSON array of language tags, as [`Compiler::set_languages`] takes it.
+fn parse_languages(languages_json: &str) -> Result<Vec<String>, String> {
+    let v: Vec<String> = serde_json::from_str(languages_json)
+        .map_err(|e| format!("languages JSON (an array of language tags): {e}"))?;
+    Ok(v.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+}
+
+/// The text of a translatable string in the first of `languages` it has, else
+/// English, else its lowest language tag (never the map's iteration order),
+/// with the tag given.
+fn pick_translation(
+    translations: &std::collections::HashMap<String, String>,
+    languages: &[String],
+) -> Option<(String, String)> {
+    let under = |want: &str| {
+        let mut hits: Vec<(&String, &String)> = translations
+            .iter()
+            .filter(|(k, _)| k.as_str() == want || k.starts_with(&format!("{want}-")))
+            .collect();
+        hits.sort();
+        hits.first().map(|(k, v)| ((*k).clone(), (*v).clone()))
+    };
+    languages
+        .iter()
+        .find_map(|l| under(l))
+        .or_else(|| under("en"))
+        .or_else(|| {
+            let mut all: Vec<(&String, &String)> = translations.iter().collect();
+            all.sort();
+            all.first().map(|(k, v)| ((*k).clone(), (*v).clone()))
+        })
+}
+
+/// `SELECT concept_id, label, lang FROM …`: every concept's preferred label in
+/// the first of the given languages it has one in (then English, then its
+/// lowest language tag), over the `concept_labels` view
+/// ([`conceptLabelsViewSql`](concept_labels_view_sql)); `lang` is the language
+/// of the label given, so the page can show when it fell back.
+/// `languages_json` is a JSON array of language tags, best first. The rule is
+/// `ros_madair_compile::concept_labels::preferred_labels_select`, which is
+/// also what a facet's labels use after [`Compiler::set_languages`].
+#[wasm_bindgen(js_name = preferredLabelsSql)]
+pub fn preferred_labels_sql(languages_json: &str) -> Result<String, JsError> {
+    let languages = parse_languages(languages_json).map_err(|e| JsError::new(&e))?;
+    let refs: Vec<&str> = languages.iter().map(String::as_str).collect();
+    Ok(ros_madair_compile::concept_labels::preferred_labels_select(&refs))
+}
+
 impl Compiler {
+    /// [`lower_facets`](Self::lower_facets), then the labels in this compiler's
+    /// languages where the page has the view they are read from.
+    fn lower_facets_labelled(
+        &self,
+        query_json: &str,
+        facets_json: &str,
+        caps: ros_madair_compile::facet::Capabilities,
+    ) -> Result<FacetPlan, String> {
+        let plan = self.lower_facets(query_json, facets_json, caps)?;
+        if self.languages.is_empty() || !self.has_concept_labels {
+            return Ok(plan);
+        }
+        let refs: Vec<&str> = self.languages.iter().map(String::as_str).collect();
+        Ok(FacetPlan { inner: plan.inner.with_label_languages(&refs) })
+    }
+
+    /// The value behind [`Compiler::schema_labels`].
+    fn schema_labels_value(&self) -> serde_json::Value {
+        use serde_json::json;
+        let named = |t: &std::collections::HashMap<String, String>, from: &str| {
+            pick_translation(t, &self.languages)
+                .filter(|(_, text)| !text.is_empty())
+                .map(|(lang, name)| json!({"name": name, "lang": lang, "from": from}))
+        };
+        let mut out = serde_json::Map::new();
+        for g in &self.graphs {
+            let model = named(&g.name.translations, "graph")
+                .unwrap_or_else(|| json!({"name": "", "lang": null, "from": "graph"}));
+            let mut fields = serde_json::Map::new();
+            let mut groups = serde_json::Map::new();
+            for n in &g.nodes {
+                let Some(alias) = n.alias.as_deref().filter(|a| !a.is_empty()) else { continue };
+                let widget = g
+                    .cards_x_nodes_x_widgets
+                    .iter()
+                    .flatten()
+                    .find(|w| w.node_id == n.nodeid)
+                    .and_then(|w| named(&w.label.translations, "widget"));
+                fields.insert(
+                    alias.to_string(),
+                    widget.unwrap_or_else(|| json!({"name": n.name, "lang": null, "from": "node"})),
+                );
+                if n.nodegroup_id.as_deref() == Some(n.nodeid.as_str()) {
+                    let card = g
+                        .cards
+                        .iter()
+                        .flatten()
+                        .find(|c| c.nodegroup_id == n.nodeid)
+                        .and_then(|c| named(&c.name.translations, "card"));
+                    groups.insert(
+                        n.nodeid.clone(),
+                        card.unwrap_or_else(|| json!({"name": n.name, "lang": null, "from": "node"})),
+                    );
+                }
+            }
+            let mut m = model;
+            m["fields"] = serde_json::Value::Object(fields);
+            m["groups"] = serde_json::Value::Object(groups);
+            out.insert(g.graphid.clone(), m);
+        }
+        serde_json::Value::Object(out)
+    }
+
     /// The pure core of [`Compiler::compile_facets`] (see `lower`).
     fn lower_facets(
         &self,
@@ -1540,6 +1720,89 @@ mod tests {
         let rows = json!([{ "facet": 0, "row_kind": "bucket", "key": "c-a", "n": {} }]);
         assert!(plan.assemble_json(&rows.to_string()).is_err());
     }
+
+    #[test]
+    fn facet_labels_follow_the_languages_only_where_the_labels_view_is_registered() {
+        let query = json!({ "model": "test-g", "measures": [] }).to_string();
+        let facets = json!([{ "concept": { "field": "category" } }]).to_string();
+        // A bucket has a label only with the catalogue registered.
+        let caps = ros_madair_compile::facet::Capabilities { has_catalog: true, ..CAPS };
+        let mut c = Compiler::new(&graph_json()).unwrap();
+        let plain = c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql;
+        assert!(!plain.contains("concept_labels"), "no languages: the catalogue's label");
+        assert_eq!(c.languages(), "[]");
+
+        // Languages, but no view to read them from: unchanged.
+        c.languages = parse_languages(r#"["ga", "en"]"#).unwrap();
+        let no_view = c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql;
+        assert_eq!(no_view, plain);
+
+        c.has_concept_labels = true;
+        assert_eq!(c.languages(), r#"["ga","en"]"#);
+        let ga = c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql;
+        assert!(ga.contains("FROM concept_labels"), "{ga}");
+        assert!(ga.contains("WHEN lang = 'ga'"));
+        assert!(ga.contains("coalesce(l.label, k.label)"), "the catalogue's label is the fallback");
+        // Nothing but the label source differs: same statement around it.
+        let localised = ga.find("(SELECT k.concept_id").unwrap();
+        assert_eq!(&ga[..localised], &plain[..localised]);
+
+        c.languages = parse_languages("[]").unwrap();
+        assert_eq!(c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql, plain);
+        assert!(parse_languages("\"ga\"").is_err(), "an array, not a string");
+    }
+
+    #[test]
+    fn schema_labels_give_model_field_and_group_names_in_the_languages() {
+        let graphs = json!([{
+            "graphid": "g", "name": {"en": "Person", "ga": "Duine"},
+            "root": { "nodeid": "root", "name": "Person", "datatype": "semantic", "graph_id": "g" },
+            "nodes": [
+                { "nodeid": "root", "name": "Person", "datatype": "semantic", "graph_id": "g" },
+                { "nodeid": "role-ng", "name": "Role group", "alias": "role_group", "datatype": "semantic",
+                  "nodegroup_id": "role-ng", "graph_id": "g", "is_collector": true },
+                { "nodeid": "role", "name": "Role", "alias": "role", "datatype": "reference",
+                  "nodegroup_id": "role-ng", "graph_id": "g" },
+                { "nodeid": "born", "name": "Born", "alias": "born", "datatype": "edtf",
+                  "nodegroup_id": "born", "graph_id": "g", "is_collector": true },
+            ],
+            "nodegroups": [ {"nodegroupid": "role-ng", "cardinality": "n", "parentnodegroup_id": null},
+                            {"nodegroupid": "born", "cardinality": "1", "parentnodegroup_id": null} ],
+            "edges": [ {"domainnode_id": "root", "rangenode_id": "role-ng", "graph_id": "g"},
+                       {"domainnode_id": "role-ng", "rangenode_id": "role", "graph_id": "g"},
+                       {"domainnode_id": "root", "rangenode_id": "born", "graph_id": "g"} ],
+            "cards": [{ "active": true, "cardid": "c1", "component_id": "x", "graph_id": "g",
+                        "helpenabled": false, "helptext": {"en": ""}, "helptitle": {"en": ""},
+                        "instructions": {"en": ""}, "name": {"en": "Role", "ga": "Ról"},
+                        "nodegroup_id": "role-ng", "visible": true }],
+            "cards_x_nodes_x_widgets": [{ "card_id": "c1", "id": "w1", "label": {"en": "Role", "ga": "Ról"},
+                        "node_id": "role", "visible": true, "widget_id": "w" }],
+        }])
+        .to_string();
+        let mut c = Compiler::new(&graphs).unwrap();
+        let labels = |c: &Compiler| serde_json::from_str::<serde_json::Value>(&c.schema_labels()).unwrap();
+
+        // No languages: English (never whichever key a hash map yields first).
+        let en = labels(&c);
+        assert_eq!(en["g"]["name"], "Person");
+        assert_eq!(en["g"]["lang"], "en");
+        assert_eq!(en["g"]["fields"]["role"], json!({"name": "Role", "lang": "en", "from": "widget"}));
+
+        c.languages = parse_languages(r#"["ga"]"#).unwrap();
+        let ga = labels(&c);
+        assert_eq!(ga["g"]["name"], "Duine");
+        assert_eq!(ga["g"]["lang"], "ga");
+        assert_eq!(ga["g"]["fields"]["role"], json!({"name": "Ról", "lang": "ga", "from": "widget"}));
+        assert_eq!(ga["g"]["groups"]["role-ng"], json!({"name": "Ról", "lang": "ga", "from": "card"}));
+        // A field with no widget has only its node name, which has no language.
+        assert_eq!(ga["g"]["fields"]["born"], json!({"name": "Born", "lang": null, "from": "node"}));
+        assert_eq!(ga["g"]["groups"]["born"], json!({"name": "Born", "lang": null, "from": "node"}));
+
+        // A language the graph does not have falls back to English and says so.
+        c.languages = parse_languages(r#"["gd"]"#).unwrap();
+        assert_eq!(labels(&c)["g"]["lang"], "en");
+    }
+
     fn footer_rows(file: &str) -> String {
         json!([
             { "file_name": file, "key": "rm.text.tokenizer", "value": text_tokenizer_id() },

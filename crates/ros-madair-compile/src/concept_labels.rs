@@ -110,9 +110,70 @@ pub fn concept_labels_select(layers: &[Vec<String>]) -> Option<String> {
     }
 }
 
+/// The SQL order key that puts a label row's language in the caller's order of
+/// preference: the position of `lang_col` in `languages` (a tag matches its own
+/// subtags, `ga` takes `ga-IE`), then English, then the lowest language code.
+/// With no languages it is the rule the single-label stores were written by
+/// (`concept_catalog.label`: English, else the lowest key), so "no preference"
+/// and "the catalogue's label" agree. The MCP server ranks its vocabulary the
+/// same way (`Session::load_vocab`).
+pub fn language_rank_sql(lang_col: &str, languages: &[&str]) -> String {
+    let mut cases = String::new();
+    for (i, l) in languages.iter().enumerate() {
+        let l = l.replace('\'', "''");
+        cases.push_str(&format!(
+            "WHEN {lang_col} = '{l}' OR starts_with({lang_col}, '{l}-') THEN {i} "
+        ));
+    }
+    let n = languages.len();
+    if cases.is_empty() {
+        format!("({lang_col} <> 'en', {lang_col})")
+    } else {
+        format!("(CASE {cases}ELSE {n} END, {lang_col} <> 'en', {lang_col})")
+    }
+}
+
+/// One row per concept of the `concept_labels` view: its preferred label in the
+/// first of `languages` it has one in (else English, else its lowest language),
+/// as `concept_id, label, lang`. `lang` is the language of the label actually
+/// given, so a caller can say when it fell back. Needs the view
+/// ([`concept_labels_select`]); where two collections state different preferred
+/// labels for a concept in one language, the lowest text is taken.
+pub fn preferred_labels_select(languages: &[&str]) -> String {
+    let key = language_rank_sql("lang", languages);
+    format!(
+        "SELECT concept_id, arg_min(text, ({key}, text)) AS label, \
+         arg_min(lang, ({key}, text)) AS lang \
+         FROM (SELECT concept_id, text, coalesce(lang, '') AS lang FROM concept_labels \
+         WHERE kind = 'pref' AND text IS NOT NULL) GROUP BY concept_id"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_rank_puts_the_asked_languages_first_then_english_then_the_lowest() {
+        assert_eq!(language_rank_sql("lang", &[]), "(lang <> 'en', lang)");
+        let k = language_rank_sql("lang", &["ga", "en"]);
+        assert_eq!(
+            k,
+            "(CASE WHEN lang = 'ga' OR starts_with(lang, 'ga-') THEN 0 \
+             WHEN lang = 'en' OR starts_with(lang, 'en-') THEN 1 ELSE 2 END, lang <> 'en', lang)"
+        );
+        // A quote in a tag cannot leave the literal.
+        assert!(language_rank_sql("lang", &["g'a"]).contains("'g''a'"));
+    }
+
+    #[test]
+    fn preferred_labels_are_one_row_per_concept_from_the_pref_rows() {
+        let sql = preferred_labels_select(&["ga"]);
+        assert!(sql.starts_with("SELECT concept_id, arg_min(text, "));
+        assert!(sql.contains("WHERE kind = 'pref'"));
+        assert!(sql.contains("FROM concept_labels"));
+        assert!(sql.ends_with("GROUP BY concept_id"));
+    }
 
     #[test]
     fn no_layer_with_labels_is_no_view() {

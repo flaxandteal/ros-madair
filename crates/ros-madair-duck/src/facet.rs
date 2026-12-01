@@ -79,6 +79,29 @@ impl DuckReader {
         )
     }
 
+    /// [`facet_counts_linked_expanding`](Self::facet_counts_linked_expanding)
+    /// with each concept bucket labelled in the caller's `languages`, best
+    /// first: the concept's preferred label in the first of them it has one in
+    /// (then English, then its lowest language tag), read from the
+    /// `concept_labels` view. Counts, keys and order are the same; only labels
+    /// differ. On a reader with no labels view
+    /// ([`has_concept_labels`](Self::has_concept_labels) false), or with no
+    /// languages, the labels are the catalogue's, as the other forms give.
+    #[allow(clippy::too_many_arguments)]
+    pub fn facet_counts_in_languages(
+        &self,
+        query: &Query,
+        graph: &StaticGraph,
+        linked: &[&StaticGraph],
+        registry: &ExtensionTypeRegistry,
+        expansion: &OntologyExpansion,
+        specs: &[FacetSpec],
+        languages: &[&str],
+    ) -> Result<FacetResults, DuckError> {
+        let languages: &[&str] = if self.has_concept_labels { languages } else { &[] };
+        self.facet_counts_run(query, graph, linked, registry, expansion, specs, Base::Auto, languages)
+    }
+
     /// Whether this reader's entry table (`resources`) lists exactly the
     /// resources its tiles do, so that a facet request with no `where` takes its
     /// base set from it: `Ok(())`, or why not. This is what
@@ -237,7 +260,24 @@ impl DuckReader {
         specs: &[FacetSpec],
         base: Base,
     ) -> Result<FacetResults, DuckError> {
-        let plan = self.facet_plan(query, graph, linked, registry, expansion, specs, base)?;
+        self.facet_counts_run(query, graph, linked, registry, expansion, specs, base, &[])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn facet_counts_run(
+        &self,
+        query: &Query,
+        graph: &StaticGraph,
+        linked: &[&StaticGraph],
+        registry: &ExtensionTypeRegistry,
+        expansion: &OntologyExpansion,
+        specs: &[FacetSpec],
+        base: Base,
+        languages: &[&str],
+    ) -> Result<FacetResults, DuckError> {
+        let plan = self
+            .facet_plan(query, graph, linked, registry, expansion, specs, base)?
+            .with_label_languages(languages);
         // An `under` concept the catalog does not list would silently select no
         // bucket; say so instead. (The compiler has already required the catalog.)
         for spec in specs {

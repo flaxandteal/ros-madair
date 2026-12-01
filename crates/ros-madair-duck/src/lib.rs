@@ -2447,6 +2447,43 @@ impl DuckReader {
         Ok(out)
     }
 
+    /// [`concept_labels`](Self::concept_labels) with each label in the caller's
+    /// `languages`, best first: where the labels view
+    /// ([`has_concept_labels`](Self::has_concept_labels)) has a preferred label
+    /// for the concept, the first of those languages it has one in (then
+    /// English, then its lowest tag) replaces the catalogue's one label, under
+    /// the concept id and under every value id the catalogue lists for it. A
+    /// concept the view does not list keeps the catalogue's label. With no
+    /// languages, or no view, this is `concept_labels()`.
+    pub fn concept_labels_in(&self, languages: &[&str]) -> Result<HashMap<String, String>, DuckError> {
+        let mut out = self.concept_labels()?;
+        if languages.is_empty() || !self.has_concept_labels {
+            return Ok(out);
+        }
+        let preferred = ros_madair_compile::concept_labels::preferred_labels_select(languages);
+        let sql = if self.has_catalog {
+            format!(
+                "WITH p AS ({preferred}) \
+                 SELECT concept_id AS id, label FROM p \
+                 UNION ALL \
+                 SELECT v.id, p.label FROM (SELECT concept_id, unnest(value_ids) AS id FROM concepts \
+                 WHERE value_ids IS NOT NULL) v JOIN p ON p.concept_id = v.concept_id"
+            )
+        } else {
+            format!("SELECT concept_id AS id, label FROM ({preferred})")
+        };
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        for row in rows {
+            if let (id, Some(label)) = row? {
+                if !label.is_empty() {
+                    out.insert(id, label);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// All `(id, label)` from the catalog — the bulk id→label dump (Gréasán
     /// `v2_closure`, and the native hydrate label map), keyed by BOTH the concept id
     /// AND every prefLabel VALUE id that concept owns (`value_ids`). A tile stores the

@@ -255,7 +255,39 @@ pub struct FacetPlan {
     shapes: Vec<Shape>,
 }
 
+/// Where a concept bucket's label comes from: the catalogue's one label per
+/// concept (English, else the lowest language key, fixed when the head was
+/// emitted). [`FacetPlan::with_label_languages`] replaces exactly this text.
+const CATALOG_LABELS: &str =
+    "(SELECT concept_id, min(label) AS label FROM concepts GROUP BY concept_id)";
+
 impl FacetPlan {
+    /// The same statement with every concept bucket labelled in the caller's
+    /// languages: the concept's preferred label in the first of `languages` it
+    /// has one in, from the `concept_labels` view
+    /// ([`preferred_labels_select`](crate::concept_labels::preferred_labels_select)),
+    /// and the catalogue's label for a concept that view does not list. Counts,
+    /// keys and order are untouched; only the `label` column can differ.
+    ///
+    /// The caller must have the `concept_labels` view registered (a head
+    /// emitted with `--no-concept-labels` has none: then do not call this).
+    /// With no languages the plan is returned as it is.
+    pub fn with_label_languages(mut self, languages: &[&str]) -> Self {
+        if languages.is_empty() {
+            return self;
+        }
+        let localised = format!(
+            "(SELECT k.concept_id, coalesce(l.label, k.label) AS label FROM {CATALOG_LABELS} k \
+             LEFT JOIN ({}) l ON l.concept_id = k.concept_id)",
+            crate::concept_labels::preferred_labels_select(languages)
+        );
+        self.sql = self.sql.replace(
+            &format!("LEFT JOIN {CATALOG_LABELS} c ON"),
+            &format!("LEFT JOIN {localised} c ON"),
+        );
+        self
+    }
+
     /// Turn the statement's rows (any order) into [`FacetResults`].
     pub fn assemble(
         &self,
@@ -545,8 +577,7 @@ fn facets_over(
         branches.push(if lowered.labels {
             format!(
                 "SELECT {i}, 'bucket', t.key, c.label, t.n, t.ord FROM ({top}) t \
-                 LEFT JOIN (SELECT concept_id, min(label) AS label FROM concepts \
-                 GROUP BY concept_id) c ON c.concept_id = t.key"
+                 LEFT JOIN {CATALOG_LABELS} c ON c.concept_id = t.key"
             )
         } else {
             format!("SELECT {i}, 'bucket', t.key, NULL, t.n, t.ord FROM ({top}) t")
@@ -1161,6 +1192,27 @@ mod tests {
             rollup: false,
             under: None,
         }
+    }
+
+    #[test]
+    fn label_languages_change_only_where_a_concept_bucket_takes_its_label() {
+        let p = plan(&[concept("period"), FacetSpec::Model]);
+        assert_eq!(p.clone().with_label_languages(&[]), p, "no languages: the plan as it is");
+        let ga = p.clone().with_label_languages(&["ga", "en"]);
+        assert_ne!(ga.sql, p.sql);
+        assert!(!p.sql.contains("concept_labels"));
+        assert!(ga.sql.contains("FROM concept_labels WHERE kind = 'pref'"));
+        assert!(ga.sql.contains("coalesce(l.label, k.label)"));
+        // The catalogue is still read (the fallback), and the statement is the
+        // same on both sides of the label source.
+        assert!(ga.sql.contains(CATALOG_LABELS));
+        let at = ga.sql.find("(SELECT k.concept_id").unwrap();
+        assert_eq!(&ga.sql[..at], &p.sql[..at]);
+        let tail = &p.sql[at + CATALOG_LABELS.len()..];
+        assert!(ga.sql.ends_with(tail));
+        // A plan with no concept facet has no label to change.
+        let m = plan(&[FacetSpec::Model]);
+        assert_eq!(m.clone().with_label_languages(&["ga"]), m);
     }
 
     /// `specs` over a query WITH a `where` (a link condition), all stores present.
