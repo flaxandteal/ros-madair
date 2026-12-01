@@ -211,6 +211,9 @@ pub struct Log {
     pub resolved: Vec<ResolvedSlot>,
     pub pending: Vec<SlotReport>,
     pub notes: Vec<String>,
+    /// `(model, field)` of every dated field a condition or ordered facet of
+    /// the query touches, for flagging results whose value is qualified.
+    pub dated: Vec<(usize, usize)>,
     /// id → display name, for every id in the resolved query.
     pub names: Map<String, Value>,
     pub text_used: bool,

@@ -441,6 +441,9 @@ fn merged_date_coverage<'a>(
                 let merged = o.get_mut();
                 merged.values += c.values;
                 merged.unindexed += c.unindexed;
+                merged.approximate += c.approximate;
+                merged.uncertain += c.uncertain;
+                merged.open_ended += c.open_ended;
                 merged.examples.extend(c.examples.iter().cloned());
                 merged.examples.sort();
                 merged.examples.dedup();
@@ -2033,9 +2036,9 @@ impl DuckReader {
     /// What the emitter could not put in the ordered store, per `date` / `edtf`
     /// field that has values: how many values there are and how many of them no
     /// range predicate or ordered facet can see (`unindexed`), with a few
-    /// examples. Today the unindexed ones are every EDTF form beyond
-    /// `YYYY[-MM[-DD]]` (uncertain, approximate, interval, season, unspecified
-    /// digits); see `ros_madair_handlers::date_bounds`.
+    /// examples; and how many of the indexed ones are marked approximate or
+    /// uncertain, or have an open end. What is unindexed is what alizarin does
+    /// not read: see `ros_madair_handlers::date_bounds`.
     ///
     /// From the layers' manifests, so it costs no read. What it is and is not:
     ///
@@ -2050,6 +2053,35 @@ impl DuckReader {
     ///   read no manifest: empty there means "unknown", not "everything indexed".
     pub fn date_coverage(&self) -> &[ros_madair_format::DateCoverage] {
         &self.date_coverage
+    }
+
+    /// Which of `ids` have, on the dated field `node_id`, a value marked
+    /// approximate and/or uncertain: `id → (approximate, uncertain)`, only for
+    /// the records where at least one is set. A record with several values on
+    /// the field is marked if ANY of them is. One small read of the ordered
+    /// store; consult [`date_coverage_of`](Self::date_coverage_of) first to skip
+    /// it for a field with no qualified value.
+    pub fn date_qualifiers(
+        &self,
+        node_id: &str,
+        ids: &[String],
+    ) -> Result<HashMap<String, (bool, bool)>, DuckError> {
+        if !self.has_ordered || ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let list: Vec<String> = ids.iter().map(|i| format!("'{}'", sql_lit(i))).collect();
+        let sql = format!(
+            "SELECT resource_id, bool_or(approximate), bool_or(uncertain) FROM ordered_index \
+             WHERE node_id = '{}' AND resource_id IN ({}) AND (approximate OR uncertain) \
+             GROUP BY resource_id",
+            sql_lit(node_id),
+            list.join(", ")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))
+        })?;
+        rows.collect::<Result<HashMap<_, _>, _>>().map_err(Into::into)
     }
 
     /// [`date_coverage`](Self::date_coverage) for one field, if it has an entry.

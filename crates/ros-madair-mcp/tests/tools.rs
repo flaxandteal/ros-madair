@@ -739,7 +739,8 @@ fn ontology_slots_are_suggested_only_when_the_models_carry_ontology_terms() {
     assert_eq!(slot(&v, "model.class")["status"], "unmatched", "{v}");
 }
 
-/// Sites dated in EDTF: three the ordered store can hold, two it cannot yet.
+/// Sites whose `built` (a `date` field) holds three plain dates and two EDTF
+/// values a date field does not read.
 fn dated() -> &'static (std::path::PathBuf, std::path::PathBuf) {
     static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
@@ -781,7 +782,7 @@ fn date_conditions_overlap_and_say_what_is_not_indexed() {
         site_model["dates_not_indexed"],
         json!([{
             "field": "built", "values": 5, "not_indexed": 2,
-            "note": "2 of 5 dated values are not indexed: uncertain, approximate, interval and season forms are not readable yet",
+            "note": "2 of 5 dated values are not indexed: a date field reads YYYY, YYYY-MM or YYYY-MM-DD only",
             "examples": ["0700/0750", "0812?"],
         }])
     );
@@ -799,7 +800,7 @@ fn date_conditions_overlap_and_say_what_is_not_indexed() {
     assert_eq!(notes.len(), 1, "{notes:?}");
     let note = notes[0].as_str().unwrap();
     assert!(note.starts_with("'built' (Site): 2 of 5 values of this field are not indexed"), "{note}");
-    assert!(note.contains("uncertain, approximate, interval and season forms are not readable yet"), "{note}");
+    assert!(note.contains("a date field reads YYYY, YYYY-MM or YYYY-MM-DD only"), "{note}");
     // "in": one value for both ends. March does not match June.
     let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0812-06"}}}));
     assert_eq!(sorted(&v), [site(1), site(3)]);
@@ -841,4 +842,98 @@ fn date_conditions_overlap_and_say_what_is_not_indexed() {
     assert!(v.get("notes").is_none(), "{v}");
     let v = ok(&s, "overview", json!({}));
     assert!(v["models"].as_array().unwrap().iter().all(|m| m.get("dates_not_indexed").is_none()));
+}
+
+/// The same model with `built` as an `edtf` field: qualified, open-ended and
+/// interval values are indexed, a set is not.
+fn dated_edtf() -> &'static (std::path::PathBuf, std::path::PathBuf) {
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let mut graphs = graph_docs();
+        for (_, doc) in graphs.iter_mut() {
+            for node in doc["graph"][0]["nodes"].as_array_mut().unwrap() {
+                if node["alias"] == "built" {
+                    node["datatype"] = json!("edtf");
+                }
+            }
+        }
+        let res = |n: u8, name: &str, built: &str| {
+            let id = site(n);
+            let tile = |field: u8, value: Value| {
+                json!({"tileid": format!("{field}0{}", &id[2..]), "nodegroup_id": ng(G_SITE, field), "parenttile_id": null,
+                       "resourceinstance_id": id, "sortorder": 0, "provisionaledits": null, "data": {nid(G_SITE, field): value}})
+            };
+            json!({"resourceinstance": {"resourceinstanceid": id, "graph_id": G_SITE, "name": name, "legacyid": null,
+                    "descriptors": {"en": {"name": name, "description": "", "map_popup": ""}}},
+                   "tiles": [tile(0, json!({"en": {"value": name, "direction": "ltr"}})), tile(BUILT, json!(built))]})
+        };
+        emit_docs(
+            "dated-edtf",
+            graphs,
+            vec![("site", vec![
+                res(1, "Year", "0812"),
+                res(2, "About then", "0812~"),
+                res(3, "Perhaps March", "0812-03?"),
+                res(4, "By 700", "../0700"),
+                res(5, "One of", "[0812,0813]"),
+                res(6, "A reign", "0800/0820"),
+            ])],
+            None,
+            None,
+            false,
+            true,
+        )
+    })
+}
+
+#[test]
+fn edtf_dates_match_as_intervals_and_say_when_they_are_qualified() {
+    let s = open(dated_edtf());
+    let v = ok(&s, "overview", json!({}));
+    let site_model = v["models"].as_array().unwrap().iter().find(|m| m["id"] == G_SITE).unwrap();
+    assert_eq!(
+        site_model["dates_not_indexed"],
+        json!([{
+            "field": "built", "values": 6, "not_indexed": 1,
+            "note": "1 of 6 dated values are not indexed: EDTF sets, seasons 25 to 41, long (Y) years, qualifiers inside a date and malformed values are not readable",
+            "examples": ["[0812,0813]"],
+        }])
+    );
+    let by_id = |v: &Value| -> std::collections::BTreeMap<String, Value> {
+        v["results"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().to_string(), r.clone())).collect()
+    };
+    // In 812: the year, the approximate year, the uncertain month, the interval.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0812"}}}));
+    let got = by_id(&v);
+    assert_eq!(got.keys().cloned().collect::<Vec<_>>(), [site(1), site(2), site(3), site(6)]);
+    // Each qualified result says so; the others say nothing.
+    assert_eq!(got[&site(2)]["qualified"], json!({"built": ["approximate"]}));
+    assert_eq!(got[&site(3)]["qualified"], json!({"built": ["uncertain"]}));
+    assert!(got[&site(1)].get("qualified").is_none() && got[&site(6)].get("qualified").is_none(), "{v}");
+    let notes: Vec<&str> = v["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].starts_with("'built' (Site): 1 values of this field are marked approximate and 1 uncertain"), "{}", notes[0]);
+    assert!(notes[1].starts_with("'built' (Site): 1 of 6 values of this field are not indexed"), "{}", notes[1]);
+    // An open start matches anything early enough; an interval anywhere inside it.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "to": "0650"}}}));
+    assert_eq!(ids(&v), [site(4)]);
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0805"}}}));
+    assert_eq!(ids(&v), [site(6)]);
+    // An endpoint may itself be an interval or open-ended on an edtf field.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0600/0750"}}}));
+    assert_eq!(ids(&v), [site(4)]);
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true, "where": {"range": {"path": "built", "in": "../0811"}}}));
+    assert_eq!(v["count"], 2, "the open start and the interval from 800");
+    // before / after: an open start is never 'after'; the interval is not before 812.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"before": {"path": "built", "value": "0812"}}}));
+    assert_eq!(ids(&v), [site(4)]);
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true, "where": {"after": {"path": "built", "value": "0700"}}}));
+    assert_eq!(v["count"], 4);
+    // The facet places the open start in the first bucket and the interval in three.
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true,
+        "facets": [{"ordered": {"field": "built", "boundaries": ["0800", "0812", "0813"]}}]}));
+    let f = &v["facets"][0];
+    let counts: Vec<u64> = f["buckets"].as_array().unwrap().iter().map(|b| b["count"].as_u64().unwrap()).collect();
+    assert_eq!(counts, [1, 1, 4, 1]);
+    assert_eq!(f["missing"], 1);
 }

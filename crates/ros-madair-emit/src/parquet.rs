@@ -1080,17 +1080,16 @@ fn append_resource_rows(
                             // Counted here: past the tier's row cut (the caller) and
                             // field cut (the `continue` above), so an excluded field
                             // or record leaves no count and no example.
-                            let bounds = spec
-                                .keys
-                                .first()
-                                .and_then(|k| ros_madair_handlers::date_bounds(k));
+                            let bounds = spec.keys.first().and_then(|k| {
+                                ros_madair_handlers::date_bounds(&node.datatype, k)
+                            });
                             stage.date_coverage.record(
                                 &graph.graphid,
                                 node_id,
                                 &tile.nodegroup_id,
                                 &node.datatype,
                                 value,
-                                bounds.is_some(),
+                                bounds.as_ref(),
                             );
                             bounds.map(|b| (b.lower, b.upper, b.approximate, b.uncertain))
                         }
@@ -1308,6 +1307,9 @@ struct DateCoverageCount {
     datatype: String,
     values: u64,
     unindexed: u64,
+    approximate: u64,
+    uncertain: u64,
+    open_ended: u64,
     /// The lexicographically smallest distinct unindexed values: independent of
     /// ingest order, so the manifest (and the snapshot id) is reproducible.
     examples: std::collections::BTreeSet<String>,
@@ -1321,7 +1323,7 @@ impl DateCoverageCounts {
         nodegroup_id: &str,
         datatype: &str,
         value: &serde_json::Value,
-        indexed: bool,
+        indexed: Option<&ros_madair_handlers::DateBounds>,
     ) {
         let field = self
             .fields
@@ -1331,10 +1333,16 @@ impl DateCoverageCounts {
                 datatype: datatype.to_string(),
                 values: 0,
                 unindexed: 0,
+                approximate: 0,
+                uncertain: 0,
+                open_ended: 0,
                 examples: Default::default(),
             });
         field.values += 1;
-        if indexed {
+        if let Some(b) = indexed {
+            field.approximate += u64::from(b.approximate);
+            field.uncertain += u64::from(b.uncertain);
+            field.open_ended += u64::from(b.lower.is_none() || b.upper.is_none());
             return;
         }
         field.unindexed += 1;
@@ -1363,6 +1371,9 @@ impl DateCoverageCounts {
                 values: c.values,
                 unindexed: c.unindexed,
                 examples: c.examples.into_iter().collect(),
+                approximate: c.approximate,
+                uncertain: c.uncertain,
+                open_ended: c.open_ended,
             })
             .collect()
     }
@@ -2310,11 +2321,12 @@ pub fn emit_parquet_with_progress(
             .unwrap_or_else(|| c.node_id.clone());
         eprintln!(
             "ros-madair-emit: {} of {} {} values of '{alias}' (graph {}) are not in the ordered \
-             store: only YYYY[-MM[-DD]] is readable yet (e.g. {})",
+             store: {} (e.g. {})",
             c.unindexed,
             c.values,
             c.datatype,
             c.graph_id,
+            ros_madair_handlers::unreadable_dates_why(&c.datatype),
             c.examples
                 .iter()
                 .map(|e| format!("{e:?}"))

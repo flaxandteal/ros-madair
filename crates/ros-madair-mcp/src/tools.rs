@@ -124,7 +124,7 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
         },
         {
             "name": "query",
-            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name), \"resolved_as\" (the query with real ids, to check and reuse; for a guess given as a list each slot says which name was \"used\", which have \"no_match\" and which would alone have meant something else, \"other_match\"), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
+            "description": "Find records. Any model, field or vocabulary term may be a guess ({\"guess\": …}) instead of an id; the server resolves guesses and either runs the query or returns the slots that need your choice (\"needs_choice\", each with candidates: id, label, path, records). It never picks between equal matches. On success: \"count\" (the true total), \"results\" (one page: id and name, and \"qualified\" where the record's value on a date field of the query is marked approximate or uncertain), \"resolved_as\" (the query with real ids, to check and reuse; for a guess given as a list each slot says which name was \"used\", which have \"no_match\" and which would alone have meant something else, \"other_match\"), optional \"facets\". An empty result carries \"empty\": the count each condition matches on its own, and for a term with no records the nearest broader term that has some.",
             "inputSchema": {"type": "object", "properties": {
                 "model": slot_schema("The kind of record to find"),
                 "where": {"type": "object", "description": where_doc},
@@ -222,7 +222,7 @@ fn overview(s: &Session) -> Result<Value, String> {
                         "not_indexed": c.unindexed,
                         "note": format!(
                             "{} of {} dated values are not indexed: {}",
-                            c.unindexed, c.values, crate::session::UNINDEXED_DATES_WHY
+                            c.unindexed, c.values, ros_madair_handlers::unreadable_dates_why(&c.datatype)
                         ),
                         "examples": c.examples,
                     }))
@@ -559,6 +559,30 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
         let entries = s.reader.resource_entries(&ids).map_err(|e| e.to_string())?;
         let several = plan.models.len() > 1;
+        // Results whose value on a dated field the query touches is marked
+        // approximate or uncertain. Only fields of the models being listed (a
+        // condition inside a hop is about the linked record), and only where the
+        // manifest says such values exist, so an unqualified head pays nothing.
+        let mut qualified: HashMap<String, Map<String, Value>> = HashMap::new();
+        for (m, f) in log.dated.iter().filter(|(m, _)| plan.models.contains(m)) {
+            let field = &s.models[*m].fields[*f];
+            let marked = s
+                .reader
+                .date_coverage_of(&field.node_id)
+                .is_some_and(|c| c.approximate > 0 || c.uncertain > 0);
+            if !marked {
+                continue;
+            }
+            for (id, (approximate, uncertain)) in
+                s.reader.date_qualifiers(&field.node_id, &ids).map_err(|e| e.to_string())?
+            {
+                let marks: Vec<&str> = [(approximate, "approximate"), (uncertain, "uncertain")]
+                    .into_iter()
+                    .filter_map(|(on, name)| on.then_some(name))
+                    .collect();
+                qualified.entry(id).or_default().insert(field.reference.clone(), json!(marks));
+            }
+        }
         let results: Vec<Value> = ids
             .iter()
             .map(|id| {
@@ -572,6 +596,9 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
                         let model = s.model_index(graph_id).map(|m| s.models[m].name.clone());
                         o.insert("model".into(), json!(model.unwrap_or_else(|| graph_id.clone())));
                     }
+                }
+                if let Some(q) = qualified.remove(id) {
+                    o.insert("qualified".into(), Value::Object(q));
                 }
                 Value::Object(o)
             })

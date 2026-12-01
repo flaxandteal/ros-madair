@@ -116,10 +116,10 @@ pub const FORMAT_VERSION: u32 = 8;
 /// | column | type | meaning |
 /// |---|---|---|
 /// | `resource_id`, `tile_id`, `nodegroup_id`, `node_id` | VARCHAR | where the value is |
-/// | `q_lo` | BIGINT | `date`/`edtf`: first day the value can mean (days from 1970-01-01); `number`: the value, fixed-point. NULL = open or unknown start (never written today) |
-/// | `q_hi` | BIGINT | `date`/`edtf`: last day the value can mean, INCLUSIVE; `number`: equal to `q_lo`. NULL = open or unknown end (never written today) |
-/// | `approximate` | BOOLEAN | the value was marked approximate (`~`, `%`); always false today and for a `number` |
-/// | `uncertain` | BOOLEAN | the value was marked uncertain (`?`, `%`); always false today and for a `number` |
+/// | `q_lo` | BIGINT | `date`/`edtf`: first day the value can mean (days from 1970-01-01); `number`: the value, fixed-point. NULL = open or unknown start (`../0812`, `/0812`) |
+/// | `q_hi` | BIGINT | `date`/`edtf`: last day the value can mean, INCLUSIVE; `number`: equal to `q_lo`. NULL = open or unknown end (`0812/..`, `0812/`) |
+/// | `approximate` | BOOLEAN | an `edtf` value marked approximate (`~`, `%`); false for a `date` or a `number` |
+/// | `uncertain` | BOOLEAN | an `edtf` value marked uncertain (`?`, `%`); false for a `date` or a `number` |
 pub const ORDERED_LOWER: &str = "q_lo";
 /// The ordered store's upper-bound column; see [`ORDERED_LOWER`].
 pub const ORDERED_UPPER: &str = "q_hi";
@@ -314,10 +314,15 @@ pub struct Manifest {
 
 /// One `date` / `edtf` field's coverage in the ordered store: how many values the
 /// emitter saw and how many it could not read into bounds
-/// (`ros_madair_handlers::date_bounds` returned `None` — today any EDTF form
-/// beyond `YYYY[-MM[-DD]]`). An unindexed value is still in the tile's `data`
-/// and hydrates as written; it just cannot match a range predicate or count in an
-/// ordered facet.
+/// (`ros_madair_handlers::date_bounds` returned `None`: for an `edtf` field the
+/// forms alizarin does not read — sets, seasons 25 to 41, long years, qualifiers
+/// inside a date; for a `date` field anything but a plain date). An unindexed
+/// value is still in the tile's `data` and hydrates as written; it just cannot
+/// match a range predicate or count in an ordered facet.
+///
+/// It also says how many of the INDEXED values are qualified or open-ended, so a
+/// reader knows whether the `approximate` / `uncertain` columns and NULL bounds
+/// of this field are ever set without scanning for them.
 ///
 /// Counted AFTER the tier's row and field cuts: a field or a record the tier
 /// excludes contributes no count and no example, so this says nothing about what
@@ -340,6 +345,19 @@ pub struct DateCoverage {
     /// can see what kind of value is being missed. Empty when `unindexed` is 0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<String>,
+    /// Indexed values marked approximate (`~`, `%`): rows with `approximate` set.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub approximate: u64,
+    /// Indexed values marked uncertain (`?`, `%`): rows with `uncertain` set.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uncertain: u64,
+    /// Indexed values with an open or unknown end: rows with a NULL `q_lo` or `q_hi`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub open_ended: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// How many example values a [`DateCoverage`] carries at most.

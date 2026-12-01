@@ -1119,7 +1119,12 @@ mod tests {
         assert_eq!(c.quantize("test-g", "built", "0812", Some("upper")).unwrap(), day("0812-12-31"));
         assert_eq!(c.quantize("test-g", "built", "0812-02", Some("upper")).unwrap(), day("0812-02-29"));
         assert!(c.quantize("test-g", "built", "0812", Some("middle")).is_err());
-        assert!(c.quantize("test-g", "built", "0812?", None).is_err());
+        // An edtf field reads what alizarin's quantize_edtf reads: an interval's two
+        // ends, a qualified date's own bounds; not a set.
+        assert_eq!(c.quantize("test-g", "built", "0800/0812", None).unwrap(), day("0800-01-01"));
+        assert_eq!(c.quantize("test-g", "built", "0800/0812", Some("upper")).unwrap(), day("0812-12-31"));
+        assert_eq!(c.quantize("test-g", "built", "0812?", Some("upper")).unwrap(), day("0812-12-31"));
+        assert!(c.quantize("test-g", "built", "[0812,0813]", None).is_err());
 
         let lower = |where_: serde_json::Value| {
             let q = json!({ "model": "test-g", "where": where_, "measures": [] }).to_string();

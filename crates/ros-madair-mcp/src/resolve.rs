@@ -507,6 +507,18 @@ impl<'a> Resolver<'a> {
             let Some(c) = self.session.reader.date_coverage_of(&field.node_id) else {
                 continue;
             };
+            if !self.log.dated.contains(&(*m, *f)) {
+                self.log.dated.push((*m, *f));
+            }
+            if c.approximate > 0 || c.uncertain > 0 {
+                let note = format!(
+                    "'{}' ({}): {} values of this field are marked approximate and {} uncertain; they match by their dates as written, and a result whose value is so marked says so in \"qualified\"",
+                    field.reference, self.session.models[*m].name, c.approximate, c.uncertain
+                );
+                if !self.log.notes.contains(&note) {
+                    self.log.notes.push(note);
+                }
+            }
             if c.unindexed == 0 {
                 continue;
             }
@@ -516,7 +528,7 @@ impl<'a> Resolver<'a> {
                 self.session.models[*m].name,
                 c.unindexed,
                 c.values,
-                crate::session::UNINDEXED_DATES_WHY
+                ros_madair_handlers::unreadable_dates_why(&c.datatype)
             );
             if !self.log.notes.contains(&note) {
                 self.log.notes.push(note);

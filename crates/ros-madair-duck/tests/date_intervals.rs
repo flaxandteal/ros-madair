@@ -4,6 +4,7 @@
 //! `q_lo` / `q_hi` / `approximate` / `uncertain` → overlap `Range`, `Before` /
 //! `After`, spanning ordered facets, layered shadowing, offline slices, the
 //! manifest's `date_coverage` (what could not be indexed), and the version gate.
+//! The `dated` field is `edtf`, read by alizarin's `quantize_edtf` (2.0.0-alpha.153).
 //!
 //! Self-contained: one small model built inline, emitted with the real emitter.
 
@@ -29,7 +30,7 @@ const NG_SEALED: &str = "da7e3333-0000-4000-8000-000000000001";
 const N_SEALED: &str = "da7e3333-0000-4000-8000-0000000000d1";
 
 fn rid(i: usize) -> String {
-    format!("0000{i:04}-0000-4000-8000-000000000001")
+    format!("{i:08}-0000-4000-8000-000000000001")
 }
 
 fn scratch(tag: &str) -> PathBuf {
@@ -101,7 +102,7 @@ fn resource(r: &Rec) -> Value {
     let id = rid(r.i);
     let tile = |k: usize, ng: &str, data: Value| {
         json!({
-            "tileid": format!("71e0{:04}-0000-4000-8000-{k:012}", r.i), "nodegroup_id": ng,
+            "tileid": format!("71e{:05}-0000-4000-8000-{k:012}", r.i), "nodegroup_id": ng,
             "parenttile_id": null, "resourceinstance_id": id, "sortorder": 0,
             "provisionaledits": null, "data": data,
         })
@@ -160,38 +161,50 @@ fn emit(tag: &str, recs: &[Rec], tier: Option<ros_madair_emit::TierFilter>) -> P
 }
 
 // The base corpus. Indexes are stable names for the assertions below.
+// The base corpus. Indexes are stable names for the assertions below.
 const YEAR: usize = 1; // 0812
 const MONTH: usize = 2; // 0812-03
 const DAY: usize = 3; // 0812-06-15
 const BCE: usize = 4; // -0400
 const ZERO: usize = 5; // 0000
-const SEASON: usize = 6; // 0812-21         unreadable today
-const APPROX: usize = 7; // 0812~           unreadable today
-const INTERVAL: usize = 8; // 1850-01/1860  alizarin alpha.152 reads this as 1850
-const QMONTH: usize = 9; // 2004-06~        alizarin alpha.152 reads this as 2004
+const SEASON: usize = 6; // 0812-21         spring: March to May 812
+const APPROX: usize = 7; // 0812~           the year, marked approximate
+const INTERVAL: usize = 8; // 1850-01/1860  January 1850 to the end of 1860
+const QMONTH: usize = 9; // 2004-06~        June 2004, marked approximate
 const UNDATED: usize = 10;
+const OPEN_START: usize = 11; // ../-1000   up to the end of -1000
+const OPEN_END: usize = 12; // 0900/..      from the start of 900
+const SET: usize = 13; // [0812,0813]       not read by alizarin
+const LONG_YEAR: usize = 14; // Y12000      not read by alizarin
+/// Every record with an indexed `dated` value.
+const INDEXED: [usize; 11] =
+    [YEAR, MONTH, DAY, BCE, ZERO, SEASON, APPROX, INTERVAL, QMONTH, OPEN_START, OPEN_END];
 
 fn base_recs() -> Vec<Rec> {
-    let rec = |i, dated, height, sealed| Rec { i, dated, height, sealed };
+    let rec = |i, dated, sealed| Rec { i, dated, height: i as f64, sealed };
     vec![
-        rec(YEAR, Some("0812"), 1.0, Some("0700")),
-        rec(MONTH, Some("0812-03"), 2.0, Some("0700?")),
-        rec(DAY, Some("0812-06-15"), 3.0, Some("0701~")),
-        rec(BCE, Some("-0400"), 4.0, None),
-        rec(ZERO, Some("0000"), 5.0, None),
-        rec(SEASON, Some("0812-21"), 6.0, None),
-        rec(APPROX, Some("0812~"), 7.0, None),
-        rec(INTERVAL, Some("1850-01/1860"), 8.0, None),
-        rec(QMONTH, Some("2004-06~"), 9.0, None),
-        rec(UNDATED, None, 10.0, None),
+        rec(YEAR, Some("0812"), Some("0700")),
+        // `sealed` is a `date` field: EDTF qualifiers are not read there.
+        rec(MONTH, Some("0812-03"), Some("0700?")),
+        rec(DAY, Some("0812-06-15"), Some("0701~")),
+        rec(BCE, Some("-0400"), None),
+        rec(ZERO, Some("0000"), None),
+        rec(SEASON, Some("0812-21"), None),
+        rec(APPROX, Some("0812~"), None),
+        rec(INTERVAL, Some("1850-01/1860"), None),
+        rec(QMONTH, Some("2004-06~"), None),
+        rec(UNDATED, None, None),
+        rec(OPEN_START, Some("../-1000"), None),
+        rec(OPEN_END, Some("0900/.."), None),
+        rec(SET, Some("[0812,0813]"), None),
+        rec(LONG_YEAR, Some("Y12000"), None),
     ]
 }
-
 fn lower(s: &str) -> i64 {
-    date_bounds(s).unwrap().lower.unwrap()
+    date_bounds("edtf", s).unwrap().lower.unwrap()
 }
 fn upper(s: &str) -> i64 {
-    date_bounds(s).unwrap().upper.unwrap()
+    date_bounds("edtf", s).unwrap().upper.unwrap()
 }
 /// "from A to B": the first day of A to the last day of B.
 fn between(path: &str, a: &str, b: &str) -> Expr {
@@ -245,27 +258,42 @@ fn ordered_rows(head: &Path) -> Vec<(String, String, Option<i64>, Option<i64>, b
 }
 
 #[test]
-fn the_store_holds_both_bounds_and_only_what_was_read() {
+fn the_store_holds_both_bounds_the_flags_and_only_what_was_read() {
     let head = emit("store", &base_recs(), None);
     let rows = ordered_rows(&head);
     let dated: Vec<_> = rows.iter().filter(|r| r.1 == N_DATED).collect();
-    // Five readable values; the season, the qualified ones and the interval are
-    // NOT stored — including the two alizarin would have read as a bare year.
     let stored: BTreeSet<String> = dated.iter().map(|r| r.0.clone()).collect();
-    assert_eq!(stored, set(&[YEAR, MONTH, DAY, BCE, ZERO]));
+    assert_eq!(stored, set(&INDEXED), "the set and the long year are not stored");
     let of = |i: usize| dated.iter().find(|r| r.0 == rid(i)).unwrap();
     assert_eq!((of(YEAR).2, of(YEAR).3), (Some(lower("0812-01-01")), Some(lower("0812-12-31"))));
     assert_eq!((of(MONTH).2, of(MONTH).3), (Some(lower("0812-03-01")), Some(lower("0812-03-31"))));
     assert_eq!(of(DAY).2, of(DAY).3);
     assert_eq!(of(ZERO).2, Some(-719_528));
     assert!(of(BCE).2.unwrap() < of(ZERO).2.unwrap());
-    assert!(rows.iter().all(|r| !r.4 && !r.5), "no flag is set today");
-    // A number is a point: q_lo = q_hi = the value, every record has one.
+    assert_eq!((of(SEASON).2, of(SEASON).3), (Some(lower("0812-03-01")), Some(lower("0812-05-31"))));
+    // The interval is its whole span, not the year it starts with.
+    assert_eq!((of(INTERVAL).2, of(INTERVAL).3), (Some(lower("1850-01-01")), Some(lower("1860-12-31"))));
+    assert_eq!((of(QMONTH).2, of(QMONTH).3), (Some(lower("2004-06-01")), Some(lower("2004-06-30"))));
+    // An open end is a NULL bound.
+    assert_eq!((of(OPEN_START).2, of(OPEN_START).3), (None, Some(lower("-1000-12-31"))));
+    assert_eq!((of(OPEN_END).2, of(OPEN_END).3), (Some(lower("0900-01-01")), None));
+    // Qualifiers are flags; the bounds are as written.
+    assert_eq!((of(APPROX).2, of(APPROX).3), (of(YEAR).2, of(YEAR).3));
+    for r in &dated {
+        let approximate = r.0 == rid(APPROX) || r.0 == rid(QMONTH);
+        assert_eq!((r.4, r.5), (approximate, false), "{}", r.0);
+    }
+    // A `date` field does not read a qualified value at all.
+    let sealed: Vec<_> = rows.iter().filter(|r| r.1 == N_SEALED).collect();
+    assert_eq!(sealed.len(), 1);
+    assert_eq!((sealed[0].0.clone(), sealed[0].4, sealed[0].5), (rid(YEAR), false, false));
+    // A number is a point: q_lo = q_hi = the value, every record has one, no flag.
     let heights: Vec<_> = rows.iter().filter(|r| r.1 == N_HEIGHT).collect();
-    assert_eq!(heights.len(), 10);
+    assert_eq!(heights.len(), 14);
     let scale = number_scale(None);
     for h in &heights {
         assert_eq!(h.2, h.3);
+        assert!(h.2.is_some() && !h.4 && !h.5);
     }
     assert!(heights.iter().any(|h| h.2 == quantize_number(7.0, scale)));
 }
@@ -274,80 +302,105 @@ fn the_store_holds_both_bounds_and_only_what_was_read() {
 fn a_date_range_is_an_overlap_test() {
     let head = emit("overlap", &base_recs(), None);
     let r = open(&head);
-    // A record dated only "0812" matches "March to June 812"; so do the month
-    // and the day inside it.
-    assert_eq!(ids(&r, between("dated", "0812-03", "0812-06")), set(&[YEAR, MONTH, DAY]));
-    // "0812-03" does not match "June 812".
-    assert_eq!(ids(&r, within("dated", "0812-06")), set(&[YEAR, DAY]));
-    assert_eq!(ids(&r, within("dated", "0812-03")), set(&[YEAR, MONTH]));
+    // A record dated only "0812" matches "March to June 812"; so do the month,
+    // the day, the spring and the approximate year.
+    assert_eq!(ids(&r, between("dated", "0812-03", "0812-06")), set(&[YEAR, MONTH, DAY, SEASON, APPROX]));
+    // "0812-03" does not match "June 812"; nor does the spring (it ends in May).
+    assert_eq!(ids(&r, within("dated", "0812-06")), set(&[YEAR, DAY, APPROX]));
+    assert_eq!(ids(&r, within("dated", "0812-03")), set(&[YEAR, MONTH, SEASON, APPROX]));
     // "in 812": the value's own bounds, so "from 0812 to 0812" is the whole year.
-    assert_eq!(ids(&r, within("dated", "0812")), set(&[YEAR, MONTH, DAY]));
-    assert_eq!(ids(&r, between("dated", "0812", "0812")), set(&[YEAR, MONTH, DAY]));
+    assert_eq!(ids(&r, within("dated", "0812")), set(&[YEAR, MONTH, DAY, SEASON, APPROX]));
+    assert_eq!(ids(&r, between("dated", "0812", "0812")), set(&[YEAR, MONTH, DAY, SEASON, APPROX]));
     // One day inside the year still finds the year.
-    assert_eq!(ids(&r, within("dated", "0812-11-30")), set(&[YEAR]));
+    assert_eq!(ids(&r, within("dated", "0812-11-30")), set(&[YEAR, APPROX]));
     // The edges are inclusive: the last day of 811 does not touch 812, the first
     // day of 812 does.
     assert_eq!(ids(&r, within("dated", "0811-12-31")), set(&[]));
-    assert_eq!(ids(&r, within("dated", "0812-01-01")), set(&[YEAR]));
-    assert_eq!(ids(&r, within("dated", "0812-12-31")), set(&[YEAR]));
+    assert_eq!(ids(&r, within("dated", "0812-01-01")), set(&[YEAR, APPROX]));
+    assert_eq!(ids(&r, within("dated", "0812-12-31")), set(&[YEAR, APPROX]));
     assert_eq!(ids(&r, within("dated", "0813-01-01")), set(&[]));
     // Year 0 and a year before it.
     assert_eq!(ids(&r, within("dated", "0000")), set(&[ZERO]));
     assert_eq!(ids(&r, between("dated", "-0500", "-0001")), set(&[BCE]));
-    assert_eq!(ids(&r, between("dated", "-2000", "1000")), set(&[YEAR, MONTH, DAY, BCE, ZERO]));
-    // The misread forms are not in the index under the year they start with.
-    assert_eq!(ids(&r, within("dated", "1850")), set(&[]));
-    assert_eq!(ids(&r, within("dated", "2004")), set(&[]));
+    // An interval is found anywhere inside it, and not outside. (The value open
+    // from 900 on is in every range after 900.)
+    assert_eq!(ids(&r, within("dated", "1850")), set(&[INTERVAL, OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "1855-07-01")), set(&[INTERVAL, OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "1860-12-31")), set(&[INTERVAL, OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "1849")), set(&[OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "1861")), set(&[OPEN_END]));
+    // A qualified month is its month, not its year.
+    assert_eq!(ids(&r, within("dated", "2004")), set(&[QMONTH, OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "2004-07")), set(&[OPEN_END]));
+    // An open start reaches back without limit, and stops at its closed end.
+    assert_eq!(ids(&r, within("dated", "-1900")), set(&[OPEN_START]));
+    assert_eq!(ids(&r, within("dated", "-1000-12-31")), set(&[OPEN_START]));
+    assert_eq!(ids(&r, within("dated", "-0999")), set(&[]));
+    // An open end reaches forward without limit, and starts at its closed end.
+    assert_eq!(ids(&r, within("dated", "0950")), set(&[OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "3000")), set(&[OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "0899")), set(&[]));
+    assert_eq!(
+        ids(&r, between("dated", "-2000", "1000")),
+        set(&[YEAR, MONTH, DAY, BCE, ZERO, SEASON, APPROX, OPEN_START, OPEN_END])
+    );
     // Open-ended ranges (the MCP server's sentinels).
     let open_hi = Expr::Range { path: "dated".into(), lo: lower("0812-04"), hi: i64::MAX };
-    assert_eq!(ids(&r, open_hi), set(&[YEAR, DAY]));
+    assert_eq!(ids(&r, open_hi), set(&[YEAR, DAY, SEASON, APPROX, INTERVAL, QMONTH, OPEN_END]));
     let open_lo = Expr::Range { path: "dated".into(), lo: i64::MIN + 1, hi: upper("-0001") };
-    assert_eq!(ids(&r, open_lo), set(&[BCE]));
+    assert_eq!(ids(&r, open_lo), set(&[BCE, OPEN_START]));
+    let everything = Expr::Range { path: "dated".into(), lo: i64::MIN + 1, hi: i64::MAX };
+    assert_eq!(ids(&r, everything), set(&INDEXED));
     // The same leaf inside on_tile (tile-correlated with the number).
+    let k = |v: f64| quantize_number(v, number_scale(None)).unwrap();
     let on_tile = Expr::OnTile(vec![
         within("dated", "0812-06"),
-        Expr::Range {
-            path: "height".into(),
-            lo: quantize_number(3.0, number_scale(None)).unwrap(),
-            hi: quantize_number(3.0, number_scale(None)).unwrap(),
-        },
+        Expr::Range { path: "height".into(), lo: k(3.0), hi: k(3.0) },
     ]);
     assert_eq!(ids(&r, on_tile), set(&[DAY]));
+    let on_tile = Expr::OnTile(vec![
+        within("dated", "-1900"),
+        Expr::Range { path: "height".into(), lo: k(11.0), hi: k(11.0) },
+    ]);
+    assert_eq!(ids(&r, on_tile), set(&[OPEN_START]));
 }
 
 #[test]
 fn before_and_after_mean_the_whole_value() {
     let head = emit("sides", &base_recs(), None);
     let r = open(&head);
-    // Before June 812: ends before 1 June. March does; the year 812 does not
-    // (it runs to December); the day in June does not.
-    assert_eq!(ids(&r, before("dated", "0812-06")), set(&[MONTH, BCE, ZERO]));
+    // Before June 812: ends before 1 June. March and the spring do; the year 812
+    // does not (it runs to December); the day in June does not; an open END never does.
+    assert_eq!(ids(&r, before("dated", "0812-06")), set(&[MONTH, BCE, ZERO, SEASON, OPEN_START]));
     // Before 812: nothing dated in 812 at any precision.
-    assert_eq!(ids(&r, before("dated", "0812")), set(&[BCE, ZERO]));
+    assert_eq!(ids(&r, before("dated", "0812")), set(&[BCE, ZERO, OPEN_START]));
     // After March 812: begins after 31 March. The day in June does; the year
-    // (it begins in January) and March itself do not.
-    assert_eq!(ids(&r, after("dated", "0812-03")), set(&[DAY]));
-    assert_eq!(ids(&r, after("dated", "-0400")), set(&[YEAR, MONTH, DAY, ZERO]));
-    assert_eq!(ids(&r, after("dated", "0812")), set(&[]));
+    // (it begins in January), March itself and the spring do not; an open START never does.
+    assert_eq!(ids(&r, after("dated", "0812-03")), set(&[DAY, INTERVAL, QMONTH, OPEN_END]));
+    assert_eq!(
+        ids(&r, after("dated", "-0400")),
+        set(&[YEAR, MONTH, DAY, ZERO, SEASON, APPROX, INTERVAL, QMONTH, OPEN_END])
+    );
+    assert_eq!(ids(&r, after("dated", "0812")), set(&[INTERVAL, QMONTH, OPEN_END]));
     // Strict: a value is neither before nor after itself.
-    assert_eq!(ids(&r, before("dated", "0812-06-15")), set(&[MONTH, BCE, ZERO]));
-    assert_eq!(ids(&r, after("dated", "0812-06-15")), set(&[]));
+    assert_eq!(ids(&r, before("dated", "0812-06-15")), set(&[MONTH, BCE, ZERO, SEASON, OPEN_START]));
+    assert_eq!(ids(&r, after("dated", "0812-06-15")), set(&[INTERVAL, QMONTH, OPEN_END]));
+    // An open end is not before even the far future; an open start not after the far past.
+    assert!(!ids(&r, before("dated", "9000")).contains(&rid(OPEN_END)));
+    assert!(!ids(&r, after("dated", "-9000")).contains(&rid(OPEN_START)));
     // On a number they are plain < and >.
     let k = |v: f64| quantize_number(v, number_scale(None)).unwrap();
+    assert_eq!(ids(&r, Expr::Before { path: "height".into(), key: k(3.0) }), set(&[YEAR, MONTH]));
     assert_eq!(
-        ids(&r, Expr::Before { path: "height".into(), key: k(3.0) }),
-        set(&[YEAR, MONTH])
-    );
-    assert_eq!(
-        ids(&r, Expr::After { path: "height".into(), key: k(8.0) }),
-        set(&[QMONTH, UNDATED])
+        ids(&r, Expr::After { path: "height".into(), key: k(10.0) }),
+        set(&[OPEN_START, OPEN_END, SET, LONG_YEAR])
     );
     // Inside on_tile too.
     let on_tile = Expr::OnTile(vec![
         before("dated", "0812-06"),
         Expr::After { path: "height".into(), key: k(1.0) },
     ]);
-    assert_eq!(ids(&r, on_tile), set(&[MONTH, BCE, ZERO]));
+    assert_eq!(ids(&r, on_tile), set(&[MONTH, BCE, ZERO, SEASON, OPEN_START]));
 }
 
 #[test]
@@ -377,35 +430,50 @@ fn a_dated_value_counts_in_every_bucket_it_overlaps() {
         boundaries: vec![lower("0812-01"), lower("0812-07")],
     };
     let (total, f) = facet(None, halves.clone());
-    assert_eq!(total, 10);
+    assert_eq!(total, 14);
     let counts: Vec<u64> = f.buckets.iter().map(|b| b.count).collect();
-    // before 812: BCE, ZERO. First half: YEAR, MONTH, DAY. Second half: YEAR.
-    assert_eq!(counts, vec![2, 3, 1]);
+    // before 812: BCE, ZERO, OPEN_START (an open start is in the first bucket).
+    // First half: YEAR, MONTH, DAY, SEASON, APPROX.
+    // Second half and on: YEAR, APPROX, INTERVAL, QMONTH, OPEN_END.
+    assert_eq!(counts, vec![3, 5, 5]);
     assert!(matches!(f.buckets[0].key, FacetKey::Range { lo: None, .. }));
-    // The counts sum to 6 over 5 records with an indexed value; the facet says why.
-    assert_eq!(counts.iter().sum::<u64>(), 6);
-    assert_eq!(f.missing, 5, "the undated record and the four unindexed values");
+    // The counts sum to 13 over 11 records with an indexed value; the facet says why.
+    assert_eq!(counts.iter().sum::<u64>(), 13);
+    assert_eq!(f.missing, 3, "the undated record and the two unindexed values");
     assert_eq!(f.spans.as_deref(), Some("a dated value counts in every bucket it overlaps"));
     // Within a base set: only the records that match.
     let (total, f) = facet(Some(within("dated", "0812-06")), halves);
-    assert_eq!(total, 2);
-    assert_eq!(f.buckets.iter().map(|b| b.count).collect::<Vec<_>>(), vec![0, 2, 1]);
-    // A value spanning several whole buckets is in each of them.
+    assert_eq!(total, 3);
+    assert_eq!(f.buckets.iter().map(|b| b.count).collect::<Vec<_>>(), vec![0, 3, 2]);
+    // A value spanning several whole buckets is in each of them; an open end
+    // runs to the last bucket.
     let months = FacetSpec::Ordered {
         field: "dated".into(),
         boundaries: (1..=12).map(|m| lower(&format!("0812-{m:02}"))).collect(),
     };
     let (_, f) = facet(None, months);
     let counts: Vec<u64> = f.buckets.iter().map(|b| b.count).collect();
-    //            <812 Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec
-    assert_eq!(counts, vec![2, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1]);
+    //            <812 Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec..
+    assert_eq!(counts, vec![3, 2, 2, 4, 3, 3, 3, 2, 2, 2, 2, 2, 5]);
+    // An interval is in every bucket it crosses; an open start in every bucket up to its end.
+    let (_, f) = facet(
+        None,
+        FacetSpec::Ordered {
+            field: "dated".into(),
+            boundaries: vec![lower("-1500"), lower("-0500"), lower("1850"), lower("1855"), lower("1900")],
+        },
+    );
+    let counts: Vec<u64> = f.buckets.iter().map(|b| b.count).collect();
+    //  (.., -1500): OPEN_START      [-1500, -500): OPEN_START     [-500, 1850): BCE ZERO + five of 812 + OPEN_END
+    //  [1850, 1855): INTERVAL OPEN_END   [1855, 1900): INTERVAL OPEN_END   [1900, ..): QMONTH OPEN_END
+    assert_eq!(counts, vec![1, 1, 8, 2, 2, 2]);
     // A number facet is a partition, and says nothing about spans.
     let k = |v: f64| quantize_number(v, number_scale(None)).unwrap();
     let (_, f) = facet(
         None,
         FacetSpec::Ordered { field: "height".into(), boundaries: vec![k(3.0), k(8.0)] },
     );
-    assert_eq!(f.buckets.iter().map(|b| b.count).collect::<Vec<_>>(), vec![2, 5, 3]);
+    assert_eq!(f.buckets.iter().map(|b| b.count).collect::<Vec<_>>(), vec![2, 5, 7]);
     assert_eq!(f.missing, 0);
     assert_eq!(f.spans, None);
 }
@@ -419,17 +487,29 @@ fn what_was_not_indexed_is_counted_in_the_manifest_and_on_the_reader() {
     let r = open(&head);
     assert_eq!(r.date_coverage(), manifest.date_coverage.as_slice());
     let dated = r.date_coverage_of(N_DATED).expect("dated has values");
-    assert_eq!((dated.values, dated.unindexed), (9, 4));
+    assert_eq!((dated.values, dated.unindexed), (13, 2));
     assert_eq!(dated.datatype, "edtf");
     assert_eq!(dated.nodegroup_id, NG_EVENT);
-    assert_eq!(dated.examples, vec!["0812-21", "0812~", "1850-01/1860", "2004-06~"]);
+    assert_eq!(dated.examples, vec!["Y12000", "[0812,0813]"]);
+    // What IS indexed: two approximate values, two with an open end.
+    assert_eq!((dated.approximate, dated.uncertain, dated.open_ended), (2, 0, 2));
+    // The `date` field reads plain dates only.
     let sealed = r.date_coverage_of(N_SEALED).expect("sealed has values");
     assert_eq!((sealed.values, sealed.unindexed), (3, 2));
+    assert_eq!(sealed.datatype, "date");
     assert_eq!(sealed.examples, vec!["0700?", "0701~"]);
+    assert_eq!((sealed.approximate, sealed.uncertain, sealed.open_ended), (0, 0, 0));
     // A number field is not a dated field.
     assert!(r.date_coverage_of(N_HEIGHT).is_none());
+    // Which records carry a qualified value.
+    let all: Vec<String> = (1..=14).map(rid).collect();
+    let marks = r.date_qualifiers(N_DATED, &all).unwrap();
+    assert_eq!(marks.len(), 2);
+    assert_eq!(marks[&rid(APPROX)], (true, false));
+    assert_eq!(marks[&rid(QMONTH)], (true, false));
+    assert!(r.date_qualifiers(N_SEALED, &all).unwrap().is_empty());
     // The examples are capped, the smallest kept, whatever the ingest order.
-    let many: Vec<Rec> = ["0809?", "0801?", "0807?", "0803?", "0805?", "0802?", "0808?", "0804?"]
+    let many: Vec<Rec> = ["{0809}", "{0801}", "{0807}", "{0803}", "{0805}", "{0802}", "{0808}", "{0804}"]
         .into_iter()
         .enumerate()
         .map(|(i, d)| Rec { i: i + 1, dated: Some(d), height: 1.0, sealed: None })
@@ -437,15 +517,21 @@ fn what_was_not_indexed_is_counted_in_the_manifest_and_on_the_reader() {
     let capped = open(&emit("coverage-cap", &many, None));
     let c = capped.date_coverage_of(N_DATED).unwrap();
     assert_eq!((c.values, c.unindexed), (8, 8));
-    assert_eq!(c.examples, vec!["0801?", "0802?", "0803?", "0804?", "0805?"]);
+    assert_eq!(c.examples, vec!["{0801}", "{0802}", "{0803}", "{0804}", "{0805}"]);
     // A head whose dates are all readable says so with a zero, not by absence.
     let clean = open(&emit(
         "coverage-clean",
-        &[Rec { i: 1, dated: Some("0812"), height: 1.0, sealed: None }],
+        &[
+            Rec { i: 1, dated: Some("0812?"), height: 1.0, sealed: None },
+            Rec { i: 2, dated: Some("0812%"), height: 1.0, sealed: None },
+        ],
         None,
     ));
     let c = clean.date_coverage_of(N_DATED).unwrap();
-    assert_eq!((c.values, c.unindexed, c.examples.len()), (1, 0, 0));
+    assert_eq!((c.values, c.unindexed, c.examples.len()), (2, 0, 0));
+    assert_eq!((c.approximate, c.uncertain, c.open_ended), (1, 2, 0));
+    let marks = clean.date_qualifiers(N_DATED, &[rid(1), rid(2)]).unwrap();
+    assert_eq!((marks[&rid(1)], marks[&rid(2)]), ((false, true), (true, true)));
 }
 
 #[test]
@@ -454,9 +540,9 @@ fn a_tier_excluded_field_or_record_contributes_no_count_and_no_example() {
         name: "public".into(),
         exclude_nodegroups: HashSet::from([NG_SEALED.to_string()]),
         exclude_models: HashSet::new(),
-        // The row cut drops the record with the season and the one with "0812~".
+        // The row cut drops the record with the long year and the one with "0812~".
         include_resources: Some(
-            [YEAR, MONTH, DAY, BCE, ZERO, INTERVAL, QMONTH, UNDATED].iter().map(|i| rid(*i)).collect(),
+            (1..=14).filter(|i| *i != LONG_YEAR && *i != APPROX).map(rid).collect(),
         ),
     };
     let head = emit("tier", &base_recs(), Some(tier));
@@ -466,14 +552,13 @@ fn a_tier_excluded_field_or_record_contributes_no_count_and_no_example() {
         assert!(!text.contains(withheld), "the manifest must not carry {withheld}");
     }
     // Nothing of the withheld records either.
-    for withheld in ["0812-21", "0812~"] {
-        assert!(!text.contains(withheld), "the manifest must not carry {withheld}");
-    }
+    assert!(!text.contains("Y12000"), "the manifest must not carry a withheld record's value");
     let r = open(&head);
     assert!(r.date_coverage_of(N_SEALED).is_none());
     let dated = r.date_coverage_of(N_DATED).unwrap();
-    assert_eq!((dated.values, dated.unindexed), (7, 2));
-    assert_eq!(dated.examples, vec!["1850-01/1860", "2004-06~"]);
+    assert_eq!((dated.values, dated.unindexed), (11, 1));
+    assert_eq!(dated.examples, vec!["[0812,0813]"]);
+    assert_eq!(dated.approximate, 1, "the withheld approximate year is not counted");
     // And the ordered store has no row of the withheld field.
     assert!(ordered_rows(&head).iter().all(|row| row.1 != N_SEALED));
 
@@ -485,35 +570,43 @@ fn a_tier_excluded_field_or_record_contributes_no_count_and_no_example() {
     // Counts add up across layers (an upper bound: the tiered layer re-emits
     // records the base also has).
     let dated = stacked.date_coverage_of(N_DATED).unwrap();
-    assert_eq!((dated.values, dated.unindexed), (9 + 7, 4 + 2));
+    assert_eq!((dated.values, dated.unindexed, dated.approximate), (13 + 11, 2 + 1, 2 + 1));
+    assert_eq!(dated.examples, vec!["Y12000", "[0812,0813]"]);
 }
 
 #[test]
 fn an_overlay_that_changes_a_date_shadows_both_bounds() {
     let base = emit("layer-base", &base_recs(), None);
-    // The overlay re-emits three records: the year moves to 900, the month
-    // becomes a form that cannot be read, and the day loses its date.
+    // The overlay re-emits four records: the year moves to 900, the month
+    // becomes a form that cannot be read, the day loses its date, and the
+    // open-ended value is closed.
     let overlay = emit(
         "layer-over",
         &[
             Rec { i: YEAR, dated: Some("0900"), height: 1.0, sealed: None },
-            Rec { i: MONTH, dated: Some("0812-03?"), height: 2.0, sealed: None },
+            Rec { i: MONTH, dated: Some("[0812]"), height: 2.0, sealed: None },
             Rec { i: DAY, dated: None, height: 3.0, sealed: None },
+            Rec { i: OPEN_END, dated: Some("0900/0910"), height: 12.0, sealed: None },
         ],
         None,
     );
     let r = DuckReader::open_layers(&[base.as_path(), overlay.as_path()]).unwrap();
     // Neither bound of the base's "0812" is left: no day of 812 finds it.
-    assert_eq!(ids(&r, within("dated", "0812")), set(&[]));
-    assert_eq!(ids(&r, within("dated", "0812-01-01")), set(&[]));
-    assert_eq!(ids(&r, within("dated", "0812-12-31")), set(&[]));
-    assert_eq!(ids(&r, within("dated", "0900")), set(&[YEAR]));
-    assert_eq!(ids(&r, within("dated", "0900-12-31")), set(&[YEAR]));
+    assert_eq!(ids(&r, within("dated", "0812")), set(&[SEASON, APPROX]));
+    assert_eq!(ids(&r, within("dated", "0812-01-01")), set(&[APPROX]));
+    assert_eq!(ids(&r, within("dated", "0812-12-31")), set(&[APPROX]));
+    assert_eq!(ids(&r, within("dated", "0900")), set(&[YEAR, OPEN_END]));
+    assert_eq!(ids(&r, within("dated", "0900-12-31")), set(&[YEAR, OPEN_END]));
+    // The base's NULL upper bound is shadowed by the overlay's closed one.
+    assert_eq!(ids(&r, within("dated", "1000")), set(&[]));
+    assert_eq!(ids(&r, within("dated", "0910")), set(&[OPEN_END]));
+    assert_eq!(ids(&open(&base), within("dated", "1000")), set(&[OPEN_END]));
     // Before / after read the overlay's bounds, upper and lower.
-    assert_eq!(ids(&r, after("dated", "0812")), set(&[YEAR]));
-    assert_eq!(ids(&r, before("dated", "0900")), set(&[BCE, ZERO]));
-    assert_eq!(ids(&r, before("dated", "0901")), set(&[YEAR, BCE, ZERO]));
-    // The facet too: 812 is empty, 900 has the one record in both halves.
+    assert_eq!(ids(&r, after("dated", "0812")), set(&[YEAR, INTERVAL, QMONTH, OPEN_END]));
+    assert_eq!(ids(&r, before("dated", "0900")), set(&[BCE, ZERO, SEASON, APPROX, OPEN_START]));
+    assert_eq!(ids(&r, before("dated", "0901")), set(&[YEAR, BCE, ZERO, SEASON, APPROX, OPEN_START]));
+    assert_eq!(ids(&r, before("dated", "0911")), set(&[YEAR, BCE, ZERO, SEASON, APPROX, OPEN_START, OPEN_END]));
+    // The facet too.
     let g = graph();
     let res = r
         .facet_counts(
@@ -522,14 +615,16 @@ fn an_overlay_that_changes_a_date_shadows_both_bounds() {
             &default_registry(),
             &[FacetSpec::Ordered {
                 field: "dated".into(),
-                boundaries: vec![lower("0812"), lower("0813"), lower("0900"), lower("0900-07"), lower("0901")],
+                boundaries: vec![lower("0812"), lower("0813"), lower("0900"), lower("0900-07"), lower("0901"), lower("0911")],
             }],
         )
         .unwrap();
     let counts: Vec<u64> = res.facets[0].buckets.iter().map(|b| b.count).collect();
-    assert_eq!(counts, vec![2, 0, 0, 1, 1, 0]);
+    //  <812: BCE ZERO OPEN_START   812: SEASON APPROX   813..899: none   900 H1: YEAR OPEN_END
+    //  900 H2: YEAR OPEN_END   901..910: OPEN_END   911..: INTERVAL QMONTH
+    assert_eq!(counts, vec![3, 2, 0, 2, 2, 1, 2]);
     // The base alone still answers as before.
-    assert_eq!(ids(&open(&base), within("dated", "0812")), set(&[YEAR, MONTH, DAY]));
+    assert_eq!(ids(&open(&base), within("dated", "0812")), set(&[YEAR, MONTH, DAY, SEASON, APPROX]));
 }
 
 #[test]
@@ -540,94 +635,132 @@ fn an_offline_slice_carries_the_bounds() {
     let summary =
         export_offline_layers(&[LayerSpec::Local(head.clone())], [0.0, 0.0, 1.0, 1.0], 100, 0, &out)
             .expect("export");
-    assert!(summary.seed >= 10, "every record is in the region");
+    assert!(summary.seed >= 14, "every record is in the region");
     let slice = DuckReader::open_layers(&[out.as_path()]).expect("open the slice");
-    assert_eq!(ids(&slice, between("dated", "0812-03", "0812-06")), set(&[YEAR, MONTH, DAY]));
-    assert_eq!(ids(&slice, before("dated", "0812-06")), set(&[MONTH, BCE, ZERO]));
-    assert_eq!(ids(&slice, after("dated", "0812-03")), set(&[DAY]));
+    assert_eq!(ids(&slice, between("dated", "0812-03", "0812-06")), set(&[YEAR, MONTH, DAY, SEASON, APPROX]));
+    assert_eq!(ids(&slice, before("dated", "0812-06")), set(&[MONTH, BCE, ZERO, SEASON, OPEN_START]));
+    assert_eq!(ids(&slice, after("dated", "0812-03")), set(&[DAY, INTERVAL, QMONTH, OPEN_END]));
+    assert_eq!(ids(&slice, within("dated", "-1900")), set(&[OPEN_START]));
     // The slice reports its source's coverage.
     let dated = slice.date_coverage_of(N_DATED).unwrap();
-    assert_eq!((dated.values, dated.unindexed), (9, 4));
-    // Column for column the same store.
+    assert_eq!((dated.values, dated.unindexed), (13, 2));
+    // Column for column the same store, NULLs and flags included.
     let layer = &summary.layer_dirs[0];
     assert_eq!(ordered_rows(layer), ordered_rows(&head));
 }
 
-/// Open (NULL) bounds are not written by today's emitter, but the store and the
-/// compiler are built for them: rewrite two rows as open-ended and query.
+/// Open ends across row groups. NULLs sort last within a node, so an open-START
+/// row sits in the node's LAST row group, whose `q_lo` min/max describe late
+/// dates only: a min/max test for an early range would skip that row group. The
+/// compiler fetches open-bound rows by their own `IS NULL` branches, which
+/// prune on the null count instead. 20,000 values is three row groups of 8192.
 #[test]
-fn a_null_bound_is_open_on_its_side() {
-    let head = emit("open-ends", &base_recs(), None);
-    let dir = scratch("open-ends-glob");
-    for entry in std::fs::read_dir(&head).unwrap() {
-        let p = entry.unwrap().path();
-        let name = p.file_name().unwrap().to_str().unwrap().to_string();
-        if name.ends_with(".parquet") && !name.starts_with("ordered_") {
-            std::fs::copy(&p, dir.join(&name)).unwrap();
-        }
+fn an_open_bound_is_not_pruned_away_by_the_row_group_statistics() {
+    let n = 20_000usize;
+    let year4 = |y: i64| format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs());
+    let mut values: Vec<String> = (0..n).map(|i| year4(-2000 + (i as i64 * 3000) / n as i64)).collect();
+    // A handful of open values, scattered through the ingest order.
+    for (i, v) in [(17, "../-1950"), (5_003, "0990/.."), (9_999, "../0500"), (15_000, "-1990/.."), (19_998, "../-1999")] {
+        values[i] = v.to_string();
     }
-    // BCE becomes "../-0400" (open start), DAY becomes "0812-06-15/.." (open end),
-    // ZERO becomes open on both sides. Same sort as the emitter's.
+    let leaked: Vec<&'static str> = values.iter().map(|v| &*Box::leak(v.clone().into_boxed_str())).collect();
+    let recs: Vec<Rec> = leaked
+        .iter()
+        .enumerate()
+        .map(|(i, v)| Rec { i: i + 1, dated: Some(v), height: 0.0, sealed: None })
+        .collect();
+    let head = emit("open-rowgroups", &recs, None);
+    // The layout this test is about: several row groups, the NULL lower bounds
+    // all in the last one, which otherwise holds the latest dates.
     let con = duckdb::Connection::open_in_memory().unwrap();
-    con.execute_batch(&format!(
-        "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, \
-           CASE WHEN node_id = '{N_DATED}' AND resource_id IN ('{bce}', '{zero}') THEN NULL ELSE q_lo END AS q_lo, \
-           CASE WHEN node_id = '{N_DATED}' AND resource_id IN ('{day}', '{zero}') THEN NULL ELSE q_hi END AS q_hi, \
-           approximate, uncertain FROM read_parquet('{src}') \
-           ORDER BY node_id, q_lo, q_hi, resource_id) TO '{dst}' (FORMAT PARQUET)",
-        bce = rid(BCE),
-        zero = rid(ZERO),
-        day = rid(DAY),
-        src = head.join(format!("ordered_{GRAPH}.parquet")).display(),
-        dst = dir.join(format!("ordered_{GRAPH}.parquet")).display(),
-    ))
-    .unwrap();
-    let r = DuckReader::open(dir.join(format!("tiles_{GRAPH}.parquet")).to_str().unwrap()).unwrap();
-    // An open start reaches back; an open end reaches forward; open both ways is everywhere.
-    assert_eq!(ids(&r, within("dated", "-2000")), set(&[BCE, ZERO]));
-    assert_eq!(ids(&r, within("dated", "1000")), set(&[DAY, ZERO]));
-    assert_eq!(ids(&r, within("dated", "0812-03")), set(&[YEAR, MONTH, ZERO]));
-    assert_eq!(ids(&r, within("dated", "0812-07")), set(&[YEAR, DAY, ZERO]));
-    // ...but not past its closed side.
-    assert_eq!(ids(&r, within("dated", "-0399")), set(&[ZERO]));
-    assert_eq!(ids(&r, within("dated", "0812-06-14")), set(&[YEAR, ZERO]));
-    // A value with an open end is not wholly before anything; with an open start,
-    // not wholly after anything.
-    assert_eq!(ids(&r, before("dated", "1000")), set(&[YEAR, MONTH, BCE]));
-    assert_eq!(ids(&r, after("dated", "-2000")), set(&[YEAR, MONTH, DAY]));
-    // Facet: an open start counts from the first bucket, an open end to the last.
-    let res = r
-        .facet_counts(
-            &q(None),
-            &graph(),
-            &default_registry(),
-            &[FacetSpec::Ordered {
-                field: "dated".into(),
-                boundaries: vec![lower("-0400"), lower("0812"), lower("0813")],
-            }],
-        )
-        .unwrap();
-    let counts: Vec<u64> = res.facets[0].buckets.iter().map(|b| b.count).collect();
-    //   (.., -400): BCE, ZERO   [-400, 812): BCE, ZERO   [812, 813): YEAR, MONTH, DAY, ZERO   [813, ..): DAY, ZERO
-    assert_eq!(counts, vec![2, 2, 4, 2]);
+    let file = head.join(format!("ordered_{GRAPH}.parquet"));
+    let groups: Vec<(i64, i64, Option<i64>)> = con
+        .prepare(&format!(
+            "SELECT row_group_id, stats_null_count, CAST(stats_min AS BIGINT) FROM parquet_metadata('{}') \
+             WHERE path_in_schema = 'q_lo' ORDER BY 1",
+            file.display()
+        ))
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    // (the `height` node's rows share the file; the dated node's row groups come first or last,
+    // either way there is more than one with dated rows and exactly one holding the NULLs)
+    assert!(groups.len() >= 3, "{groups:?}");
+    let with_nulls: Vec<_> = groups.iter().filter(|g| g.1 > 0).collect();
+    assert_eq!(with_nulls.len(), 1, "{groups:?}");
+    assert_eq!(with_nulls[0].1, 3, "three open starts");
+    assert!(
+        with_nulls[0].2.unwrap() > lower("-1900"),
+        "the row group holding the open starts has a q_lo minimum after the range queried below: {groups:?}"
+    );
+
+    let r = open(&head);
+    let bounds: Vec<(Option<i64>, Option<i64>)> = values
+        .iter()
+        .map(|v| {
+            let b = date_bounds("edtf", v).unwrap();
+            (b.lower, b.upper)
+        })
+        .collect();
+    let brute = |lo: i64, hi: i64| -> BTreeSet<String> {
+        bounds
+            .iter()
+            .enumerate()
+            .filter(|(_, (l, h))| l.is_none_or(|l| l <= hi) && h.is_none_or(|h| h >= lo))
+            .map(|(i, _)| rid(i + 1))
+            .collect()
+    };
+    for (a, b) in [("-1999", "-1999"), ("-1960", "-1955"), ("-1900", "-1900"), ("0000", "0010"), ("0499", "0501"), ("0995", "0999"), ("-2000", "1000")] {
+        let got = ids(&r, between("dated", a, b));
+        assert_eq!(got, brute(lower(a), upper(b)), "{a}..{b}");
+    }
+    // The open starts are found by a range far before the row group they sit in...
+    let early = ids(&r, within("dated", "-1999"));
+    for i in [17, 9_999, 19_998] {
+        assert!(early.contains(&rid(i + 1)), "open start {} matches -1999", values[i]);
+    }
+    // ...and the open ends by a range far after theirs.
+    let late = ids(&r, within("dated", "0999"));
+    for i in [5_003, 15_000] {
+        assert!(late.contains(&rid(i + 1)), "open end {} matches 0999", values[i]);
+    }
+    assert!(!late.contains(&rid(17 + 1)));
+    // Before / after never match across an open side.
+    let b = ids(&r, before("dated", "1000"));
+    assert!(b.contains(&rid(17 + 1)) && !b.contains(&rid(5_003 + 1)) && !b.contains(&rid(15_000 + 1)));
+    let a = ids(&r, after("dated", "-2000"));
+    assert!(a.contains(&rid(5_003 + 1)) && !a.contains(&rid(17 + 1)) && !a.contains(&rid(9_999 + 1)));
 }
 
-/// A sparse sample of the consumer's range (-2000 to 1000), through emit and back
-/// out of a head: every value is found by its own bounds and by nothing else's,
-/// checked against a brute-force overlap over the same bounds.
+/// A sparse sample of the consumer's range (-2000 to 1000), in every kind of
+/// form, through emit and back out of a head: each value is found by its own
+/// bounds, and every answer equals a brute-force test over the same bounds.
 #[test]
 fn years_minus_2000_to_1000_round_trip_through_a_head() {
     let years: [i64; 19] =
         [-2000, -1601, -1600, -1188, -401, -400, -188, -101, -100, -5, -4, -1, 0, 1, 4, 100, 400, 812, 1000];
     let year4 = |y: i64| format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs());
     let leap = |y: i64| y.rem_euclid(4) == 0 && (y.rem_euclid(100) != 0 || y.rem_euclid(400) == 0);
-    // Per year: the year, its February, and the last day of that February.
     let mut values: Vec<String> = Vec::new();
     for y in years {
+        let ys = year4(y);
         let feb_last = if leap(y) { 29 } else { 28 };
-        values.push(year4(y));
-        values.push(format!("{}-02", year4(y)));
-        values.push(format!("{}-02-{feb_last}", year4(y)));
+        values.extend([
+            ys.clone(),
+            format!("{ys}-02"),
+            format!("{ys}-02-{feb_last}"),
+            format!("{ys}-24"),         // winter, into the next February
+            format!("{ys}~"),           // approximate
+            format!("{ys}-06?"),        // an uncertain month
+            format!("{ys}-XX"),         // unspecified month
+            format!("{}X", &ys[..ys.len() - 1]), // the decade
+            format!("{ys}/{}", year4(y + 7)),
+            format!("{ys}-11/{}", year4(y + 1)),
+            format!("../{ys}"),
+            format!("{ys}/.."),
+        ]);
     }
     let leaked: Vec<&'static str> = values.iter().map(|v| &*Box::leak(v.clone().into_boxed_str())).collect();
     let recs: Vec<Rec> = leaked
@@ -637,33 +770,54 @@ fn years_minus_2000_to_1000_round_trip_through_a_head() {
         .collect();
     let head = emit("matrix", &recs, None);
     let r = open(&head);
-    assert_eq!(r.date_coverage_of(N_DATED).map(|c| (c.values, c.unindexed)), Some((57, 0)));
+    let total = values.len() as u64;
+    let c = r.date_coverage_of(N_DATED).unwrap();
+    assert_eq!((c.values, c.unindexed), (total, 0));
+    assert_eq!((c.approximate, c.uncertain, c.open_ended), (19, 19, 38));
 
-    // What the head stored is what the function says, monotonic and ordered.
+    // What the head stored is what the function says.
     let stored = ordered_rows(&head);
-    let bounds: Vec<(i64, i64)> = values.iter().map(|v| (lower(v), upper(v))).collect();
+    let bounds: Vec<(Option<i64>, Option<i64>)> = values
+        .iter()
+        .map(|v| {
+            let b = date_bounds("edtf", v).unwrap();
+            (b.lower, b.upper)
+        })
+        .collect();
     for (i, v) in values.iter().enumerate() {
         let row = stored.iter().find(|row| row.0 == rid(i + 1) && row.1 == N_DATED).unwrap();
-        assert_eq!((row.2, row.3), (Some(bounds[i].0), Some(bounds[i].1)), "{v}");
-        assert!(bounds[i].1 >= bounds[i].0, "{v}");
+        assert_eq!((row.2, row.3), bounds[i], "{v}");
+        assert_eq!((row.4, row.5), (v.contains('~'), v.contains('?')), "{v}");
+        if let (Some(lo), Some(hi)) = bounds[i] {
+            assert!(hi >= lo, "{v}");
+        }
     }
     for w in years.windows(2) {
         assert!(lower(&year4(w[0])) < lower(&year4(w[1])), "{} < {}", w[0], w[1]);
         assert!(upper(&year4(w[0])) < lower(&year4(w[1])), "{} ends before {}", w[0], w[1]);
     }
 
-    let brute = |f: &dyn Fn(i64, i64) -> bool| -> BTreeSet<String> {
+    let brute = |f: &dyn Fn(Option<i64>, Option<i64>) -> bool| -> BTreeSet<String> {
         bounds.iter().enumerate().filter(|(_, (lo, hi))| f(*lo, *hi)).map(|(i, _)| rid(i + 1)).collect()
     };
     for (i, v) in values.iter().enumerate() {
-        let (lo, hi) = bounds[i];
-        let got = ids(&r, within("dated", v));
+        // The value as a query: an open end of it is an open end of the range.
+        let (lo, hi) = (bounds[i].0.unwrap_or(i64::MIN + 1), bounds[i].1.unwrap_or(i64::MAX));
+        let got = ids(&r, Expr::Range { path: "dated".into(), lo, hi });
         assert!(got.contains(&rid(i + 1)), "{v} is found by its own bounds");
-        assert_eq!(got, brute(&|l, h| l <= hi && h >= lo), "in {v}");
-        assert_eq!(ids(&r, before("dated", v)), brute(&|_, h| h < lo), "before {v}");
-        assert_eq!(ids(&r, after("dated", v)), brute(&|l, _| l > hi), "after {v}");
+        assert_eq!(got, brute(&|l, h| l.is_none_or(|l| l <= hi) && h.is_none_or(|h| h >= lo)), "in {v}");
+        assert_eq!(
+            ids(&r, Expr::Before { path: "dated".into(), key: lo }),
+            brute(&|_, h| h.is_some_and(|h| h < lo)),
+            "before {v}"
+        );
+        assert_eq!(
+            ids(&r, Expr::After { path: "dated".into(), key: hi }),
+            brute(&|l, _| l.is_some_and(|l| l > hi)),
+            "after {v}"
+        );
         // The day before it starts and the day after it ends do not reach it.
-        for edge in [lo - 1, hi + 1] {
+        for edge in [bounds[i].0.map(|l| l - 1), bounds[i].1.map(|h| h + 1)].into_iter().flatten() {
             let got = ids(&r, Expr::Range { path: "dated".into(), lo: edge, hi: edge });
             assert!(!got.contains(&rid(i + 1)), "{v} is not on day {edge}");
         }

@@ -367,9 +367,13 @@ pub fn quantize_ordered(
 /// covers, with the SAME function the emitter used for that field:
 ///
 /// - a `date` / `edtf` field takes what `ros_madair_handlers::date_bounds`
-///   reads (today `YYYY[-MM[-DD]]`): `lower` is the value's first day and
-///   `upper` its last, in days from 1970-01-01 — `"0812"` is
-///   `(0812-01-01, 0812-12-31)`;
+///   reads for that datatype (a plain date; on an `edtf` field also seasons,
+///   qualified and `X` dates and intervals): `lower` is the value's first day
+///   and `upper` its last, in days from 1970-01-01 — `"0812"` is
+///   `(0812-01-01, 0812-12-31)`, `"0800/0812"` is `(0800-01-01, 0812-12-31)`.
+///   An open end (`"../0812"`) gives the open-range sentinel on that side
+///   (`i64::MIN + 1` / `i64::MAX`), so a `Range` built from it is open there.
+///   Qualifiers on an endpoint are ignored;
 /// - a `number` field takes a decimal, fixed-point at the node's `decimals`
 ///   (default 6): `lower == upper`.
 ///
@@ -391,10 +395,8 @@ pub fn quantize_ordered_bounds(
         )));
     }
     let key = match key_space(node) {
-        // A query endpoint with an open end has no key to compare with; none is
-        // readable today, and one would be a different predicate, not a range.
-        KeySpace::Date => ros_madair_handlers::date_bounds(raw)
-            .and_then(|b| Some((b.lower?, b.upper?))),
+        KeySpace::Date => ros_madair_handlers::date_bounds(&node.datatype, raw)
+            .map(|b| (b.lower.unwrap_or(i64::MIN + 1), b.upper.unwrap_or(i64::MAX))),
         KeySpace::Number(scale) => raw
             .trim()
             .parse::<f64>()
@@ -1134,7 +1136,8 @@ mod tests {
             (1250, 1250)
         );
         // What the emitter would not index is not a query endpoint either.
-        for unreadable in ["soon", "0812?", "0812-21", "1850-01/1860", "2004-06~", "812"] {
+        // (`built` is a `date` field: plain dates only.)
+        for unreadable in ["soon", "0812?", "0812-21", "1850-01/1860", "2004-06~", "2021-02-29"] {
             assert!(
                 quantize_ordered(&g, "built", &registry, unreadable).is_err(),
                 "{unreadable}"
