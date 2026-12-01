@@ -785,6 +785,89 @@ fn concept_facet_counts_distinct_resources_per_value() {
     }
 }
 
+/// `concept_labels.parquet` for a head: `(concept, lang, kind, text)` rows.
+fn write_labels(head: &std::path::Path, rows: &[(&str, &str, &str, &str)]) {
+    let values = rows
+        .iter()
+        .map(|(c, lang, kind, text)| format!("('{c}','col','{lang}','{kind}','{text}')"))
+        .collect::<Vec<_>>()
+        .join(",");
+    duckdb::Connection::open_in_memory()
+        .unwrap()
+        .execute_batch(&format!(
+            "COPY (SELECT * FROM (VALUES {values}) l(concept_id, collection_id, lang, kind, text)) \
+             TO '{}' (FORMAT PARQUET);",
+            head.join("concept_labels.parquet").display()
+        ))
+        .unwrap();
+}
+
+#[test]
+fn concept_bucket_labels_follow_the_callers_languages() {
+    let head = emit("label-langs", &base_recs(), None, true);
+    write_labels(
+        &head,
+        &[
+            (EARLY, "en", "pref", "Early medieval"),
+            (EARLY, "ga", "pref", "An Mheánaois Luath"),
+            (EARLY, "ga", "alt", "Luath-Mheánaoiseach"), // an alternative label is never the label
+            (LATE, "en", "pref", "Late medieval"),
+            (LATE, "de", "pref", "Spätmittelalter"),
+            (POST, "ga-IE", "pref", "Iar-Mheánaoiseach"), // a regional tag answers its language
+            (MED, "", "pref", "Meánaoiseach (gan teanga)"), // no language stated
+            // BRONZE: in the catalogue only. ODD: in neither.
+        ],
+    );
+    let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
+    assert!(duck.has_concept_labels());
+    let run = Run::new(&duck);
+    let q = query(G_SITE, None);
+    let (root, linked) = run.models.around(G_SITE);
+    let in_langs = |langs: &[&str]| -> BTreeMap<String, Option<String>> {
+        let r = duck
+            .facet_counts_in_languages(
+                &q, root, &linked, &default_registry(), &run.expansion, &[concept("period")], langs,
+            )
+            .expect("facets");
+        r.facets[0]
+            .buckets
+            .iter()
+            .map(|b| match &b.key {
+                FacetKey::Concept(id) => (id.clone(), b.label.clone()),
+                _ => panic!(),
+            })
+            .collect()
+    };
+    let label = |m: &BTreeMap<String, Option<String>>, id: &str| m[id].clone().unwrap_or_default();
+
+    // The counts and keys are what the plain form gives, whatever the languages.
+    let plain = run.facet(&q, concept("period"));
+    let counted = |langs: &[&str]| {
+        duck.facet_counts_in_languages(
+            &q, root, &linked, &default_registry(), &run.expansion, &[concept("period")], langs,
+        )
+        .unwrap()
+    };
+    assert_eq!(got(&counted(&["ga"]).facets[0]), got(&plain));
+    assert_eq!(counted(&[]).facets[0], plain, "no languages: the plain answer, labels and all");
+
+    let ga = in_langs(&["ga"]);
+    assert_eq!(label(&ga, EARLY), "An Mheánaois Luath");
+    assert_eq!(label(&ga, POST), "Iar-Mheánaoiseach");
+    assert_eq!(label(&ga, LATE), "Late medieval", "no Irish label: English");
+    assert_eq!(label(&ga, MED), "Meánaoiseach (gan teanga)", "only an untagged label: that one");
+    assert_eq!(label(&ga, BRONZE), "Bronze Age", "not in the labels view: the catalogue's");
+    assert_eq!(ga[ODD], None, "in neither: no label");
+
+    let en = in_langs(&["en"]);
+    assert_eq!(label(&en, EARLY), "Early medieval");
+    assert_eq!(label(&en, POST), "Iar-Mheánaoiseach", "no English label: the lowest tag it has");
+
+    let de_ga = in_langs(&["de", "ga"]);
+    assert_eq!(label(&de_ga, LATE), "Spätmittelalter");
+    assert_eq!(label(&de_ga, EARLY), "An Mheánaois Luath", "no German: the next language asked");
+}
+
 #[test]
 fn rollup_counts_each_resource_once_per_ancestor() {
     let head = base_head();
