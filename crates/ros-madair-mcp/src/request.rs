@@ -245,7 +245,9 @@ pub enum GExpr {
         ids: Vec<String>,
     },
     Text {
-        query: String,
+        /// The words (all must occur), or several alternative wordings: a
+        /// record matches when ANY of them does.
+        query: OneOrMany,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         fields: Vec<TextField>,
         #[serde(default, skip_serializing_if = "TextMode::is_default")]
@@ -290,9 +292,10 @@ pub struct QueryRequest {
     pub model: ModelSlot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#where: Option<GExpr>,
-    /// Shorthand for a `text` condition ANDed with `where`.
+    /// Shorthand for a `text` condition ANDed with `where`; a list gives
+    /// alternative wordings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<OneOrMany>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facets: Vec<GFacet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

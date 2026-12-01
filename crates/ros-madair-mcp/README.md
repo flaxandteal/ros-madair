@@ -47,6 +47,22 @@ is never abbreviated. `semantic` is cut to `"on"` / `"absent"` when unchanged
 (whole when a layer's vectors were ignored). `--full-source`
 (`RM_MCP_FULL_SOURCE=1`) sends both whole every time.
 
+**Languages that inflect.** Names and terms are matched by spelling (case and
+accents folded, nothing stemmed), so in a language whose words change form in a
+sentence the form a caller writes may not be the form stored. The server does
+not lemmatise. When the head's labels or strings are tagged with such a
+language (anything but `en`, `zh`, `vi`, `th`, holding a tenth or more of the
+tagged labels or of a sample of the tagged strings; the tags are read from the
+label store and from a few tiles per string field, since the manifest records
+none), the instructions, the `find` / `query` descriptions and every answer
+that found nothing by name ask for `[as written, dictionary form]`.
+`--base-form-hint on|off|auto` (`RM_MCP_BASE_FORM_HINT`; default `auto`)
+overrides. A text condition takes a list of alternative wordings too. Where
+the head is Irish a leading article (`an`, `na`, `an t-`, `na h-`) is set aside
+as `the` is, and when two stored names differ only by accents a guess written
+with accents takes the one written the same way (a guess without them is
+offered both). See `src/lang.rs`.
+
 It speaks MCP on stdio (newline-delimited JSON-RPC 2.0). stdout is protocol
 only; logs, one line per tool call with its duration, go to stderr.
 

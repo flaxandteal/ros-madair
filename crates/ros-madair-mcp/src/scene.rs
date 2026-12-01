@@ -394,6 +394,9 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
         // Not matches for the name: records of a related kind, by meaning.
         o.insert("related_by_meaning".into(), Value::Array(found.related.iter().map(|f| f.to_json(s)).collect()));
     }
+    if !found.candidates.iter().any(|c| c.how <= crate::entity::How::Alias) && s.base_form_hint().is_some() {
+        o.insert("base_form".into(), json!(crate::lang::UNMATCHED_NOTE));
+    }
     Ok(Err(Value::Object(o)))
 }
 

@@ -124,6 +124,9 @@ pub fn instructions_for(session: &Session) -> String {
     if session.memory.is_some() {
         text.push_str(MEMORY_INSTRUCTIONS);
     }
+    if let Some(languages) = session.base_form_hint() {
+        text.push_str(&crate::lang::instructions(&languages));
+    }
     text
 }
 
@@ -131,6 +134,22 @@ pub fn instructions_for(session: &Session) -> String {
 /// when) the server was started with a memory directory.
 pub fn tool_list_for(session: &Session) -> Value {
     let mut list = tool_list(session.has_ontology());
+    if session.base_form_hint().is_some() {
+        // Said where the name is typed, as well as once in the instructions.
+        for tool in list["tools"].as_array_mut().unwrap() {
+            let note = match tool["name"].as_str() {
+                Some("find") => crate::lang::FIND_NOTE,
+                Some("query") => crate::lang::QUERY_NOTE,
+                _ => continue,
+            };
+            let text = format!("{}{note}", tool["description"].as_str().unwrap_or_default());
+            tool["description"] = json!(text);
+        }
+        if let Some(scene) = list["tools"].as_array_mut().unwrap().iter_mut().find(|t| t["name"] == "scene") {
+            let about = &mut scene["inputSchema"]["properties"]["about"]["description"];
+            *about = json!(format!("{}{}", about.as_str().unwrap_or_default(), crate::lang::SCENE_NOTE));
+        }
+    }
     if session.memory.is_some() {
         let tools = list["tools"].as_array_mut().unwrap();
         tools.push(json!({
@@ -177,7 +196,7 @@ pub fn tool_list(ontology: bool) -> Value {
 {\"concept\": {\"path\": FIELD, \"value\": CONCEPT, \"op\": \"descendant_or_self_of\"|\"is\"}} (default: narrower terms included); \
 {\"range\": {\"path\": FIELD, \"from\": \"1850\", \"to\": \"1900-12-31\"}} (dates or numbers; either end optional; or {\"path\": FIELD, \"in\": \"1850\"} for one value. A date is the days it covers, YYYY, YYYY-MM or YYYY-MM-DD: a record matches when its date OVERLAPS the range, so one dated only \"1850\" matches a range inside 1850); \
 {\"before\": {\"path\": FIELD, \"value\": \"1850\"}}, {\"after\": {\"path\": FIELD, \"value\": \"1850\"}} (the whole of the record's date lies before the value begins / after it ends; for a number, smaller / larger); \
-{\"text\": {\"query\": \"words\"}}; \
+{\"text\": {\"query\": \"words\"}} (all the words; a list of strings matches ANY of them); \
 {\"has_link\": {\"path\": FIELD, \"target\": RECORD_ID?}}; \
 {\"missing\": {\"path\": FIELD}}, {\"has_value\": {\"path\": FIELD}} (no value / some value on the field, whatever its type: 'no colour recorded'); \
 {\"on_link\": {\"path\": FIELD, \"model\": MODEL?, \"where\": FILTER}} (records linking to records that match); \
@@ -209,7 +228,7 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
             "inputSchema": {"type": "object", "properties": {
                 "model": slot_schema("The kind of record to find"),
                 "where": {"type": "object", "description": where_doc},
-                "text": {"type": "string", "description": "Shorthand: records containing all these words (needs a text index; see overview)."},
+                "text": {"description": "Shorthand: records containing all these words (needs a text index; see overview); a list matches ANY of its entries.", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                 "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20, \"rollup\": true|false, \"under\": CONCEPT?}} (rollup true, the default where the vocabulary has a hierarchy, counts a record under its term AND every broader term, so the top terms lead; rollup false counts it under exactly the term it carries: use that for 'the most common values'; each facet answer says which in \"counts\"), {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}} (on a date field a record counts in every range its date overlaps, and the answer says so in \"spans\"), {\"link\": {\"field\": FIELD}}, or \"model\". Buckets come largest count first, equal counts in id order; a list cut between values of EQUAL count says so in \"tie_at_limit\" (how many share that count): which of them are listed is then arbitrary, and there may be no 'top N'.", "items": {}},
                 "limit": {"type": "integer", "minimum": 0, "maximum": MAX_LIMIT, "description": format!("Rows to return (default {DEFAULT_LIMIT}). 0 = count only.")},
                 "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip, for the next page."},
@@ -471,6 +490,13 @@ fn overview(s: &Session) -> Result<Value, String> {
         out["counts"] = json!("of the layers composed: a record or link held by more than one layer is counted once");
     }
     out["semantic"] = s.semantic.status_json();
+    if let Some(languages) = s.base_form_hint() {
+        // Why the instructions ask for dictionary forms: what the head's
+        // labels and (a sample of) its strings are tagged with.
+        let mut l = s.lang_profile().to_json();
+        l["base_form_hint"] = json!(languages);
+        out["languages"] = l;
+    }
     if let Some(mem) = &s.memory {
         let records: HashSet<&str> = mem.facts().iter().filter(|f| f.header.created).map(|f| f.resource_id.as_str()).collect();
         let mut m = json!({
@@ -534,6 +560,9 @@ pub(crate) fn choices(s: &Session, log: &Log) -> Value {
         "next".into(),
         json!("nothing was run. For each slot pick a candidate and call again with its id in place of the guess (or refine the guess)."),
     );
+    if log.pending.iter().any(|p| p.status == crate::slots::SlotStatus::Unmatched) && s.base_form_hint().is_some() {
+        out.insert("base_form".into(), json!(crate::lang::UNMATCHED_NOTE));
+    }
     log_json(log, &mut out);
     // Whether the candidates above were ranked by meaning as well as spelling.
     out.insert("semantic".into(), s.semantic.status_json());
@@ -891,6 +920,9 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
     }
     if count == 0 {
         out.insert("empty".into(), explain_empty(s, &plan)?);
+        if log.text_used && s.base_form_hint().is_some() {
+            out.insert("base_form".into(), json!(crate::lang::UNMATCHED_NOTE));
+        }
     }
     if let ModelRef::Class(_) = &plan.query.model {
         out.insert(
