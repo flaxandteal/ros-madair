@@ -2064,6 +2064,12 @@ impl DuckReader {
         })
     }
 
+    /// Whether some layer above the base is a contributing one, so a
+    /// per-record tile read composes layer by layer.
+    pub(crate) fn composes_by_tile(&self) -> bool {
+        self.layer_compose.iter().skip(1).any(|c| c.contributes())
+    }
+
     /// How each layer composes with the layers below it, one entry per layer in
     /// stack order (base first): its manifest's `compose` declaration, edit when
     /// it declares nothing (`docs/design/layer-composition.md`; PROVISIONAL).
@@ -2538,8 +2544,7 @@ impl DuckReader {
         // and a tile whose parent a contributing layer superseded is re-parented
         // onto the tile that replaced it, which a view of rows cannot do.
         let ranks = layers::tile_ranks(&self.conn);
-        let by_layer = self.layer_compose.iter().skip(1).any(|c| c.contributes())
-            && ranks.len() > 1;
+        let by_layer = self.composes_by_tile() && ranks.len() > 1;
         // One arm per source, each with the pruning filter on its own scan. The
         // key is bound once (`$1`) and the resource id once (`$2`).
         let key_filter = key_filter.replace('?', "$1");

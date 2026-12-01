@@ -821,6 +821,11 @@ fn e_derived_stores_and_facets_agree_with_the_layered_tiles() {
     }
     assert_eq!(s.dated(3), years(&s.rm_tiles(3)));
     assert_eq!(s.dated(3).into_iter().collect::<Vec<_>>(), ["1300"], "b: the overlay's date only");
+    let ids: Vec<String> = CASES.iter().map(|n| place(*n)).collect();
+    let many = s.duck.resource_tiles_many(&ids).expect("resource_tiles_many");
+    for n in CASES {
+        assert_eq!(tile_set(many[&place(n)].iter()), s.rm_tiles(n), "resource {n}: batched read");
+    }
 }
 
 /// **One writer per field group, made checkable.** The stack's report lists
@@ -938,6 +943,12 @@ fn contributing_every_case_is_alizarins_composition() {
             words: words(&["keptlabel", "toplabel"]),
         }
     );
+    // The batched read gives the same tiles, re-parenting included.
+    let ids: Vec<String> = CASES.iter().map(|n| place(*n)).collect();
+    let many = s.duck.resource_tiles_many(&ids).expect("resource_tiles_many");
+    for n in CASES {
+        assert_eq!(tile_set(many[&place(n)].iter()), s.rm_tiles(n), "resource {n}: batched read");
+    }
     // The composed `tiles` view holds exactly those tiles (no more, no fewer).
     let total: usize = CASES.iter().map(|n| s.rm_tiles(*n).len()).sum();
     assert_eq!(s.duck.count_tiles().expect("count"), total);

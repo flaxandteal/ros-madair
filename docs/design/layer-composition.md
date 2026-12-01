@@ -248,7 +248,7 @@ layer's resource header.
 | `concept_index`, `ordered_index` (ranges, date intervals), `edges`, `edges_rev` | the same, on their `tile_id` / `src_tile` |
 | `text_index` (the `Text` filter, ranked `search`) | the same, on the postings' new `tile_id` column |
 | facets | built on the views above |
-| `DuckReader::resource_tiles`, `hydrate` | a stack with a contributing layer is read layer by layer and composed in memory by the same rule, which is also where children are re-parented |
+| `DuckReader::resource_tiles`, `resource_tiles_many`, `hydrate` | a stack with a contributing layer is read layer by layer and composed in memory by the same rule, which is also where children are re-parented (`resource_tiles_many` then reads record by record instead of in one batch) |
 | `hydrate_layers` (free function over directories) | the same in-memory composition, each directory's declaration read from its `manifest.json` (a slice's `layer-<i>`: from the slice manifest beside it) |
 | `open_http_layers` | the same SQL as `open_layers`, declarations from each judged remote manifest |
 | offline slice export / open | each layer's block travels in the slice manifest |
