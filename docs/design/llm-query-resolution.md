@@ -962,13 +962,52 @@ excluded nodegroup, `render_summary` no longer reads the link cache of a tile in
 one, the representative point / grid cells / cluster key no longer come from a
 geometry in one, and the title of a record the tier's row cut drops is no
 longer written into a kept link's `__cache` or `render_summary` (the link's
-target id is: it is the kept field's value). Not covered, because the emitter
-does not compute them: the `descriptors` in the business data (a name or
-description template may draw on an excluded field), and the `graph.json` a
-publisher copies into a head (it describes every node, excluded ones included,
-with their `config`). A tiered head also states the excluded nodegroup and
-model ids themselves, in `manifest.tier` and (nodegroups) in the
-`nodegroup_intervals` sidecar.
+target id is: it is the kept field's value).
+
+A later pass (`fix/tier-cut-rest`) closed what that left, found by searching
+every byte of a tiered head, as published, for marked names and ids
+(`ros-madair-duck/tests/tier_absence.rs`, with the reusable scan in
+`tests/support/absence_scan.rs`):
+
+- **Descriptors.** The emitter is handed descriptors already rendered. A name,
+  description, map popup or slug is now *dropped* for every resource of a model
+  whose descriptor function draws that kind from an excluded nodegroup (its
+  `nodegroup_id`, any of `nodegroup_ids`, or a `<Node Name>` placeholder naming
+  a node in one). It was in the entry table, every tile row
+  (`descriptor_name`), the grid, the text index, and — as a link target's
+  title — in other records' `__cache` and `render_summary`. A supplied `point`
+  is dropped when the tier excludes a geometry of the model. Dropping rather
+  than re-rendering is deliberate: the default function takes every placeholder
+  from one nodegroup, so there is nothing left to render. A descriptor kind the
+  graph has no template for is kept as supplied; the emitter cannot know what
+  it was made from (`ros-madair-emit/src/tiercut.rs`).
+- **Nodegroups below an excluded one** were published (their tiles, text
+  postings and render fields), each tile naming its absent parent. The cut now
+  takes a listed nodegroup with everything below it, and the manifest records
+  that applied list.
+- **The interval sidecar** listed every nodegroup of a model. It, and
+  `ng_order`, now cover the remaining nodegroups only (no reader uses either
+  across layers).
+- **Model files.** The emitter still writes none. `ros_madair_emit::tier_graph`
+  (CLI `tier-graph`) produces what a tiered head may carry: nothing for an
+  excluded model; for a kept one the graph without the excluded nodes,
+  nodegroups, edges, cards, widgets and descriptor templates, without any other
+  function whose configuration names something removed, and without excluded
+  models in a link field's `config.graphs` or the model's relatable list. It
+  refuses (rather than guesses) when a removed id is still present under a key
+  it does not know, or a kept node would be left hanging. The cut graph loads in
+  alizarin-core and the reader answers on it; an excluded field is then simply
+  not a field. A publisher who copies the *source* graph into a tiered head
+  restores every excluded name.
+
+What a tiered head still says, and why: `manifest.tier` holds the tier's name,
+the excluded nodegroup ids and the excluded model ids, nothing else. The reader
+uses the nodegroup ids to refuse a query on an excluded field (when handed the
+full graph, or in a stack with a full head). It does not use the model ids; they
+stay because a consumer shows from them that something is withheld. The id of a
+dropped record stays where a kept link field points at it, once in that tile's
+`data` and once as `target_resource` in each edge store; the summary counts the
+link with no target model.
 
 **Slices.** `excise` has never copied the catalogue, so an offline slice carries
 neither file and has no `concepts` or `concept_labels` view.

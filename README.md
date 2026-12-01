@@ -265,11 +265,22 @@ excluded record or model is not emitted. The cut also reaches
   representative point and grid cells take nothing from an excluded nodegroup,
   and a kept link to a dropped record carries its id but not its title.
 
-Not cut: the `descriptors` supplied with the business data (a name template may
-draw on an excluded field), and any `graph.json` copied into a head, which
-describes every node of the model. `manifest.tier` names the excluded nodegroup
-and model ids. Layering a tiered head with a full one exposes the full head's
-vocabulary. See `docs/design/llm-query-resolution.md` (the labels section).
+- the **descriptors** — a name, description, map popup or slug whose template
+  draws on an excluded nodegroup is dropped (not re-rendered) wherever it would
+  be stored, including as another record's link title;
+- **nodegroups below an excluded one** — excluded with it;
+- the **model file** — the emitter writes none; `ros-madair-emit tier-graph`
+  (`ros_madair_emit::tier_graph`) writes the graph a tiered head may carry.
+  Copying the source `graph.json` into a tiered head puts every excluded
+  node's name, card and collection back.
+
+What a tiered head still says: `manifest.tier` names the excluded nodegroup and
+model ids (ids only); a kept link field holds the id of a record the tier
+dropped; and a descriptor the graph has no template for is kept as supplied.
+Layering a tiered head with a full one exposes the full head's vocabulary. See
+`docs/design/llm-query-resolution.md` ("Tier") and
+`crates/ros-madair-duck/tests/tier_absence.rs`, which searches every byte of a
+tiered head for what it excludes.
 
 ### Roadmap
 
