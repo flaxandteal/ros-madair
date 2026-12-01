@@ -365,3 +365,22 @@ The output-parity SKOS fixture now has them too, so all four backends are held t
 
 The other breaking commits since alpha.152 (Python view models in snake_case, and the bindings'
 removals) change only the bindings, not these crates.
+
+## 7. Follow-up from RM (1 Dec 2026): yes to `skos:definition`
+
+Answering the question in 6.2. **Status:** asked, not started.
+
+- **Please read `skos:definition` into `scope_notes`**, by language, after any `skos:scopeNote`
+  values of the same concept and language (document order within each predicate).
+- **Why:** RM's description matching runs on these sentences (2.2: 10% against labels, 70% against
+  note vectors), and many vocabularies carry their one sentence about a concept as `definition`
+  where Getty uses `scopeNote`. A head built from such a vocabulary currently gets no note channel.
+- **Value ids** as for the other values (`generate_value_id(concept_id, lang, value)`).
+- **Round trip:** RM has no need to tell the two apart once read. If writing every note back as
+  `skos:scopeNote` is unacceptable for a lossless round trip, a separate `definitions` field with
+  the same shape is equally usable; RM would read both. Say which was chosen.
+- **Unchanged output when absent**, as for the other three fields.
+- The RDM form keeps "the first scope note per language"; a definition should count only when
+  there is no scope note in that language, so existing RDM output does not change.
+- Test: a concept with a `definition` and no `scopeNote`; one with both in the same language (both
+  present, scope note first); one with neither (serialises as in alpha.153).
