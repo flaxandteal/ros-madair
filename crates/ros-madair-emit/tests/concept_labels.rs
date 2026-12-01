@@ -83,12 +83,15 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 /// emit with the labels off no longer writes the bytes it used to.
 ///
 /// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
-/// snapshot id: against the format 7 emitter (alizarin 152) the same input
+/// snapshot id, so this is NO LONGER the id of that older emitter's head and
+/// the pin no longer proves byte-identity with it (its last such value was
+/// `"bc751d63b70677b1"`, format 7). Against the format 7 emitter the same input
 /// differs in the manifest (`format_version`, the clm handler version), in the
-/// `ordered_*.parquet` files (their
-/// new columns) and, where SKOS XML states alternative labels or scope notes,
-/// in `concept_labels.parquet` (alizarin 153 delivers them). The format 7 value
-/// was `"bc751d63b70677b1"`.
+/// `ordered_*.parquet` files (interval columns) and, where SKOS XML states
+/// alternative labels or scope notes, in `concept_labels.parquet` (alizarin 153
+/// delivers them): checked file by file on the concept-labels corpus when this
+/// was taken. What the pin protects now: with the feature off, a later change
+/// that moves this output has to be noticed and explained here.
 const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "ade894f166c33731";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
@@ -858,12 +861,15 @@ fn no_catalogue_no_labels_file() {
 /// cut the vocabulary. The cut must not change an untiered head by a byte.
 ///
 /// Re-pinned at FORMAT_VERSION 8 with alizarin 2.0.0-alpha.153, which moves every
-/// snapshot id: against the format 7 emitter (alizarin 152) the same input
+/// snapshot id, so this is NO LONGER the id of that older emitter's head and
+/// the pin no longer proves byte-identity with it (its last such value was
+/// `"34f45c5955daf097"`, format 7). Against the format 7 emitter the same input
 /// differs in the manifest (`format_version`, the clm handler version), in the
-/// `ordered_*.parquet` files (their
-/// new columns) and, where SKOS XML states alternative labels or scope notes,
-/// in `concept_labels.parquet` (alizarin 153 delivers them). The format 7 value
-/// was `"34f45c5955daf097"`.
+/// `ordered_*.parquet` files (interval columns) and, where SKOS XML states
+/// alternative labels or scope notes, in `concept_labels.parquet` (alizarin 153
+/// delivers them): checked file by file on the concept-labels corpus when this
+/// was taken. What the pin protects now: with the feature off, a later change
+/// that moves this output has to be noticed and explained here.
 const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "f25d42fc1fd4b80b";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
