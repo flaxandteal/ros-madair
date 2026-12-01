@@ -1132,7 +1132,10 @@ mod tests {
         };
         let sql = lower(json!({ "range": { "path": "built", "lo": 10, "hi": 20 } }));
         assert!(sql.contains("q_lo <= 20 AND q_hi >= 10"), "{sql}");
-        assert!(sql.contains("q_lo IS NULL") && sql.contains("q_hi IS NULL"), "{sql}");
+        assert!(
+            sql.contains("open_ends > 0 AND (q_lo IS NULL OR q_lo <= 20) AND (q_hi IS NULL OR q_hi >= 10)"),
+            "{sql}"
+        );
         assert!(!sql.contains("q_ordered"), "{sql}");
         let sql = lower(json!({ "before": { "path": "built", "key": 10 } }));
         assert!(sql.ends_with("WHERE node_id = 'built-node' AND q_hi < 10"), "{sql}");

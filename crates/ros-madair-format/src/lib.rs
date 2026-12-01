@@ -93,7 +93,7 @@ pub use term_vectors::TERM_VECTORS_FILE;
 // never wrote the file".
 // v8 gives the ordered store (`ordered_<graphid>.parquet`) an upper bound and two
 // qualifier flags: `q_ordered` is gone, replaced by `q_lo`, `q_hi` (BIGINT,
-// nullable = open end) and `approximate`, `uncertain` (BOOLEAN). A `date` / `edtf`
+// nullable = open end), `approximate`, `uncertain` (BOOLEAN) and `open_ends` (TINYINT). A `date` / `edtf`
 // value is the days it covers (a bare year is 1 January to 31 December, INCLUSIVE),
 // not its first day; a `number` holds `q_lo = q_hi = value`. A range predicate on a
 // dated field is therefore an OVERLAP test (`q_lo <= hi AND q_hi >= lo`, a NULL
@@ -111,7 +111,7 @@ pub const FORMAT_VERSION: u32 = 8;
 
 /// The ordered store's columns (`ordered_<graphid>.parquet`, the `ordered_index`
 /// view), FORMAT_VERSION 8. One row per (tile, ordered node, value), sorted
-/// `(node_id, q_lo, q_hi, resource_id, tile_id, nodegroup_id)`.
+/// `(node_id, open_ends, q_lo, q_hi, resource_id, tile_id, nodegroup_id)`.
 ///
 /// | column | type | meaning |
 /// |---|---|---|
@@ -120,6 +120,7 @@ pub const FORMAT_VERSION: u32 = 8;
 /// | `q_hi` | BIGINT | `date`/`edtf`: last day the value can mean, INCLUSIVE; `number`: equal to `q_lo`. NULL = open or unknown end (`0812/..`, `0812/`) |
 /// | `approximate` | BOOLEAN | an `edtf` value marked approximate (`~`, `%`); false for a `date` or a `number` |
 /// | `uncertain` | BOOLEAN | an `edtf` value marked uncertain (`?`, `%`); false for a `date` or a `number` |
+/// | `open_ends` | TINYINT | which bound is NULL: 0 none, 1 `q_lo`, 2 `q_hi`, 3 both. Redundant, and there for its row-group min/max: it leads the sort, so a node's open rows are together and `open_ends > 0` finds their row groups, which `IS NULL` cannot |
 pub const ORDERED_LOWER: &str = "q_lo";
 /// The ordered store's upper-bound column; see [`ORDERED_LOWER`].
 pub const ORDERED_UPPER: &str = "q_hi";

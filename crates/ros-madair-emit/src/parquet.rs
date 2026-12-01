@@ -11,7 +11,7 @@
 //!   - a **row group** is the RM "chunk" (the unit DuckDB range-fetches + prunes),
 //!   - **row order** — sorted by a per-graph *cluster key* — is the RM "locality"
 //!     (Hilbert page assignment); here a Z-order blend of geo + descriptor name,
-//!   - **promoted typed columns** (`q_ordered`, `concept_ids`, `geo_*`) are the
+//!   - **promoted typed columns** (`q_lo` / `q_hi`, `concept_ids`, `geo_*`) are the
 //!     node-level index; their per-row-group min/max stats in the Parquet footer
 //!     ARE the zone-map — no separate index, no `summary_quads`.
 //!
@@ -1667,15 +1667,25 @@ impl TileStage {
         let concepts = count("SELECT count(*) FROM concepts_stage WHERE model_slug = ?")? as usize;
 
         // Melted ordered store (FORMAT_VERSION 8): one row per (tile, ordered node, value)
-        // with the value's lower and upper bound, sorted (node_id, q_lo, q_hi) so a Range
-        // predicate prunes instead of scanning the tile row. `q_hi` follows `q_lo` closely
-        // for dated values (and equals it for numbers), so its row-group min/max are
-        // near-sorted too and the `q_hi >= lo` half of an overlap test also prunes.
+        // with the value's lower and upper bound, sorted (node_id, open_ends, q_lo, q_hi)
+        // so a Range predicate prunes instead of scanning the tile row. `q_hi` follows
+        // `q_lo` closely for most dated values (and equals it for numbers), so its
+        // row-group min/max are near-sorted too and the `q_hi >= lo` half of an overlap
+        // test also prunes.
+        //
+        // `open_ends` (0 closed, 1 open start, 2 open end, 3 both: which bound is NULL)
+        // leads the sort so the open rows of a node sit together after its closed ones,
+        // in row groups a reader can find by that column's min/max. A NULL has no place
+        // in a min/max, and DuckDB does not prune row groups on `IS NULL` by their null
+        // counts (measured), so without it one open-ended value costs every query on the
+        // field a read of all its `q_lo`. An integer, not a boolean: DuckDB prunes row
+        // groups on an integer's min/max but (measured) reads a boolean column to filter.
         let ordered_path = sibling("ordered");
         self.conn
             .execute_batch(&format!(
-                "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, q_lo, q_hi, approximate, uncertain \
-                 FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, q_lo, q_hi, resource_id, tile_id, nodegroup_id, seq) \
+                "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, q_lo, q_hi, approximate, uncertain, \
+                 CAST((q_lo IS NULL)::INTEGER + 2 * (q_hi IS NULL)::INTEGER AS TINYINT) AS open_ends \
+                 FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, open_ends, q_lo, q_hi, resource_id, tile_id, nodegroup_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs});",
                 ordered_path.display()
             ))

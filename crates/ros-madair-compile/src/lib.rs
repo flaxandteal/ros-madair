@@ -2222,13 +2222,14 @@ fn is_dated(node: &StaticNode) -> bool {
 ///
 /// A dated value is the days it covers, and matches when they OVERLAP the
 /// range: `q_lo <= hi AND q_hi >= lo`, a NULL bound being open on its side.
-/// The open-bound rows are fetched by their own `UNION ALL` branches rather
-/// than `(q_lo <= hi OR q_lo IS NULL)` in one scan, and that is deliberate: an
+/// The open-bound rows are fetched by their own `UNION ALL` branch rather than
+/// `(q_lo <= hi OR q_lo IS NULL)` in one scan, and that is deliberate: an
 /// `OR … IS NULL` is not pushed into the Parquet scan, so the row-group min/max
 /// on `(q_lo, q_hi)` stop pruning (measured over HTTP on the 1M corpus: 239 kB
-/// in 23 requests against 99 kB in 5). The `IS NULL` branches cost nothing
-/// while a file holds no NULL bound — the row groups' null counts prune them
-/// whole — which is every file written today.
+/// in 23 requests against 99 kB in 5, on a field with no open value at all).
+/// The second branch finds the open rows by `open_ends > 0`: that column leads
+/// the store's sort, so its min/max prune the branch to the row groups that
+/// hold open rows — none, for a field without any.
 fn ordered_range_sql(head: &str, col: &str, node: &StaticNode, lo: i64, hi: i64) -> String {
     let n = sql_lit(&node.nodeid);
     if !is_dated(node) {
@@ -2240,10 +2241,8 @@ fn ordered_range_sql(head: &str, col: &str, node: &StaticNode, lo: i64, hi: i64)
         "{head} FROM (\
          SELECT {col} FROM ordered_index WHERE node_id = '{n}' AND q_lo <= {hi} AND q_hi >= {lo} \
          UNION ALL \
-         SELECT {col} FROM ordered_index WHERE node_id = '{n}' AND q_lo IS NULL \
-           AND (q_hi IS NULL OR q_hi >= {lo}) \
-         UNION ALL \
-         SELECT {col} FROM ordered_index WHERE node_id = '{n}' AND q_hi IS NULL AND q_lo <= {hi}\
+         SELECT {col} FROM ordered_index WHERE node_id = '{n}' AND open_ends > 0 \
+           AND (q_lo IS NULL OR q_lo <= {hi}) AND (q_hi IS NULL OR q_hi >= {lo})\
          ) o"
     )
 }

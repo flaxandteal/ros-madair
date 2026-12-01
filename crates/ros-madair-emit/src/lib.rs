@@ -3,7 +3,7 @@
 //! vocabularies into the DuckDB+Parquet substrate —
 //!
 //!   tiles_<slug>.parquet   — one row per tile; promoted typed columns
-//!                            (concept_id / q_ordered / geo_*) whose row-group
+//!                            (concept_id / q_lo, q_hi / geo_*) whose row-group
 //!                            min/max stats are the zone-map; a `data` JSON
 //!                            column carries the hydration payload
 //!   edges_<slug>.parquet   — one row per link target (the columnar edge table

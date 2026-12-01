@@ -244,6 +244,19 @@ fn open(head: &Path) -> DuckReader {
 /// Rows of an ordered store, read straight from the file.
 fn ordered_rows(head: &Path) -> Vec<(String, String, Option<i64>, Option<i64>, bool, bool)> {
     let con = duckdb::Connection::open_in_memory().unwrap();
+    // `open_ends` says exactly which bound is NULL, on every row.
+    let wrong: i64 = con
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM read_parquet('{}') \
+                 WHERE open_ends IS DISTINCT FROM (q_lo IS NULL)::INTEGER + 2 * (q_hi IS NULL)::INTEGER",
+                head.join("ordered_*.parquet").display()
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(wrong, 0, "open_ends must mirror the NULL bounds");
     let mut st = con
         .prepare(&format!(
             "SELECT resource_id, node_id, q_lo, q_hi, approximate, uncertain \
@@ -649,18 +662,18 @@ fn an_offline_slice_carries_the_bounds() {
     assert_eq!(ordered_rows(layer), ordered_rows(&head));
 }
 
-/// Open ends across row groups. NULLs sort last within a node, so an open-START
-/// row sits in the node's LAST row group, whose `q_lo` min/max describe late
-/// dates only: a min/max test for an early range would skip that row group. The
-/// compiler fetches open-bound rows by their own `IS NULL` branches, which
-/// prune on the null count instead. 20,000 values is three row groups of 8192.
+/// Open ends across row groups. A node's open rows sort after its closed ones,
+/// so an open-START row sits in the node's LAST row group, whose `q_lo` min/max
+/// describe late dates only: a min/max test for an early range would skip that
+/// row group. The compiler fetches open-bound rows by their own branch, found
+/// by `open_ends > 0`. 20,000 values is three row groups of 8192.
 #[test]
 fn an_open_bound_is_not_pruned_away_by_the_row_group_statistics() {
     let n = 20_000usize;
     let year4 = |y: i64| format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs());
     let mut values: Vec<String> = (0..n).map(|i| year4(-2000 + (i as i64 * 3000) / n as i64)).collect();
     // A handful of open values, scattered through the ingest order.
-    for (i, v) in [(17, "../-1950"), (5_003, "0990/.."), (9_999, "../0500"), (15_000, "-1990/.."), (19_998, "../-1999")] {
+    for (i, v) in [(17, "../-1950"), (5_003, "0990/.."), (9_999, "../0500"), (15_000, "0100/.."), (19_998, "../-1999")] {
         values[i] = v.to_string();
     }
     let leaked: Vec<&'static str> = values.iter().map(|v| &*Box::leak(v.clone().into_boxed_str())).collect();
@@ -691,6 +704,19 @@ fn an_open_bound_is_not_pruned_away_by_the_row_group_statistics() {
     let with_nulls: Vec<_> = groups.iter().filter(|g| g.1 > 0).collect();
     assert_eq!(with_nulls.len(), 1, "{groups:?}");
     assert_eq!(with_nulls[0].1, 3, "three open starts");
+    // ...and `open_ends` is what finds that row group: its maximum is above 0 there only.
+    let open_groups: Vec<i64> = con
+        .prepare(&format!(
+            "SELECT row_group_id FROM parquet_metadata('{}') \
+             WHERE path_in_schema = 'open_ends' AND CAST(stats_max AS INTEGER) > 0 ORDER BY 1",
+            file.display()
+        ))
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(open_groups, vec![with_nulls[0].0], "{groups:?}");
     assert!(
         with_nulls[0].2.unwrap() > lower("-1900"),
         "the row group holding the open starts has a q_lo minimum after the range queried below: {groups:?}"
