@@ -272,6 +272,15 @@ A port of the spike's "C lexical + hierarchy" (`bench/terms/run.py`,
 - **Leaf** = best over the candidate's labels of weight × score; a preferred
   label weighs 1.0, every other kind (alternative, hidden, alias, ontology
   label) 0.95.
+- **Hidden labels are for matching, not display.** A hidden label (a known
+  misspelling or legacy name) is matched and weighted as an alternative label
+  is, and `matched` reports it as `hidden label "<text>"`. It is never a
+  term's display label: `Index::label` is the first preferred label, else the
+  first label that is not hidden, else the id, and every `label`, path, facet
+  bucket and `browse` listing goes through it (or through the catalogue's
+  `label`, which holds preferred labels only). A term whose only label is
+  hidden is shown by its id. A hidden label has a `label`-channel vector like
+  any other label string, so it is matched by meaning too.
 - **Context** = best over ALL ancestors (every parent chain) of decay × match
   of the hint against the ancestor's preferred label, where match is the
   lexical score or 0.9 × the share of the hint's content words the label
@@ -876,7 +885,12 @@ loading. What it still loses is in the table. Hidden labels are parsed and then
 dropped, because `RdmConcept` (which the labels are written from) has no field
 for them; they never arrived through the `RdmCollection` form either. A second
 scope note in one language is dropped the same way. Both are asked of alizarin
-in `docs/alizarin-handoff-edtf-skos.md`, section 9.
+in `docs/alizarin-handoff-edtf-skos.md`, section 9. The emitter does not read
+them off `SkosConcept` instead: carrying them is alizarin's change. RM is ready
+for it — the emitter has one place a concept's hidden labels are read
+(`hidden_labels_of`, `ros-madair-emit/src/labels.rs`, which returns none
+today), and the rows it would produce are already handled by the tier cut, the
+layer composition and the resolver.
 `bench/terms/aat_to_head_input.py` writes the AAT extract as `SkosCollection`
 JSON. Collection-level alternative labels and scope notes do arrive and are not
 emitted (no kind for them).

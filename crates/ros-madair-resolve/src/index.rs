@@ -16,7 +16,9 @@ pub enum LabelKind {
     Preferred,
     /// An alternative label.
     Alternative,
-    /// A hidden label (a known misspelling or legacy form).
+    /// A hidden label (a known misspelling or legacy form): matched, and
+    /// weighted, as an alternative label is; never an item's display label
+    /// ([`Index::label`]).
     Hidden,
     /// A schema alias or slug.
     Alias,
@@ -330,14 +332,16 @@ impl Index {
         self.has_notes
     }
 
-    /// The display label: the first preferred label, else the first label, else
-    /// the id.
+    /// The display label: the first preferred label, else the first label that
+    /// is not hidden, else the id. A [`LabelKind::Hidden`] label is matched
+    /// against a guess like any other secondary label and is NEVER the display
+    /// label: an item whose only labels are hidden is shown by its id.
     pub fn label(&self, i: usize) -> &str {
         let item = &self.items[i];
         item.labels
             .iter()
             .find(|l| l.kind == LabelKind::Preferred)
-            .or(item.labels.first())
+            .or_else(|| item.labels.iter().find(|l| l.kind != LabelKind::Hidden))
             .map(|l| l.text.as_str())
             .unwrap_or(item.id.as_str())
     }

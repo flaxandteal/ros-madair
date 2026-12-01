@@ -1298,3 +1298,206 @@ fn the_brief_source_keeps_what_qualifies_one_answer() {
     let list = ros_madair_mcp::tools::tool_list(false).to_string();
     assert!(list.len() < 13_300, "tools/list is {} bytes", list.len());
 }
+
+/// A layer whose only content is a `concept_labels.parquet` of `hidden` rows
+/// (`(collection, concept, lang, text)`): the rows a head will carry itself
+/// once its vocabulary source delivers `skos:hiddenLabel`.
+fn hidden_labels_layer(tag: &str, rows: &[(&str, &str, &str, &str)]) -> std::path::PathBuf {
+    let dir = scratch(tag);
+    let values = rows
+        .iter()
+        .map(|(coll, concept, lang, text)| format!("('{concept}','{coll}','{lang}','hidden','{text}')"))
+        .collect::<Vec<_>>()
+        .join(",");
+    duckdb::Connection::open_in_memory()
+        .unwrap()
+        .execute_batch(&format!(
+            "COPY (SELECT * FROM (VALUES {values}) t(concept_id, collection_id, lang, kind, text) \
+             ORDER BY collection_id, concept_id) TO '{}' (FORMAT PARQUET)",
+            dir.join("concept_labels.parquet").display()
+        ))
+        .unwrap();
+    dir
+}
+
+/// Every place in `v` where a string holds one of `tokens`, as a JSON path —
+/// keys too.
+fn mentions(v: &Value, tokens: &[&str], at: &str, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if tokens.iter().any(|t| s.contains(t)) => out.push(format!("{at} = {s:?}")),
+        Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| mentions(x, tokens, &format!("{at}[{i}]"), out)),
+        Value::Object(o) => {
+            for (k, x) in o {
+                if tokens.iter().any(|t| k.contains(t)) {
+                    out.push(format!("{at}.{k} (key)"));
+                }
+                mentions(x, tokens, &format!("{at}.{k}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// **Hidden labels** (known misspellings, legacy names) are for MATCHING. A
+/// guess that is one resolves as it would through an alternative label and the
+/// answer says a hidden label matched; a hidden label is never what a term is
+/// called: not a slot's or a candidate's `label`, not a path, not a facet
+/// bucket, not a `browse` listing, not a record.
+#[test]
+fn a_hidden_label_resolves_a_guess_and_is_never_shown_as_a_label() {
+    const HIDDEN: [&str; 5] = ["goold", "sylver", "stoan", "mettle", "auld"];
+    let overlay = hidden_labels_layer(
+        "hidden-labels",
+        &[
+            (C_MATERIALS, GOLD_METAL, "en", "goold"),
+            (C_MATERIALS, SILVER, "en", "sylver"),
+            (C_MATERIALS, STONE, "en", "stoan"),
+            (C_MATERIALS, METAL, "en", "mettle"),
+            // One misspelling two terms share.
+            (C_MATERIALS, GOLD_METAL, "en", "auld"),
+            (C_MATERIALS, GOLD_PLASTIC, "en", "auld"),
+        ],
+    );
+    let (head, graphs) = base().clone();
+    let s = Session::open(&Config {
+        layers: vec![head, overlay],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    let plain = open(base());
+
+    // Resolved through the hidden label, to what the alternative label gives.
+    let by = |s: &Session, guess: &str| {
+        ok(s, "query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": guess}}}}))
+    };
+    let v = by(&s, "goold");
+    let via_alt = by(&s, "aurum");
+    assert_eq!(v["count"], 1, "{v}");
+    assert_eq!(ids(&v), ids(&via_alt));
+    assert_eq!(v["resolved_as"]["where"], via_alt["resolved_as"]["where"]);
+    let slot_of = |v: &Value| v["resolved_as"]["slots"].as_array().unwrap().iter().find(|x| x["slot"] == "where.concept.value").unwrap().clone();
+    let (hid, alt) = (slot_of(&v), slot_of(&via_alt));
+    assert_eq!(hid["id"], GOLD_METAL);
+    assert_eq!(hid["label"], "gold");
+    assert_eq!(hid["path"], "Materials > metal > gold");
+    assert_eq!(hid["matched"], "hidden label \"goold\" (declared+observed)", "{hid}");
+    assert_eq!(alt["matched"], "alternative label \"aurum\" (declared+observed)", "{alt}");
+    // Apart from saying what matched, the two slots are the same.
+    for key in ["id", "label", "path", "records"] {
+        assert_eq!(hid[key], alt[key], "{key}");
+    }
+    // The only mentions of the hidden label in the whole answer: the caller's
+    // own guess, echoed, and `matched`.
+    let mut found = Vec::new();
+    mentions(&v, &HIDDEN, "", &mut found);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().any(|f| f.contains(".guess = \"goold\"")), "{found:?}");
+    assert!(found.iter().any(|f| f.contains(".matched = ")), "{found:?}");
+    // Without the layer the guess does not resolve that way.
+    let none = by(&plain, "goold");
+    let mut found = Vec::new();
+    mentions(&none, &["hidden label"], "", &mut found);
+    assert!(found.is_empty(), "{found:?}");
+
+    // A hidden label two terms share: a choice, each candidate under its own name.
+    let v = by(&s, "auld");
+    let pending = slot(&v, "where.concept.value");
+    assert_eq!(candidate_ids(pending), {
+        let mut want = vec![GOLD_METAL.to_string(), GOLD_PLASTIC.to_string()];
+        want.sort();
+        want
+    });
+    for c in pending["candidates"].as_array().unwrap() {
+        assert_eq!(c["label"], "gold", "{c}");
+        assert!(c["matched"].as_str().unwrap().starts_with("hidden label \"auld\""), "{c}");
+        let mut found = Vec::new();
+        let mut rest = c.clone();
+        rest.as_object_mut().unwrap().remove("matched");
+        mentions(&rest, &HIDDEN, "", &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    // Nothing that LISTS or DISPLAYS terms shows one, and each answer is what
+    // the head without the hidden labels gives.
+    let stone_site = json!({"model": "site", "where": {"concept": {"path": "material", "value": STONE}}});
+    for (tool, args) in [
+        ("overview", json!({})),
+        ("browse", json!({"model": "site"})),
+        ("browse", json!({"model": "site", "field": "material"})),
+        ("browse", json!({"model": "site", "field": "material", "concept": METAL})),
+        ("browse", json!({"model": "site", "field": "material", "concept": GOLD_METAL})),
+        ("query", json!({"model": "site", "count_only": true, "facets": [{"concept": {"field": "material"}}]})),
+        ("query", json!({"model": "site", "count_only": true, "facets": [{"concept": {"field": "material", "rollup": true}}]})),
+        ("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": METAL}}})),
+        ("query", stone_site),
+        ("get", json!({"id": site(1)})),
+        ("get", json!({"id": site(3)})),
+        ("find", json!({"name": "Gold Hall"})),
+    ] {
+        let v = match call(&s, tool, args.clone()) {
+            Ok(v) => v,
+            Err(e) => panic!("{tool} {args}: {e}"),
+        };
+        let mut found = Vec::new();
+        mentions(&v, &HIDDEN, "", &mut found);
+        assert!(found.is_empty(), "{tool} {args}: {found:?}");
+        let mut want = call(&plain, tool, args.clone()).unwrap();
+        let mut got = v;
+        // The layer stack differs (`source`, and the note that counts are of
+        // the layers composed); nothing else may.
+        for x in [&mut want, &mut got] {
+            if let Some(o) = x.as_object_mut() {
+                o.remove("source");
+                o.remove("counts");
+            }
+        }
+        assert_eq!(got, want, "{tool} {args}");
+    }
+    // Browsing TO a term by its hidden label: found, shown under its name.
+    let v = ok(&s, "browse", json!({"model": "site", "field": "material", "concept": {"guess": "mettle"}}));
+    assert_eq!(v["concept"]["id"], METAL);
+    assert_eq!(v["concept"]["label"], "metal");
+    let kids: Vec<&str> = v["narrower"].as_array().unwrap().iter().map(|k| k["label"].as_str().unwrap()).collect();
+    assert_eq!(kids, ["gold", "silver", "bronze"]);
+    let mut found = Vec::new();
+    mentions(&v, &HIDDEN, "", &mut found);
+    assert!(found.iter().all(|f| f.contains("matched")), "{found:?}");
+
+    // A term whose ONLY label is a hidden one has no display label: it is
+    // shown by its id wherever it is named, listed or echoed, and the hidden
+    // label still finds it.
+    const GHOST: &str = "c0000000-0000-4000-8000-0000000000fe";
+    let overlay = hidden_labels_layer("hidden-only", &[(C_MATERIALS, GHOST, "en", "ghostname")]);
+    let (head, graphs) = base().clone();
+    let s = Session::open(&Config {
+        layers: vec![head, overlay],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    for (tool, args) in [
+        ("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": GHOST}}})),
+        ("browse", json!({"model": "site", "field": "material"})),
+        ("browse", json!({"model": "site", "field": "material", "limit": 50})),
+        ("browse", json!({"model": "site", "field": "material", "concept": GHOST})),
+        ("overview", json!({})),
+    ] {
+        let v = ok(&s, tool, args.clone());
+        let mut found = Vec::new();
+        mentions(&v, &["ghostname"], "", &mut found);
+        assert!(found.is_empty(), "{tool} {args}: {found:?}");
+    }
+    let v = ok(&s, "browse", json!({"model": "site", "field": "material", "limit": 50}));
+    let ghost = v["top"].as_array().unwrap().iter().find(|t| t["id"] == GHOST).expect("listed");
+    assert!(ghost.get("label").is_none(), "no name to show, so none is given: {ghost}");
+    let v = by(&s, "ghostname");
+    let found_slot = slot_of(&v);
+    assert_eq!(found_slot["id"], GHOST);
+    assert!(found_slot["label"].is_null() || found_slot["label"] == GHOST, "{found_slot}");
+    assert!(found_slot["matched"].as_str().unwrap().starts_with("hidden label \"ghostname\""), "{found_slot}");
+}

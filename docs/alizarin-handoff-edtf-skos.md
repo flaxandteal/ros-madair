@@ -5,7 +5,7 @@
 **Status:** both done in alizarin **2.0.0-alpha.153** (tag `v2.0.0-alpha.153`, commit `96770f1`); see
 section 6 for the reply. RM does not edit alizarin; it consumes published crates. Open asks:
 section 7 (`skos:definition`), section 8 (optional label shapes) and section 9 (hidden labels
-and further scope notes through `RdmConcept`).
+on `RdmConcept`, which RM waits for rather than reading `SkosConcept` itself; further scope notes).
 **How this was established:** by reading `alizarin-core` 2.0.0-alpha.152 as published on
 crates.io. Where a behaviour is stated below as "by reading", nobody has run that value through
 the function; treat it as a test to write first.
@@ -407,7 +407,8 @@ Answering the question in 6.2. **Status:** asked, not started.
 
 ## 9. RM retired its `RdmCollection` loader (1 Dec 2026): what still does not arrive
 
-**Status:** RM's side done; the ask below is new and not started.
+**Status:** RM's side done, including everything downstream of the cache for hidden labels
+(9.3); the ask in 9.3 is alizarin's, and not started.
 
 ### 9.1 What RM did
 
@@ -443,37 +444,105 @@ moves.
 field for them either, so they never reached an RM head by any route. That is the gap that
 remains, and it is now the only route's gap.
 
-### 9.3 The ask: carry hidden labels (and every scope note) as far as `RdmConcept`
+### 9.3 The ask: carry hidden labels as far as `RdmConcept`
 
-At alpha.153 `SkosConcept` has `hidden_labels` (and `scope_notes` as a list per language), filled
-from XML and from JSON. `rdm_cache::skos_to_rdm_collection` then:
+**Status:** not started in alizarin. RM does not work round it: the emitter writes labels from
+the `RdmCache` and from nothing else, and it does not read hidden labels off `SkosConcept`
+itself. Until alizarin carries them, **no RM head has a `hidden` row from its vocabulary source**.
 
-- copies `alt_labels` (values only);
-- keeps the **first** `scope_notes` entry per language;
-- **drops `hidden_labels`**: `RdmConcept` has no field for them (6.2: "The RDM form has no hidden
-  labels").
+#### What alizarin 2.0.0-alpha.153 does today (read in the published source, and run)
 
-RM writes `concept_labels.parquet` from the `RdmCache`, so a `skos:hiddenLabel` in the source is
-parsed and then lost, and so is a second scope note in one language. RM's labels file has had a
-`hidden` kind since format 7 (known misspellings and legacy forms: matched, never displayed);
-today only a hand-made labels-only overlay can fill it.
+| step | where | hidden labels |
+|---|---|---|
+| SKOS RDF/XML → `SkosConcept` | `skos.rs`: the triple handler collects `skos:hiddenLabel` with `skos:prefLabel` / `skos:altLabel` (`SKOS_HIDDEN_LABEL`), and the concept builder files them under `hidden_labels` by language, in document order, ids as a prefLabel's | **parsed** |
+| `SkosCollection` JSON → `SkosConcept` | serde: `hiddenLabels`, `{lang: [{id, value}]}`, `#[serde(default, skip_serializing_if = "HashMap::is_empty")]` | **parsed** (any other shape rejects the whole collection, section 8) |
+| `SkosConcept` → SKOS XML | `skos.rs`, the writer of `altLabel` / `hiddenLabel` / `scopeNote` | written |
+| `SkosConcept` → `RdmConcept` | `rdm_cache::skos_to_rdm_collection` copies `alt_labels` (values) and the first `scope_notes` entry per language | **dropped**: `RdmConcept` has no field |
+| `RdmConcept` → `SkosConcept` | `rdm_cache::rdm_to_skos_collection_excluding` | `hidden_labels: HashMap::new()` |
 
-Please:
+RM pins the first two rows and the drop in `ros-madair-emit/tests/concept_labels.rs`
+(`what_each_input_form_delivers`): a `skos:hiddenLabel` on an XML concept and a `hiddenLabels`
+entry on a JSON one are both on the `SkosConcept` alizarin's loader returns, and neither is in
+the head. alizarin's own test says the same of the round trip ("hidden labels the cache doesn't
+keep").
 
-1. Add `hidden_labels` to `RdmConcept` (`hiddenLabels`, `HashMap<String, Vec<String>>` like
-   `altLabels`; `#[serde(default, skip_serializing_if = "HashMap::is_empty")]` so existing RDM
-   output is unchanged), filled by `skos_to_rdm_collection` and given back by
-   `rdm_to_skos_collection` with derived ids, as alternative labels are.
-2. **Do not index hidden labels for label lookup** (`RdmCollection::index_label`,
+So both input paths already do their part. The one missing piece is the **concept model the
+cache holds**.
+
+#### What is asked
+
+1. **`RdmConcept.hidden_labels`**, shaped and serialised exactly as `alt_labels` is on the same
+   struct, plus the skip that keeps existing RDM JSON byte-identical:
+
+   ```rust
+   /// Hidden labels by language code (`skos:hiddenLabel`): matched, never displayed.
+   #[serde(
+       default,
+       rename = "hiddenLabels",
+       skip_serializing_if = "HashMap::is_empty",
+       serialize_with = "crate::sorted_serde::sorted_map"
+   )]
+   pub hidden_labels: HashMap<String, Vec<String>>,
+   ```
+
+   Strings, not `SkosValue`s, as `alt_labels` is: RM writes a hidden row with no value id (it is
+   not a value a tile may store), so the ids are not needed downstream.
+2. **`skos_to_rdm_collection` fills it** from `SkosConcept.hidden_labels`, with the mapping it
+   already uses for `alt_labels` (`values.iter().map(|v| v.value.clone())`, per language). That
+   covers the XML and the JSON path at once, since both arrive as `SkosConcept`.
+3. **`rdm_to_skos_collection_excluding` gives it back** (in place of `HashMap::new()`), ids
+   derived as it derives them for alternative labels, so XML → RDM → XML keeps a hidden label.
+4. **Do not index hidden labels for label lookup** (`RdmCollection::index_label`,
    `find_by_label`): a hidden label must not become a way to *write* a value, only to find one.
    If alizarin would rather index them, say so; RM only reads the field.
-3. Either make `RdmConcept.scope_note` hold every note per language, or say that `SkosConcept` is
-   the form to read for them. RM can read `SkosConcept` directly for both points (it holds the
-   parsed collections before it builds the cache) and will do that instead if `RdmConcept` is to
-   stay as it is: one sentence in the reply settles which.
-4. Tests: a concept with a hidden label in XML and in `SkosCollection` JSON → present on
-   `RdmConcept` after `add_from_skos_collections`; absent → RDM JSON unchanged; XML → RDM → XML
-   keeps it; a label lookup by the hidden text does not resolve.
+5. **A way to build an `RdmConcept` that survives a new field.** RM builds `RdmConcept` with a
+   struct literal in three test helpers (`ros-madair-emit/src/{labels,tiervocab,parquet}.rs`);
+   each needs `hidden_labels: HashMap::new()` when the field lands. `#[derive(Default)]` on
+   `RdmConcept` (or a constructor) would make the next added field free. Not required.
+6. Tests: a concept with a hidden label in SKOS XML and in `SkosCollection` JSON → on
+   `RdmConcept.hidden_labels` after `RdmCache::add_from_skos_collections`; a concept without →
+   its RDM JSON unchanged; XML → RDM → XML keeps it; `find_by_label` on the hidden text does not
+   resolve.
+
+Still open beside it, unchanged: `RdmConcept.scope_note` keeps the **first** scope note per
+language, so a second one in the same language is lost the same way. Either make it hold every
+note, or say that it will not; RM does not read `SkosConcept` for that either.
+
+#### What RM does with them, and what it takes to pick them up
+
+Downstream of the cache everything is in place and tested with hidden rows supplied at the
+narrowest seam after alizarin's types:
+
+- **The pick-up is one function body**: `hidden_labels_of` in
+  `crates/ros-madair-emit/src/labels.rs`. It is the only place a concept's hidden labels are
+  read; today it returns none. With the field above it becomes the flattening
+  `build_concept_labels` already does for `alt_labels`:
+
+  ```rust
+  concept.hidden_labels.iter().flat_map(|(lang, texts)| texts.iter().map(move |t| (lang.clone(), t.clone()))).collect()
+  ```
+
+  plus the pin bump (exact `=` pins, workspace `Cargo.toml`) and, unless point 5 is taken, the
+  three test literals. No schema change, no `FORMAT_VERSION` change: `hidden` has been a `kind`
+  of `concept_labels.parquet` since format 7.
+- **Emit.** Each becomes a `hidden` row of `concept_labels.parquet` (same columns as `alt`; no
+  `value_id`), sorted after the concept's `alt` rows, one per distinct text. The rows hang off
+  the catalogue rows like every other kind, so a **tiered** head drops a cut concept's hidden
+  labels with the concept (unit-tested with a sentinel: absent from the rows and from the
+  written file). A source with no hidden label gives the same bytes as today (the existing
+  pinned snapshot ids did not move when the seam was added).
+- **Layers.** `alt` and `hidden` rows are the union over layers; a higher layer cannot remove
+  one (`ros-madair-compile`, `concept_labels`; the wasm `conceptLabelsViewSql` is the same SQL).
+- **Resolve.** A guess is matched against a hidden label exactly as against an alternative one
+  (same weight, 0.95 of a preferred label) and the answer's `matched` says
+  `hidden label "<text>"`. A hidden label is never what a term is *called*: not a slot's or a
+  candidate's `label`, not a path, not a facet bucket, not a `browse` listing, not a hydrated
+  record. A term whose only label is hidden is shown by its id.
+- **Term vectors.** A hidden label gets a `label`-channel vector, as an alternative label does
+  (one per distinct string), so it can also be matched by meaning.
+
+Every snapshot id of a head whose source states hidden labels will change on that bump
+(`concept_labels.parquet` gains rows); a head whose source states none will not.
 
 ### 9.4 Section 8 again, from the other side
 

@@ -227,7 +227,19 @@ Not a format change, but re-emitting brings it:
   and scope notes into a head before alizarin 153; the SKOS forms now carry them. Converted,
   a head is byte-identical except that a collection's own label row in
   `concept_labels.parquet` has `lang = 'en'` where the bare `name` gave `''`.
-- **Hidden labels** (`skos:hiddenLabel`) still do not reach a head from any input form.
+- **Hidden labels** (`skos:hiddenLabel`) are **not yet carried** from any input form, pending
+  alizarin: 153 parses them (SKOS XML and `SkosCollection` JSON) but its concept cache, which
+  the emitter writes labels from, has no field for them
+  (`docs/alizarin-handoff-edtf-skos.md`, section 9). When an alizarin release carries them, a
+  re-emitted head whose source states any will gain `kind = 'hidden'` rows in
+  `concept_labels.parquet`: same columns as `alt`, `value_id` NULL, no format change, and a new
+  snapshot id for that head only. A `hidden` row can already reach you from a labels-only
+  overlay layer, so the rule holds today: **match against hidden labels, never display one**.
+  If you pick a term's display label from the `concept_labels` view yourself, take `pref`, else
+  `alt`, never `hidden` (a term with nothing else has no name; show its id). The MCP server
+  does this: a guess equal to a hidden label resolves as through an alternative one and
+  `matched` reads `hidden label "…"`; `label`, paths, facet buckets and `browse` listings never
+  show one. The catalogue's `label` column, which facets and hydration read, never holds one.
 
 ## Also since: the unfiltered facet takes its base set from the entry table by default
 
