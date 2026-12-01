@@ -1,0 +1,102 @@
+# Guesses with NO right answer in the vocabulary (classes `none-*`) or in the
+# schema (classes `s-none-*`): what a server should answer "nothing close" to.
+#
+# Format:  class | query | context |
+#   (the fourth column, the target, is empty on every row)
+#
+# NOT part of the term-resolution spike. Added with the similarity floor
+# (docs/design/term-vectors.md, "Saying nothing close"), by its author (a
+# language model), AFTER the fault it measures was known (`perspex` listing
+# perspiration, peroba, persimmon). So these are written to the fault: read the
+# rates on them as "does the floor do what it was built for", not as a blind
+# measurement. Each row was checked to share no label with the vocabulary
+# (bench/terms/data/aat_materials_colors.jsonl.gz: materials and colours) or no
+# field name with bench/terms/data/schema.jsonl. Not edited after the first run.
+#
+# Classes:
+#   none-name     a personal name
+#   none-coined   a made-up word shaped like a trade name or a mineral: the
+#                 model has no whole-word knowledge of it, as with `perspex`
+#   none-word     a real word, well known to the model, outside the domain
+#   none-para     a description of something that is not a material or colour
+#   s-none-word   a field nobody modelled, by name
+#   s-none-para   the same, described
+#   s-none-coined a made-up word or a personal name
+
+# ---------------------------------------------------------------- none-name
+none-name | Sable Wren ||
+none-name | Brannoc Thistlewood ||
+none-name | Marguerite Duval ||
+none-name | Oswin Hale ||
+
+# ---------------------------------------------------------------- none-coined
+none-coined | zorblat ||
+none-coined | quendrix ||
+none-coined | flumtor ||
+none-coined | vixolene ||
+none-coined | perdantex ||
+none-coined | glaxomite ||
+none-coined | trennalite ||
+none-coined | duraflexon ||
+none-coined | permatuff ||
+none-coined | silvanex ||
+none-coined | corvathane ||
+
+# ---------------------------------------------------------------- none-word
+none-word | mortgage ||
+none-word | bluetooth ||
+none-word | algorithm ||
+none-word | sonnet ||
+none-word | tuesday ||
+none-word | democracy ||
+none-word | jealousy ||
+none-word | velocity ||
+none-word | archbishop ||
+none-word | parliament ||
+none-word | symphony ||
+none-word | longitude ||
+none-word | baptism ||
+none-word | inheritance ||
+none-word | football ||
+none-word | telescope ||
+none-word | bicycle ||
+none-word | harpsichord ||
+none-word | lighthouse ||
+
+# ---------------------------------------------------------------- none-para
+none-para | the innkeeper ||
+none-para | ruined tower on the hill ||
+none-para | a treaty signed after the war ||
+none-para | person who repairs clocks ||
+none-para | the sound of rain on a roof ||
+none-para | ship that carries passengers across a river ||
+none-para | feeling of regret after a decision ||
+none-para | software for sending messages ||
+none-para | annual festival held in spring ||
+none-para | rule about who inherits the throne ||
+
+# ---------------------------------------------------------------- s-none-word
+s-none-word | blood type ||
+s-none-word | shoe size ||
+s-none-word | wifi password ||
+s-none-word | tax bracket ||
+s-none-word | horoscope sign ||
+s-none-word | credit card number ||
+s-none-word | engine horsepower ||
+s-none-word | boiling point ||
+s-none-word | recipe ingredients ||
+s-none-word | flight number ||
+
+# ---------------------------------------------------------------- s-none-para
+s-none-para | number of goals scored ||
+s-none-para | what the person had for breakfast ||
+s-none-para | orbital period of the planet ||
+s-none-para | frequency the radio station broadcasts on ||
+s-none-para | favourite football team ||
+
+# ---------------------------------------------------------------- s-none-coined
+s-none-coined | zorblat ||
+s-none-coined | quendrix ||
+s-none-coined | Sable Wren ||
+s-none-coined | flumtor ||
+s-none-coined | perdantex ||

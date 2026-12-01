@@ -49,6 +49,7 @@ pub use matcher::{
     Params, Scores, Status, TIE_EPS, TIE_LEAF_SLACK,
 };
 pub use vector::{
-    decide_blended, describe_by_vector, is_description_like, query_texts, shortlist, Evidence,
-    IndexVectors, Offer, QueryVectors, Semantic, Shortlist,
+    decide_blended, describe_by_vector, is_description_like, piece_share, query_texts, shortlist,
+    sift, sift_notes, subword_artefact, Evidence, Floor, IndexVectors, Offer, QueryVectors,
+    Semantic, Shortlist, Withheld, ARTEFACT_SHARE, LEXICAL_FLOOR,
 };

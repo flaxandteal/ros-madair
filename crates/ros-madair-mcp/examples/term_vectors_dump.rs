@@ -16,6 +16,9 @@
 //! | `Q` | a query text for the label channel (float32, the model's label prefix) |
 //! | `D` | a query text for the note channel (float32, the model's note prefix) |
 //!
+//! Every `L` and `Q` text is also written as a `P` line: the word pieces the
+//! model's tokenizer cuts it into (`P<TAB>"text"<TAB>[["per","sp","ex"]]`).
+//!
 //! With `--head`, an `L` or `N` string the head's `terms_vectors.parquet`
 //! carries is READ FROM THAT FILE (through the reader, so the layer rule and
 //! the verify gate apply); only the rest are embedded and quantised here. The
@@ -192,6 +195,25 @@ fn main() {
     for l in lines {
         writeln!(out, "{l}").unwrap();
     }
+    // How the tokenizer cuts each label string and each label-channel query
+    // text into pieces (`P` lines), for the subword-artefact check.
+    let mut cut = 0usize;
+    for (kind, text) in &texts {
+        if !matches!(kind, 'L' | 'Q') {
+            continue;
+        }
+        if let Some(pieces) = embedder.pieces(text) {
+            cut += 1;
+            writeln!(
+                out,
+                "P\t{}\t{}",
+                serde_json::to_string(text).unwrap(),
+                serde_json::to_string(&pieces).unwrap()
+            )
+            .unwrap();
+        }
+    }
+    eprintln!("{}: {cut} texts with their word pieces", args[2]);
     eprintln!(
         "{}: {} from the head, {} embedded; batch {:.2}s",
         args[2],

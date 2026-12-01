@@ -735,7 +735,19 @@ pub fn resolve_field_with(
     if let (GuessKind::Description, Some(s)) = (spec.kind, semantic) {
         // By meaning: field descriptions where the models have them, field
         // names where they do not.
-        let found = s.notes(&index, vectors.as_deref(), &names, &|i| allowed[i], CANDIDATE_CAP);
+        let found = s.described(&index, vectors.as_deref(), &names, &|i| allowed[i], CANDIDATE_CAP);
+        if found.offers.is_empty() && !found.floor.is_none() {
+            log.pending.push(
+                SlotReport::new(slot_path, SlotStatus::Unmatched)
+                    .guess(&names, &[])
+                    .note(format!(
+                        "no field of {scope_names} is close to this description by meaning (nearest similarity {:.2}; this model's floor is {:.2}), so nothing is listed. Describe it another way; `browse` with this model lists every field.",
+                        found.withheld.nearest_note, found.floor.note
+                    )),
+            );
+            return Ok(Pick::Pending);
+        }
+        let found: Vec<Candidate> = found.offers.iter().map(|o| o.candidate).collect();
         log.pending.push(
             SlotReport::new(slot_path, SlotStatus::Described)
                 .guess(&names, &[])
@@ -907,7 +919,8 @@ pub fn resolve_field_with(
                 }, CANDIDATE_CAP)
             });
             let list: Vec<CandidateOut> = match &offers {
-                Some(offers) => offers
+                Some(offered) => offered
+                    .offers
                     .iter()
                     .map(|o| {
                         let c = &o.candidate;
@@ -926,10 +939,11 @@ pub fn resolve_field_with(
             };
             let mut report = SlotReport::new(slot_path, SlotStatus::Unmatched)
                 .guess(&names, &spec.hints())
-                .note(if offers.is_some() {
+                .note(if let Some(offered) = &offers {
                     format!(
-                        "no field of {scope_names} that is {} matches by spelling. Listed: the nearest by spelling and by meaning (\"match\" says which found each); none was chosen for you. `browse` with this model lists every field.",
-                        want.describe()
+                        "no field of {scope_names} that is {} matches by spelling. {} `browse` with this model lists every field.",
+                        want.describe(),
+                        offered.note()
                     )
                 } else {
                     format!(

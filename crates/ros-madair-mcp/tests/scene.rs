@@ -309,6 +309,11 @@ impl Embedder for Thesaurus {
             })
             .collect())
     }
+    /// Words on one axis are at 1.0 (0.97 with an article beside them); two
+    /// unknown words that happen to hash to one spare axis are not a match.
+    fn floors(&self) -> Option<(f32, f32)> {
+        Some((0.9, 0.9))
+    }
 }
 
 fn thesaurus() -> Thesaurus {
@@ -327,40 +332,56 @@ fn vector_head() -> &'static (std::path::PathBuf, std::path::PathBuf) {
 }
 
 #[test]
-fn a_term_reached_by_meaning_adds_candidates_and_never_settles_anything() {
+fn a_term_reached_by_meaning_is_listed_apart_and_never_makes_a_name_a_match() {
     let (head, graphs) = vector_head().clone();
     // No model: "barkeep" is the label of nothing and the name of no one.
     let lexical = open(&[&head], &graphs);
     let v = ok(&lexical, "find", json!({"name": "the barkeep"}));
     assert_eq!(v["status"], "unmatched", "{v}");
-    // With the model its vector is Innkeeper's: both innkeepers are offered,
-    // each marked as found by meaning, and nothing is chosen.
+    assert!(v.get("related_by_meaning").is_none(), "{v}");
+    // With the model its vector is Innkeeper's. No record is NAMED that, so
+    // the answer is still that nothing matches; the two innkeepers are listed
+    // apart, as records of a related kind, each saying which term.
     let mut s = open(&[&head], &graphs);
     assert!(s.enable_vectors(Box::new(thesaurus())).unwrap());
     let v = ok(&s, "find", json!({"name": "the barkeep"}));
-    assert_eq!(v["status"], "candidates", "{v}");
-    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
-    for c in v["candidates"].as_array().unwrap() {
+    assert_eq!(v["status"], "unmatched", "{v}");
+    assert!(v["candidates"].as_array().unwrap().is_empty(), "{v}");
+    let related = &v["related_by_meaning"];
+    assert!(related["note"].as_str().unwrap().starts_with("NOT matches for the name"), "{v}");
+    assert_eq!(names(&related["records"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    for c in related["records"].as_array().unwrap() {
         assert_eq!((&c["match"], &c["matched"]), (&json!("concept-vector"), &json!("Innkeeper")), "{v}");
     }
-    // `scene` packs nothing for it either.
+    assert!(v["next"].as_str().unwrap().contains("related KIND only"), "{v}");
+    // `scene` packs nothing for it either, and says the same.
     let v = ok(&s, "scene", json!({"about": "the barkeep"}));
     assert!(v["entities"].as_array().unwrap().is_empty(), "{v}");
-    assert_eq!(v["unresolved"][0]["status"], "candidates", "{v}");
+    assert_eq!(v["unresolved"][0]["status"], "unmatched", "{v}");
+    assert!(v["unresolved"][0].get("candidates").is_none(), "{v}");
+    assert_eq!(v["unresolved"][0]["related_by_meaning"].as_array().unwrap().len(), 2, "{v}");
+    // A name that is near no term and spells nothing: nothing at all. And a
+    // name that IS a record's gains no unrelated record through a term that
+    // is merely the nearest (under the floor, nothing is near).
+    let v = ok(&s, "find", json!({"name": "Orla Venn"}));
+    assert_eq!(v["status"], "unmatched", "{v}");
+    assert!(v["candidates"].as_array().unwrap().is_empty() && v.get("related_by_meaning").is_none(), "{v}");
+    let v = ok(&s, "find", json!({"name": "Sable Wren"}));
+    assert_eq!(v["status"], "unique", "{v}");
+    assert!(v.get("related_by_meaning").is_none(), "{v}");
     // A vector neither grants nor takes away what spelling settles: the exact
-    // name is unique with the channel on, and a candidate found by meaning
-    // comes after every candidate found by spelling.
+    // name is unique with the channel on, and a record reached by meaning is
+    // never among the candidates.
     let v = ok(&s, "find", json!({"name": "Brannoc Reed"}));
     assert_eq!(v["status"], "unique", "{v}");
     let v = ok(&s, "find", json!({"name": "spire"}));
-    assert_eq!(v["status"], "candidates", "{v}");
-    assert!(v["candidates"].as_array().unwrap().iter().all(|c| c["match"] == "concept-vector"), "{v}");
-    assert_eq!(names(&v["candidates"]), ["Cael Tower", "Greywatch"], "{v}");
+    assert_eq!(v["status"], "unmatched", "{v}");
+    assert_eq!(names(&v["related_by_meaning"]["records"]), ["Cael Tower", "Greywatch"], "{v}");
     let v = ok(&s, "find", json!({"name": "Greywatch spire"}));
     let list = v["candidates"].as_array().unwrap();
     assert_eq!(list[0]["name"], "Greywatch", "{v}");
-    assert_ne!(list[0]["match"], "concept-vector", "{v}");
-    assert_eq!(list.last().unwrap()["match"], "concept-vector", "{v}");
+    assert!(list.iter().all(|c| c["match"] != "concept-vector"), "{v}");
+    assert!(names(&v["related_by_meaning"]["records"]).contains(&"Cael Tower".to_string()), "{v}");
 }
 
 // ----------------------------------------------------------------- scene

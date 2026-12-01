@@ -22,6 +22,7 @@ pub struct OnnxEmbedder {
     tokenizer: Tokenizer,
     session: Mutex<Session>,
     takes_token_types: bool,
+    floors: Option<(f32, f32)>,
 }
 
 impl OnnxEmbedder {
@@ -71,6 +72,16 @@ impl OnnxEmbedder {
             tokenizer,
             session: Mutex::new(session),
             takes_token_types,
+            floors: match (config.floor_label, config.floor_note) {
+                (Some(l), Some(n)) => Some((l, n)),
+                (None, None) => None,
+                _ => {
+                    return Err(format!(
+                        "{}: give both floor_label and floor_note, or neither",
+                        config_path.display()
+                    ))
+                }
+            },
         };
         // The vector length is whatever the model gives.
         let probe = me.run(&["dimension probe"])?;
@@ -183,5 +194,31 @@ impl Embedder for OnnxEmbedder {
 
     fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         self.run(texts)
+    }
+
+    fn floors(&self) -> Option<(f32, f32)> {
+        self.floors
+    }
+
+    /// Per word of `text`, the tokenizer's pieces as substrings of the text
+    /// (from the offsets, so the answer does not depend on how a tokenizer
+    /// marks a continuation: `##ex`, `▁per`).
+    fn pieces(&self, text: &str) -> Option<Vec<Vec<String>>> {
+        let encoding = self.tokenizer.encode(text, false).ok()?;
+        let mut words: Vec<Vec<String>> = Vec::new();
+        let mut last: Option<u32> = None;
+        for (word, (from, to)) in encoding.get_word_ids().iter().zip(encoding.get_offsets()) {
+            let Some(word) = word else { continue };
+            let piece = text.get(*from..*to)?.trim();
+            if piece.is_empty() {
+                continue;
+            }
+            if last != Some(*word) {
+                words.push(Vec::new());
+                last = Some(*word);
+            }
+            words.last_mut()?.push(piece.to_string());
+        }
+        Some(words)
     }
 }
