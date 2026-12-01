@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""replay.py <new ros-madair-mcp> <out dir> [run ...]
+"""replay.py <new ros-madair-mcp> <out dir> [--signed <dir> <key>] [run ...]
 
 Replay the logged calls of the blind re-run (`rm-bench-data/blind-rerun/runs/
 <run>/calls.jsonl`, written by `kb.py`) against another server binary, one
@@ -12,6 +12,14 @@ A run that used `--memory` is replayed into a fresh memory directory seeded
 with the logged run's `layer.json` (the id namespace), so the ids of
 remembered tiles and records are the logged ones and later calls that name
 them still do.
+
+The logged heads are unsigned (all but `city`), and a server never abbreviates
+the `source` of a layer that is not verified. `--signed <dir> <key>` replays
+against SIGNED copies of the same heads instead: every `--layer` under the
+blind-rerun directory is copied to <dir> and signed with <key> (made if
+absent) by the `ros-madair-emit` beside the server binary, and a memory layer
+is signed with the same key. The answers are the same; what changes is that
+the stack is verified, as a published one is.
 
 Writes <out>/<run>.calls.jsonl (the new answers), <out>/replay.json and
 <out>/replay.md.
@@ -126,8 +134,27 @@ def main():
         print(__doc__)
         sys.exit(2)
     binp, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    want = set(sys.argv[3:])
+    rest = sys.argv[3:]
+    signed = key = None
+    if rest[:1] == ["--signed"]:
+        signed, key, rest = os.path.abspath(rest[1]), os.path.abspath(rest[2]), rest[3:]
+    want = set(rest)
     os.makedirs(out, exist_ok=True)
+    copies = {}
+
+    def signed_copy(layer):
+        """A signed copy of `layer` under <signed>, made once."""
+        if os.path.exists(os.path.join(layer, "attestations.json")):
+            return layer  # already signed (`city`)
+        if layer not in copies:
+            to = os.path.join(signed, os.path.relpath(layer, B))
+            shutil.rmtree(to, ignore_errors=True)
+            shutil.copytree(layer, to)
+            emit = os.path.join(os.path.dirname(binp), "ros-madair-emit")
+            subprocess.run([emit, "sign", to, key], check=True, capture_output=True)
+            copies[layer] = to
+        return copies[layer]
+
     table, lines = [], []
     for run, nq in RUNS:
         if want and run not in want:
@@ -143,6 +170,12 @@ def main():
                 os.makedirs(new)
                 shutil.copy(os.path.join(old, "layer.json"), new)
                 args[i + 1] = new
+                if signed:
+                    args += ["--memory-key", key]
+            if signed:
+                for i, a in enumerate(args[:-1]):
+                    if a == "--layer" and args[i + 1].startswith(B + "/"):
+                        args[i + 1] = signed_copy(args[i + 1])
             bases[base] = args
         logged = [json.loads(l) for l in open(f"{B}/runs/{run}/calls.jsonl")]
         rows, changed = [], []
