@@ -18,6 +18,9 @@
 //! The tests share process env (`ROS_MADAIR_EMIT_CONCEPT_LABELS`), so every
 //! emit serialises on `ENV_LOCK`.
 
+#[path = "support/skos_fixture.rs"]
+mod skos_fixture;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use alizarin_core::rdm_cache::RdmCache;
@@ -43,7 +46,7 @@ const N_FINISH: &str = "c1000000-0000-4000-8000-0000000000b2";
 const C_MATERIALS: &str = "c2000000-0000-4000-8000-000000000001"; // SKOS XML ConceptScheme
 const C_COLOURS: &str = "c2000000-0000-4000-8000-000000000002"; // SkosCollection JSON
 const C_PRECIOUS: &str = "c2000000-0000-4000-8000-000000000003"; // SKOS XML Collection
-const C_FINISHES: &str = "c2000000-0000-4000-8000-000000000004"; // RdmCollection JSON
+const C_FINISHES: &str = "c2000000-0000-4000-8000-000000000004"; // SkosCollection JSON, with alt labels and notes
 
 // Concepts. GOLD is in all four collections.
 const METAL: &str = "c3000000-0000-4000-8000-000000000001";
@@ -70,8 +73,8 @@ const GRAPH2: &str = "c1000000-0000-4000-8000-000000000011";
 const ROOT2: &str = "c1000000-0000-4000-8000-000000000012";
 const NG_GLAZE: &str = "c1000000-0000-4000-8000-0000000000e1";
 const N_GLAZE: &str = "c1000000-0000-4000-8000-0000000000e2";
-const C_GLAZES: &str = "c2000000-0000-4000-8000-000000000005"; // RdmCollection JSON
-const C_TOOLS: &str = "c2000000-0000-4000-8000-000000000006"; // RdmCollection JSON, unused
+const C_GLAZES: &str = "c2000000-0000-4000-8000-000000000005"; // SkosCollection JSON
+const C_TOOLS: &str = "c2000000-0000-4000-8000-000000000006"; // SkosCollection JSON, unused
 const CELADON: &str = "c3000000-0000-4000-8000-00000000000a";
 const TENMOKU: &str = "c3000000-0000-4000-8000-00000000000b";
 const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
@@ -209,11 +212,13 @@ fn colours_json() -> serde_json::Value {
     })
 }
 
-/// The JSON form of alizarin's `RdmCollection` (`{id, name, concepts: [..]}`, the
-/// concepts as `RdmConcept` serialises them). It is the one form whose TYPE has
-/// alternative labels and scope notes. Hierarchy is stated by `broader` only, on
-/// purpose: the emitter completes the inverse links.
-fn finishes_json() -> serde_json::Value {
+/// Finishes, stated FLAT (`{id, name, concepts: [..]}` with `broader` links):
+/// alizarin's `RdmCollection` JSON form, which the emitter read with a loader of
+/// its own until that was retired. [`finishes_json`] is what the corpus holds:
+/// the same collection as `SkosCollection` JSON (`skos_fixture`), with the
+/// alternative labels and scope notes as `{lang: [{id, value}]}` and the
+/// hierarchy nested.
+fn finishes_flat() -> serde_json::Value {
     json!({
         "id": C_FINISHES,
         "name": "Finishes",
@@ -234,9 +239,14 @@ fn finishes_json() -> serde_json::Value {
     })
 }
 
+fn finishes_json() -> serde_json::Value {
+    skos_fixture::skos_collection(&finishes_flat())
+}
+
 /// One model with two concept fields (`material` in NG, `finish` in NG_SECRET)
-/// and two resources. `with_rdm` adds the `RdmCollection`-form JSON — a file the
-/// emitter did not load before this feature, so the pinned-id test leaves it out.
+/// and two resources. `with_rdm` adds Finishes — the collection that carries
+/// alternative labels and scope notes in JSON (once in the `RdmCollection` form,
+/// hence the name), which the pinned-id test leaves out.
 fn write_corpus(dir: &Path, with_rdm: bool) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     let root = json!({"nodeid": ROOT, "name": "Thing", "alias": "thing", "datatype": "semantic",
@@ -305,11 +315,11 @@ fn write_corpus(dir: &Path, with_rdm: bool) {
     }
 }
 
-/// Two more collections in the `RdmCollection` form (so they carry alternative
-/// labels and scope notes): Glazes, used only by the second model's field, and
-/// Tools, used by no field at all.
+/// Two more collections with alternative labels and scope notes, stated flat
+/// and written as `SkosCollection` JSON like Finishes: Glazes, used only by the
+/// second model's field, and Tools, used by no field at all.
 fn glazes_json() -> serde_json::Value {
-    json!({
+    skos_fixture::skos_collection(&json!({
         "id": C_GLAZES,
         "name": "Glazes",
         "concepts": [
@@ -321,11 +331,11 @@ fn glazes_json() -> serde_json::Value {
              "prefLabel": {"en": "tenmoku"},
              "broader": [CELADON]},
         ],
-    })
+    }))
 }
 
 fn tools_json() -> serde_json::Value {
-    json!({
+    skos_fixture::skos_collection(&json!({
         "id": C_TOOLS,
         "name": "Toolkit",
         "concepts": [
@@ -334,7 +344,7 @@ fn tools_json() -> serde_json::Value {
              "altLabels": {"en": ["chisel-axe"]},
              "scopeNote": {"en": "Woodworking blade."}},
         ],
-    })
+    }))
 }
 
 /// [`write_corpus`]`(dir, true)` extended for the tier tests. Same vocabulary
@@ -570,23 +580,37 @@ fn pairs(xs: &[(&str, &str)]) -> Vec<(String, String)> {
 ///
 /// | form | pref (all languages) | alt | hidden | scope note | collection label |
 /// |---|---|---|---|---|---|
-/// | SKOS XML `ConceptScheme` | yes | yes (153) | LOST | yes (153) | `dcterms:title` as `en` only; its `prefLabel`s LOST |
-/// | SKOS XML `Collection` | yes | yes (153) | LOST | yes (153) | every language |
-/// | `SkosCollection` JSON | yes | not in this fixture | LOST | not in this fixture | every language |
-/// | `RdmCollection` JSON | yes | yes | no field | yes | `name` only, no language |
+/// | SKOS XML `ConceptScheme` | yes | yes | LOST | first per language | `dcterms:title` as `en` only; its `prefLabel`s LOST |
+/// | SKOS XML `Collection` | yes | yes | LOST | first per language | every language |
+/// | `SkosCollection` JSON | yes | yes | LOST | first per language | every language |
+/// | `RdmCollection` JSON | REFUSED: the emit fails, naming the file and the collection |
 ///
-/// Up to alizarin-core 2.0.0-alpha.152 the three SKOS forms delivered preferred
-/// labels only: `skos::SkosConcept` had `pref_labels` and nothing else. From
-/// alpha.153 it carries `alt_labels`, `hidden_labels` and `scope_notes`, the XML
-/// parser fills them, and `rdm_cache::skos_to_rdm_collection` passes the
-/// alternative labels and the first scope note per language on to `RdmConcept`
-/// — which is what this crate's labels emitter already wrote out. So with NO
-/// change in this crate a head built from SKOS XML now has `alt` and `note`
-/// rows. Hidden labels still stop at `RdmConcept`, which has no field for them.
+/// All three forms go through alizarin's SKOS loading: `skos::SkosConcept`
+/// carries `alt_labels`, `hidden_labels` and `scope_notes` (from 2.0.0-alpha.153),
+/// and `rdm_cache::skos_to_rdm_collection` passes the alternative labels and the
+/// FIRST scope note per language on to `RdmConcept`, which is what this crate's
+/// labels emitter writes out. Hidden labels stop there: `RdmConcept` has no
+/// field for them, so they are parsed and then dropped, from every form. (They
+/// never did arrive: the `RdmCollection` JSON form this crate once read with a
+/// loader of its own had no field for them either.)
 #[test]
 fn what_each_input_form_delivers() {
     let input = scratch("forms-in");
     write_corpus(&input, true);
+    // Finishes again, with a hidden label and a second scope note in one
+    // language on `polished`: what the JSON form can state and the head drops.
+    let mut finishes = finishes_json();
+    finishes["concepts"][POLISHED]["hiddenLabels"] =
+        json!({"en": [{"id": "c4000000-0000-4000-8000-000000000201", "value": "pollished"}]});
+    finishes["concepts"][POLISHED]["scopeNotes"]["en"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "", "value": "A second note."}));
+    std::fs::write(
+        input.join("reference_data").join("collections").join("finishes.json"),
+        serde_json::to_vec_pretty(&finishes).unwrap(),
+    )
+    .unwrap();
 
     // --- What alizarin hands the emitter, before the emitter does anything. ---
     let skos = alizarin_core::PrebuildLoader::new(&input)
@@ -596,9 +620,13 @@ fn what_each_input_form_delivers() {
     let ids: BTreeSet<&str> = skos.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(
         ids,
-        BTreeSet::from([C_MATERIALS, C_COLOURS, C_PRECIOUS]),
-        "alizarin's loader rejects the RdmCollection-form file"
+        BTreeSet::from([C_MATERIALS, C_COLOURS, C_PRECIOUS, C_FINISHES]),
+        "every collection arrives through alizarin's loader"
     );
+    // alizarin holds the hidden label and both notes on the SkosConcept...
+    let polished = &skos.iter().find(|c| c.id == C_FINISHES).unwrap().concepts[POLISHED];
+    assert_eq!(polished.hidden_labels["en"][0].value, "pollished");
+    assert_eq!(polished.scope_notes["en"].len(), 2);
     let mut cache = RdmCache::new();
     cache.add_from_skos_collections(&skos);
     // From alizarin 153 a SKOS XML concept's alternative labels and scope note arrive.
@@ -607,9 +635,12 @@ fn what_each_input_form_delivers() {
     assert_eq!(gold.scope_note["en"], "The yellow precious metal.");
     let metal = cache.lookup_concept(C_MATERIALS, METAL).expect("concept loaded");
     assert_eq!(metal.alt_labels["en"], vec!["metallic material".to_string()]);
-    // The JSON fixture states none.
+    // The Colours fixture states none.
     let c = cache.lookup_concept(C_COLOURS, GOLD).expect("concept loaded");
     assert!(c.alt_labels.is_empty() && c.scope_note.is_empty());
+    // ...and the cache keeps the alternative labels and ONE note per language.
+    let p = cache.lookup_concept(C_FINISHES, POLISHED).expect("concept loaded");
+    assert_eq!(p.scope_note["en"], "Smoothed to a shine.");
     // Collection-level alt labels and scope notes DO arrive (and are not emitted:
     // the file has no kind for them).
     let materials = skos.iter().find(|c| c.id == C_MATERIALS).unwrap();
@@ -638,7 +669,9 @@ fn what_each_input_form_delivers() {
         of(&rows, C_COLOURS, C_COLOURS, "collection"),
         pairs(&[("en", "Colours"), ("ga", "Dathanna")])
     );
-    assert_eq!(of(&rows, C_FINISHES, C_FINISHES, "collection"), pairs(&[("", "Finishes")]));
+    // A SkosCollection's label always has a language (the retired RdmCollection
+    // form had a bare `name`, which was written with an empty language).
+    assert_eq!(of(&rows, C_FINISHES, C_FINISHES, "collection"), pairs(&[("en", "Finishes")]));
 
     // Preferred labels: every language, from every form.
     assert_eq!(of(&rows, C_MATERIALS, METAL, "pref"), pairs(&[("en", "metal"), ("ga", "miotal")]));
@@ -653,8 +686,8 @@ fn what_each_input_form_delivers() {
         pairs(&[("en", "polished"), ("ga", "snasta")])
     );
 
-    // Alternative labels and scope notes: the RdmCollection form, and (from
-    // alizarin 153) the SKOS XML forms.
+    // Alternative labels and scope notes: from SkosCollection JSON and from the
+    // SKOS XML forms alike.
     assert_eq!(
         of(&rows, C_FINISHES, POLISHED, "alt"),
         pairs(&[("en", "buffed"), ("en", "burnished"), ("ga", "líofa")])
@@ -674,9 +707,13 @@ fn what_each_input_form_delivers() {
     assert_eq!(of(&rows, C_PRECIOUS, GOLD, "note"), pairs(&[("en", "The yellow precious metal.")]));
     assert!(
         !rows.iter().any(|r| r.collection == C_COLOURS && r.kind != "pref" && r.kind != "collection"),
-        "the SkosCollection JSON fixture states preferred labels only"
+        "the Colours fixture states preferred labels only"
     );
+    // What does NOT arrive, from any form: hidden labels (XML `metl`, JSON
+    // `pollished`) and a second scope note in one language.
     assert!(!rows.iter().any(|r| r.kind == "hidden"), "no form delivers hidden labels");
+    assert!(!rows.iter().any(|r| r.text == "metl" || r.text == "pollished"));
+    assert!(!rows.iter().any(|r| r.text == "A second note."));
 
     // A concept in several collections has rows under each: membership is a
     // DISTINCT over the two id columns.
@@ -716,8 +753,7 @@ fn what_each_input_form_delivers() {
     assert_eq!(gold.value_id.as_deref(), Some(V_GOLD_EN), "what a tile stores");
     assert_eq!(one(C_COLOURS, GOLD).depth, Some(0), "a top concept in Colours");
     assert_eq!(one(C_COLOURS, CRIMSON).parent.as_deref(), Some(RED));
-    // The RdmCollection file states `broader` only; the emitter completed the
-    // inverse link, so the child is reached.
+    // Finishes nests satin under polished.
     let satin = one(C_FINISHES, SATIN);
     assert_eq!((satin.parent.as_deref(), satin.depth), (Some(POLISHED), Some(1)));
     // A concept with no label at all keeps its membership row.
@@ -870,7 +906,15 @@ fn no_catalogue_no_labels_file() {
 /// delivers them): checked file by file on the concept-labels corpus when this
 /// was taken. What the pin protects now: with the feature off, a later change
 /// that moves this output has to be noticed and explained here.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "f25d42fc1fd4b80b";
+///
+/// Re-pinned again when the emitter's own `RdmCollection` JSON loader was
+/// retired and Finishes / Glazes / Tools became `SkosCollection` JSON (last
+/// value with that loader: `"f25d42fc1fd4b80b"`). Checked file by file against
+/// the old loader's head of the same vocabulary: every file is byte-identical
+/// except `concept_labels.parquet` (and so the manifest), where exactly three
+/// rows differ — the `collection` rows of those three collections, whose
+/// language is now `en` where the old form's bare `name` gave an empty one.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "7be602b35ccccb67";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {
@@ -1330,4 +1374,124 @@ fn a_signed_head_covers_the_labels_file() {
         ros_madair_emit::verify_head(&off).unwrap(),
         HeadTrust::Failed { .. }
     ));
+}
+
+// ---------------------------------------------------------------------------
+// A vocabulary file alizarin would skip is an error, not a missing vocabulary
+// ---------------------------------------------------------------------------
+
+/// Emit, expecting a refusal; returns the message.
+fn emit_err(input: &Path) -> String {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let out = scratch("refused-out");
+    let result = ros_madair_emit::emit_parquet_with_progress(
+        input.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "http://example.org/",
+        &default_registry(),
+        &HashMap::new(),
+        None,
+        None,
+        None,
+        &mut |_| std::ops::ControlFlow::Continue(()),
+    );
+    let e = result.err().expect("the emit must refuse").to_string();
+    assert!(
+        !out.join("concept_catalog.parquet").exists() && !out.join("manifest.json").exists(),
+        "nothing is written for a refused vocabulary"
+    );
+    e
+}
+
+/// alizarin 2.0.0-alpha.153 rejects a `SkosCollection` JSON file WHOLE when a
+/// concept's `altLabels` / `hiddenLabels` / `scopeNotes` are not `{lang: [{id,
+/// value}]}` — it warns on stderr and loads the rest. The emitter refuses
+/// instead, naming the file and the collection, for each shape seen in the wild.
+#[test]
+fn a_collection_with_a_malformed_optional_label_is_refused_by_name() {
+    for (key, bad) in [
+        ("altLabels", json!({"en": ["golden"]})),           // the RdmConcept shape
+        ("altLabels", json!({"en": "golden"})),
+        ("hiddenLabels", json!({"en": ["gowld"]})),
+        ("scopeNotes", json!({"en": "A warm yellow."})),
+        ("scopeNotes", json!({"en": {"id": "x", "value": "A warm yellow."}})),
+    ] {
+        let input = scratch("malformed-in");
+        write_corpus(&input, false);
+        let mut colours = colours_json();
+        colours["concepts"][GOLD][key] = bad.clone();
+        let file = input.join("reference_data").join("collections").join("colours.json");
+        std::fs::write(&file, serde_json::to_vec_pretty(&colours).unwrap()).unwrap();
+
+        // What alizarin does with it: the collection is simply not there.
+        let loaded = alizarin_core::PrebuildLoader::new(&input)
+            .unwrap()
+            .load_collections("http://example.org/")
+            .unwrap();
+        assert!(!loaded.iter().any(|c| c.id == C_COLOURS), "{key} = {bad}: alizarin skips it");
+
+        let e = emit_err(&input);
+        assert!(e.contains("colours.json"), "names the file: {e}");
+        assert!(e.contains(C_COLOURS) && e.contains("\"Colours\""), "names the collection: {e}");
+        assert!(e.contains("not a valid SkosCollection"), "{e}");
+        assert!(e.contains("{lang: [{id, value}]}"), "says what shape is read: {e}");
+    }
+    // The same in a file holding a LIST of collections: the one at fault is named.
+    let input = scratch("malformed-list-in");
+    write_corpus(&input, false);
+    let mut colours = colours_json();
+    colours["concepts"][RED]["altLabels"] = json!({"en": ["scarlet"]});
+    std::fs::write(
+        input.join("reference_data").join("collections").join("colours.json"),
+        serde_json::to_vec_pretty(&json!([finishes_json(), colours])).unwrap(),
+    )
+    .unwrap();
+    let e = emit_err(&input);
+    assert!(e.contains(C_COLOURS) && !e.contains(C_FINISHES), "{e}");
+}
+
+/// The `RdmCollection` JSON form (`concepts` as a list) was read by a loader of
+/// the emitter's own, now retired. alizarin's loader skips such a file with a
+/// warning; the emitter refuses it and says what to write instead.
+#[test]
+fn an_rdm_collection_file_is_refused_with_what_to_write_instead() {
+    let input = scratch("rdm-in");
+    write_corpus(&input, false);
+    for dir in ["reference_data/collections", "vocabularies"] {
+        let _ = std::fs::remove_dir_all(input.join("vocabularies"));
+        let _ = std::fs::remove_file(input.join("reference_data/collections/finishes.json"));
+        std::fs::create_dir_all(input.join(dir)).unwrap();
+        std::fs::write(
+            input.join(dir).join("finishes.json"),
+            serde_json::to_vec_pretty(&finishes_flat()).unwrap(),
+        )
+        .unwrap();
+        let e = emit_err(&input);
+        assert!(e.contains("finishes.json"), "{dir}: {e}");
+        assert!(e.contains(C_FINISHES) && e.contains("\"Finishes\""), "{dir}: {e}");
+        assert!(e.contains("RdmCollection JSON form") && e.contains("no longer reads"), "{dir}: {e}");
+        assert!(e.contains("SkosCollection JSON"), "{dir}: {e}");
+    }
+}
+
+/// SKOS XML that does not parse, and JSON that is not a collection at all, are
+/// skipped by alizarin in the same way; refused here in the same way.
+#[test]
+fn an_unreadable_vocabulary_file_is_refused() {
+    let input = scratch("unreadable-in");
+    write_corpus(&input, false);
+    let cdir = input.join("reference_data").join("collections");
+    std::fs::write(cdir.join("broken.xml"), "<rdf:RDF><skos:Concept>").unwrap();
+    let e = emit_err(&input);
+    assert!(e.contains("broken.xml") && e.contains("SKOS XML"), "{e}");
+    std::fs::remove_file(cdir.join("broken.xml")).unwrap();
+
+    std::fs::write(cdir.join("notes.json"), r#"{"about": "not a collection"}"#).unwrap();
+    let e = emit_err(&input);
+    assert!(e.contains("notes.json") && e.contains("not a valid SkosCollection"), "{e}");
+    std::fs::remove_file(cdir.join("notes.json")).unwrap();
+
+    std::fs::write(cdir.join("cut.json"), r#"{"id": "#).unwrap();
+    let e = emit_err(&input);
+    assert!(e.contains("cut.json") && e.contains("not JSON"), "{e}");
 }

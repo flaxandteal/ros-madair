@@ -80,6 +80,32 @@ The `data_dir` follows the alizarin/Clódóir convention:
   vocabularies/*.xml      SKOS (optional)
 ```
 
+**Vocabulary input and its limits.** Vocabularies are SKOS XML or alizarin's
+`SkosCollection` JSON, in `vocabularies/` or under
+`reference_data/{concepts,collections,controlled_lists,staging}/`, and are read
+through alizarin's SKOS loading only (alizarin-core 2.0.0-alpha.153). What
+reaches `concept_labels.parquet`:
+
+| | reaches the head |
+|---|---|
+| preferred labels | every language |
+| alternative labels (`skos:altLabel`) | all |
+| scope notes (`skos:scopeNote`) | the first per language |
+| hidden labels (`skos:hiddenLabel`) | **none**: alizarin parses them and drops them on the way to its `RdmCache`, which the emitter writes labels from. A `hidden` row can only come from a labels-only overlay |
+| `skos:definition` | none (not read by alizarin) |
+
+- The emitter's own loader for the `RdmCollection` JSON form (`{id, name,
+  concepts: [{id, prefLabel, altLabels, scopeNote, broader}]}`) is **retired**.
+  A file in that form now fails the emit with a message saying what to write
+  instead. Converted to `SkosCollection` JSON, the head is byte-identical except
+  that a collection's own label has a language (`en`) where the bare `name` had
+  none.
+- A vocabulary file alizarin would skip with a warning **fails the emit**,
+  naming the file and the collection: unparseable SKOS XML, JSON that is not a
+  `SkosCollection`, and a `SkosCollection` whose concepts carry `altLabels`,
+  `hiddenLabels` or `scopeNotes` in any shape but `{lang: [{id, value}]}`
+  (one such value rejects the whole collection in alizarin).
+
 Output (`<out_dir>`, per-model files named by graph id):
 `tiles_<graphid>.parquet`, `concepts_<graphid>.parquet`,
 `ordered_<graphid>.parquet`, `edges_<graphid>.parquet`,

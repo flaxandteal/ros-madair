@@ -30,6 +30,9 @@ use serde_json::json;
 
 #[path = "support/trust_fixture.rs"]
 mod fixture;
+
+#[path = "../../ros-madair-emit/tests/support/skos_fixture.rs"]
+mod skos_fixture;
 use fixture::*;
 
 /// The labels switch is process env; every emit here holds this.
@@ -43,10 +46,10 @@ const SILVER: &str = "c3000000-0000-4000-8000-000000000003";
 const STONE: &str = "c3000000-0000-4000-8000-000000000004";
 const RED: &str = "c3000000-0000-4000-8000-000000000005";
 
-/// Two collections sharing `gold`, in the input form that carries alternative
-/// labels and scope notes (alizarin's `RdmCollection` JSON).
+/// Two collections sharing `gold`, with alternative labels and a scope note,
+/// stated flat and written as `SkosCollection` JSON (`skos_fixture`).
 fn vocabulary() -> serde_json::Value {
-    json!([
+    let flat = json!([
         {"id": C_MATERIALS, "name": "Materials", "concepts": [
             {"id": METAL, "prefLabel": {"en": "metal", "ga": "miotal"}},
             {"id": GOLD, "prefLabel": {"en": "gold", "ga": "ór"}, "broader": [METAL],
@@ -59,7 +62,10 @@ fn vocabulary() -> serde_json::Value {
             {"id": GOLD, "prefLabel": {"en": "gold"}, "altLabels": {"en": ["golden"]}},
             {"id": RED, "prefLabel": {"en": "red", "ga": "dearg"}},
         ]},
-    ])
+    ]);
+    serde_json::Value::Array(
+        flat.as_array().unwrap().iter().map(skos_fixture::skos_collection).collect(),
+    )
 }
 
 /// The trust fixture's three-building head, plus the vocabulary. `labels` is the
@@ -178,7 +184,7 @@ fn the_view_is_registered_when_the_head_has_the_file() {
             .map(|l| (l.concept_id.as_str(), l.kind.as_str(), l.lang.as_str(), l.text.as_str()))
             .collect::<Vec<_>>(),
         vec![
-            (C_MATERIALS, "collection", "", "Materials"),
+            (C_MATERIALS, "collection", "en", "Materials"),
             (METAL, "pref", "en", "metal"),
             (METAL, "pref", "ga", "miotal"),
             (GOLD, "pref", "en", "gold"),
@@ -261,6 +267,10 @@ fn a_synonym_overlay_adds_labels_without_restating_the_vocabulary() {
 
     let duck = DuckReader::open_layers(&[base.as_path(), synonyms.as_path()]).unwrap();
     assert!(duck.has_concept_labels());
+    // A labels-only layer has no manifest here and none of the stores a facet
+    // reads, so it does not stop an unfiltered facet taking its base set from
+    // the full head's entry table.
+    assert_eq!(duck.entry_table_is_universe(), Ok(()));
     assert_eq!(
         labels_of(&duck, C_MATERIALS, GOLD),
         triples(&[
@@ -337,15 +347,16 @@ fn a_correction_overlay_replaces_one_preferred_label() {
         labels_of(&duck, C_COLOURS, GOLD),
         triples(&[("pref", "en", "gold"), ("alt", "en", "golden")])
     );
-    // The collection gained an English label; the base's (no language) remains,
-    // and English is the one shown.
+    // The collection's English label is replaced like a concept's. (The base's
+    // label has a language because its vocabulary is `SkosCollection` JSON; a
+    // base label with NO language would remain beside the overlay's.)
     let rows = duck.collection_labels(C_MATERIALS).unwrap();
     assert_eq!(
         rows.iter()
             .filter(|l| l.kind == "collection")
             .map(|l| (l.lang.as_str(), l.text.as_str()))
             .collect::<Vec<_>>(),
-        vec![("", "Materials"), ("en", "Materials and substances")]
+        vec![("en", "Materials and substances")]
     );
     assert_eq!(
         duck.collections().unwrap()[0],

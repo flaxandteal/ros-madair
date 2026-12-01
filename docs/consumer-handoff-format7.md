@@ -125,6 +125,11 @@ A consumer whose `concept … is <value>` filters pass value ids must pass conce
 upgrade (the catalogue's `value_ids` column maps one to the other). Inputs with no
 `reference_data/` are unaffected.
 
+> **Superseded.** The emitter no longer reads the RdmCollection form: a file in it now fails the
+> emit, with a message saying to write SKOS XML or `SkosCollection` JSON instead (which carry
+> alternative labels and scope notes from alizarin 153). See the format 8 note, "Also in this
+> release: vocabulary labels". The concept-id point above holds for the SKOS forms too.
+
 ## The npm package: exports
 
 | export | alpha.34 | this branch |

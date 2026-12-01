@@ -216,9 +216,58 @@ Not a format change, but re-emitting brings it:
   `concept_labels.parquet` (`kind` = `alt` / `note`), where it had preferred labels only.
   Term matching gets better without any change on your side.
 - A **`SkosCollection` JSON** file whose concepts carry `altLabels`, `hiddenLabels` or
-  `scopeNotes` in any shape other than `{"en": [{"id": "…", "value": "…"}]}` is now rejected
-  whole, and its collection is missing from the head. Watch the emit's stderr for
-  `Failed to parse JSON collection … not a valid SkosCollection`.
+  `scopeNotes` in any shape other than `{"en": [{"id": "…", "value": "…"}]}` is rejected
+  whole by alizarin. The emitter now **fails** on such a file, naming it and the collection
+  (`vocabulary file …: collection <id> ("<label>") is not a valid SkosCollection (…)`), where
+  it used to finish with that collection missing from the head and only a warning on stderr.
+  The same goes for SKOS XML that does not parse and for JSON that is not a collection.
+- The **`RdmCollection` JSON** form (`{"id", "name", "concepts": [{"id", "prefLabel",
+  "altLabels", "scopeNote", "broader"}]}`) is **no longer read**: the emit fails and says to
+  write SKOS XML or `SkosCollection` JSON instead. It was the way to get alternative labels
+  and scope notes into a head before alizarin 153; the SKOS forms now carry them. Converted,
+  a head is byte-identical except that a collection's own label row in
+  `concept_labels.parquet` has `lang = 'en'` where the bare `name` gave `''`.
+- **Hidden labels** (`skos:hiddenLabel`) still do not reach a head from any input form.
+
+## Also since: the unfiltered facet takes its base set from the entry table by default
+
+Not a format change; no re-emit. For a facet request with no `where`, the native and HTTP readers
+now take "every resource of the model" from the entry table (`resources_*.parquet`) whenever the
+stack is made of full heads, and from the tiles otherwise (a tiered head, an offline slice, a
+layer with no manifest, a head with tile-less resources). Same answers, far fewer bytes over
+HTTP. `docs/design/facets.md` has the rule.
+
+In the browser the compiler has to be told what the layers are, once per `Compiler`:
+
+```js
+import { Compiler, entryRowsSql } from 'ros-madair';
+const layers = [];
+for (const layer of stack) {                       // base first; skip a labels-only layer
+  const sql = entryRowsSql(JSON.stringify(layer.resourcesFiles));   // undefined if it has none
+  layers.push({
+    manifest: layer.manifestText,                  // the manifest.json you verified; null if none
+    entryRows: sql ? String((await conn.query(sql)).toArray()[0].n) : 0,
+  });
+}
+const whyNot = compiler.setLayers(JSON.stringify(layers));   // undefined = the entry table is used
+// then, as before, with the trailing argument omitted:
+compiler.compileFacets(query, facets, cat, edges, cidx, ord, grid, hasResources, spatial);
+```
+
+| | |
+|---|---|
+| `Compiler.setLayers(layersJson)` → `string \| undefined` | new. One `{manifest, entryRows}` per layer. Returns why the entry table will NOT be used, or `undefined` |
+| `Compiler.entryUniverse` (bool), `Compiler.entryUniverseRefusal` (string \| undefined) | new getters: what `compileFacets` will do with `entry_universe` omitted |
+| `entryRowsSql(filesJson)` → `string \| undefined` | new. `SELECT count(*) … AS n` over one layer's `resources_*.parquet`; duckdb-wasm answers it from the footers |
+| `compileFacets(…, entry_universe?)` | signature unchanged. Omitted: follows `setLayers` (and is `false`, as before, if that was never called). `true` / `false`: the override, as before |
+
+Two things to know:
+
+- **A page that never calls `setLayers` behaves exactly as before** (tile base set).
+- **A page that registers an offline slice must call `setLayers`.** A slice's edge store holds
+  the edges of its reference-grade resources, which have no tiles, so an unfiltered link facet
+  over a slice over-counted (natively too; fixed where the reader knows it has a slice). With the
+  layers given, the compiler keeps every facet store semijoined to the base set for such a stack.
 
 ## The MCP server
 

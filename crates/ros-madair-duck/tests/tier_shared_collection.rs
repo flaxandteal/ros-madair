@@ -33,6 +33,9 @@ use ros_madair_handlers::default_registry;
 use ros_madair_query::{ConceptOp, Expr, FacetKey, FacetSpec, Measure, Query};
 use serde_json::{json, Value};
 
+#[path = "../../ros-madair-emit/tests/support/skos_fixture.rs"]
+mod skos_fixture;
+
 const GRAPH: &str = "e1000000-0000-4000-8000-000000000001";
 const ROOT: &str = "e1000000-0000-4000-8000-000000000002";
 const NG_PERIOD: &str = "e1000000-0000-4000-8000-0000000000a1";
@@ -138,7 +141,10 @@ fn write_input(dir: &Path) {
             .collect();
         std::fs::write(
             cdir.join(format!("{coll}.json")),
-            serde_json::to_vec(&json!({"id": coll, "name": name, "concepts": concepts})).unwrap(),
+            serde_json::to_vec(&skos_fixture::skos_collection(
+                &json!({"id": coll, "name": name, "concepts": concepts}),
+            ))
+            .unwrap(),
         )
         .unwrap();
     }

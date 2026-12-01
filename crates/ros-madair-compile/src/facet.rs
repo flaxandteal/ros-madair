@@ -33,12 +33,17 @@
 //!   stores under one of the model's fields belongs to a tile of that model, and
 //!   a resource with a tile is in the base set, so the semijoin removes nothing.
 //!   (This holds for the composed views of a layered reader too: a derived row
-//!   is visible exactly when the tile it came from is.) Always done.
+//!   is visible exactly when the tile it came from is.) Done unless
+//!   [`Capabilities::reference_grade`] is set: an offline slice keeps the edges
+//!   of its reference-grade resources, which have no tile, so there the
+//!   statement is the one a query with a `where` gets.
 //! - with [`Capabilities::entry_universe`], `_rm_base` — which then only the
 //!   total, a `model` facet and an inverse link facet read — comes from the
 //!   entry table (`resources`, one row per resource) instead of from `tiles`.
 //!   That is NOT the same set when the entry table lists resources that have no
-//!   tile, so it is the caller's assertion, off by default.
+//!   tile. [`entry_universe`] is the rule that says when it is the same set,
+//!   from what a reader has already judged about each layer; every reader
+//!   (native, HTTP, browser) sets the flag from it unless the caller overrides.
 //!
 //! Result columns: `facet INTEGER` (index into the specs; `-1` for the total),
 //! `row_kind VARCHAR` (`total` | `with_value` | `bucket_count` | `bucket`),
@@ -84,7 +89,8 @@ pub struct Capabilities {
     /// row per resource instead of every tile row is what makes an unfiltered
     /// facet cheap over HTTP.
     ///
-    /// Leave it `false` unless that is known. The two sets differ — and so do
+    /// Set it from [`entry_universe`] (which is what the readers do by
+    /// default), or leave it `false`. The two sets differ — and so do
     /// `total` and every `missing` — whenever the entry table has a row for a
     /// resource with no tile: an offline slice's reference-grade resources, a
     /// resource emitted with no tiles, a resource whose every tile a tier's
@@ -92,6 +98,132 @@ pub struct Capabilities {
     /// `compile_query` gives, so `total` is `count_records`. Ignored without
     /// `has_resources`, and when the reader has a tier field cut.
     pub entry_universe: bool,
+    /// The stack may hold derived rows for resources that have NO TILE — an
+    /// offline slice does: the edges of its reference-grade resources are in
+    /// its edge store. With it, a query with no `where` is compiled exactly as
+    /// one with a `where` (the base set from the query lowering, every facet
+    /// store semijoined to it; `entry_universe` ignored), because "every row of
+    /// the store belongs to a resource in the base set" no longer holds. Set it
+    /// from [`reference_grade`].
+    pub reference_grade: bool,
+}
+
+/// What a reader knows about ONE layer of its stack, for [`entry_universe`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryLayer {
+    /// A head with a judged `manifest.json`.
+    Head {
+        /// The manifest has a `tier` (any: a field cut, a model cut or a row cut).
+        tiered: bool,
+        /// The sum of `models[].resource_count` — which the emitter counts as
+        /// the DISTINCT resources that have at least one tile row.
+        tiled_resources: u64,
+        /// The number of rows in the layer's entry table(s)
+        /// (`resources_*.parquet`); `Some(0)` when it has none, `None` when
+        /// nobody counted. A Parquet footer answers it (`SELECT count(*)`).
+        entry_rows: Option<u64>,
+    },
+    /// A layer of an offline slice.
+    Slice,
+    /// A layer opened with no manifest read (a bare glob, or a directory with
+    /// no readable `manifest.json` under a permissive policy).
+    NoManifest,
+}
+
+impl EntryLayer {
+    /// From a layer's `manifest.json` as parsed JSON (a head's, or a slice
+    /// root's), plus the entry-row count if the caller has it. Anything that is
+    /// not an object with a `models` array is [`EntryLayer::NoManifest`].
+    pub fn from_manifest_json(manifest: &serde_json::Value, entry_rows: Option<u64>) -> Self {
+        if manifest.get("kind").and_then(|k| k.as_str()) == Some("offline-slice") {
+            return EntryLayer::Slice;
+        }
+        let Some(models) = manifest.get("models").and_then(|m| m.as_array()) else {
+            return EntryLayer::NoManifest;
+        };
+        let mut tiled = 0u64;
+        for m in models {
+            match m.get("resource_count").and_then(|n| n.as_u64()) {
+                Some(n) => tiled += n,
+                None => return EntryLayer::NoManifest,
+            }
+        }
+        EntryLayer::Head {
+            tiered: manifest.get("tier").is_some_and(|t| !t.is_null()),
+            tiled_resources: tiled,
+            entry_rows,
+        }
+    }
+}
+
+/// Whether the composed entry table (`resources`) of a stack lists EXACTLY the
+/// resources its composed `tiles` do — i.e. whether
+/// [`Capabilities::entry_universe`] may be set. `Ok(())` when it does; otherwise
+/// the first reason it cannot be relied on, naming the layer (by index, base
+/// first). `layers` is the whole stack.
+///
+/// It holds when EVERY layer is a full head whose entry table has one row per
+/// resource with tiles:
+///
+/// 1. the layer has a judged manifest — nothing is known about a bare glob;
+/// 2. it is not a layer of an offline slice — a slice's entry table also lists
+///    its reference-grade resources, which have no tiles;
+/// 3. its manifest has no `tier` — a field cut can remove every tile of a
+///    resource and leave its entry row;
+/// 4. its entry table has exactly as many rows as the manifest counts
+///    resources with tiles (`Σ models[].resource_count`). The emitter writes an
+///    entry row for every resource it is given, including one with no tiles,
+///    and counts `resource_count` over the tile rows; every resource with a
+///    tile has an entry row; so the two numbers are equal exactly when no entry
+///    row is tile-less and none is repeated.
+///
+/// Composition keeps it: the composed `resources` view holds one layer's rows
+/// per resource id and the composed `tiles` view at least one tile of every
+/// resource any layer has a tile for, so both are the union over the layers.
+/// (Assumed, not checked: a resource id is of the same model in every layer.)
+pub fn entry_universe(layers: &[EntryLayer]) -> Result<(), String> {
+    if layers.is_empty() {
+        return Err("no layer with a judged manifest".into());
+    }
+    for (i, layer) in layers.iter().enumerate() {
+        match layer {
+            EntryLayer::NoManifest => {
+                return Err(format!("layer {i} was opened without a judged manifest"))
+            }
+            EntryLayer::Slice => {
+                return Err(format!(
+                    "layer {i} is an offline slice (its entry table also lists reference-grade                      resources, which have no tiles)"
+                ))
+            }
+            EntryLayer::Head { tiered: true, .. } => {
+                return Err(format!(
+                    "layer {i} is a tiered head (a field cut can leave an entry row with no tile)"
+                ))
+            }
+            EntryLayer::Head { entry_rows: None, .. } => {
+                return Err(format!("layer {i}: the entry table's row count is not known"))
+            }
+            EntryLayer::Head {
+                tiled_resources,
+                entry_rows: Some(rows),
+                ..
+            } if rows != tiled_resources => {
+                return Err(format!(
+                    "layer {i}: the entry table has {rows} rows but the manifest counts                      {tiled_resources} resources with tiles (a resource with no tile, or a                      repeated entry row)"
+                ))
+            }
+            EntryLayer::Head { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether a stack may hold derived rows (edges) for resources with no tile —
+/// what [`Capabilities::reference_grade`] says: `true` when any layer is an
+/// offline slice or was opened without a manifest (unknown is treated as "may"),
+/// and for an empty stack.
+pub fn reference_grade(layers: &[EntryLayer]) -> bool {
+    layers.is_empty() || layers.iter().any(|l| !matches!(l, EntryLayer::Head { .. }))
 }
 
 /// One decoded row of a facet statement (see the module docs for the columns).
@@ -358,6 +490,8 @@ fn facets_over(
         ModelRef::Id(_) => vec![graph],
         ModelRef::Class(class) => graphs_of_class(graphs, class, expansion)?,
     };
+    // A slice's stores are not closed over its tiles: no shortcut.
+    let whole = whole && !caps.reference_grade;
     let cx = Cx {
         roots: &roots,
         graphs,
@@ -987,6 +1121,7 @@ mod tests {
         has_resources: true,
         spatial: false,
         entry_universe: false,
+        reference_grade: false,
     };
 
     fn query(model: impl Into<ModelRef>) -> Query {
@@ -1489,5 +1624,79 @@ mod tests {
         assert!(p
             .assemble(vec![row(7, "bucket", Some("x"), None, 1)])
             .is_err());
+    }
+
+    #[test]
+    fn entry_universe_holds_only_for_full_heads_whose_entry_rows_match() {
+        let full = |tiled, rows| EntryLayer::Head {
+            tiered: false,
+            tiled_resources: tiled,
+            entry_rows: rows,
+        };
+        assert_eq!(entry_universe(&[full(8, Some(8))]), Ok(()));
+        assert_eq!(entry_universe(&[full(8, Some(8)), full(3, Some(3))]), Ok(()));
+        // An empty overlay (no resources, no entry table) changes nothing.
+        assert_eq!(entry_universe(&[full(8, Some(8)), full(0, Some(0))]), Ok(()));
+        let refused = |layers: &[EntryLayer], needle: &str| {
+            let e = entry_universe(layers).unwrap_err();
+            assert!(e.contains(needle), "{e}");
+        };
+        refused(&[], "no layer");
+        // One row too many: a tile-less resource (or a repeated row).
+        refused(&[full(8, Some(9))], "layer 0: the entry table has 9 rows");
+        // A layer with tiles and no entry table at all.
+        refused(&[full(8, Some(8)), full(2, Some(0))], "layer 1");
+        refused(&[full(8, None)], "not known");
+        refused(&[full(8, Some(8)), EntryLayer::Slice], "layer 1 is an offline slice");
+        refused(&[EntryLayer::NoManifest, full(8, Some(8))], "layer 0 was opened without");
+        refused(
+            &[
+                full(8, Some(8)),
+                EntryLayer::Head { tiered: true, tiled_resources: 8, entry_rows: Some(8) },
+            ],
+            "layer 1 is a tiered head",
+        );
+    }
+
+    #[test]
+    fn a_reference_grade_stack_gets_the_filtered_statement() {
+        let full = EntryLayer::Head { tiered: false, tiled_resources: 1, entry_rows: None };
+        let tiered = EntryLayer::Head { tiered: true, tiled_resources: 1, entry_rows: None };
+        assert!(!reference_grade(&[full.clone(), tiered]));
+        assert!(reference_grade(&[full.clone(), EntryLayer::Slice]));
+        assert!(reference_grade(&[EntryLayer::NoManifest, full]));
+        assert!(reference_grade(&[]));
+
+        let specs = [concept("period"), FacetSpec::Model];
+        let sliced = Capabilities { reference_grade: true, entry_universe: true, ..ALL };
+        let p = plan_with(&sliced, &[], &specs).unwrap();
+        // The concept store is semijoined again, and the entry table is not the base.
+        assert_eq!(p.sql.matches(IN_BASE).count(), 2, "{}", p.sql);
+        assert!(p.sql.contains("_rm_base AS MATERIALIZED"), "{}", p.sql);
+    }
+
+    #[test]
+    fn entry_layer_reads_a_manifest() {
+        let head = serde_json::json!({
+            "format_version": 8, "base_uri": "x",
+            "models": [{"slug": "a", "graph_id": "a", "spine_table": "tiles_a", "resource_count": 5},
+                       {"slug": "b", "graph_id": "b", "spine_table": "tiles_b", "resource_count": 2}],
+        });
+        assert_eq!(
+            EntryLayer::from_manifest_json(&head, Some(7)),
+            EntryLayer::Head { tiered: false, tiled_resources: 7, entry_rows: Some(7) }
+        );
+        let mut tiered = head.clone();
+        tiered["tier"] = serde_json::json!({"name": "public", "exclude_nodegroups": [], "exclude_models": []});
+        assert!(matches!(
+            EntryLayer::from_manifest_json(&tiered, Some(7)),
+            EntryLayer::Head { tiered: true, .. }
+        ));
+        let slice = serde_json::json!({"format_version": 8, "kind": "offline-slice", "layers": []});
+        assert_eq!(EntryLayer::from_manifest_json(&slice, None), EntryLayer::Slice);
+        assert_eq!(
+            EntryLayer::from_manifest_json(&serde_json::json!(null), Some(1)),
+            EntryLayer::NoManifest
+        );
     }
 }

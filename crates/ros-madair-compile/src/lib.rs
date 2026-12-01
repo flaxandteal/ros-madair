@@ -34,8 +34,8 @@ use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 pub mod facet;
 pub use facet::{
-    compile_facets, compile_facets_over, quantize_ordered, quantize_ordered_bounds, Capabilities,
-    FacetPlan, FacetRow,
+    compile_facets, compile_facets_over, entry_universe, quantize_ordered,
+    quantize_ordered_bounds, reference_grade, Capabilities, EntryLayer, FacetPlan, FacetRow,
 };
 
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown

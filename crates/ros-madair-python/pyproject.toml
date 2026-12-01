@@ -10,7 +10,7 @@ name = "ros-madair"
 # a24 shipped to PyPI while crates/npm were a25). `scripts/sync-version.sh` bumps
 # the Cargo workspace version; nothing to sync here.
 dynamic = ["version"]
-description = "Python binding for the Rós Madair v2 query compiler (head-schema IR to SQL), with the CLM reference handler registered"
+description = "Python binding for the Rós Madair DuckDB + Parquet substrate: open a snapshot, resolve / count the Query IR, hydrate a resource"
 requires-python = ">=3.9"
 classifiers = [
     "Programming Language :: Rust",
@@ -19,7 +19,5 @@ classifiers = [
 ]
 
 [tool.maturin]
-# Pure Rust extension. The module is `ros_madair`, NOT `ros_madair`: v1's
-# ros-madair-builder already owns `ros_madair` (IndexBuilder/IndexReader, which
-# Clódóir imports), so the two coexist during the transition.
+# Pure Rust extension; the module is `ros_madair` (the v1 module of that name is gone).
 module-name = "ros_madair"

@@ -2169,15 +2169,6 @@ pub fn emit_parquet_composing(
     let collections = crate::closure::load_collections(data_dir, base_uri)?;
     let mut cache = RdmCache::new();
     cache.add_from_skos_collections(&collections);
-    // Collections in alizarin's `RdmCollection` JSON form, which the SKOS loader
-    // above rejects: the one input form that carries alternative labels and scope
-    // notes. Added after the SKOS ones, and never under an id those already took,
-    // so a data dir without such a file builds exactly the cache it always did.
-    let taken: std::collections::HashSet<String> =
-        collections.iter().map(|c| c.id.clone()).collect();
-    for coll in crate::closure::load_rdm_collections(data_dir, &taken)? {
-        cache.add_collection(coll);
-    }
     let (catalog_rows, value_to_concept) = build_concept_catalog(&cache);
     let collection_labels = crate::closure::collection_labels(&collections);
     // The vocabulary files. An untiered head carries the whole catalogue and it

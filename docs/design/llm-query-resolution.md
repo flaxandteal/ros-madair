@@ -860,22 +860,25 @@ fixed"), so a synonym or correction layer should carry no catalogue.
 
 | input form | pref, all languages | alt | hidden | scope note | collection label |
 |---|---|---|---|---|---|
-| SKOS XML `ConceptScheme` | yes | lost | lost | lost | `dcterms:title` as `en`; its `prefLabel`s lost |
-| SKOS XML `Collection` | yes | lost | lost | lost | every language |
-| `SkosCollection` JSON | yes | lost | lost | lost | every language |
-| `RdmCollection` JSON | yes | yes | no field | yes | `name`, no language |
+| SKOS XML `ConceptScheme` | yes | yes | lost | first per language | `dcterms:title` as `en`; its `prefLabel`s lost |
+| SKOS XML `Collection` | yes | yes | lost | first per language | every language |
+| `SkosCollection` JSON | yes | yes | lost | first per language | every language |
+| `RdmCollection` JSON | refused: the emit fails, naming the file and the collection |
 
-The losses are in alizarin-core (2.0.0-alpha.152): `SkosConcept` has preferred
-labels only, so neither the XML parser (which does read a concept's `altLabel`
-and `scopeNote` triples) nor serde over the JSON can keep them, and
-`skos_to_rdm_collection` fills `RdmConcept::alt_labels` / `scope_note` with
-empty maps. Nothing there models hidden labels. Until that changes, a
-vocabulary that needs synonyms or scope notes in the head goes in as
-`RdmCollection` JSON (`{id, name, concepts: [{id, prefLabel, altLabels,
-scopeNote, broader}]}`), which the emitter now loads from the same directories;
-alizarin's SKOS loader rejects that form, so the emitter did not load it
-before. `bench/terms/aat_to_rdm_head_input.py` writes it from the AAT extract.
-Collection-level alternative labels and scope notes do arrive and are not
+As first built (alizarin-core 2.0.0-alpha.152) the three SKOS forms delivered
+preferred labels only, and a vocabulary that needed synonyms or scope notes in
+the head went in as `RdmCollection` JSON (`{id, name, concepts: [{id,
+prefLabel, altLabels, scopeNote, broader}]}`), through a loader of the
+emitter's own. From alpha.153 `SkosConcept` carries alternative labels, hidden
+labels and scope notes and `skos_to_rdm_collection` passes the first and the
+last on, so that loader is **retired**: there is one path, alizarin's SKOS
+loading. What it still loses is in the table. Hidden labels are parsed and then
+dropped, because `RdmConcept` (which the labels are written from) has no field
+for them; they never arrived through the `RdmCollection` form either. A second
+scope note in one language is dropped the same way. Both are asked of alizarin
+in `docs/alizarin-handoff-edtf-skos.md`, section 9.
+`bench/terms/aat_to_head_input.py` writes the AAT extract as `SkosCollection`
+JSON. Collection-level alternative labels and scope notes do arrive and are not
 emitted (no kind for them).
 
 **Tier.** As first built, the catalogue of a tiered head was the whole

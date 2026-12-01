@@ -12,13 +12,14 @@
 //! A collection's own label row is written only when the collection has a row
 //! in that catalogue.
 //!
-//! What it can carry is what reaches the emitter. Preferred labels come from the
-//! `RdmCache` in every language. Alternative labels and scope notes are read
-//! from `RdmConcept::alt_labels` / `scope_note`, which only the `RdmCollection`
-//! JSON input form fills (see [`crate::closure::load_rdm_collections`]); the
-//! SKOS forms never fill them. Nothing upstream carries hidden labels, so the
-//! emitter writes no `hidden` row today — the kind exists for layers that add
-//! them.
+//! What it can carry is what reaches the emitter, and everything reaches it
+//! through alizarin's SKOS loading and its `RdmCache`. Preferred labels come
+//! from the cache in every language. Alternative labels and scope notes are
+//! read from `RdmConcept::alt_labels` / `scope_note`, which alizarin fills from
+//! a `SkosConcept` (2.0.0-alpha.153 on): every alternative label, and the first
+//! scope note per language. `RdmConcept` has no field for hidden labels, so the
+//! emitter writes no `hidden` row — the kind exists for layers that add them
+//! (see `docs/alizarin-handoff-edtf-skos.md`, section 9).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;

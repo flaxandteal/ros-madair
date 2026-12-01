@@ -6,7 +6,7 @@
 //                --native <native.json> --out <dir> [--label <name>]
 //                [--only <text in case id>] [--port 8765] [--no-metadata-cache]
 //                [--browser chromium|firefox|webkit] [--files register|url]
-//                [--http range|default] [--entry-universe]
+//                [--http range|default] [--facet-base auto|tiles|entry]
 //
 // --site         the directory `make_site.sh` laid out (heads/, graphs/, pkg/)
 // --tools        a node_modules holding `playwright` and `esbuild` (nothing is
@@ -14,8 +14,13 @@
 // --duckdb-wasm  an installed `@duckdb/duckdb-wasm` package directory (its
 //                `apache-arrow` is resolved from the same node_modules)
 // --native       the native reader's answers (examples/wasm_browser_native)
-// --entry-universe  compileFacets(…, entry_universe = true): an unfiltered facet
-//                takes its base set from the entry table, not from the tiles
+// --facet-base   where an unfiltered facet takes its base set from. `auto` (the
+//                default): the page gives the compiler each layer's manifest and
+//                entry-row count (Compiler.setLayers) and omits compileFacets'
+//                `entry_universe`, so the compiler decides (the entry table for
+//                a stack of full heads). `tiles` / `entry`: no setLayers, and
+//                `entry_universe` passed as false / true (the override).
+//                (`--entry-universe` is the old spelling of `--facet-base entry`.)
 //
 // It bundles page/harness.js, serves the site with
 // bench/multihop/range_log_server.py (every request logged), runs each case of
@@ -45,6 +50,8 @@ const LABEL = String(args.label ?? 'run');
 const BROWSER = String(args.browser ?? 'chromium');
 const HTTP = String(args.http ?? 'range');          // 'range', or 'default': duckdb-wasm's own HTTP settings
 const FILES = String(args.files ?? 'register');   // how the page names files to DuckDB
+const FACET_BASE = String(args['facet-base'] ?? (args['entry-universe'] ? 'entry' : 'auto'));
+if (!['auto', 'tiles', 'entry'].includes(FACET_BASE)) { console.error(`--facet-base ${FACET_BASE}: auto, tiles or entry`); process.exit(2); }
 const DUCKDB_PKG = path.resolve(args['duckdb-wasm']);
 const tools = createRequire(path.join(path.resolve(args.tools), 'x.js'));
 const esbuild = tools('esbuild');
@@ -68,7 +75,7 @@ const compose = Object.fromEntries(layerNames.map(l => {
   const m = path.join(SITE, 'heads', l, 'manifest.json');
   return [l, fs.existsSync(m) ? (JSON.parse(fs.readFileSync(m, 'utf8')).compose ?? null) : null];
 }));
-fs.writeFileSync(path.join(SITE, 'site.json'), JSON.stringify({ datasets, layers, compose, metadataCache: !args['no-metadata-cache'], files: FILES, http: HTTP, entryUniverse: !!args['entry-universe'] }));
+fs.writeFileSync(path.join(SITE, 'site.json'), JSON.stringify({ datasets, layers, compose, metadataCache: !args['no-metadata-cache'], files: FILES, http: HTTP, facetBase: FACET_BASE }));
 fs.copyFileSync(path.join(HERE, 'page', 'index.html'), path.join(SITE, 'index.html'));
 try { fs.unlinkSync(path.join(SITE, 'duckdb')); } catch { /* not there yet */ }
 fs.symlinkSync(path.join(DUCKDB_PKG, 'dist'), path.join(SITE, 'duckdb'));
@@ -91,7 +98,7 @@ const versions = {
   browser: BROWSER,
   files: FILES,
   http: HTTP,
-  entry_universe: !!args['entry-universe'],
+  facet_base: FACET_BASE,
 };
 
 // ---- the server and its log ----------------------------------------------
@@ -262,6 +269,7 @@ try {
       id: c.id, dataset: c.dataset, kind: c.kind, pass,
       why: [verdict.why, ...unmet, ...(run.warmSame ? [] : ['a warm run answered differently'])].join('; '),
       nativeError: verdict.nativeError, browserError: verdict.browserError, refusal: run.refusal,
+      entryUniverse: run.entryUniverse, entryUniverseRefusal: run.entryUniverseRefusal,
       views: run.views, datasetBytes: dataBytes,
       openMs: run.openMs, coldMs: run.coldMs, warmMs: Math.min(...run.warmMs), warmRuns: run.warmMs,
       open: cost(phases.open), cold: coldCost, warm: cost(phases.warm), flags,
@@ -297,7 +305,8 @@ const md = [
   `- ${versions.browser} ${versions.browser_version} (Playwright ${versions.playwright}), headless`,
   `- duckdb-wasm ${versions.duckdb_wasm} = DuckDB ${versions.duckdb}; \`duckdb-eh.wasm\` ${kb(versions.duckdb_eh_wasm_bytes)} KiB`,
   `- ros-madair wasm package ${versions.ros_madair_pkg}, \`ros_madair_wasm_bg.wasm\` ${kb(versions.ros_madair_wasm_bytes)} KiB; tokeniser \`${versions.page?.tokenizer}\``,
-  `- unfiltered facets take their base set from ${args['entry-universe'] ? 'the entry table (`entry_universe`)' : '`tiles`'}`,
+  `- unfiltered facets take their base set from ${FACET_BASE === 'entry' ? 'the entry table (`entry_universe = true`, the override)' : FACET_BASE === 'tiles' ? '`tiles` (`entry_universe = false`, the override)'
+    : `what the compiler decides from the layers (\`Compiler.setLayers\`): ${[...new Set(results.filter(r => r.entryUniverse != null).map(r => `${r.dataset}: ${r.entryUniverse ? 'the entry table' : `\`tiles\` (${r.entryUniverseRefusal})`}`))].join('; ')}`}`,
   `- HTTP: ${HTTP === 'range' ? '`forceFullHTTPReads: false` (range reads)' : "duckdb-wasm's defaults"}; files named to DuckDB by ${FILES === 'url' ? 'URL' : 'registered name (`registerFileURL`, HTTP)'}; Parquet metadata cache: ${args['no-metadata-cache'] ? 'off' : 'on'}; extensions fetched this run: ${fetched.length ? fetched.map(f => `${f.url} (${kb(f.bytes)} KiB)`).join(', ') : 'none'}`,
   `- ${results.filter(r => r.pass).length} of ${results.length} cases agree with the native reader`, '',
   'Times are wall ms in the page. `open` builds the views and reads the text footers in a new database; `cold` is the first run of the query there; `warm` the best of 3 more. Requests and KiB count the heads\' files only, from the server log.', '',

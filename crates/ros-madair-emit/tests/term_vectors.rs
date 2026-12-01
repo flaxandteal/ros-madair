@@ -17,6 +17,9 @@
 //! gold's row in Finishes goes with that collection (the kept field has its
 //! own pick-list), so neither "gold leaf" nor "gilt work" may keep a vector.
 
+#[path = "support/skos_fixture.rs"]
+mod skos_fixture;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -127,7 +130,7 @@ fn write_corpus(dir: &Path) {
     for (i, c) in collections.iter().enumerate() {
         std::fs::write(
             cdir.join(format!("c{i}.json")),
-            serde_json::to_vec_pretty(c).unwrap(),
+            serde_json::to_vec_pretty(&skos_fixture::skos_collection(c)).unwrap(),
         )
         .unwrap();
     }

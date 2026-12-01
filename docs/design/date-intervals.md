@@ -383,13 +383,15 @@ Not dates, but it rides in the same re-emit, so it is recorded here:
   already wrote out whatever `RdmConcept` held. With no change in RM, a head built from SKOS XML
   now has `alt` and `note` rows where it had preferred labels only. Hidden labels still do not
   arrive (`RdmConcept` has no field for them). `load_rdm_collections` and the emitter were left
-  alone.
+  alone at the time; that loader has since been retired (`docs/alizarin-handoff-edtf-skos.md`,
+  section 9).
 - **A `SkosCollection` JSON file with `altLabels` / `hiddenLabels` / `scopeNotes` on a concept
   in any shape but `{lang: [{id, value}]}` is now rejected whole** ("not a valid
   SkosCollection") and its collection is absent from the head. Up to 152 those keys were
   unknown and ignored. RM's own test fixture carried them in made-up shapes and lost its
   collection; the fixture was corrected. A real export in a non-conforming shape would lose its
-  vocabulary the same way, with only that warning on stderr.
+  vocabulary the same way, with only that warning on stderr. (Since then the emitter checks
+  every vocabulary file first and fails, naming the file and the collection.)
 - Nothing in RM failed to compile. RM reads no `datatype_fold` output.
 
 ## Not done

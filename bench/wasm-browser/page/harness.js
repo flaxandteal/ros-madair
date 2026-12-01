@@ -10,7 +10,7 @@
 
 import * as duckdb from '@duckdb/duckdb-wasm';
 import initCompiler, {
-  Compiler, LayerStack, TextIndex, conceptLabelsViewSql, tokenize, textTokenizerId,
+  Compiler, LayerStack, TextIndex, conceptLabelsViewSql, entryRowsSql, tokenize, textTokenizerId,
 } from 'ros-madair';
 
 const WARM_RUNS = 3;
@@ -123,6 +123,22 @@ async function openDataset(name) {
   }
   const graphs = await Promise.all(ds.graphFiles.map(f => fetch(here(`graphs/${ds.graphs}/${f}`)).then(r => r.text())));
   const compiler = new Compiler(`[${graphs.join(',')}]`);
+  // The stack, for the base set of an unfiltered facet (site.facetBase 'auto'):
+  // each layer's manifest and the row count of its entry table (one count(*)
+  // per layer, answered from the Parquet footers). The harness serves heads it
+  // emitted itself; a real page passes the manifest it has verified.
+  if (site.facetBase === 'auto') {
+    const facts = [];
+    for (const l of layers) {
+      // A layer with none of the stores a facet reads (a labels-only overlay)
+      // cannot change the answer: leave it out, as the native reader does.
+      if (!['tiles_', 'resources_', 'edges_', 'redges_', 'concepts_', 'ordered_'].some(p => l.of(p).length)) continue;
+      const res = await fetch(here(`heads/${l.name}/manifest.json`), { cache: 'no-store' });
+      const sql = entryRowsSql(JSON.stringify(l.of('resources_')));
+      facts.push({ manifest: res.ok ? await res.text() : null, entryRows: sql ? String((await q(sql))[0].n) : 0 });
+    }
+    compiler.setLayers(JSON.stringify(facts));
+  }
   // has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial
   const caps = [!!views.concepts, !!views.edges, !!views.concept_index, !!views.ordered_index, !!views.grid, false];
   return { db, conn, worker, q, version, views, textIndex, compiler, caps, hasResources: !!views.resources };
@@ -179,10 +195,12 @@ async function answer(c, o) {
         facets = JSON.stringify(specs).replace('"@@B@@"', `[${boundaries.join(',')}]`);
       }
       const [cat, edges, cidx, ord, grid, spatial] = o.caps;
-      // site.entryUniverse: for a query with no `where`, "every resource of the
-      // model" from the entry table instead of from the tiles. Right for these
-      // heads (every entry row has tiles); not for an offline slice.
-      const plan = o.compiler.compileFacets(JSON.stringify(c.query), facets, cat, edges, cidx, ord, grid, o.hasResources, spatial, !!site.entryUniverse);
+      // For a query with no `where`, "every resource of the model" comes from
+      // the entry table or from the tiles. site.facetBase 'auto' (the default):
+      // the compiler decides from the layers it was given (setLayers, above);
+      // 'entry' / 'tiles' pass the override.
+      const base = site.facetBase === 'auto' ? undefined : site.facetBase === 'entry';
+      const plan = o.compiler.compileFacets(JSON.stringify(c.query), facets, cat, edges, cidx, ord, grid, o.hasResources, spatial, base);
       const rows = (await o.conn.query(plan.sql)).toArray().map(r => {
         const j = r.toJSON();
         return { facet: String(j.facet), row_kind: j.row_kind, key: j.key ?? null, label: j.label ?? null, n: String(j.n) };
@@ -236,6 +254,7 @@ async function runCase(c) {
     warmMs: warm.map(w => w.ms), answer: cold.answer,
     warmSame: warm.every(w => JSON.stringify(w.answer) === JSON.stringify(cold.answer)),
     refusal: o.textIndex.refusal ?? null,
+    entryUniverse: o.compiler.entryUniverse, entryUniverseRefusal: o.compiler.entryUniverseRefusal ?? null,
   };
   await o.conn.close();
   await o.db.terminate();

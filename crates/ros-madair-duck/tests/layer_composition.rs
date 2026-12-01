@@ -66,6 +66,9 @@ use ros_madair_query::{
 };
 use serde_json::{json, Value};
 
+#[path = "../../ros-madair-emit/tests/support/skos_fixture.rs"]
+mod skos_fixture;
+
 const GRAPH: &str = "a1000000-0000-4000-8000-000000000001";
 const ROOT: &str = "a1000000-0000-4000-8000-000000000002";
 const NG_STATE: &str = "a2000000-0000-4000-8000-0000000000a0";
@@ -368,7 +371,10 @@ fn emit_as(tag: &str, resources: &BTreeMap<usize, Value>, mode: ComposeMode) -> 
         .collect();
     std::fs::write(
         cdir.join(format!("{COLLECTION}.json")),
-        serde_json::to_vec(&json!({"id": COLLECTION, "name": "Greek", "concepts": concepts})).unwrap(),
+        serde_json::to_vec(&skos_fixture::skos_collection(
+            &json!({"id": COLLECTION, "name": "Greek", "concepts": concepts}),
+        ))
+        .unwrap(),
     )
     .unwrap();
     let rdir = input.join("resources").join("place");
