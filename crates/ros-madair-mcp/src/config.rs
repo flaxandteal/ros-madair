@@ -17,6 +17,7 @@
 //! | `--expansion <file>` | `RM_MCP_EXPANSION` | JSON `{"sub_classes": {...}, "sub_properties": {...}, "inverse_properties": {...}}` |
 //! | `--vectors-model <dir>` | `RM_MCP_VECTORS_MODEL` | the embedding model directory (`model.onnx`, `tokenizer.json`, `rm-embed.json`) for the semantic channel; needs a build with the `vectors` feature. Read by [`vectors`], not [`parse`] |
 //! | `--vectors-threads <n>` | `RM_MCP_VECTORS_THREADS` | model threads (default: the runtime's choice) |
+//! | `--full-source` | `RM_MCP_FULL_SOURCE=1` | every answer carries the whole `source` / `semantic` block (default: while every layer is verified, in full once and when changed, else its id; always in full while a layer is not verified). Read by [`full_source`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
 //! policy applies: only a layer proven altered is refused.
@@ -32,10 +33,13 @@ use crate::session::Config;
 pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]\n\
        [--strict] [--signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]\n\
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
-       [--memory <dir> [--memory-key <file>]]\n\
+       [--memory <dir> [--memory-key <file>]] [--full-source]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
-       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY\n\
+       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_FULL_SOURCE=1\n\
+--full-source sends the whole \"source\" (and \"semantic\") block with every answer. By default, while every\n\
+layer is verified, it is sent in full once (initialize, overview, and again when it changes) and otherwise\n\
+as its id; while any layer is not verified it is always sent in full.\n\
 --memory makes the server writable: it gains the `remember` tool, which keeps a per-player layer\n\
 in that directory (signed with --memory-key when given). Without it the server is read-only.\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
@@ -137,6 +141,13 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
     Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from) })
 }
 
+/// `--full-source` / `RM_MCP_FULL_SOURCE=1`: every answer carries the whole
+/// `source` and `semantic` blocks, not their brief forms (see `protocol`).
+pub fn full_source(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> bool {
+    args.iter().any(|a| a == "--full-source")
+        || env("RM_MCP_FULL_SOURCE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
 /// Parse `args` (without the program name), falling back to `env`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
     let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) = (vec![], vec![], vec![]);
@@ -149,6 +160,8 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--graphs" | "-g" => graphs.push(value("--graphs")?.into()),
             "--signer" => signers.push(value("--signer")?),
             "--strict" => strict = true,
+            // Read by `full_source`.
+            "--full-source" => {}
             "--lang" => lang = Some(value("--lang")?),
             "--expansion" => expansion = Some(value("--expansion")?),
             // The semantic channel's flags are read by `vectors`; here they

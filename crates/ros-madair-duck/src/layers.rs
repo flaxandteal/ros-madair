@@ -47,7 +47,7 @@
 //! [`require_single_writer`](DuckReader::require_single_writer) makes any an
 //! error.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use alizarin_core::StaticGraph;
 use duckdb::Connection;
@@ -307,6 +307,97 @@ impl DuckReader {
         }
         keys.sort_unstable();
         Ok(keys)
+    }
+
+    /// Whether more than one layer is stacked (the gated layered openers).
+    pub fn layer_count(&self) -> usize {
+        self.layer_trust.len()
+    }
+
+    /// Records per model as the stack COMPOSES them: each record once, however
+    /// many layers hold it (`graph_id → count`, from the composed entry table).
+    /// The per-layer summaries ([`models`](Self::models)) add a record up once
+    /// per layer that holds it. `None` when no layer carries an entry table.
+    /// Models a tier of the stack excludes are left out.
+    pub fn composed_model_counts(&self) -> Result<Option<HashMap<String, u64>>, DuckError> {
+        if !self.has_resources {
+            return Ok(None);
+        }
+        let excluded = self.excluded_models();
+        let mut stmt = self.conn.prepare("SELECT graph_id, count(*) FROM resources GROUP BY graph_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (graph, n) = row?;
+            if let Some(g) = graph.filter(|g| !excluded.contains(g)) {
+                out.insert(g, n.max(0) as u64);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Links per `(link field, target model)` as the stack COMPOSES them:
+    /// `(src_node, target graph, edge rows)` over the composed `edges` view,
+    /// the target's model read from the composed entry table. A target that is
+    /// in no layer's entry table, or whose model a tier of the stack excludes,
+    /// has `None` for its graph (as an external target has in the summary).
+    /// The per-layer summaries ([`relationships`](Self::relationships)) count a
+    /// link once per layer that holds it. `None` when the stack has no edge
+    /// table or no entry table. Reads the edge key columns in full: for an
+    /// overview, not for a hot path.
+    #[allow(clippy::type_complexity)]
+    pub fn composed_link_counts(&self) -> Result<Option<Vec<(String, Option<String>, u64)>>, DuckError> {
+        if !self.has_edges || !self.has_resources {
+            return Ok(None);
+        }
+        let excluded = self.excluded_models();
+        let mut stmt = self.conn.prepare(
+            "SELECT e.src_node, r.graph_id, count(*) FROM edges e \
+             LEFT JOIN resources r ON r.resource_id = e.target_resource \
+             GROUP BY e.src_node, r.graph_id ORDER BY e.src_node, r.graph_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?))
+        })?;
+        let mut out: Vec<(String, Option<String>, u64)> = Vec::new();
+        for row in rows {
+            let (node, graph, n) = row?;
+            let graph = graph.filter(|g| !excluded.contains(g));
+            match out.iter_mut().find(|x| x.0 == node && x.1 == graph) {
+                Some(x) => x.2 += n.max(0) as u64,
+                None => out.push((node, graph, n.max(0) as u64)),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// A dated field's values as the stack COMPOSES them: `(values, indexed)`:
+    /// the tiles of `nodegroup_id` that hold a value at `node_id`, and that
+    /// node's rows in the composed ordered store. `values - indexed` is what no
+    /// date condition can match. [`date_coverage`](Self::date_coverage) is the
+    /// manifests added up, which counts a value once per layer that holds it.
+    /// `None` when there is no ordered store. Scans the nodegroup's tile rows:
+    /// for an overview, not for a hot path. The caller checks the tier (a
+    /// field of an excluded nodegroup or model must not be asked about).
+    pub fn composed_date_values(&self, nodegroup_id: &str, node_id: &str) -> Result<Option<(u64, u64)>, DuckError> {
+        if !self.has_ordered {
+            return Ok(None);
+        }
+        let values: i64 = self.conn.query_row(
+            &format!(
+                "SELECT count(*) FROM tiles WHERE nodegroup_id = '{}' AND {}",
+                sql_lit(nodegroup_id),
+                ros_madair_compile::has_value_predicate("", node_id)
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let indexed: i64 = self.conn.query_row(
+            &format!("SELECT count(*) FROM ordered_index WHERE node_id = '{}'", sql_lit(node_id)),
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(Some((values.max(0) as u64, indexed.max(0) as u64)))
     }
 
     /// The nodegroups that more than one layer writes for the same resource,

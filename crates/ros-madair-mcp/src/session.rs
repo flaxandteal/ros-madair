@@ -231,6 +231,25 @@ pub struct Session {
     /// The memory directory, when the server was started with one
     /// ([`attach_memory`](Self::attach_memory)). `None` = read-only.
     pub memory: Option<crate::memory::Memory>,
+    /// What the wire has sent in full ([`crate::protocol::Wire`]).
+    pub wire: crate::protocol::Wire,
+}
+
+/// Records per model. One layer: what its summary says (exact, and free). A
+/// stack: the composed entry table, so a record held by several layers (a tier
+/// stacked on its full head, a memory layer adding to a base record) counts
+/// ONCE; the summaries would add it up once per layer.
+fn model_counts(reader: &DuckReader) -> HashMap<String, u64> {
+    if reader.layer_count() > 1 {
+        if let Ok(Some(counts)) = reader.composed_model_counts() {
+            return counts;
+        }
+    }
+    match reader.models(None) {
+        SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => {
+            list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
+        }
+    }
 }
 
 fn slugify(name: &str) -> String {
@@ -358,11 +377,7 @@ impl Session {
         if graphs.is_empty() {
             return Err("no model graph found (give --graphs <dir>)".into());
         }
-        let counts: HashMap<String, u64> = match reader.models(None) {
-            SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => {
-                list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
-            }
-        };
+        let counts = model_counts(&reader);
         let mut models: Vec<Model> = graphs
             .into_iter()
             .map(|graph| {
@@ -397,6 +412,7 @@ impl Session {
             base_layers: config.layers.clone(),
             policy: config.policy.clone(),
             memory: None,
+            wire: Default::default(),
         })
     }
 
@@ -418,11 +434,7 @@ impl Session {
     /// the per-field vocabulary scopes). The vocabulary and the label map are
     /// the base's and are kept.
     pub(crate) fn install(&mut self, reader: DuckReader, overlay: Option<&Path>) {
-        let counts: HashMap<String, u64> = match reader.models(None) {
-            SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => {
-                list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
-            }
-        };
+        let counts = model_counts(&reader);
         for model in &mut self.models {
             model.records = counts.get(&model.graph_id).copied();
             for field in &mut model.fields {
@@ -570,26 +582,32 @@ impl Session {
         if found.is_empty() {
             return Ok(None);
         }
-        let list: Vec<Value> = found
-            .iter()
-            .map(|w| {
-                let mut o = json!({"nodegroup": w.nodegroup_id, "resources": w.resources, "layers": w.layers});
-                let owner = self.models.iter().find_map(|m| {
-                    let fields: Vec<&str> = m
-                        .fields
-                        .iter()
-                        .filter(|f| f.nodegroup.as_deref() == Some(w.nodegroup_id.as_str()) && f.datatype != "semantic")
-                        .map(|f| f.reference.as_str())
-                        .collect();
-                    (!fields.is_empty()).then(|| format!("{}: {}", m.name, fields.join(", ")))
-                });
-                if let Some(owner) = owner {
-                    o["field_group"] = json!(owner);
+        // Per model: how many field groups, and the most records any one of
+        // them is doubly held for. The per-group ids are of no use to a caller.
+        let mut by_model: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        let mut layers: Vec<usize> = Vec::new();
+        for w in &found {
+            let owner = self
+                .models
+                .iter()
+                .find(|m| m.fields.iter().any(|f| f.nodegroup.as_deref() == Some(w.nodegroup_id.as_str())))
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| "(a model the server has no graph for)".to_string());
+            let e = by_model.entry(owner).or_default();
+            e.0 += 1;
+            e.1 = e.1.max(w.resources);
+            for l in &w.layers {
+                if !layers.contains(l) {
+                    layers.push(*l);
                 }
-                o
-            })
+            }
+        }
+        layers.sort_unstable();
+        let models: serde_json::Map<String, Value> = by_model
+            .into_iter()
+            .map(|(name, (groups, records))| (name, json!({"field_groups": groups, "records": records})))
             .collect();
-        Ok(Some(Value::Array(list)))
+        Ok(Some(json!({"field_groups": found.len(), "layers": layers, "models": models})))
     }
 
     /// Whether a field's nodegroup was cut by the tier; the refusal, if so, in

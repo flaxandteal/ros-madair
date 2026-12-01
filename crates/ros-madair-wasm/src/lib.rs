@@ -1321,6 +1321,35 @@ mod tests {
     }
 
     #[test]
+    fn compiles_has_value_and_its_negation_as_the_native_compiler_does() {
+        // The same lowering `ros-madair-duck` runs: a concept field's presence
+        // is its rows in the melted store; "has no value" is the model minus those.
+        let lower = |w: serde_json::Value, concept_index: bool| {
+            let query = json!({"model": "test-g", "where": w, "measures": []}).to_string();
+            Compiler::new(&graph_json())
+                .unwrap()
+                .lower(&query, false, false, concept_index, false, false, false)
+                .expect("compile should succeed")
+        };
+        let has = json!({"has_value": {"path": "category"}});
+        assert_eq!(
+            lower(has.clone(), true),
+            "SELECT DISTINCT resource_id FROM concept_index WHERE node_id = 'cat-node'"
+        );
+        assert_eq!(
+            lower(json!({"not": has.clone()}), true),
+            "SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = 'cat-ng' EXCEPT \
+             (SELECT DISTINCT resource_id FROM concept_index WHERE node_id = 'cat-node')"
+        );
+        // A head with no concept store still answers, from the tile rows.
+        let scan = lower(has, false);
+        assert!(
+            scan.starts_with("SELECT DISTINCT resource_id FROM tiles WHERE nodegroup_id = 'cat-ng' AND (json_extract(data, '$.\"cat-node\"') IS NOT NULL"),
+            "{scan}"
+        );
+    }
+
+    #[test]
     fn empty_where_is_all_resources_of_the_model() {
         let query = json!({ "model": "test-g", "measures": [] }).to_string();
         let sql = Compiler::new(&graph_json())
