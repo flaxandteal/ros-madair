@@ -1508,7 +1508,12 @@ fn every_spec() -> Vec<FacetSpec> {
 /// The three plans for `q`, which must agree: the default one (semijoin dropped
 /// when there is no `where`), the entry-table one, and the reference plan (the
 /// statement as it was: base set from the query lowering, always semijoined).
-fn assert_plans_agree(duck: &DuckReader, q: &Query, specs: &[FacetSpec], what: &str) -> FacetResults {
+fn assert_plans_agree(
+    duck: &DuckReader,
+    q: &Query,
+    specs: &[FacetSpec],
+    what: &str,
+) -> FacetResults {
     let models = Models::load();
     let (root, linked) = models.around(G_SITE);
     let registry = default_registry();
@@ -1526,7 +1531,10 @@ fn assert_plans_agree(duck: &DuckReader, q: &Query, specs: &[FacetSpec], what: &
         .facet_counts_from_entry_table(q, root, &linked, &registry, &expansion, specs)
         .unwrap_or_else(|e| panic!("{what}: entry-table plan: {e}"));
     assert_eq!(default, reference, "{what}: default plan vs reference plan");
-    assert_eq!(entry, reference, "{what}: entry-table plan vs reference plan");
+    assert_eq!(
+        entry, reference,
+        "{what}: entry-table plan vs reference plan"
+    );
     reference
 }
 
@@ -1657,10 +1665,12 @@ fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
         &base_recs(),
         None,
         true,
-        &[json!({"resourceinstance": {"resourceinstanceid": bare, "graph_id": G_SITE,
+        &[
+            json!({"resourceinstance": {"resourceinstanceid": bare, "graph_id": G_SITE,
                  "name": "bare", "legacyid": null,
                  "descriptors": {"en": {"name": "bare", "description": "", "map_popup": ""}}},
-                "tiles": []})],
+                "tiles": []}),
+        ],
     );
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
     let models = Models::load();
@@ -1672,7 +1682,10 @@ fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
     let ids = duck
         .resolve_ids_linked_expanding(&q, root, &linked, &registry, &expansion)
         .unwrap();
-    assert!(!ids.contains(&bare), "a resource with no tiles is not in the matching set");
+    assert!(
+        !ids.contains(&bare),
+        "a resource with no tiles is not in the matching set"
+    );
     assert_eq!(ids.len(), 8);
 
     let default = duck
@@ -1682,13 +1695,19 @@ fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
         .facet_counts_reference_plan(&q, root, &linked, &registry, &expansion, &specs)
         .unwrap();
     assert_eq!(default, reference);
-    assert_eq!(default.total, 8, "the default plan's total is the matching set");
+    assert_eq!(
+        default.total, 8,
+        "the default plan's total is the matching set"
+    );
 
     let entry = duck
         .facet_counts_from_entry_table(&q, root, &linked, &registry, &expansion, &specs)
         .unwrap();
     assert_eq!(entry.total, 9, "the entry table has a row for it");
-    assert_eq!(entry.facets[0].buckets, default.facets[0].buckets, "it has no value");
+    assert_eq!(
+        entry.facets[0].buckets, default.facets[0].buckets,
+        "it has no value"
+    );
     assert_eq!(entry.facets[0].missing, default.facets[0].missing + 1);
     assert_eq!(got(&entry.facets[1]), (vec![(G_SITE.to_string(), 9)], 1, 0));
 

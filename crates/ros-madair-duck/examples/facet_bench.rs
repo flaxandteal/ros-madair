@@ -277,7 +277,15 @@ fn main() {
 
     println!(
         "{:<58} {:>9} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>2}  buckets",
-        "case", "total", "count p50", "count p95", "facet p50", "facet p95", "ref p50", "entry p50", ""
+        "case",
+        "total",
+        "count p50",
+        "count p95",
+        "facet p50",
+        "facet p95",
+        "ref p50",
+        "entry p50",
+        ""
     );
     let expansion = ros_madair_duck::OntologyExpansion::default();
     let mut records = Vec::new();
@@ -302,7 +310,14 @@ fn main() {
         }
         let (r50, _, reference) = timed(|| {
             reader
-                .facet_counts_reference_plan(&q, root, &linked, &corpus.registry, &expansion, &specs)
+                .facet_counts_reference_plan(
+                    &q,
+                    root,
+                    &linked,
+                    &corpus.registry,
+                    &expansion,
+                    &specs,
+                )
                 .unwrap_or_else(|e| die(format!("{label}: reference plan: {e}")))
         });
         if reference != r {
@@ -310,7 +325,14 @@ fn main() {
         }
         let (e50, _, entry) = timed(|| {
             reader
-                .facet_counts_from_entry_table(&q, root, &linked, &corpus.registry, &expansion, &specs)
+                .facet_counts_from_entry_table(
+                    &q,
+                    root,
+                    &linked,
+                    &corpus.registry,
+                    &expansion,
+                    &specs,
+                )
                 .unwrap_or_else(|e| die(format!("{label}: entry-table plan: {e}")))
         });
         let entry_same = if entry == r { "=" } else { "DIFFERS" };

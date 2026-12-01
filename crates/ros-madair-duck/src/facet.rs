@@ -68,7 +68,15 @@ impl DuckReader {
         expansion: &OntologyExpansion,
         specs: &[FacetSpec],
     ) -> Result<FacetResults, DuckError> {
-        self.facet_counts_planned(query, graph, linked, registry, expansion, specs, Base::Tiles)
+        self.facet_counts_planned(
+            query,
+            graph,
+            linked,
+            registry,
+            expansion,
+            specs,
+            Base::Tiles,
+        )
     }
 
     /// [`facet_counts_linked_expanding`](Self::facet_counts_linked_expanding),
@@ -96,7 +104,15 @@ impl DuckReader {
         expansion: &OntologyExpansion,
         specs: &[FacetSpec],
     ) -> Result<FacetResults, DuckError> {
-        self.facet_counts_planned(query, graph, linked, registry, expansion, specs, Base::Entry)
+        self.facet_counts_planned(
+            query,
+            graph,
+            linked,
+            registry,
+            expansion,
+            specs,
+            Base::Entry,
+        )
     }
 
     /// The statement as it was before a query with no `where` was special-cased:
@@ -112,7 +128,15 @@ impl DuckReader {
         expansion: &OntologyExpansion,
         specs: &[FacetSpec],
     ) -> Result<FacetResults, DuckError> {
-        self.facet_counts_planned(query, graph, linked, registry, expansion, specs, Base::Reference)
+        self.facet_counts_planned(
+            query,
+            graph,
+            linked,
+            registry,
+            expansion,
+            specs,
+            Base::Reference,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -57,7 +57,7 @@ use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
 use ros_madair_handlers::ontology::link_properties;
 use ros_madair_query::{
-Expr, FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec, FieldRef, ModelRef,
+    Expr, FacetBucket, FacetKey, FacetResult, FacetResults, FacetSpec, FieldRef, ModelRef,
     OntologyExpansion, Query,
 };
 
@@ -363,10 +363,7 @@ fn facets_over(
         excluded: excluded_nodegroups,
         expansion,
         whole,
-        entry: whole
-            && caps.entry_universe
-            && caps.has_resources
-            && excluded_nodegroups.is_empty(),
+        entry: whole && caps.entry_universe && caps.has_resources && excluded_nodegroups.is_empty(),
     };
     let mut ctes = vec![if cx.entry {
         // Not materialized: the total is then a count over the entry table's
@@ -1061,7 +1058,8 @@ mod tests {
         assert!(!p.sql.contains("FROM tiles"), "{}", p.sql);
         assert_eq!(p.sql.matches(IN_BASE).count(), 0, "{}", p.sql);
         assert!(
-            p.sql.contains("graph_id AS key FROM resources WHERE graph_id = 'g')"),
+            p.sql
+                .contains("graph_id AS key FROM resources WHERE graph_id = 'g')"),
             "{}",
             p.sql
         );
@@ -1114,7 +1112,12 @@ mod tests {
         ]);
         assert_eq!(p.sql.matches("_rm_base AS MATERIALIZED").count(), 1);
         // The matching set is lowered once, inside that CTE.
-        assert_eq!(p.sql.matches("FROM edges WHERE src_node = 'n-parish'").count(), 2);
+        assert_eq!(
+            p.sql
+                .matches("FROM edges WHERE src_node = 'n-parish'")
+                .count(),
+            2
+        );
         assert_eq!(p.sql.matches(IN_BASE).count(), 2, "{}", p.sql);
         assert!(p
             .sql
