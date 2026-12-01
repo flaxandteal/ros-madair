@@ -153,7 +153,9 @@ impl DuckReader {
         let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + linked.len());
         graphs.push(graph);
         graphs.extend_from_slice(linked);
-        // A `text` condition needs the text index, and its fields indexed.
+        // A model a layer's tier excludes is refused first (`denied`), then a
+        // `text` condition needs the text index, and its fields indexed.
+        self.deny_excluded_models(query, graph, &graphs, expansion)?;
         self.require_text_for(query, graph, &graphs, expansion)?;
         let caps = Capabilities {
             has_catalog: self.has_catalog,

@@ -640,13 +640,13 @@ fn d_a_nodegroup_only_the_overlay_holds_extends_the_resource_as_in_alizarin() {
 }
 
 /// Case d again, where the overlay gives the resource ANOTHER descriptor name.
-/// The layered views still hold the union (every filter and facet below sees
-/// the base's `status` and `note`), but `resource_tiles` — the per-resource
-/// tile read `hydrate` uses — locates tiles by the `cluster_key` of the
-/// topmost entry row, and the base's tiles were written under the key of the
-/// base's name. It returns the overlay's tiles only.
+/// A layer writes its tiles under the `cluster_key` IT computed (from its own
+/// descriptor name and geometry), so the base's tiles and the overlay's sit
+/// under different keys. `resource_tiles` — the per-resource read `hydrate`
+/// uses — looks under every layer's key for the resource, and returns what the
+/// layered views hold: the union.
 #[test]
-fn d_resource_tiles_misses_lower_tiles_when_the_overlay_moves_the_cluster_key() {
+fn d_resource_tiles_finds_lower_tiles_when_the_overlay_moves_the_cluster_key() {
     let s = stack("dk");
     let union = Held {
         concepts: pairs(&[("status", ALPHA), ("extra", GAMMA)]),
@@ -655,11 +655,9 @@ fn d_resource_tiles_misses_lower_tiles_when_the_overlay_moves_the_cluster_key() 
     };
     assert_eq!(held(&s.alizarin_tiles(8)), union);
     assert_eq!(s.filtered(8), union, "the layered views hold the union");
-    assert_eq!(
-        held(&s.rm_tiles(8)),
-        Held { concepts: pairs(&[("extra", GAMMA)]), ..Default::default() },
-        "resource_tiles returns only the tiles under the topmost entry's cluster key"
-    );
+    assert_eq!(s.rm_tiles(8), s.alizarin_tiles(8), "resource_tiles == alizarin");
+    let tree = s.duck.hydrate(&place(8), &s.graph, &["en"]).expect("hydrate").to_string();
+    assert!(tree.contains("basenote"), "hydrate renders the base's note: {tree}");
 }
 
 /// **Case a, nested.** alizarin scopes a cardinality-1 nodegroup per PARENT
@@ -701,11 +699,47 @@ fn a_children_of_an_overridden_tile_keep_a_parent_id_that_is_gone() {
 #[test]
 fn e_derived_stores_and_facets_agree_with_the_layered_tiles() {
     let s = stack("e");
-    for n in [1, 2, 3, 4, 5, 6, 7, 9, 10] {
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
         let want = held(&s.rm_tiles(n));
         assert_eq!(s.filtered(n), want, "resource {n}: filters vs tiles");
         let faceted = s.faceted(n);
         assert_eq!(faceted.concepts, want.concepts, "resource {n}: concept facets vs tiles");
         assert_eq!(faceted.links, want.links, "resource {n}: link facets vs tiles");
     }
+}
+
+/// **One writer per field group, made checkable.** The stack's report lists
+/// each nodegroup that both layers hold for the same resource (resources 1, 2
+/// and 10 for `state`; 3 and 4 for `multi`; 5 and 6 for `lists`; 9 for
+/// `child`), and `require_single_writer` turns any into a refusal. A nodegroup
+/// only one layer holds per resource (`extra`, `sub`) is not listed, and a
+/// single head has nothing to report.
+#[test]
+fn the_stack_reports_nodegroups_with_more_than_one_writer() {
+    let s = stack("mw");
+    let report = s.duck.multi_writer_nodegroups().expect("report");
+    let got: Vec<(&str, u64, &[usize])> =
+        report.iter().map(|m| (m.nodegroup_id.as_str(), m.resources, m.layers.as_slice())).collect();
+    assert_eq!(
+        got,
+        vec![
+            (NG_STATE, 3, &[0usize, 1][..]),
+            (NG_MULTI, 2, &[0, 1]),
+            (NG_LISTS, 2, &[0, 1]),
+            (NG_CHILD, 1, &[0, 1]),
+        ]
+    );
+    assert_eq!(s.duck.multi_writer_nodegroups().expect("again"), report);
+
+    let err = DuckReader::open_layers(&[s.dirs.0.as_path(), s.dirs.1.as_path()])
+        .expect("open")
+        .require_single_writer()
+        .err()
+        .expect("refused")
+        .to_string();
+    assert!(err.contains(NG_STATE) && err.contains("3 resources") && err.contains("[0, 1]"), "{err}");
+
+    let alone = DuckReader::open_layers(&[s.dirs.0.as_path()]).expect("open");
+    assert!(alone.multi_writer_nodegroups().expect("report").is_empty());
+    assert!(alone.require_single_writer().is_ok());
 }

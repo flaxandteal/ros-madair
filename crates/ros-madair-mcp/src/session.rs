@@ -417,6 +417,59 @@ impl Session {
         )
     }
 
+    /// The refusal for model `m` when a layer's tier excludes it, in the
+    /// reader's words.
+    pub fn denied_model(&self, m: usize) -> Option<String> {
+        let id = &self.models[m].graph_id;
+        self.reader
+            .excluded_models()
+            .contains(id)
+            .then(|| format!("denied: model '{id}' is out of scope for this tier (excluded model)"))
+    }
+
+    /// A resolved model slot, or the refusal when a model it names is excluded.
+    pub fn refuse_excluded(
+        &self,
+        pick: crate::slots::Pick<crate::fields::ModelPick>,
+    ) -> Result<crate::slots::Pick<crate::fields::ModelPick>, String> {
+        if let crate::slots::Pick::Done(p) = &pick {
+            if let Some(refusal) = p.models.iter().find_map(|m| self.denied_model(*m)) {
+                return Err(refusal);
+            }
+        }
+        Ok(pick)
+    }
+
+    /// The nodegroups more than one layer writes for the same resource
+    /// (`DuckReader::multi_writer_nodegroups`), named by model and field group
+    /// where a graph says. `None` when there is none (or one layer).
+    pub fn multi_writer_report(&self) -> Result<Option<Value>, String> {
+        let found = self.reader.multi_writer_nodegroups().map_err(|e| e.to_string())?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let list: Vec<Value> = found
+            .iter()
+            .map(|w| {
+                let mut o = json!({"nodegroup": w.nodegroup_id, "resources": w.resources, "layers": w.layers});
+                let owner = self.models.iter().find_map(|m| {
+                    let fields: Vec<&str> = m
+                        .fields
+                        .iter()
+                        .filter(|f| f.nodegroup.as_deref() == Some(w.nodegroup_id.as_str()) && f.datatype != "semantic")
+                        .map(|f| f.reference.as_str())
+                        .collect();
+                    (!fields.is_empty()).then(|| format!("{}: {}", m.name, fields.join(", ")))
+                });
+                if let Some(owner) = owner {
+                    o["field_group"] = json!(owner);
+                }
+                o
+            })
+            .collect();
+        Ok(Some(Value::Array(list)))
+    }
+
     /// Whether a field's nodegroup was cut by the tier; the refusal, if so, in
     /// the compiler's own words.
     pub fn denied(&self, field: &Field) -> Option<String> {
@@ -712,6 +765,12 @@ impl Session {
             })
             .collect();
         let mut out = json!({ "layers": layers });
+        // Models a layer's tier excludes: anything addressed to one is refused.
+        let mut excluded: Vec<String> = self.reader.excluded_models().into_iter().collect();
+        if !excluded.is_empty() {
+            excluded.sort();
+            out["excluded_models"] = json!(excluded);
+        }
         // Say what vocabulary detail these layers carry when it is less than all of it.
         let has_store = self.reader.has_concept_store();
         match (self.reader.has_concept_labels(), self.reader.has_concept_catalog()) {

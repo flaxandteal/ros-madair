@@ -455,7 +455,41 @@ impl DuckReader {
     /// indexed answers and says so in [`SearchAnswer::unindexed`] (a layer with
     /// no text store) and [`SearchAnswer::unindexed_fields`] (a layer whose text
     /// store lacks a named field).
+    ///
+    /// A search restricted to a model some layer's tier excludes is refused
+    /// (before the field check: `denied` wins); an unrestricted one does not
+    /// return that model's records (`crate::layers`).
     pub fn search(&self, text: &str, opts: &SearchOptions<'_>) -> Result<SearchAnswer, DuckError> {
+        if let Some(model) = opts.model {
+            self.deny_model(&model.graphid)?;
+        }
+        let excluded = self.excluded_models();
+        if excluded.is_empty() || opts.model.is_some() {
+            return self.search_limited(text, opts, opts.limit);
+        }
+        // Hits of an excluded model (a full layer below a tiered one holds them)
+        // are dropped AFTER ranking, so fetch more until the limit is met or the
+        // matches run out.
+        let mut fetch = opts.limit;
+        loop {
+            let mut answer = self.search_limited(text, opts, fetch)?;
+            let exhausted = answer.hits.len() < fetch;
+            answer.hits.retain(|h| !excluded.contains(h.graph_id.as_str()));
+            if answer.hits.len() >= opts.limit || exhausted {
+                answer.hits.truncate(opts.limit);
+                return Ok(answer);
+            }
+            fetch = fetch.saturating_mul(4).max(16);
+        }
+    }
+
+    /// [`search`](Self::search) with an explicit limit, before the model cut.
+    fn search_limited(
+        &self,
+        text: &str,
+        opts: &SearchOptions<'_>,
+        limit: usize,
+    ) -> Result<SearchAnswer, DuckError> {
         self.text.require()?;
         let unindexed = self.text.gaps.clone();
         // The fields named must be in the index somewhere (else: refuse), and
@@ -482,6 +516,9 @@ impl DuckReader {
                 graphs.push(f.graph);
                 graphs.extend_from_slice(f.linked);
                 let expansion = OntologyExpansion::default();
+                // `denied` (a filter addressed to an excluded model) before
+                // "not indexed": the refusal must not describe what is cut.
+                self.deny_excluded_models(f.query, f.graph, &graphs, &expansion)?;
                 for gap in self.text_field_gaps_in(f.query, f.graph, &graphs, &expansion)? {
                     if !unindexed_fields.contains(&gap) {
                         unindexed_fields.push(gap);
@@ -502,7 +539,7 @@ impl DuckReader {
             text,
             fields: &opts.fields,
             prefix: opts.prefix,
-            limit: opts.limit,
+            limit,
             model: opts.model,
             path_graph,
             filter_select: filter_select.as_deref(),
@@ -601,28 +638,37 @@ impl DuckReader {
         // indexes. (The slice merges layers and models into one store, so it
         // cannot say more; a field with no value in the slice is still listed,
         // which is what keeps "indexed, nothing matched" apart from "not indexed".)
-        let fields: std::collections::BTreeSet<&String> = self
-            .text
-            .coverage
-            .layers
-            .iter()
-            .flat_map(|stores| stores.values().flatten())
-            .collect();
-        let fields_json = serde_json::to_string(&fields)
-            .map_err(|e| DuckError::Compile(format!("excise: text fields: {e}")))?;
+        //
+        // NOT under a tier's field cut: a full layer below a tiered one lists the
+        // excluded fields' node ids in its footer, and they must not reach the
+        // slice. The reader knows excluded nodegroups, not which nodes are in
+        // them, so the slice then carries no list and is read as indexing the
+        // descriptors and the fields it has postings for.
+        let fields_kv = if self.excluded_nodegroups.is_empty() {
+            let fields: std::collections::BTreeSet<&String> = self
+                .text
+                .coverage
+                .layers
+                .iter()
+                .flat_map(|stores| stores.values().flatten())
+                .collect();
+            let json = serde_json::to_string(&fields)
+                .map_err(|e| DuckError::Compile(format!("excise: text fields: {e}")))?;
+            format!(", '{KV_FIELDS}': '{}'", sql_lit(&json))
+        } else {
+            String::new()
+        };
         let path = out_dir.join(format!("{TEXT_FILE_PREFIX}{stem}.parquet"));
         self.conn.execute_batch(&format!(
             "COPY (SELECT {COLS} FROM _rm_text_slice \
                    ORDER BY term, resource_id, nodegroup_id, node_id) \
              TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {DEFAULT_TEXT_ROW_GROUP_SIZE}, \
                       WRITE_BLOOM_FILTER false, \
-                      KV_METADATA {{'{KV_TOKENIZER}': '{}', '{KV_STATS}': '{}', \
-                                   '{KV_FIELDS}': '{}'}}); \
+                      KV_METADATA {{'{KV_TOKENIZER}': '{}', '{KV_STATS}': '{}'{fields_kv}}}); \
              DROP TABLE _rm_text_slice;",
             sql_lit(&path.display().to_string()),
             sql_lit(TOKENIZER_ID),
             sql_lit(&stats_json),
-            sql_lit(&fields_json),
         ))?;
         Ok(Some(path))
     }

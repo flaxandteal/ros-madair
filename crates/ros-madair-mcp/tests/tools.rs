@@ -783,3 +783,82 @@ fn ontology_slots_are_suggested_only_when_the_models_carry_ontology_terms() {
     let v = ok(&without, "query", json!({"model": {"guess": "buildings", "class": "E22"}}));
     assert_eq!(slot(&v, "model.class")["status"], "unmatched", "{v}");
 }
+
+/// A model some layer's tier excludes is refused by name wherever it is
+/// addressed, also when a full head under the tiered one holds its records.
+#[test]
+fn a_tier_excluded_model_is_refused_by_name_in_a_stack() {
+    let (base, graphs) = base().clone();
+    let cut = emit(
+        "xmodel",
+        Some(ros_madair_emit::TierFilter {
+            name: "no-people".into(),
+            exclude_models: std::collections::HashSet::from([G_PERSON.to_string()]),
+            ..Default::default()
+        }),
+        true,
+        false,
+    );
+    let s = Session::open(&Config {
+        layers: vec![base, cut.0.clone()],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    let want = format!("denied: model '{G_PERSON}' is out of scope for this tier (excluded model)");
+    for (tool, args) in [
+        ("query", json!({"model": "person"})),
+        ("query", json!({"model": "person", "count_only": true})),
+        ("query", json!({"model": {"guess": "person"}})),
+        ("query", json!({"model": "person", "text": "anyone"})),
+        ("browse", json!({"model": "person"})),
+        ("get", json!({"id": person(1)})),
+    ] {
+        let e = match call(&s, tool, args.clone()) {
+            Err(e) => e,
+            Ok(v) => panic!("{tool} {args}: answered {v}"),
+        };
+        assert!(e.contains(&want), "{tool} {args}: {e}");
+    }
+    // The overview does not describe it, and what is kept still answers.
+    let v = ok(&s, "overview", json!({}));
+    let names: Vec<&str> = v["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Site", "Parish"], "{v}");
+    assert!(!v["relationships"].to_string().contains("Person"), "{v}");
+    assert_eq!(v["source"]["excluded_models"], json!([G_PERSON]));
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true}));
+    assert_eq!(v["count"], 5, "{v}");
+}
+
+/// The overview's `source` says which nodegroups more than one layer writes
+/// for the same resource, when any does (here both layers hold every record).
+#[test]
+fn the_overview_reports_nodegroups_with_more_than_one_writer() {
+    let (base, graphs) = base().clone();
+    let s = Session::open(&Config {
+        layers: vec![base, tiered().0.clone()],
+        graphs: vec![graphs],
+        policy: TrustPolicy::permissive(),
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open");
+    let v = ok(&s, "overview", json!({}));
+    let report = v["source"]["multi_writer_nodegroups"].as_array().expect("reported");
+    assert!(!report.is_empty());
+    let material = report
+        .iter()
+        .find(|r| r["nodegroup"] == ng(G_SITE, MATERIAL))
+        .unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(material["layers"], json!([0, 1]));
+    assert_eq!(material["field_group"], "Site: material");
+    assert!(material["resources"].as_u64().unwrap() >= 1);
+    assert!(v["source"]["multi_writer_note"].as_str().unwrap().contains("replaces"));
+    // A single head has nothing to report, and other answers do not carry it.
+    let one = open(fixture::base());
+    assert!(ok(&one, "overview", json!({}))["source"].get("multi_writer_nodegroups").is_none());
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true}));
+    assert!(v["source"].get("multi_writer_nodegroups").is_none());
+}

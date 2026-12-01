@@ -41,6 +41,9 @@ use serde_json::{json, Value};
 
 #[path = "support/absence_scan.rs"]
 mod absence_scan;
+#[allow(dead_code)]
+#[path = "support/trust_fixture.rs"]
+mod trust_fixture;
 
 const G_BUILDING: &str = "b1000000-0000-4000-8000-000000000001";
 const G_PERSON: &str = "b1000000-0000-4000-8000-000000000002";
@@ -92,6 +95,10 @@ const BARN: &str = "b5000000-0000-4000-8000-000000000002";
 const URSULA: &str = "b5000000-0000-4000-8000-000000000011";
 const XREC1: &str = "b5000000-0000-4000-8000-0000000000e1"; // linked from the KEPT `owner`
 const XREC2: &str = "b5000000-0000-4000-8000-0000000000e2"; // linked from `secret` only
+// A record whose model has NO graph in the input: nothing can judge it against
+// a tier. Linked from the KEPT `owner`.
+const G_GHOST: &str = "b1000000-0000-4000-8000-0000000000dd";
+const GHOST: &str = "b5000000-0000-4000-8000-0000000000d1";
 const T_SECRET_HALL: &str = "b6000000-0000-4000-8000-0000000000c1";
 
 /// Everything the tier excludes, as `(what it is, token)`. Tokens are single
@@ -154,6 +161,8 @@ const SENTINELS: &[(&str, &str)] = &[
     ("excluded model: record title", "zqxrecord"),
     ("excluded model: record value", "zqxvalue"),
     ("excluded model: record linked from a KEPT field", XREC1),
+    // --- a model the emitter was given no graph for ---
+    ("record of a model with no graph: title (as a link target)", "zqghost"),
 ];
 
 /// What a tiered head may still say about what it excludes: `(token, file)`,
@@ -391,7 +400,7 @@ fn write_corpus(dir: &Path) {
     };
     let resources = json!([
         building(HALL, "Hall", "granary",
-                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA]), N_PERIOD: P_IRON}),
+                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA, GHOST]), N_PERIOD: P_IRON}),
                  T_SECRET_HALL.to_string()),
         // The barn's KEPT `neighbour` link points at the hall: the hall's title
         // is what the link cache and the render summary would carry.
@@ -401,6 +410,7 @@ fn write_corpus(dir: &Path) {
         plain(G_PERSON, URSULA, "Ursula Yarrow", NG_PNAME, json!({N_PNAME: text("Ursula Yarrow")})),
         plain(G_X, XREC1, "Zqxrecord One", NG_X, json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1})),
         plain(G_X, XREC2, "Zqxrecord Two", NG_X, json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1})),
+        plain(G_GHOST, GHOST, "Zqghost Title", NG_PNAME, json!({N_PNAME: text("unjudged")})),
     ]);
     let rdir = dir.join("resources").join("all");
     std::fs::create_dir_all(&rdir).unwrap();
@@ -650,6 +660,45 @@ fn column(head: &Path, file: &str, col: &str) -> Vec<Option<String>> {
 /// function) draws on an excluded nodegroup is DROPPED, not re-rendered; one
 /// over kept fields stays. The supplied `point` is dropped when the tier
 /// excludes a geometry of the model.
+/// The node ids a head's text stores say they index (`rm.text.fields`).
+fn text_fields(head: &Path) -> BTreeSet<String> {
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT decode(value) FROM parquet_kv_metadata('{}/text_*.parquet') \
+             WHERE decode(key) = 'rm.text.fields'",
+            head.display()
+        ))
+        .unwrap();
+    let lists: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert!(!lists.is_empty(), "the text stores carry rm.text.fields");
+    lists
+        .iter()
+        .flat_map(|json| serde_json::from_str::<Vec<String>>(json).unwrap())
+        .collect()
+}
+
+/// The text stores' footer lists the fields they index BY NODE ID. Under a tier
+/// it must list the kept string fields and none of the excluded ones — neither
+/// a field of an excluded nodegroup nor one of a nodegroup below it. (The
+/// sentinel scan covers these ids too; this says where they would have been.)
+#[test]
+fn a_tiered_text_store_does_not_list_an_excluded_field_as_indexed() {
+    let full = text_fields(&head("fields-full", None, false));
+    for id in [N_KIND, N_SNOTE, N_CHILDVAL] {
+        assert!(full.contains(id), "control: the untiered head indexes {id}: {full:?}");
+    }
+    let tiered = text_fields(&head("fields-tiered", Some(&tier()), false));
+    assert!(tiered.contains(N_KIND), "a kept string field is listed: {tiered:?}");
+    for id in [N_SNOTE, N_CHILDVAL] {
+        assert!(!tiered.contains(id), "an excluded field's node id is listed: {tiered:?}");
+    }
+}
+
 #[test]
 fn a_descriptor_over_an_excluded_field_is_dropped_and_others_kept() {
     let tiered = head("desc-tiered", Some(&tier()), false);
@@ -737,6 +786,8 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
     })
     .expect_err("no such field");
     assert!(!format!("{err:?}").contains(NG_SECRET), "{err:?}");
+    // The wording a consumer sees: with the cut graph the field is unknown…
+    assert_eq!(err.to_string(), "compile: unknown path alias 'zqnodealias_concept'");
     // With the FULL graph the reader still refuses it, from the manifest.
     let full_graph = load(&building_graph());
     let denied = duck
@@ -751,6 +802,14 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         )
         .expect_err("denied");
     assert!(format!("{denied:?}").contains("out of scope"), "{denied:?}");
+    // …and with the full graph it is the tier refusal, which names the nodegroup.
+    assert_eq!(
+        denied.to_string(),
+        format!(
+            "compile: denied: 'zqnodealias_concept' is out of scope for this tier \
+             (nodegroup '{NG_SECRET}' was excluded at emit)"
+        )
+    );
     // …and a field of the nodegroup BELOW it, which the tier did not list: the
     // manifest records the applied cut. (`Not` so that an empty answer could
     // not pass for a refusal.)
@@ -774,15 +833,17 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 }
 
 /// The snapshot id of the corpus emitted UNTIERED (flat layout) by the emitter
-/// at 94a8e49, before the cuts this file tests. None of them may change an
-/// untiered head by a byte.
+/// before the cuts this file tests. None of them may change an untiered head
+/// by a byte.
 ///
-/// It was `a0bf1dc1200b74e8` at 94a8e49. The only change since is to the text
-/// stores: their footer now lists the fields they index (`rm.text.fields`), so
-/// `text_*.parquet` differ by that key and the id with them. No other file of
-/// an emitted head changed (compared file by file on a 20,000-resource head:
-/// `bench/wasm-browser`).
-const SNAPSHOT_UNTIERED_BEFORE: &str = "1d5d787e5bda1a22";
+/// The id covers every file of that head, so it has been re-taken twice, each
+/// time for a change that was meant to move it and nothing else:
+/// `a0bf1dc1200b74e8` at 94a8e49; at 4ae72de, with no change to the emitter,
+/// when the record of a graph-less model joined the corpus; and on the merge of
+/// that with `fix/text-refusal-facet-base`, whose emitter writes one more
+/// footer key into the text stores (`rm.text.fields`, the fields a store
+/// indexes), so `text_*.parquet` differ by that key and no other file does.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "20f7a11d5f88f9b4";
 
 #[test]
 fn untiered_bytes_are_unchanged() {
@@ -845,4 +906,120 @@ fn manifest_tier_states_ids_only() {
     let models: Vec<&str> =
         m["models"].as_array().unwrap().iter().map(|x| x["graph_id"].as_str().unwrap()).collect();
     assert_eq!(models, vec![G_BUILDING, G_PERSON]);
+}
+
+/// **Over-reach on an excluded MODEL.** A reader whose stack holds a layer that
+/// excludes a model refuses anything addressed to that model, naming the
+/// refusal — alone (where the answer would otherwise be an unexplained empty)
+/// and stacked with the full head (where the full layer holds the records).
+/// The exclusions are the union over the layers, as for nodegroups.
+#[test]
+fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
+    let tiered = head("xm-tiered", Some(&tier()), false);
+    let full = head("xm-full", None, false);
+    let x = load(&x_graph());
+    let building = load(&building_graph());
+    let person = load(&person_graph());
+    let registry = default_registry();
+    let refused = |what: &str, r: Result<String, ros_madair_duck::DuckError>| {
+        let e = match r {
+            Err(e) => format!("{e:?}"),
+            Ok(v) => panic!("{what}: answered {v} instead of refusing"),
+        };
+        assert!(e.contains("denied") && e.contains(G_X) && e.contains("out of scope"), "{what}: {e}");
+    };
+    for (name, dirs) in [
+        ("tiered alone", vec![tiered.as_path()]),
+        ("full under tiered", vec![full.as_path(), tiered.as_path()]),
+        ("tiered under full", vec![tiered.as_path(), full.as_path()]),
+    ] {
+        let duck = DuckReader::open_layers(&dirs).expect("open");
+        let on_x = Query { model: G_X.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+        refused(name, duck.resolve_ids(&on_x, &x, &registry).map(|v| format!("{v:?}")));
+        refused(name, duck.count_records(&on_x, &x, &registry).map(|v| format!("{v:?}")));
+        refused(
+            name,
+            duck.facet_counts(&on_x, &x, &registry, &[ros_madair_query::FacetSpec::Model])
+                .map(|v| format!("{v:?}")),
+        );
+        // A hop INTO the excluded model from a kept one.
+        let hop = query(Expr::OnLink {
+            path: "owner".into(),
+            model: G_X.into(),
+            r#where: Box::new(Expr::All(vec![])),
+        });
+        refused(
+            name,
+            duck.resolve_ids_linked(&hop, &building, &[&x, &person], &registry).map(|v| format!("{v:?}")),
+        );
+        // A ranked search restricted to it.
+        let opts = ros_madair_duck::SearchOptions { model: Some(&x), ..Default::default() };
+        refused(name, duck.search("zqxrecord", &opts).map(|a| format!("{:?}", a.hits.len())));
+        // Its record, by id.
+        refused(name, duck.hydrate(XREC1, &x, &["en"]).map(|v| v.to_string()));
+        // By id alone, with no graph: refused where a layer holds the record
+        // (its entry row says which model it is); where none does there is
+        // nothing to refuse and nothing to return.
+        if dirs.len() > 1 {
+            refused(name, duck.resource_tiles(XREC1).map(|v| format!("{} tiles", v.len())));
+        } else {
+            assert!(duck.resource_tiles(XREC1).expect("absent").is_empty());
+        }
+        // The summary does not describe it: no model row, and no relationship
+        // row from it or naming it as the model reached.
+        let models = duck.models(None).known().expect("summaries");
+        assert!(!models.iter().any(|m| m.graph_id == G_X), "{name}: {models:?}");
+        let rels = duck.relationships(None, None, None).known().expect("summaries");
+        assert!(
+            !rels.iter().any(|r| r.src_graph == G_X || r.tgt_graph.as_deref() == Some(G_X)),
+            "{name}: {rels:?}"
+        );
+        // …nor a link field in an excluded nodegroup.
+        assert!(!rels.iter().any(|r| r.src_nodegroup == NG_SECRET), "{name}: {rels:?}");
+        // A kept record's tiles: every layer's (the tiered head wrote the hall
+        // under another cluster key, having dropped its name and geometry), but
+        // never an excluded nodegroup's, which the full layer still holds.
+        let tiles = duck.resource_tiles(HALL).expect("tiles");
+        let groups: BTreeSet<&str> = tiles.iter().map(|t| t.nodegroup_id.as_str()).collect();
+        assert_eq!(groups, BTreeSet::from([NG_OPEN]), "{name}");
+        let tree = duck.hydrate(HALL, &building, &["en"]).expect("hydrate").to_string();
+        assert!(tree.contains("granary") && !tree.to_lowercase().contains("zqsecret"), "{name}: {tree}");
+        // What is kept still answers, and an unrestricted search does not
+        // return the excluded model's records.
+        let kept = query(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) });
+        assert_eq!(duck.resolve_ids(&kept, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        let any = duck.search("zqxrecord", &ros_madair_duck::SearchOptions::default()).expect("search");
+        assert!(any.hits.is_empty(), "{name}: {:?}", any.hits);
+    }
+}
+
+/// The same over HTTP: the remote openers take the union of the layers'
+/// excluded models as they do the nodegroups, locate a record's tiles in every
+/// layer, and report nodegroups with more than one writer.
+/// Needs `python3` and DuckDB's `httpfs` extension:
+/// `cargo test --release -p ros-madair-duck --test tier_absence -- --ignored`.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn http_a_stack_refuses_an_excluded_model_and_reads_every_layers_tiles() {
+    let tiered = head("xh-tiered", Some(&tier()), false);
+    let full = head("xh-full", None, false);
+    let (sf, st) = (trust_fixture::Server::start(&full), trust_fixture::Server::start(&tiered));
+    let x = load(&x_graph());
+    let on_x = Query { model: G_X.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+    let denied = |e: ros_madair_duck::DuckError| {
+        let e = e.to_string();
+        assert!(e.contains(&format!("denied: model '{G_X}' is out of scope for this tier")), "{e}");
+    };
+    // One remote tiered head, and the full head under it.
+    let one = DuckReader::open_http(st.url.as_str()).expect("open_http");
+    denied(one.resolve_ids(&on_x, &x, &default_registry()).expect_err("refused"));
+    let duck = DuckReader::open_http_layers(&[sf.url.as_str(), st.url.as_str()]).expect("open_http_layers");
+    assert_eq!(duck.excluded_models(), HashSet::from([G_X.to_string()]));
+    denied(duck.resolve_ids(&on_x, &x, &default_registry()).expect_err("refused"));
+    denied(duck.resource_tiles(XREC1).expect_err("refused"));
+    let groups: BTreeSet<String> =
+        duck.resource_tiles(HALL).expect("tiles").into_iter().map(|t| t.nodegroup_id).collect();
+    assert_eq!(groups, BTreeSet::from([NG_OPEN.to_string()]));
+    let writers = duck.multi_writer_nodegroups().expect("report");
+    assert!(writers.iter().any(|w| w.nodegroup_id == NG_OPEN && w.layers == [0, 1]), "{writers:?}");
 }

@@ -2126,8 +2126,14 @@ pub fn emit_parquet_with_progress(
                     }
                     // …and the FIELD cut: a title rendered from an excluded field
                     // is not a title source either.
-                    if let Some(&gi) = by_graph.get(r.resourceinstance.graph_id.as_str()) {
-                        descriptor_cuts[gi].apply(&mut r);
+                    match by_graph.get(r.resourceinstance.graph_id.as_str()) {
+                        Some(&gi) => descriptor_cuts[gi].apply(&mut r),
+                        // A record whose model was not loaded cannot be judged
+                        // against the tier at all (is its model excluded? does
+                        // its title draw on an excluded field?), so in a TIERED
+                        // emit it is not a title source. Untiered: as before.
+                        None if tier.is_some() => return Ok(()),
+                        None => {}
                     }
                     summary_registry.insert_summary(r.to_summary());
                 }

@@ -195,7 +195,10 @@ fn overview(s: &Session) -> Result<Value, String> {
     let models: Vec<Value> = s
         .models
         .iter()
-        .map(|m| {
+        .enumerate()
+        // A model a layer's tier excludes is not described (`source.excluded_models`).
+        .filter(|(i, _)| s.denied_model(*i).is_none())
+        .map(|(_, m)| {
             let mut o = Map::new();
             o.insert("name".into(), json!(m.name));
             o.insert("id".into(), json!(m.graph_id));
@@ -271,6 +274,12 @@ fn overview(s: &Session) -> Result<Value, String> {
     }
     out["semantic"] = s.semantic.status_json();
     out["source"] = s.source(s.reader.has_text_index());
+    // Only here, and only when there is something to say: where two layers
+    // write one field group of the same record.
+    if let Some(report) = s.multi_writer_report()? {
+        out["source"]["multi_writer_nodegroups"] = report;
+        out["source"]["multi_writer_note"] = json!("for the records counted, more than one layer holds this field group; the upper layer's values are the ones seen (it replaces the lower layer's whole group, it does not add to it)");
+    }
     Ok(out)
 }
 
@@ -707,7 +716,8 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
         return Ok(out);
     };
 
-    let picked = crate::fields::resolve_model(&s.models, model_slot, "model", &s.params, &s.expansion, &mut resolver.log)?;
+    let picked = crate::fields::resolve_model(&s.models, model_slot, "model", &s.params, &s.expansion, &mut resolver.log)
+        .and_then(|p| s.refuse_excluded(p))?;
     let Pick::Done(model) = picked else {
         return Ok(choices(s, &resolver.log));
     };

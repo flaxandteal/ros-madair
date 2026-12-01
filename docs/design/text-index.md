@@ -186,6 +186,28 @@ everything it holds, no text file is written and the slice reports itself
 unindexed. Cutting a slice reads the whole source text store: postings are
 ordered by term, so there is nothing to prune a resource list on.
 
+### Which fields a store indexes (`rm.text.fields`)
+
+Beside the statistics and the tokeniser id the footer lists the `node_id`s the
+store indexes, whether or not any resource has a value for them. The statistics
+cannot say that (they list only fields with a posting), and a reader needs it to
+refuse a request restricted to a field that is NOT indexed — which used to
+answer "no hits" — without refusing one for a field that merely has no values.
+A request all of whose named fields no layer indexes is refused, naming what is
+indexed; one that only some layers' stores cover is answered, with the gap
+reported per layer and field. A store without the key (written before it) is
+read as indexing the descriptors and the fields its statistics list. Under a
+tier the emitter lists only kept fields (`tests/tier_absence.rs`).
+
+**Known gap: an offline slice over-claims.** A slice merges its layers and
+models into one store, so `excise` writes the union of what the source reader's
+layers index. A field that only SOME source layers indexed is then listed as
+indexed by the slice, and a search of the slice restricted to it reports no
+gap although the records that came from the uncovering layers were never
+searchable in that field. (Cut from a reader with a tier field cut, a slice
+carries no list at all, so that an excluded field's node id cannot reach it; it
+is then read as an old store is.)
+
 ## Not supported
 
 Phrase and proximity search (no positions are stored), stemming, fuzzy

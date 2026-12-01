@@ -1726,3 +1726,93 @@ fn the_entry_table_plan_counts_a_resource_with_no_tiles() {
             .unwrap()
     );
 }
+
+/// A FULL head under a TIERED one (the tier cuts the `secret` field and the
+/// Wreck model). The shorter plans read the composed facet stores with no base
+/// set to filter them, so this is where a row the stack excludes would be
+/// counted if only the base join had been hiding it. It was not: the facet
+/// stores are read by field, a facet over an excluded field is refused before
+/// any store is read, and a query addressed to an excluded model is refused.
+#[test]
+fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
+    let full = base_head();
+    let tiered = emit(
+        "plans-tiered",
+        &base_recs(),
+        Some(ros_madair_emit::TierFilter {
+            name: "public".into(),
+            exclude_nodegroups: HashSet::from([ng(G_SITE, SECRET)]),
+            exclude_models: HashSet::from([G_WRECK.to_string()]),
+            ..Default::default()
+        }),
+        false,
+    );
+    let duck = DuckReader::open_layers(&[full.as_path(), tiered.as_path()]).unwrap();
+    assert!(duck.excluded_nodegroups().contains(&ng(G_SITE, SECRET)));
+    let models = Models::load();
+    let (root, linked) = models.around(G_SITE);
+    let registry = default_registry();
+    let expansion = OntologyExpansion::default();
+    // Concept (own values, roll-up, under), ordered (date, number), link.
+    let specs: Vec<FacetSpec> = every_spec()
+        .into_iter()
+        .filter(|s| !matches!(s, FacetSpec::Model))
+        .collect();
+    let state = compose(&[&base_recs()]);
+    for (name, q) in plan_queries() {
+        if name == "class, no where" {
+            continue; // the class spans the excluded Wreck model: refused, below
+        }
+        let r = assert_plans_agree(&duck, &q, &specs, name);
+        if name == "no where" {
+            // The answer is the untiered one for the fields the tier keeps.
+            let ids: Vec<String> = (1..=8).map(site).collect();
+            assert_eq!(r.total, 8);
+            assert_eq!(
+                got(&r.facets[0]),
+                expected(&ids, |id| id_values(&state, id, PERIOD), |_| true, None)
+            );
+            assert_eq!(
+                got(&r.facets[5]),
+                expected(&ids, |id| id_values(&state, id, PARISH), |_| true, None)
+            );
+        }
+    }
+    // Every plan refuses the excluded field, an excluded model, and a class
+    // that ranges over one — the full layer below still holds all three.
+    type Plan = fn(
+        &DuckReader,
+        &Query,
+        &StaticGraph,
+        &[&StaticGraph],
+        &alizarin_core::extension_type_registry::ExtensionTypeRegistry,
+        &OntologyExpansion,
+        &[FacetSpec],
+    ) -> Result<FacetResults, ros_madair_duck::DuckError>;
+    let plans: [(&str, Plan); 3] = [
+        ("default", DuckReader::facet_counts_linked_expanding),
+        ("entry table", DuckReader::facet_counts_from_entry_table),
+        ("reference", DuckReader::facet_counts_reference_plan),
+    ];
+    let (wreck_graph, wreck_linked) = models.around(G_WRECK);
+    for (plan, run) in plans {
+        let e = run(&duck, &query(G_SITE, None), root, &linked, &registry, &expansion, &[concept("secret")])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("denied") && e.contains("out of scope"), "{plan}: {e}");
+        let e = run(&duck, &query(G_WRECK, None), wreck_graph, &wreck_linked, &registry, &expansion, &[concept("era")])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("denied") && e.contains("excluded model"), "{plan}: {e}");
+        let e = run(&duck, &query(by_class(E_SITE), None), root, &linked, &registry, &expansion, &[FacetSpec::Model])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("denied") && e.contains("excluded model"), "{plan}: {e}");
+    }
+    // The model facet of the kept model, under every plan.
+    for (plan, run) in plans {
+        let r = run(&duck, &query(G_SITE, None), root, &linked, &registry, &expansion, &[FacetSpec::Model])
+            .unwrap_or_else(|e| panic!("{plan}: {e}"));
+        assert_eq!(got(&r.facets[0]), (vec![(G_SITE.to_string(), 8)], 1, 0), "{plan}");
+    }
+}

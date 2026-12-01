@@ -115,6 +115,7 @@ impl<'a> Resolver<'a> {
             Some(&self.session.semantic),
             &mut self.log,
         )
+        .and_then(|p| self.session.refuse_excluded(p))
     }
 
     pub fn field(

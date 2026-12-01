@@ -713,6 +713,73 @@ fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
     );
 }
 
+/// Where a request is both out of the tier's scope and names a field the index
+/// does not cover, it is `denied` — the tier's refusal, which says nothing of
+/// what is indexed — never "not in the text index". A full head (whose index
+/// covers `body` and `pname` only) under a tiered one that cuts the `secret`
+/// field and the Person model.
+#[test]
+fn denied_wins_over_not_indexed_in_a_stack() {
+    let full = emit("deny-full", vec![n1(), n2(), n3(), n4()], people(), body_only(), None);
+    let tiered = emit(
+        "deny-tier",
+        vec![n1(), n2(), n3(), n4()],
+        people(),
+        body_only(),
+        Some(tier(&[NG_SECRET], &[G_P])),
+    );
+    let duck = open(&[&full, &tiered]);
+    let (n, p) = (note(), person());
+    let reg = default_registry();
+    let denied = |e: String| {
+        assert!(e.contains("denied") && e.contains("out of scope"), "{e}");
+        assert!(!e.contains("not in the text index") && !e.contains("Indexed:"), "{e}");
+    };
+    // `secret` is not indexed AND its nodegroup is cut.
+    denied(err(duck.search(
+        "zebrafish",
+        &SearchOptions { fields: vec!["secret".into()], model: Some(&n), ..Default::default() },
+    )));
+    denied(err(duck.resolve_ids_linked(
+        &query(G_N, text_in("zebrafish", vec!["secret".into()])),
+        &n,
+        &[&p],
+        &reg,
+    )));
+    // The Person model is cut; its `pname` is indexed, a made-up restriction to
+    // the descriptor is not what the refusal is about either.
+    denied(err(duck.search(
+        "miller",
+        &SearchOptions { fields: vec!["pname".into()], model: Some(&p), ..Default::default() },
+    )));
+    denied(err(duck.resolve_ids_linked(
+        &query(G_P, text_in("miller", vec!["pname".into()])),
+        &p,
+        &[&n],
+        &reg,
+    )));
+    // As a search's structured filter, and inside a hop of a kept model's query.
+    let on_person = query(G_P, text_in("miller", vec!["pname".into()]));
+    denied(err(duck.search(
+        "river",
+        &SearchOptions {
+            filter: Some(SearchFilter { query: &on_person, graph: &p, linked: &[&n], registry: &reg }),
+            ..Default::default()
+        },
+    )));
+    let hop = Expr::OnLink {
+        path: "about".into(),
+        model: G_P.into(),
+        r#where: Box::new(text_in("miller", vec!["pname".into()])),
+    };
+    denied(err(duck.resolve_ids_linked(&query(G_N, hop), &n, &[&p], &reg)));
+    // What is in scope still answers, and an unrestricted search returns no
+    // record of the cut model.
+    assert_eq!(notes(&duck, text_in("river", vec!["body".into()])), ids(&[N1, N3]));
+    let answer = duck.search("miller", &SearchOptions::default()).unwrap();
+    assert!(answer.hits.iter().all(|h| h.graph_id == G_N), "{:?}", answer.hits);
+}
+
 // ---------------------------------------------------------------------------
 // Ranked search
 // ---------------------------------------------------------------------------
