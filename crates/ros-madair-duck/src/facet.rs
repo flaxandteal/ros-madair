@@ -71,6 +71,7 @@ impl DuckReader {
         let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + linked.len());
         graphs.push(graph);
         graphs.extend_from_slice(linked);
+        self.deny_excluded_models(query, graph, &graphs, expansion)?;
         let plan = compile_facets(
             query,
             graph,

@@ -250,29 +250,57 @@ echo "== 5. insurer_head (TIERED window — covered buildings only, no contacts)
   --as-of "$ASOF" --freshness-window-secs 2592000 \
   --exclude-model "$PERSON" --exclude-model "$ORG" >/dev/null
 
-echo "== 6. sign + verify all three (one owner key each would be ideal; one key here) =="
+echo "== 6. each model's graph INTO its head, cut for the head's tier, BEFORE signing =="
+# The hydrate/buffer path reads graph.json + graph_<gid>.json from the head dir; emit
+# ships only parquet + manifest. Two rules:
+#  * a TIERED head gets the graph `ros-madair-emit tier-graph` cuts with the head's own
+#    exclusions (read back from its manifest.tier) — never the source graph, which names
+#    every excluded field, card and collection, and the excluded models a kept link field
+#    may point at. A model the tier excludes gets no graph at all.
+#  * the graphs go in BEFORE `sign`: sign re-seals the manifest over every *.parquet and
+#    *.json in the head, so the model files are listed and covered by the signature. Copied
+#    in afterwards (as this script used to) they were unlisted and could be swapped unseen.
+for head in building_head contact_open_head contact_head welfare_open_head welfare_head insurer_head; do
+  python3 - "$OUT/$head" "$DATA/graphs" "$EMIT" <<'PY'
+import json, sys, shutil, os, subprocess
+hd, graphs, emit = sys.argv[1], sys.argv[2], sys.argv[3]
+manifest = json.load(open(f"{hd}/manifest.json"))
+tier = manifest.get("tier") or {}
+cut = []
+for ng in tier.get("exclude_nodegroups", []):
+    cut += ["--exclude-nodegroup", ng]
+for gid in tier.get("exclude_models", []):
+    cut += ["--exclude-model", gid]
+models = manifest.get("models", [])
+written = 0
+primary = None
+for mod in models:
+    src = f"{graphs}/{mod['graph_id']}.json"
+    dst = f"{hd}/graph_{mod['graph_id']}.json"
+    if not os.path.exists(src):
+        print(f"   MISSING graph {mod['graph_id']} ({mod['slug']})"); continue
+    if cut:
+        r = subprocess.run([emit, "tier-graph", src, dst, *cut], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"tier-graph {src}: {r.stderr.strip()}")
+        if r.stdout.strip() != "written":
+            continue  # the tier excludes this model: no graph
+    else:
+        shutil.copy(src, dst)
+    written += 1
+    if primary is None:
+        primary = dst
+if primary:
+    shutil.copy(primary, f"{hd}/graph.json")  # primary = the spine (grid-carrying) model
+print(f"   {os.path.basename(hd)}: {written} graph(s) {'cut for tier ' + tier['name'] if cut else 'copied'}")
+PY
+done
+
+echo "== 7. sign + verify all three (one owner key each would be ideal; one key here) =="
 KEY="$OUT/aonach_signing.key"
 for head in building_head contact_open_head contact_head welfare_open_head welfare_head insurer_head; do
   "$EMIT" sign "$OUT/$head" "$KEY" --actor https://flaxandteal.co.uk --actor-name "Flax & Teal" --role endorsed >/dev/null
   printf "   %-15s " "$head:"; "$EMIT" verify "$OUT/$head"
-done
-
-echo "== 7. copy each model's graph INTO its head (the hydrate/buffer path reads graph.json"
-echo "       + graph_<gid>.json from the head dir; emit ships only parquet + manifest) =="
-for head in building_head contact_open_head contact_head welfare_open_head welfare_head insurer_head; do
-  python3 - "$OUT/$head" "$DATA/graphs" <<'PY'
-import json, sys, shutil, os
-hd, graphs = sys.argv[1], sys.argv[2]
-models = json.load(open(f"{hd}/manifest.json")).get("models", [])
-for i, mod in enumerate(models):
-    src = f"{graphs}/{mod['graph_id']}.json"
-    if not os.path.exists(src):
-        print(f"   MISSING graph {mod['graph_id']} ({mod['slug']})"); continue
-    shutil.copy(src, f"{hd}/graph_{mod['graph_id']}.json")
-    if i == 0:
-        shutil.copy(src, f"{hd}/graph.json")  # primary = the spine (grid-carrying) model
-print(f"   {os.path.basename(hd)}: {len(models)} graph(s) copied")
-PY
 done
 
 echo "== done =="

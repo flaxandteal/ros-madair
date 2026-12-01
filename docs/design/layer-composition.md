@@ -107,24 +107,32 @@ need re-measuring. And a clearing overlay (a tile re-emitted with a value remove
 hiding the lower value unless it reused the lower tile's id, which is the opposite of what the
 tile-namespace rule asks publishers to do.
 
-## A reader fault found while pinning this (not a composition rule)
+## A reader fault found while pinning this (fixed)
 
-`DuckReader::resource_tiles`, and so `hydrate` on a layered reader, finds a resource's tiles by
+`DuckReader::resource_tiles`, and so `hydrate` on a layered reader, found a resource's tiles by
 the `cluster_key` on its topmost entry row. A lower layer wrote its tiles under the key *it*
-computed (from its own descriptor name and geometry). When the overlay's entry row for the
-resource has another name or geometry, the keys differ and the lower layer's tiles are not
-returned, although the layered `tiles` view holds them and every filter and facet sees them
-(`d_resource_tiles_misses_lower_tiles_when_the_overlay_moves_the_cluster_key`). `hydrate_layers`
-reads each layer on its own and is not affected.
+computed (from its own descriptor name and geometry), so when the overlay's entry row had
+another name or geometry the lower layer's tiles were not returned, although the layered
+`tiles` view held them. The locator is now one key per layer holding the resource
+(`fix/layered-reader`): the read is `cluster_key IN (k1, …)`, each key still a constant that
+prunes row groups. A single head, and a stack whose layers agree on the key, run the same
+one-key statement as before. Measured on the 1M bench corpus with a 1000-building overlay
+(`examples/layered_tiles_bench.rs`): a resource both layers hold now has two tile files and two
+row groups in range instead of one of each, and its warm read went from about 5.4 ms to about
+6.7 ms; a resource only the base holds is unchanged (one file, one row group, about 6 ms).
 
-## A diagnostic that is not built
+A layered tile read also leaves out a nodegroup that some layer's tier excludes, so a full head
+under a tiered one does not hand back through `hydrate` what a query on the field is refused.
 
-A consumer whose rule is "each field group has one writer" would want the stack to say when the
-rule is broken. The check is one query at open over the per-layer tile sources: the distinct
-`(resource_id, nodegroup_id)` pairs of each overlay, semi-joined to the layers below it,
-reported as `(nodegroup_id, layers, resources)`. Only the overlays are scanned in full (two
-columns); the base is probed. It needs the per-layer sources kept on the reader after open,
-which they are not today.
+## The one-writer check
+
+A consumer whose rule is "each field group has one writer" can check it.
+`DuckReader::multi_writer_nodegroups()` returns, per nodegroup, the number of resources for
+which more than one layer holds a tile and the layers involved;
+`DuckReader::open_layers(dirs)?.require_single_writer()?` makes any such overlap an error. It is
+computed on the first call, not at open: the `(resource_id, nodegroup_id)` columns of every
+layer above the base are read in full and the base is probed with them. The MCP `overview`
+lists the overlaps in its `source` block when there are any.
 
 ## Decision (2026-12-01): each layer declares how it composes — provisional
 
