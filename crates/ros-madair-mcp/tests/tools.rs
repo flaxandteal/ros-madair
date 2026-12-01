@@ -738,3 +738,107 @@ fn ontology_slots_are_suggested_only_when_the_models_carry_ontology_terms() {
     let v = ok(&without, "query", json!({"model": {"guess": "buildings", "class": "E22"}}));
     assert_eq!(slot(&v, "model.class")["status"], "unmatched", "{v}");
 }
+
+/// Sites dated in EDTF: three the ordered store can hold, two it cannot yet.
+fn dated() -> &'static (std::path::PathBuf, std::path::PathBuf) {
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let res = |n: u8, name: &str, built: &str| {
+            let id = site(n);
+            let tile = |field: u8, value: Value| {
+                json!({"tileid": format!("{field}0{}", &id[2..]), "nodegroup_id": ng(G_SITE, field), "parenttile_id": null,
+                       "resourceinstance_id": id, "sortorder": 0, "provisionaledits": null, "data": {nid(G_SITE, field): value}})
+            };
+            json!({"resourceinstance": {"resourceinstanceid": id, "graph_id": G_SITE, "name": name, "legacyid": null,
+                    "descriptors": {"en": {"name": name, "description": "", "map_popup": ""}}},
+                   "tiles": [tile(0, json!({"en": {"value": name, "direction": "ltr"}})), tile(BUILT, json!(built))]})
+        };
+        emit_docs(
+            "dated",
+            graph_docs(),
+            vec![("site", vec![
+                res(1, "Year", "0812"),
+                res(2, "March", "0812-03"),
+                res(3, "June day", "0812-06-15"),
+                res(4, "Perhaps", "0812?"),
+                res(5, "Span", "0700/0750"),
+            ])],
+            None,
+            None,
+            false,
+            true,
+        )
+    })
+}
+
+#[test]
+fn date_conditions_overlap_and_say_what_is_not_indexed() {
+    let s = open(dated());
+    // overview: the field, the counts, and why.
+    let v = ok(&s, "overview", json!({}));
+    let site_model = v["models"].as_array().unwrap().iter().find(|m| m["id"] == G_SITE).unwrap();
+    assert_eq!(
+        site_model["dates_not_indexed"],
+        json!([{
+            "field": "built", "values": 5, "not_indexed": 2,
+            "note": "2 of 5 dated values are not indexed: uncertain, approximate, interval and season forms are not readable yet",
+            "examples": ["0700/0750", "0812?"],
+        }])
+    );
+    assert!(v["models"].as_array().unwrap().iter().all(|m| m["id"] == G_SITE || m.get("dates_not_indexed").is_none()));
+
+    let sorted = |v: &Value| {
+        let mut i = ids(v);
+        i.sort();
+        i
+    };
+    // A range is an overlap: the record dated only "0812" matches March to June.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "from": "0812-03", "to": "0812-06"}}}));
+    assert_eq!(sorted(&v), [site(1), site(2), site(3)]);
+    let notes = v["notes"].as_array().expect("a note about the unindexed values");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let note = notes[0].as_str().unwrap();
+    assert!(note.starts_with("'built' (Site): 2 of 5 values of this field are not indexed"), "{note}");
+    assert!(note.contains("uncertain, approximate, interval and season forms are not readable yet"), "{note}");
+    // "in": one value for both ends. March does not match June.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0812-06"}}}));
+    assert_eq!(sorted(&v), [site(1), site(3)]);
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0812"}}}));
+    assert_eq!(v["count"], 3);
+    // "to" alone reaches the END of the value given.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "to": "0812-03"}}}));
+    assert_eq!(sorted(&v), [site(1), site(2)]);
+    // before / after: the whole value.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"before": {"path": "built", "value": "0812-06"}}}));
+    assert_eq!(sorted(&v), [site(2)]);
+    assert_eq!(v["notes"].as_array().map(|n| n.len()), Some(1));
+    let v = ok(&s, "query", json!({"model": "site", "where": {"after": {"path": {"guess": "date built"}, "value": "0812-03"}}}));
+    assert_eq!(sorted(&v), [site(3)]);
+    // Two conditions on the field: the note is given once.
+    let v = ok(&s, "query", json!({"model": "site", "where": {"all": [
+        {"after": {"path": "built", "value": "0811"}}, {"before": {"path": "built", "value": "0813"}}]}}));
+    assert_eq!(v["count"], 3);
+    assert_eq!(v["notes"].as_array().map(|n| n.len()), Some(1));
+    // A facet: a record counts in every range it overlaps, and the answer says so.
+    let v = ok(&s, "query", json!({"model": "site", "count_only": true,
+        "facets": [{"ordered": {"field": "built", "boundaries": ["0812-01", "0812-07"]}}]}));
+    let f = &v["facets"][0];
+    let counts: Vec<u64> = f["buckets"].as_array().unwrap().iter().map(|b| b["count"].as_u64().unwrap()).collect();
+    assert_eq!(counts, [0, 3, 1]);
+    assert_eq!(f["spans"], "a dated value counts in every bucket it overlaps");
+    assert_eq!(f["missing"], 2);
+    assert_eq!(v["notes"].as_array().map(|n| n.len()), Some(1));
+    // What cannot be read is refused as an endpoint, in the same words as ever.
+    let e = call(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "from": "0812?"}}})).unwrap_err();
+    assert!(e.contains("'0812?' is not a valid value for 'built'"), "{e}");
+    let e = call(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "0812", "to": "0813"}}})).unwrap_err();
+    assert!(e.contains("\"in\" stands for both ends"), "{e}");
+
+    // A head whose dates are all readable: no note, nothing in overview.
+    let s = open(base());
+    let v = ok(&s, "query", json!({"model": "site", "where": {"range": {"path": "built", "in": "1850"}}}));
+    assert_eq!(ids(&v), [site(1)]);
+    assert!(v.get("notes").is_none(), "{v}");
+    let v = ok(&s, "overview", json!({}));
+    assert!(v["models"].as_array().unwrap().iter().all(|m| m.get("dates_not_indexed").is_none()));
+}

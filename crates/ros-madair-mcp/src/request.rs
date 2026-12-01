@@ -191,7 +191,17 @@ pub enum GExpr {
         from: Option<Scalar>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Scalar>,
+        /// One value standing for both ends: `"in": "0812"` is from the first
+        /// day of 812 to its last. On a number it is equality.
+        #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
+        within: Option<Scalar>,
     },
+    /// The field's value lies wholly before `value` (a date: it ends before
+    /// `value` begins; a number: it is smaller).
+    Before { path: FieldSlot, value: Scalar },
+    /// The field's value lies wholly after `value` (a date: it begins after
+    /// `value` ends; a number: it is larger).
+    After { path: FieldSlot, value: Scalar },
     Bbox {
         path: FieldSlot,
         min_lng: f64,

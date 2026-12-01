@@ -33,6 +33,11 @@ pub struct Config {
     pub expansion: OntologyExpansion,
 }
 
+/// Why a dated value may be missing from the ordered store, as told to a caller
+/// (`overview`, and the notes of a `query` that touches such a field).
+pub const UNINDEXED_DATES_WHY: &str =
+    "uncertain, approximate, interval and season forms are not readable yet";
+
 /// One queryable field of a model.
 #[derive(Debug, Clone)]
 pub struct Field {

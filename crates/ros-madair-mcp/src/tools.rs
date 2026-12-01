@@ -95,7 +95,8 @@ pub fn tool_list(ontology: bool) -> Value {
     let slot_schema = |what: &str| slot_schema(what, ontology);
     let where_doc = "Filter tree. One of: \
 {\"concept\": {\"path\": FIELD, \"value\": CONCEPT, \"op\": \"descendant_or_self_of\"|\"is\"}} (op defaults to including narrower terms); \
-{\"range\": {\"path\": FIELD, \"from\": \"1850\", \"to\": \"1900-12-31\"}} (dates or numbers; either end optional); \
+{\"range\": {\"path\": FIELD, \"from\": \"1850\", \"to\": \"1900-12-31\"}} (dates or numbers; either end optional; or {\"path\": FIELD, \"in\": \"1850\"} for one value. A date is the days it covers, YYYY, YYYY-MM or YYYY-MM-DD: a record matches when its date OVERLAPS the range, so one dated only \"1850\" matches a range inside 1850); \
+{\"before\": {\"path\": FIELD, \"value\": \"1850\"}}, {\"after\": {\"path\": FIELD, \"value\": \"1850\"}} (the whole of the record's date lies before the value begins / after it ends; for a number, smaller / larger); \
 {\"text\": {\"query\": \"words\"}}; \
 {\"has_link\": {\"path\": FIELD, \"target\": RECORD_ID?}}; \
 {\"on_link\": {\"path\": FIELD, \"model\": MODEL?, \"where\": FILTER}} (records linking to records that match); \
@@ -118,7 +119,7 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
     json!({"tools": [
         {
             "name": "overview",
-            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; and whether full-text search is available. Reads no records."),
+            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; and whether full-text search is available. A model's \"dates_not_indexed\" lists date fields some of whose values no date condition can match. Reads no records."),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
@@ -128,7 +129,7 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
                 "model": slot_schema("The kind of record to find"),
                 "where": {"type": "object", "description": where_doc},
                 "text": {"type": "string", "description": "Shorthand: records containing all these words (needs a text index; see overview)."},
-                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20, \"rollup\": true|false, \"under\": CONCEPT?}} (rollup true, the default where the vocabulary has a hierarchy, counts a record under its term AND every broader term, so the top terms lead; rollup false counts it under exactly the term it carries: use that for 'the most common values'; each facet answer says which in \"counts\"), {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}}, {\"link\": {\"field\": FIELD}}, or \"model\".", "items": {}},
+                "facets": {"type": "array", "description": "Breakdowns of the matching records: {\"concept\": {\"field\": FIELD, \"limit\": 20, \"rollup\": true|false, \"under\": CONCEPT?}} (rollup true, the default where the vocabulary has a hierarchy, counts a record under its term AND every broader term, so the top terms lead; rollup false counts it under exactly the term it carries: use that for 'the most common values'; each facet answer says which in \"counts\"), {\"ordered\": {\"field\": FIELD, \"boundaries\": [\"1800\", \"1900\"]}} (on a date field a record counts in every range its date overlaps, and the answer says so in \"spans\"), {\"link\": {\"field\": FIELD}}, or \"model\".", "items": {}},
                 "limit": {"type": "integer", "minimum": 0, "maximum": MAX_LIMIT, "description": format!("Rows to return (default {DEFAULT_LIMIT}). 0 = count only.")},
                 "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip, for the next page."},
                 "count_only": {"type": "boolean", "description": "Return only the count (and facets)."}
@@ -209,6 +210,27 @@ fn overview(s: &Session) -> Result<Value, String> {
                 o.insert("records".into(), json!(n));
             }
             o.insert("fields".into(), json!(m.fields.len()));
+            // Dated fields some of whose values the ordered store does not hold.
+            let dates: Vec<Value> = m
+                .fields
+                .iter()
+                .filter_map(|f| {
+                    let c = s.reader.date_coverage_of(&f.node_id).filter(|c| c.unindexed > 0)?;
+                    Some(json!({
+                        "field": f.reference,
+                        "values": c.values,
+                        "not_indexed": c.unindexed,
+                        "note": format!(
+                            "{} of {} dated values are not indexed: {}",
+                            c.unindexed, c.values, crate::session::UNINDEXED_DATES_WHY
+                        ),
+                        "examples": c.examples,
+                    }))
+                })
+                .collect();
+            if !dates.is_empty() {
+                o.insert("dates_not_indexed".into(), Value::Array(dates));
+            }
             Value::Object(o)
         })
         .collect();
@@ -504,6 +526,9 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
         }
         if result.missing > 0 {
             o.insert("missing".into(), json!(result.missing));
+        }
+        if let Some(spans) = &result.spans {
+            o.insert("spans".into(), json!(spans));
         }
         out.push(Value::Object(o));
     }
