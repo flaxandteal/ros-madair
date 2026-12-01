@@ -1,14 +1,91 @@
-# `remember`: a write tool for the MCP server (design; not built)
+# `remember`: a write tool for the MCP server
 
-*2026-12-01. Design only. Nothing here is implemented. It depends on the per-layer composition
-mode being added to `docs/design/layer-composition.md` (`edit` / `contribute`); where this note
-relies on something that work has not confirmed, it says so under "To settle before building".*
+*2026-12-01. Written as a design before the per-layer composition mode existed; **built the same
+day** once it had (`docs/design/layer-composition.md`, "As built"). The first section says what
+was built and where it differs from the design below it; the design sections are kept as
+written, with the differences marked.*
 
-The MCP server is read-only: six tools over a stack of signed heads. A player agent that uses it
-as a memory also learns things during play ("Ysolde told us the tower was burned by the Warden")
-and has nowhere to put them. `remember` records one such fact as a **tile** on an existing or a
-new resource, in a **per-player overlay layer** stacked over the shared signed base. The base is
-never written.
+## As built
+
+Code: `crates/ros-madair-mcp/src/memory.rs`; tests: `tests/memory.rs` and turns 13 to 20 of the
+scripted scene (`tests/scene.rs`); measurements: `bench/mcp-scene/results/scene.md`.
+
+**Starting it.** `ros-madair-mcp … --memory <dir> [--memory-key <file>]` (or `RM_MCP_MEMORY`,
+`RM_MCP_MEMORY_KEY`). Without `--memory` the server is as before: `remember` is not in the tool
+list, the instructions do not mention it, and a call to it is an unknown tool.
+
+**The call.**
+
+```json
+{"facts": [
+   {"about": "63000000-…-01", "set": {"participants": "Maera Tolland"}, "note": "Ysolde said so"},
+   {"about": {"new": {"model": "event", "name": "The Night Crossing"}},
+    "set": {"when": "0812-04", "took_place_at": "Marrow Ford", "account": "Three boats, no lamps."}},
+   {"about": "61000000-…-05", "set": {"epithet": "Dun the Deep"}, "replaces": "<tile id>"}],
+ "forget": ["<tile id>"], "dry_run": false}
+```
+
+`set` is always a map (one field is a map of one); fields of several field groups in one fact
+become one tile per group. The answer lists, per fact, the record and each tile's id and fields,
+then `memory: {facts, ms: {validate, emit, sign?, reload}, unsigned?}`.
+
+**The open questions, answered from the code.**
+
+| Question | Built answer | Consequence here |
+|---|---|---|
+| Entry rows | the topmost entry row wins, whatever the modes | every fact carries the record's name and description as the stack shows them when it is written, and the overlay restates them; at every start they are re-read from the BASE (the reader is the base alone before the layer is attached). A base rename is picked up at the next start, not before. The entry row's geometry descriptor and render fields are NOT restated, so a base record with remembered facts loses them in this player's view |
+| Cardinality 1 under `contribute` | the overlay's tile wins (`compose.single_nodegroups`, from the graph the layer was emitted with) | `"replace": true` exists. A single-valued group is ONE tile, so the group's other fields are copied into the remembered tile as they read at that moment (`carried_over` in the answer); a later base change to those is hidden until the fact is forgotten |
+| Same tile id in two layers | the upper replaces | used within the layer only: a tile id is `uuid5(layer namespace, resource + nodegroup [+ data])`, so a repeated fact is a no-op and a single-valued group has one tile however often it is set |
+| Derived stores | composed per tile (edges, reverse edges, concept and ordered indexes, text postings by their `tile_id`) | filters, facets, `find` and `scene` agree with `get` on a remembered fact (asserted) |
+| Where the mode is declared | `manifest.compose`, written by `emit_parquet_composing(…, ComposeMode::Contribute, …)`; no version bump | the overlay is emitted with it; an untouched base is opened below |
+| Nested cardinality-1 groups | composed by a probe at open | not used: `remember` refuses nested field groups |
+
+**Differences from the design below.**
+
+- *Write order.* The design journalled first. As built, the new overlay is emitted (and
+  signed) as the next generation, **the stack is opened with it under the server's own policy**,
+  and only if that succeeds is the journal appended and `current` switched; the reader just
+  opened is the one the session then reads through. A layer the policy will not open (unsigned
+  under a strict policy; signed by a key that is not pinned) therefore refuses the WRITE, with
+  the reason, and leaves nothing: no journal line, no generation. No policy is relaxed anywhere.
+- *`current`* is a small file naming the generation, replaced by rename; not a symlink.
+- *The lock* is held for the life of the process; a second server on the same directory is
+  refused at start.
+- *Ids.* The layer's namespace is made once and kept in `layer.json`, not derived from the
+  player's key (a key is optional).
+- *Datatypes written:* `string`, `number`, `boolean`, `date`, `edtf`, `reference` (a term of
+  the field's vocabulary scope, by id, label or guess), `resource-instance(-list)`. Anything
+  else, `concept` / `concept-list` and geometry included, is refused by name: nothing in the
+  fixtures stores those, and the tile form was not verified.
+- *Base refresh.* Only the names are refreshed, at start; a record that is gone from the base
+  keeps its facts under the name last seen, with a warning on stderr. Facts are NOT re-validated
+  against a new base (no quarantine).
+- *Signer per layer.* Not built. The server opens the stack under the one policy it was given.
+  If the player's key is pinned so that the memory layer opens under a strict policy, that key
+  is thereby also accepted on a base layer; a deployment that cares must keep the two apart
+  itself (see "Signing" below).
+- *Shared (party) layers:* not built. One memory directory, one writer.
+
+**Rumour and canon.** Built as the design asked, from the journal (the layer knows its own
+tiles): `get` and each `scene` record carry `remembered: {record?: true, facts: [{tile, fields,
+note?}]}`; a `scene` link target or source carries `"remembered": "link"` (the link was
+remembered) or `"record"` (the record at the other end exists only in memory); a timeline entry
+`true` (the date was remembered) or `"record"`; `query` rows and `find` candidates
+`"remembered": "record" | "facts"`. Absent key = the base's. `"facts"` on a `query` row or a
+`find` candidate says the record carries remembered facts, not that the match rests on one.
+
+**Forgetting.** `forget` and `replaces` take tile ids of the layer's own facts; the journal
+gets a `forget` line and the overlay is re-emitted without the tile, which is how a contributing
+layer "removes". A tile id that is not the layer's own is refused with the words "a fact of the
+base cannot be retracted".
+
+**Cost** (fixture world, one run; `bench/mcp-scene/results/scene.md` has the table). One more
+fact costs about 130 ms with an empty layer and about 230 ms with 2,000 facts in it: the
+re-emit grows from about 40 to about 125 ms, and reopening the three-layer stack is a flat 75
+to 85 ms. The whole-overlay re-emit is therefore not the bottleneck at these sizes; the reopen
+and, for facts given by name, the lookups in validation (up to 200 ms for a five-field new
+record with three names) are. Reads through a stack with a contributing layer on it are slower
+than without (the pack of a place with a remembered event: about 165 ms against 55).
 
 ## What exists to build on
 
@@ -28,7 +105,7 @@ never written.
 - **Resolution** of models, fields, concepts and record names, with the rule that nothing
   ambiguous is settled silently, is already there (`resolve`, `entity`).
 
-## What the tool takes
+## What the tool takes (as designed; see "As built" for the shape that shipped)
 
 ```json
 { "facts": [
@@ -228,7 +305,7 @@ Through the ordinary stack: no read tool needs to know that a layer is a memory.
 - BM25 under layers already adds up per-layer statistics (`N` is an upper bound). A memory
   layer adds a few documents: no visible effect on ranking.
 
-## To settle before building
+## To settle before building (answered above)
 
 For the composition work (the first four decide whether this design holds):
 

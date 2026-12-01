@@ -73,12 +73,12 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "ros-madair-mcp", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": tools::instructions(session.has_ontology()),
+                    "instructions": tools::instructions_for(session),
                 }),
             )
         }
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, tools::tool_list(session.has_ontology())),
+        "tools/list" => result(id, tools::tool_list_for(session)),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, -32602, "invalid params: tools/call needs a string \"name\""));
@@ -104,11 +104,38 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
     })
 }
 
+/// [`handle_line`] for a session that may be written to: a `tools/call` of
+/// `remember` on a server with a memory directory runs here; everything else
+/// (and `remember` on a read-only server, which is then an unknown tool) goes
+/// through [`handle_line`] unchanged.
+pub fn handle_line_mut(session: &mut Session, line: &str) -> Option<Value> {
+    if session.memory.is_some() {
+        if let Ok(msg) = serde_json::from_str::<Value>(line.trim()) {
+            let params = &msg["params"];
+            if msg["method"] == "tools/call" && params["name"] == "remember" && !msg["id"].is_null() {
+                let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                if !(args.is_null() || args.is_object()) {
+                    return Some(error(msg["id"].clone(), -32602, "invalid params: \"arguments\" must be an object"));
+                }
+                let started = std::time::Instant::now();
+                let outcome = tools::call_mut(session, "remember", args);
+                eprintln!(
+                    "ros-madair-mcp: remember {} in {} ms",
+                    if outcome.is_ok() { "ok" } else { "refused" },
+                    started.elapsed().as_millis()
+                );
+                return Some(result(msg["id"].clone(), tool_result(outcome)));
+            }
+        }
+    }
+    handle_line(session, line)
+}
+
 /// Serve until the input ends.
-pub fn serve(session: &Session, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+pub fn serve(session: &mut Session, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
     for line in input.lines() {
         let line = line?;
-        if let Some(reply) = handle_line(session, &line) {
+        if let Some(reply) = handle_line_mut(session, &line) {
             writeln!(output, "{reply}")?;
             output.flush()?;
         }

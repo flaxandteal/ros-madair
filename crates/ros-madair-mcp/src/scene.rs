@@ -201,6 +201,7 @@ struct Fact {
     id: String,
     model: usize,
     field: String,
+    node_id: String,
     qualified: Vec<&'static str>,
     /// How this record is linked with the packed ones, one line per link
     /// (empty for a packed record's own dates).
@@ -285,6 +286,7 @@ fn facts_of(s: &Session, id: &str, model: usize, tiles: &[StaticTile], with: &[S
                             id: id.to_string(),
                             model,
                             field: field.reference.clone(),
+                            node_id: field.node_id.clone(),
                             qualified,
                             with: with.to_vec(),
                         });
@@ -335,7 +337,7 @@ fn window_of(s: &Session, req: &SceneRequest, fact: &Fact) -> Result<(Option<boo
 }
 
 /// Resolve one `about` entry to a record, or say why not.
-fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Option<Value>), Value>, String> {
+pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Option<Value>), Value>, String> {
     let given = about.trim();
     let excluded = s.excluded();
     let tail = given.trim_end_matches('/').rsplit('/').next().filter(|t| !t.is_empty() && *t != given);
@@ -387,9 +389,10 @@ fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Option<Value>)
 }
 
 /// The `links` and `linked_from` groups of one record.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn links_json(
     s: &Session,
+    subject: &str,
     model: usize,
     out_links: &[(usize, Vec<String>)],
     incoming: &[(usize, usize, Vec<String>)],
@@ -397,17 +400,28 @@ fn links_json(
     brief: bool,
     skip: &HashSet<String>,
 ) -> (Vec<Value>, Vec<Value>) {
-    let show = |id: &String| -> Value {
+    // `from`, `node`, `to`: the link as stored, whichever end is being shown.
+    let show = |id: &String, from: &str, node: &str, to: &str| -> Value {
         if brief {
-            json!(name_or_id(id, entries))
-        } else {
-            target_json(s, id, entries)
+            return json!(name_or_id(id, entries));
         }
+        let mut v = target_json(s, id, entries);
+        if let Some(mem) = &s.memory {
+            // Whose word this is: a link you remembered, or a base link to a
+            // record that exists only because you remembered it.
+            if mem.links(from, node, to) {
+                v["remembered"] = json!("link");
+            } else if mem.mark(id) == Some("record") {
+                v["remembered"] = json!("record");
+            }
+        }
+        v
     };
     let mut links = Vec::new();
     for (f, ids) in out_links {
         let field = &s.models[model].fields[*f];
-        let targets: Vec<Value> = ids.iter().filter(|id| !skip.contains(*id)).map(show).collect();
+        let targets: Vec<Value> =
+            ids.iter().filter(|id| !skip.contains(*id)).map(|id| show(id, subject, &field.node_id, id)).collect();
         if targets.is_empty() {
             continue;
         }
@@ -421,7 +435,8 @@ fn links_json(
     let mut linked_from = Vec::new();
     for (m, f, ids) in incoming {
         let field = &s.models[*m].fields[*f];
-        let sources: Vec<Value> = ids.iter().filter(|id| !skip.contains(*id)).map(show).collect();
+        let sources: Vec<Value> =
+            ids.iter().filter(|id| !skip.contains(*id)).map(|id| show(id, id, &field.node_id, subject)).collect();
         if sources.is_empty() {
             continue;
         }
@@ -820,6 +835,9 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         if let Some(by) = &x.found_by {
             o.insert("found_by".into(), by.clone());
         }
+        if let Some(r) = crate::tools::remembered_json(s, &x.id) {
+            o.insert("remembered".into(), r);
+        }
         if let Some(d) = &entry.description {
             let (text, cut) = clip(d, VALUE_CHARS);
             clipped += cut as usize;
@@ -840,7 +858,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         }
         let none = Vec::new();
         let (links, linked_from) =
-            links_json(s, x.model, &out_links[i], in_groups.get(&x.id).unwrap_or(&none), &entries, false, &no_skip);
+            links_json(s, &x.id, x.model, &out_links[i], in_groups.get(&x.id).unwrap_or(&none), &entries, false, &no_skip);
         if !links.is_empty() {
             o.insert("links".into(), Value::Array(links));
         }
@@ -895,7 +913,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             let none = Vec::new();
             // Links back to the packed records are already theirs.
             let (links, linked_from) =
-                links_json(s, m, outs, their_groups.get(id).unwrap_or(&none), &entries, true, &subject_set);
+                links_json(s, id, m, outs, their_groups.get(id).unwrap_or(&none), &entries, true, &subject_set);
             if !links.is_empty() {
                 o.insert("links".into(), Value::Array(links));
             }
@@ -920,6 +938,13 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             }
             if !f.qualified.is_empty() {
                 o.insert("qualified".into(), json!(f.qualified));
+            }
+            if let Some(mem) = &s.memory {
+                if mem.holds(&f.id, &f.node_id) {
+                    o.insert("remembered".into(), json!(true));
+                } else if mem.mark(&f.id) == Some("record") {
+                    o.insert("remembered".into(), json!("record"));
+                }
             }
             Value::Object(o)
         })
@@ -991,7 +1016,10 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             .filter_map(|g| g["more"].as_u64())
             .sum();
         let unreadable = out["entities"].to_string().matches("\"unreadable\":true").count();
-        let complete = truncated.is_empty() && preset_more == 0 && unreadable == 0 && fits;
+        // A value that could not be placed in the timeline is not "left out",
+        // but an answer that holds one is not the whole ordered story either.
+        let undated = out["undated"].as_array().map_or(0, Vec::len);
+        let complete = truncated.is_empty() && preset_more == 0 && unreadable == 0 && undated == 0 && fits;
         let o = out.as_object_mut().unwrap();
         if !truncated.is_empty() {
             o.insert("truncated".into(), Value::Object(truncated));
@@ -999,6 +1027,9 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         if unreadable > 0 {
             // Why the answer is not complete when nothing was cut.
             o.insert("unreadable_links".into(), json!(unreadable));
+        }
+        if undated > 0 {
+            o.insert("undated_count".into(), json!(undated));
         }
         o.insert("complete".into(), json!(complete));
         let mut b = json!({"limit": budget, "used": budget});

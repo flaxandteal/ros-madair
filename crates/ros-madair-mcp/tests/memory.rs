@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `remember`: what it writes, what it refuses, how reads tell a remembered
+//! value from the base's, that the tier holds for writes as for reads, and
+//! that a server without a memory directory has no such tool.
+
+use ros_madair_duck::TrustPolicy;
+use ros_madair_mcp::protocol::{handle_line, handle_line_mut};
+use ros_madair_mcp::session::{Config, Session};
+use ros_madair_mcp::tools::{call, call_mut, tool_list_for};
+use serde_json::{json, Value};
+
+#[path = "support/fixture.rs"]
+mod fixture;
+#[path = "support/scene_world.rs"]
+mod world;
+use world::*;
+
+fn open_with(layers: &[&std::path::Path], graphs: &std::path::Path, policy: TrustPolicy) -> Session {
+    Session::open(&Config {
+        layers: layers.iter().map(|p| p.to_path_buf()).collect(),
+        graphs: vec![graphs.to_path_buf()],
+        policy,
+        languages: vec![],
+        expansion: Default::default(),
+    })
+    .expect("open")
+}
+
+/// The whole world with a fresh memory directory.
+fn gm(tag: &str) -> (Session, std::path::PathBuf) {
+    let (full, graphs) = full().clone();
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    let dir = fixture::scratch(tag);
+    s.attach_memory(&dir, None).expect("attach");
+    (s, dir)
+}
+
+/// A player's server (the full head under the player tier) with a memory.
+fn player_with(dir: &std::path::Path) -> Session {
+    let (full, graphs) = full().clone();
+    let (tier, _) = player().clone();
+    let mut s = open_with(&[&full, &tier], &graphs, TrustPolicy::permissive());
+    s.attach_memory(dir, None).expect("attach");
+    s
+}
+
+fn ok(s: &Session, tool: &str, args: Value) -> Value {
+    call(s, tool, args.clone()).unwrap_or_else(|e| panic!("{tool} {args}: {e}"))
+}
+
+fn remember(s: &mut Session, args: Value) -> Value {
+    call_mut(s, "remember", args.clone()).unwrap_or_else(|e| panic!("remember {args}: {e}"))
+}
+
+fn refused(s: &mut Session, args: Value) -> String {
+    let before = journal_len(s);
+    let e = match call_mut(s, "remember", args.clone()) {
+        Err(e) => e,
+        Ok(v) => panic!("remember {args}: answered {v}"),
+    };
+    assert_eq!(journal_len(s), before, "a refusal wrote something: {args}");
+    e
+}
+
+fn journal_len(s: &Session) -> usize {
+    let dir = s.memory.as_ref().unwrap().dir();
+    std::fs::read_to_string(dir.join("journal.jsonl")).map(|t| t.lines().count()).unwrap_or(0)
+}
+
+fn names(list: &Value) -> Vec<String> {
+    list.as_array()
+        .map(|a| a.iter().map(|c| c["name"].as_str().unwrap_or("").to_string()).collect())
+        .unwrap_or_default()
+}
+
+fn group<'a>(entity: &'a Value, key: &str, field: &str) -> &'a Value {
+    entity[key]
+        .as_array()
+        .and_then(|a| a.iter().find(|g| g["field"] == field))
+        .unwrap_or_else(|| panic!("no {key} group {field} in {entity}"))
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> =
+        v["results"].as_array().into_iter().flatten().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_server_without_a_memory_directory_has_no_remember_tool() {
+    let (full, graphs) = full().clone();
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    let list = tool_list_for(&s);
+    let tools: Vec<&str> = list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(tools, ["overview", "query", "browse", "get", "find", "scene"]);
+    assert!(!list.to_string().contains("remember"), "a read-only server does not mention it");
+    assert!(!ros_madair_mcp::tools::instructions_for(&s).contains("remember"));
+    let e = call_mut(&mut s, "remember", json!({"facts": []})).unwrap_err();
+    assert!(e.contains("read-only"), "{e}");
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "remember", "arguments": {"facts": [{"about": person(1), "set": {"epithet": "x"}}]}}})
+    .to_string();
+    for reply in [handle_line(&s, &line).unwrap(), handle_line_mut(&mut s, &line).unwrap()] {
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert!(reply["error"]["message"].as_str().unwrap().contains("unknown tool"), "{reply}");
+    }
+    assert!(ok(&s, "overview", json!({})).get("memory").is_none());
+    // With one, the tool is listed last and the read tools say how they mark.
+    let (s, _) = gm("mem-list");
+    let list = tool_list_for(&s);
+    let tools = list["tools"].as_array().unwrap();
+    assert_eq!(tools.last().unwrap()["name"], "remember");
+    assert!(tools[3]["description"].as_str().unwrap().contains("remembered"));
+    assert!(ros_madair_mcp::tools::instructions_for(&s).contains("cannot retract"));
+}
+
+/// One more participant of a base event: the base's participants stay, every
+/// read sees the new one, and each read says which is whose.
+#[test]
+fn a_remembered_link_sits_beside_the_base_links_and_is_marked_everywhere() {
+    let (mut s, _) = gm("mem-link");
+    let before = ok(&s, "query", json!({"model": "event", "where": {"has_link": {"path": "participants", "target": person(2)}}}));
+    let v = remember(&mut s, json!({"facts": [{"about": event(1), "set": {"participants": "Maera Tolland"}, "note": "Ysolde said so"}]}));
+    let tile = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
+    assert_eq!(v["remembered"][0]["tiles"][0]["fields"], json!({"participants": {"id": person(3), "name": "Maera Tolland"}}), "{v}");
+    assert_eq!(v["remembered"][0]["name"], "The Burning of Cael Tower", "{v}");
+    assert_eq!(v["memory"]["facts"], 1, "{v}");
+    assert!(v["memory"]["unsigned"].as_str().unwrap().contains("not signed"), "{v}");
+    assert!(v["memory"]["ms"]["emit"].as_f64().unwrap() > 0.0, "{v}");
+    // The base's links are all still there (a contributing layer adds).
+    let after = ok(&s, "query", json!({"model": "event", "where": {"has_link": {"path": "participants", "target": person(2)}}}));
+    assert_eq!(ids(&after), ids(&before));
+    assert!(ids(&after).contains(&event(1)));
+    // …and the remembered one is found, marked as resting on a remembered fact.
+    let q = ok(&s, "query", json!({"model": "event", "where": {"has_link": {"path": "participants", "target": person(3)}}}));
+    assert_eq!(ids(&q), [event(1), event(2)], "{q}");
+    let row = |id: String| q["results"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!(row(event(1))["remembered"], "facts", "{q}");
+    assert!(row(event(2)).get("remembered").is_none(), "the Moot is canon: {q}");
+    // `get`: the record's name is the base's (restated), all three participants, and the remembered one listed.
+    let g = ok(&s, "get", json!({"id": event(1)}));
+    assert_eq!(g["name"], "The Burning of Cael Tower", "{g}");
+    let people = g["record"]["participants_group"].to_string();
+    for p in [person(2), person(4), person(3)] {
+        assert!(people.contains(&p), "{g}");
+    }
+    assert_eq!(g["remembered"], json!({"facts": [{"tile": tile, "fields": {"participants": {"id": person(3), "name": "Maera Tolland"}}, "note": "Ysolde said so"}]}), "{g}");
+    // `scene`, from both ends: the link is marked on the event and on Maera.
+    let sc = ok(&s, "scene", json!({"about": [event(1)]}));
+    let to = group(&sc["entities"][0], "links", "participants")["to"].as_array().unwrap();
+    assert_eq!(to.len(), 3, "{sc}");
+    let mark = |name: &str| to.iter().find(|t| t["name"] == name).unwrap().get("remembered").cloned();
+    assert_eq!(mark("Maera Tolland"), Some(json!("link")), "{sc}");
+    assert_eq!(mark("Brannoc Vale"), None, "{sc}");
+    assert_eq!(sc["entities"][0]["remembered"]["facts"][0]["tile"], tile.as_str(), "{sc}");
+    let sc = ok(&s, "scene", json!({"about": "Maera Tolland"}));
+    let from = group(&sc["entities"][0], "linked_from", "participants")["from"].as_array().unwrap();
+    let burning = from.iter().find(|t| t["name"] == "The Burning of Cael Tower").unwrap_or_else(|| panic!("{sc}"));
+    assert_eq!(burning["remembered"], "link", "{sc}");
+    assert!(from.iter().find(|t| t["name"] == "The Ferrymen's Moot").unwrap().get("remembered").is_none(), "{sc}");
+    // The event's date is canon, so the timeline entry is not marked.
+    let entry = sc["timeline"].as_array().unwrap().iter().find(|e| e["what"] == "The Burning of Cael Tower").unwrap();
+    assert!(entry.get("remembered").is_none(), "{sc}");
+    assert!(sc["entities"][0].get("remembered").is_none(), "nothing was remembered ON Maera: {sc}");
+    // `find` marks the event too.
+    let f = ok(&s, "find", json!({"name": "The Burning of Cael Tower"}));
+    assert_eq!((&f["status"], &f["candidates"][0]["remembered"]), (&json!("unique"), &json!("facts")), "{f}");
+    assert_eq!(ok(&s, "overview", json!({}))["memory"]["facts"], 1);
+    // The same fact again is the same tile: nothing grows.
+    let again = remember(&mut s, json!({"facts": [{"about": event(1), "set": {"participants": [person(3)]}}]}));
+    assert_eq!(again["remembered"][0]["tiles"][0]["tile"], tile.as_str());
+    assert_eq!(again["memory"]["facts"], 1);
+    // Forgetting it puts the view back to the base's; a base tile cannot be forgotten.
+    let v = remember(&mut s, json!({"forget": [tile]}));
+    assert_eq!(v["memory"]["facts"], 0, "{v}");
+    let q = ok(&s, "query", json!({"model": "event", "where": {"has_link": {"path": "participants", "target": person(3)}}}));
+    assert_eq!(ids(&q), [event(2)], "{q}");
+    assert!(ok(&s, "get", json!({"id": event(1)})).get("remembered").is_none());
+    let base_tile = format!("30{}", &event(1)[2..]);
+    let e = refused(&mut s, json!({"forget": [base_tile]}));
+    assert!(e.contains("not a remembered fact") && e.contains("cannot be retracted"), "{e}");
+}
+
+/// A new record, its fields in several groups, a link to a base record and a
+/// date: found by name, on the timeline of what it links to, marked as a
+/// remembered record; and all still there after the server is reopened.
+#[test]
+fn a_remembered_record_is_found_linked_dated_and_survives_a_restart() {
+    let (mut s, dir) = gm("mem-new");
+    let v = remember(&mut s, json!({"facts": [{
+        "about": {"new": {"model": {"guess": "event"}, "name": "The Night Crossing", "description": "Told by the ferryman."}},
+        "set": {"when": "0812-04", "took_place_at": "Marrow Ford", "participants": [person(4), "Dunmor Hale"], "kind": {"guess": "meeting"}, "account": "Three boats crossed without lamps."}
+    }]}));
+    let new = &v["remembered"][0];
+    assert_eq!((&new["new_record"], &new["model"], &new["name"]), (&json!(true), &json!("Event"), &json!("The Night Crossing")), "{v}");
+    assert_eq!(new["tiles"].as_array().unwrap().len(), 5, "one tile per field group: {v}");
+    let id = new["id"].as_str().unwrap().to_string();
+    let check = |s: &Session| {
+        let f = ok(s, "find", json!({"name": "the night crossing"}));
+        assert_eq!(f["status"], "unique", "{f}");
+        assert_eq!((&f["candidates"][0]["id"], &f["candidates"][0]["remembered"]), (&json!(id), &json!("record")), "{f}");
+        // Text in a remembered field is searchable, and a date condition matches.
+        let f = ok(s, "find", json!({"name": "boats without lamps", "model": "event"}));
+        assert_eq!(names(&f["candidates"]), ["The Night Crossing"], "{f}");
+        let q = ok(s, "query", json!({"model": "event", "where": {"range": {"path": "when", "in": "0812"}}}));
+        assert_eq!(ids(&q), { let mut v = vec![event(2), event(6), id.clone()]; v.sort(); v }, "{q}");
+        assert_eq!(q["results"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()["remembered"], "record", "{q}");
+        // A concept facet counts it with the base's meetings.
+        let q = ok(s, "query", json!({"model": "event", "where": {"concept": {"path": "kind", "value": {"guess": "meeting"}}}, "count_only": true}));
+        assert_eq!(q["count"], 4, "{q}");
+        // On the ford's page: linked from it, on its timeline, both marked.
+        let sc = ok(s, "scene", json!({"about": "Marrow Ford"}));
+        let from = group(&sc["entities"][0], "linked_from", "took_place_at")["from"].as_array().unwrap();
+        assert_eq!(from.iter().find(|t| t["id"] == id).unwrap()["remembered"], "link", "{sc}");
+        let entry = sc["timeline"].as_array().unwrap().iter().find(|e| e["what"] == "The Night Crossing").unwrap_or_else(|| panic!("{sc}"));
+        assert_eq!((&entry["date"], &entry["remembered"]), (&json!("0812-04"), &json!(true)), "{sc}");
+        let skirmish = sc["timeline"].as_array().unwrap().iter().find(|e| e["what"] == "Skirmish at Marrow Ford").unwrap();
+        assert!(skirmish.get("remembered").is_none(), "{sc}");
+        // Its own page says the record itself is remembered.
+        let sc = ok(s, "scene", json!({"about": [id]}));
+        let e = &sc["entities"][0];
+        assert_eq!(e["remembered"]["record"], true, "{sc}");
+        assert_eq!(e["description"], "Told by the ferryman.", "{sc}");
+        assert_eq!(e["fields"]["kind"], "Meeting", "{sc}");
+        assert_eq!(names(&group(e, "links", "participants")["to"]), ["Ysolde Marr", "Dunmor Hale"], "{sc}");
+        assert_eq!(ok(s, "overview", json!({}))["memory"], json!({"facts": 5, "records": 1,
+            "note": "your own layer over the base (`remember`). The record counts above include what you remembered; answers mark it \"remembered\".",
+            "unsigned": "the memory layer is not signed (no --memory-key)"}));
+    };
+    check(&s);
+    // A second record of that name is refused; the same call again is the same record.
+    let e = refused(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "The Ferrymen's Moot"}}, "set": {"when": "0813"}}]}));
+    assert!(e.contains("already exists") && e.contains(&event(2)), "{e}");
+    let v = remember(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "the night crossing"}}, "set": {"when": "0812-04"}}]}));
+    assert_eq!(v["remembered"][0]["id"], id.as_str(), "{v}");
+    assert_eq!(v["memory"]["facts"], 5, "{v}");
+    // Restart: another server on the same base and the same directory. The
+    // directory has one writer, so the first must be gone.
+    let e = {
+        let (full, graphs) = full().clone();
+        let mut other = open_with(&[&full], &graphs, TrustPolicy::permissive());
+        other.attach_memory(&dir, None).unwrap_err()
+    };
+    assert!(e.contains("in use by another server"), "{e}");
+    drop(s);
+    let (full, graphs) = full().clone();
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    s.attach_memory(&dir, None).expect("reattach");
+    check(&s);
+    // A crash between journal and switch: the overlay is rebuilt from the journal.
+    drop(s);
+    std::fs::remove_file(dir.join("current")).unwrap();
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    s.attach_memory(&dir, None).expect("repair");
+    check(&s);
+}
+
+/// A single-valued field group: refused without "replace"; with it the
+/// remembered value stands in for the base's, the group's other fields are
+/// carried over, and forgetting brings the base's value back.
+#[test]
+fn a_single_valued_field_needs_replace_and_forgetting_restores_the_base() {
+    let (head, graphs) = fixture::plain().clone();
+    let mut s = open_with(&[&head], &graphs, TrustPolicy::permissive());
+    s.attach_memory(&fixture::scratch("mem-single"), None).unwrap();
+    let b = fixture::building(2);
+    let e = refused(&mut s, json!({"facts": [{"about": b, "set": {"role": "Gatehouse"}}]}));
+    assert!(e.contains("single-valued") && e.contains("\"replace\": true"), "{e}");
+    let v = remember(&mut s, json!({"facts": [{"about": b, "set": {"role": "Gatehouse"}, "replace": true}]}));
+    let tile = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
+    assert_eq!(v["remembered"][0]["tiles"][0]["carried_over"], json!(["floors", "keyholder"]), "{v}");
+    let g = ok(&s, "get", json!({"id": b}));
+    assert_eq!(g["record"]["profile"]["role"], "Gatehouse", "{g}");
+    assert_eq!(g["record"]["profile"]["floors"], 1, "the rest of the group is not blanked: {g}");
+    assert_eq!(g["remembered"]["facts"][0]["fields"], json!({"role": "Gatehouse"}), "{g}");
+    // A correction of one's own fact needs no "replace" of the base again…
+    let v = remember(&mut s, json!({"facts": [{"about": b, "set": {"role": "Toll House", "floors": 2}, "replace": true}]}));
+    assert_eq!(v["remembered"][0]["tiles"][0]["tile"], tile.as_str(), "one tile per single-valued group: {v}");
+    assert_eq!(v["memory"]["facts"], 1, "{v}");
+    let g = ok(&s, "get", json!({"id": b}));
+    assert_eq!((&g["record"]["profile"]["role"], &g["record"]["profile"]["floors"]), (&json!("Toll House"), &json!(2)), "{g}");
+    // …and forgetting it shows the base's own value again.
+    remember(&mut s, json!({"forget": [tile]}));
+    let g = ok(&s, "get", json!({"id": b}));
+    assert_eq!((&g["record"]["profile"]["role"], &g["record"]["profile"]["floors"]), (&json!("Lodge"), &json!(1)), "{g}");
+    assert!(g.get("remembered").is_none(), "{g}");
+    // A value of the wrong type for a number field is refused, not coerced.
+    let e = refused(&mut s, json!({"facts": [{"about": b, "set": {"floors": "two"}, "replace": true}]}));
+    assert!(e.contains("number field") && e.contains("\"two\""), "{e}");
+}
+
+/// "replaces" corrects one's own list-valued fact; a base fact is not replaceable.
+#[test]
+fn replaces_swaps_a_remembered_fact_for_another() {
+    let (mut s, _) = gm("mem-replaces");
+    let v = remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
+    let tile = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
+    assert_eq!(ok(&s, "find", json!({"name": "the Hammer"}))["candidates"][0]["match"], "alias");
+    let v = remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Anvil"}, "replaces": tile}]}));
+    assert_eq!(v["remembered"][0]["replaced"], json!([tile]), "{v}");
+    assert_eq!(v["memory"]["facts"], 1, "{v}");
+    assert_eq!(ok(&s, "find", json!({"name": "the Hammer"}))["status"], "unmatched");
+    let f = ok(&s, "find", json!({"name": "the Anvil"}));
+    assert_eq!((&f["status"], &f["candidates"][0]["id"], &f["candidates"][0]["remembered"]), (&json!("unique"), &json!(person(3)), &json!("facts")), "{f}");
+    assert_eq!(ok(&s, "get", json!({"id": person(3)}))["name"], "Maera Tolland");
+    let base_tile = format!("10{}", &person(1)[2..]);
+    let e = refused(&mut s, json!({"facts": [{"about": person(1), "set": {"epithet": "Young Bran"}, "replaces": base_tile}]}));
+    assert!(e.contains("not a remembered fact") && e.contains("cannot be retracted"), "{e}");
+}
+
+/// Everything is checked before anything is written, and a refusal says why.
+#[test]
+fn what_does_not_fit_the_models_or_the_vocabulary_is_refused_and_nothing_is_written() {
+    let (mut s, _) = gm("mem-refuse");
+    for (args, want) in [
+        (json!({"facts": [{"about": event(1), "set": {"when": "the year of the flood"}}]}), "cannot be read as a date"),
+        (json!({"facts": [{"about": event(1), "set": {"when": 811.5}}]}), "cannot be read as a date"),
+        (json!({"facts": [{"about": event(1), "set": {"account": 7}}]}), "takes a non-empty string"),
+        (json!({"facts": [{"about": event(1), "set": {"participants": "Marrow Ford"}}]}), "links to Person records"),
+        (json!({"facts": [{"about": event(1), "set": {"participants": "Brannoc"}}]}), "is not one record"),
+        (json!({"facts": [{"about": event(1), "set": {"participants": "nobody at all"}}]}), "not a record these layers let you read"),
+        (json!({"facts": [{"about": "Brannoc", "set": {"epithet": "x"}}]}), "is not one record"),
+        (json!({"facts": [{"about": "nobody at all", "set": {"epithet": "x"}}]}), "no record 'nobody at all'"),
+        (json!({"facts": [{"about": event(1), "set": {}}]}), "\"set\" is empty"),
+        (json!({"facts": [{"about": {"new": {"model": "event", "name": "  "}}, "set": {"when": "0812"}}]}), "needs a name"),
+        (json!({}), "give \"facts\""),
+        // One bad fact among good ones refuses the call whole.
+        (json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}, {"about": event(1), "set": {"when": "soon"}}]}), "facts[1]"),
+    ] {
+        let e = refused(&mut s, args.clone());
+        assert!(e.contains(want), "{args}: {e}");
+    }
+    // A term that is not in the field's vocabulary, and a field that is not
+    // one: a question, and nothing written.
+    for args in [
+        json!({"facts": [{"about": event(1), "set": {"kind": "Wedding"}}]}),
+        json!({"facts": [{"about": event(1), "set": {"colour of the sky": "red"}}]}),
+    ] {
+        let before = journal_len(&s);
+        let v = remember(&mut s, args.clone());
+        assert_eq!(v["status"], "needs_choice", "{args}: {v}");
+        assert!(v["next"].as_str().unwrap().contains("NOTHING WAS WRITTEN"), "{v}");
+        assert_eq!(journal_len(&s), before);
+    }
+    assert!(s.memory.as_ref().unwrap().facts().is_empty());
+    // A dry run resolves and writes nothing.
+    let v = remember(&mut s, json!({"facts": [{"about": event(1), "set": {"kind": {"guess": "battle"}}}], "dry_run": true}));
+    assert_eq!(v["remembered"][0]["tiles"][0]["fields"], json!({"kind": "Battle"}), "{v}");
+    assert_eq!(v["dry_run"], "nothing was written", "{v}");
+    assert_eq!(journal_len(&s), 0);
+}
+
+/// The tier holds for writes: nothing lands in an excluded field or model, no
+/// remembered fact names or links an excluded record, and no answer after a
+/// write holds what the tier withholds.
+#[test]
+fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
+    let dir = fixture::scratch("mem-tier");
+    let mut s = player_with(&dir);
+    let denied_model = format!("denied: model '{G_INFORMANT}' is out of scope for this tier (excluded model)");
+    for (args, want) in [
+        // The excluded field of a kept record.
+        (json!({"facts": [{"about": person(2), "set": {"secret_notes": "seen at the ford"}}]}), "denied: 'secret_notes' is out of scope for this tier"),
+        // A record of the excluded model, by id; a new one of that model.
+        (json!({"facts": [{"about": informant(1), "set": {"cover": "tinker"}}]}), denied_model.as_str()),
+        (json!({"facts": [{"about": {"new": {"model": "informant", "name": "Grey Tam"}}, "set": {"cover": "tinker"}}]}), denied_model.as_str()),
+        // A link to the excluded record, by the id a `scene` shows as unreadable, and by its name.
+        (json!({"facts": [{"about": person(2), "set": {"handler": informant(1)}}]}), "not a record these layers let you read"),
+        (json!({"facts": [{"about": person(2), "set": {"handler": "Sable Wren"}}]}), "not a record these layers let you read"),
+    ] {
+        let e = refused(&mut s, args.clone());
+        assert!(e.contains(want), "{args}: {e}");
+        // The refusal names nothing of the excluded record but what the caller sent.
+        assert!(!e.to_lowercase().contains("pedlar") && !e.to_lowercase().contains("saltpetre"), "{e}");
+    }
+    // The wording for the excluded target is the wording for one that does not exist.
+    let gone = refused(&mut s, json!({"facts": [{"about": person(2), "set": {"handler": "99999999-0000-4000-8000-000000000001"}}]}));
+    let hidden = refused(&mut s, json!({"facts": [{"about": person(2), "set": {"handler": informant(1)}}]}));
+    assert_eq!(gone.replace("99999999-0000-4000-8000-000000000001", "X"), hidden.replace(&informant(1), "X"));
+    // A fact on the record that links to the excluded one: its name is restated
+    // in the overlay, the excluded target stays an unreadable id, and nothing
+    // withheld is in any answer or in the overlay's own files.
+    let v = remember(&mut s, json!({"facts": [{"about": person(1), "set": {"epithet": "the Landlord"}, "note": "what the ferrymen call him"}]}));
+    assert_eq!(v["remembered"][0]["name"], "Brannoc Reed", "{v}");
+    let scan = |v: &Value| {
+        let text = v.to_string().to_lowercase();
+        for token in WITHHELD {
+            assert!(!text.contains(token), "the answer holds '{token}': {v}");
+        }
+    };
+    scan(&v);
+    for (tool, args) in [
+        ("scene", json!({"about": [person(1)], "hops": 2, "budget": 24000})),
+        ("get", json!({"id": person(1)})),
+        ("find", json!({"name": "the Landlord"})),
+        ("query", json!({"model": "person", "facets": [{"link": {"field": "handler"}}]})),
+        ("overview", json!({})),
+    ] {
+        scan(&ok(&s, tool, args));
+    }
+    let sc = ok(&s, "scene", json!({"about": "the Landlord"}));
+    let e = &sc["entities"][0];
+    assert_eq!(e["id"], person(1), "{sc}");
+    assert_eq!(group(e, "links", "handler")["to"], json!([{"id": informant(1), "unreadable": true}]), "{sc}");
+    assert!(e["fields"].get("secret_notes").is_none(), "{sc}");
+    assert_eq!(e["fields"]["epithet"], json!(["Old Bran", "the Landlord"]), "{sc}");
+    let layer = s.memory.as_ref().unwrap().layer().unwrap();
+    let mut bytes = Vec::new();
+    for entry in std::fs::read_dir(&layer).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_file() {
+            bytes.extend(std::fs::read(&p).unwrap());
+        }
+    }
+    bytes.extend(std::fs::read(dir.join("journal.jsonl")).unwrap());
+    let text = String::from_utf8_lossy(&bytes).to_lowercase();
+    for token in WITHHELD {
+        assert!(!text.contains(token), "the memory layer holds '{token}'");
+    }
+}
+
+/// A key signs every generation; without one the layer is unsigned and the
+/// server says so; and a policy that would not open the stack with the layer
+/// on it refuses the WRITE, leaving nothing behind.
+#[test]
+fn the_memory_layer_is_signed_when_a_key_is_given_and_no_policy_is_weakened() {
+    let (full, graphs) = full().clone();
+    let trust = |s: &Session| -> Vec<String> {
+        ok(s, "overview", json!({}))["source"]["layers"].as_array().unwrap().iter().map(|l| l["trust"].as_str().unwrap().to_string()).collect()
+    };
+    // Signed.
+    let dir = fixture::scratch("mem-signed");
+    let key = dir.join("player.key");
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    s.attach_memory(&dir.join("memory"), Some(&key)).unwrap();
+    let v = remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
+    assert!(v["memory"].get("unsigned").is_none() && v["memory"]["ms"].get("sign").is_some(), "{v}");
+    assert_eq!(trust(&s), ["unsigned", "verified"]);
+    assert!(v["source"]["layers"][1]["signers"].as_array().is_some_and(|k| k.len() == 1), "{v}");
+    // Tampering with the signed overlay is refused at the next start.
+    let layer = s.memory.as_ref().unwrap().layer().unwrap();
+    drop(s);
+    let victim = std::fs::read_dir(&layer).unwrap().map(|e| e.unwrap().path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with("tiles_")).unwrap();
+    let mut bytes = std::fs::read(&victim).unwrap();
+    let n = bytes.len() / 2;
+    bytes[n] ^= 0xff;
+    std::fs::write(&victim, bytes).unwrap();
+    let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
+    let e = s.attach_memory(&dir.join("memory"), Some(&key)).unwrap_err();
+    assert!(e.contains("does not open with the memory layer"), "{e}");
+    // Unsigned, under the permissive policy: it opens, and says what it is.
+    let (mut s, _) = gm("mem-unsigned");
+    remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
+    assert_eq!(trust(&s), ["unsigned", "unsigned"]);
+    // A strict policy pinned to the publisher's key: an unsigned memory layer
+    // would not open under it, and neither would one signed by a key that is
+    // not pinned. Either way the WRITE is refused and nothing is left behind.
+    let dir = fixture::scratch("mem-strict");
+    let signed_base = fixture::scratch("mem-strict-base");
+    for entry in std::fs::read_dir(&full).unwrap() {
+        let p = entry.unwrap().path();
+        std::fs::copy(&p, signed_base.join(p.file_name().unwrap())).unwrap();
+    }
+    ros_madair_emit::sign_head(&signed_base, &dir.join("publisher.key")).unwrap();
+    let signer = |file: &str| {
+        let id = ros_madair_emit::SigningIdentity::load_or_create(&dir.join(file)).unwrap();
+        ros_madair_format::attest::SignerKey::from_multibase(&id.public_key_multibase()).unwrap()
+    };
+    let publisher_only = || TrustPolicy::strict([signer("publisher.key")]);
+    for key in [None, Some(dir.join("player.key"))] {
+        let mut s = open_with(&[&signed_base], &graphs, publisher_only());
+        s.attach_memory(&dir.join("memory"), key.as_deref()).expect("an empty memory adds no layer");
+        let e = refused(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
+        assert!(e.contains("does not open with the memory layer") && e.contains("NOTHING WAS WRITTEN"), "{e}");
+        assert!(s.memory.as_ref().unwrap().facts().is_empty());
+        assert_eq!(ok(&s, "find", json!({"name": "the Hammer"}))["status"], "unmatched", "the session still reads the base");
+        assert!(!dir.join("memory").join("current").exists());
+        assert!(std::fs::read_dir(dir.join("memory")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("gen-")));
+    }
+    // With the player's key pinned beside the publisher's, it opens, verified.
+    let mut s = open_with(&[&signed_base], &graphs, TrustPolicy::strict([signer("publisher.key"), signer("player.key")]));
+    s.attach_memory(&dir.join("memory"), Some(&dir.join("player.key"))).unwrap();
+    remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
+    assert_eq!(trust(&s), ["verified", "verified"]);
+}
+
+/// Over the protocol: listed, callable, and the same session reads its write.
+#[test]
+fn remember_over_the_protocol() {
+    let (mut s, _) = gm("mem-proto");
+    let line = |id: u32, tool: &str, args: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": tool, "arguments": args}}).to_string()
+    };
+    let list = handle_line_mut(&mut s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string()).unwrap();
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7, "{list}");
+    let reply = handle_line_mut(&mut s, &line(2, "remember", json!({"facts": [{"about": place(5), "set": {"kind": "Inn"}}]}))).unwrap();
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let reply = handle_line_mut(&mut s, &line(3, "find", json!({"name": "the inn"}))).unwrap();
+    let v: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(names(&v["candidates"]), ["The Gilded Eel", "Greywatch"], "{v}");
+    assert_eq!(v["candidates"][1]["remembered"], "facts", "{v}");
+    let reply = handle_line_mut(&mut s, &line(4, "remember", json!({"facts": [{"about": place(5), "set": {"kind": 3}}]}))).unwrap();
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let init = handle_line_mut(&mut s, &json!({"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {}}).to_string()).unwrap();
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("REMEMBERS"), "{init}");
+}

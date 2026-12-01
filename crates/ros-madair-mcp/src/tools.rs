@@ -98,6 +98,75 @@ fn slot_schema(what: &str, ontology: bool) -> Value {
     schema
 }
 
+/// What the instructions add for a server started with a memory directory.
+const MEMORY_INSTRUCTIONS: &str = "\n\
+This server also REMEMBERS: `remember` records a fact you have learnt (a value of a field of an existing \
+record, or a new record) in your own layer over the knowledge base. What you remember is yours, not the \
+base's: every answer marks it \"remembered\", so tell what you were told from what is established. You can \
+forget or replace your own facts; you cannot retract a fact of the base.";
+
+/// The instructions for `session`: [`instructions`], plus the paragraph on
+/// `remember` when it has a memory directory.
+pub fn instructions_for(session: &Session) -> String {
+    let mut text = instructions(session.has_ontology());
+    if session.memory.is_some() {
+        text.push_str(MEMORY_INSTRUCTIONS);
+    }
+    text
+}
+
+/// `tools/list` for `session`: [`tool_list`], plus `remember` when (and only
+/// when) the server was started with a memory directory.
+pub fn tool_list_for(session: &Session) -> Value {
+    let mut list = tool_list(session.has_ontology());
+    if session.memory.is_some() {
+        let tools = list["tools"].as_array_mut().unwrap();
+        for t in tools.iter_mut() {
+            let extra = match t["name"].as_str() {
+                Some("get") => " \"remembered\" lists the facts on this record that came from your memory layer (their tile ids, fields and notes), and says \"record\": true when the record itself exists only because you remembered it; everything else is the base's.",
+                Some("query") => " A result marked \"remembered\" is a record you remembered (\"record\") or a base record carrying facts you remembered (\"facts\": it may match because of one of them).",
+                Some("find") => " A candidate marked \"remembered\" is a record you remembered (\"record\") or a base record carrying facts you remembered (\"facts\").",
+                Some("scene") => " What came from your memory layer is marked: a record's \"remembered\" (as `get` gives it), a link target or timeline entry with \"remembered\" (\"link\": you remembered this link; \"record\": the record at the other end is one you remembered; true: you remembered this date).",
+                _ => "",
+            };
+            if !extra.is_empty() {
+                let d = format!("{}{extra}", t["description"].as_str().unwrap_or(""));
+                t["description"] = json!(d);
+            }
+        }
+        tools.push(json!({
+            "name": "remember",
+            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}) or, for a link field, a record id or exact name (or a list). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted; if any name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A list-valued field gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. \"note\" keeps where you learnt it. To correct yourself give \"replaces\": TILE_ID on the new fact; to drop facts give \"forget\": [TILE_ID, …] (tile ids are in this tool's answers and under \"remembered\" in `get` and `scene`). Only your own facts can be replaced or forgotten: a fact of the base cannot be retracted, only contradicted by a note. \"dry_run\": true checks without writing. At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Later reads mark everything from here \"remembered\".", MAX = crate::memory::MAX_FACTS),
+            "inputSchema": {"type": "object", "properties": {
+                "facts": {"type": "array", "items": {"type": "object", "properties": {
+                    "about": {"description": "A record id or unique name, or {\"new\": {\"model\", \"name\", \"description\"?, \"allow_duplicate\"?}}."},
+                    "set": {"type": "object", "description": "Field alias → value."},
+                    "note": {"type": "string", "description": "Where or from whom you learnt it."},
+                    "replace": {"type": "boolean", "description": "Allow a single-valued field that already has a value to be overridden in your view."},
+                    "replaces": {"type": "string", "description": "The tile id of an earlier remembered fact this one corrects."}
+                }, "required": ["about", "set"], "additionalProperties": false}},
+                "forget": {"type": "array", "items": {"type": "string"}, "description": "Tile ids of remembered facts to drop."},
+                "dry_run": {"type": "boolean"}
+            }, "additionalProperties": false}
+        }));
+    }
+    list
+}
+
+/// Run one tool on a session that may be written to: `remember` (present only
+/// with a memory directory), or any read tool as [`call`] runs it.
+pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value, String> {
+    if name != "remember" {
+        return call(session, name, args);
+    }
+    if session.memory.is_none() {
+        return Err("unknown tool 'remember': this server was started without a memory directory and is read-only".into());
+    }
+    let req: crate::memory::RememberRequest =
+        serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `remember`: {e}"))?;
+    crate::memory::remember(session, &req)
+}
+
 /// `tools/list`. `ontology` as for [`instructions`]: without it the guess
 /// schema has no `class` / `domain_class` / `property` and nothing mentions them.
 pub fn tool_list(ontology: bool) -> Value {
@@ -171,12 +240,13 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
                 "name": {"description": "The name or fragment as you would say it; a list gives alternative names for the ONE thing meant.",
                          "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                 "model": slot_schema("Only records of this model"),
+                "near": {"type": "string", "description": "A record id (or exact name) the thing you mean is connected to, such as the place you are in: candidates one link from it are marked \"near\" and listed first. It orders the list; it never makes an answer \"unique\"."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": crate::entity::MAX_FOUND, "description": format!("Candidates to list (default {}).", crate::entity::DEFAULT_FOUND)}
             }, "required": ["name"], "additionalProperties": false}
         },
         {
             "name": "scene",
-            "description": format!("Everything worth knowing about a few records, in ONE bounded answer (use it instead of a `get` and several `query` calls per record). \"about\": record ids, or names (a name is used only if `find` would call it \"unique\", and the record then says so in \"found_by\"; otherwise it comes back under \"unresolved\" with its candidates and NOTHING is packed for it: choose an id and call again). Per record: \"fields\" (its own values), \"links\" (what it points at, by field, each target with id, name and model; a target marked \"unreadable\" is a record these layers do not let you read, known by id only; \"unreadable_links\" counts them) and \"linked_from\" (what points at it, by the other model's field). Across them \"timeline\": every dated value of those records and of the EVENTS one link away (linked records of other kinds keep their dates to themselves: \"timeline_skipped_non_events\" counts them, and `scene` on one shows its own), oldest first, each saying how it is tied to the record in \"link\" (\"A —field→ this\" or \"this —field→ A\"; being on the timeline of a record does not mean the record took part). \"before\" / \"after\" / \"in\" (YYYY, YYYY-MM or YYYY-MM-DD) keep only the entries wholly before / wholly after / overlapping that date, exactly as `query` reads dates; \"window.outside\" counts the entries left out, and \"window.straddling\" names those of them that reach across the boundary (began before a \"before\" date but did not end before it, as a date with an open end never does): they are NOT in the timeline, so read them before saying nothing else happened. \"undated\" lists values that could not be read as dates: they are in no order and match no window. \"hops\": 2 adds \"nearby\": the linked records with their own links. The answer is cut to \"budget\" characters (default {DEFAULT}, at most {MAX}; \"source\" not counted): \"complete\" is false when ANYTHING was left out, a shortened list says \"more\", and \"truncated\" counts what went: \"nearby\" records, \"timeline_oldest\" entries (the oldest go first), \"candidates\", \"link_targets\", \"text_cut\" (values ending \"… (cut)\"), \"fields\" (each record says \"fields_omitted\"), whole \"entities\"; and what was never read: \"text_clipped\" (long values), \"dated_records_not_read\", \"nearby_not_listed\", \"about_not_packed\". Raise the budget, ask about fewer records, or `get` one record for all it holds. At most {N} records per call.", DEFAULT = crate::scene::DEFAULT_BUDGET, MAX = crate::scene::MAX_BUDGET, N = crate::scene::MAX_ENTITIES),
+            "description": format!("Everything worth knowing about a few records, in ONE bounded answer (use it instead of a `get` and several `query` calls per record). \"about\": record ids, or names (a name is used only if `find` would call it \"unique\", and the record then says so in \"found_by\"; otherwise it comes back under \"unresolved\" with its candidates and NOTHING is packed for it: choose an id and call again). Per record: \"fields\" (its own values), \"links\" (what it points at, by field, each target with id, name and model; a target marked \"unreadable\" is a record these layers do not let you read, known by id only; \"unreadable_links\" counts them) and \"linked_from\" (what points at it, by the other model's field). Across them \"timeline\": every dated value of those records and of the EVENTS one link away (linked records of other kinds keep their dates to themselves: \"timeline_skipped_non_events\" counts them, and `scene` on one shows its own), oldest first, each saying how it is tied to the record in \"link\" (\"A —field→ this\" or \"this —field→ A\"; being on the timeline of a record does not mean the record took part). \"before\" / \"after\" / \"in\" (YYYY, YYYY-MM or YYYY-MM-DD) keep only the entries wholly before / wholly after / overlapping that date, exactly as `query` reads dates; \"window.outside\" counts the entries left out, and \"window.straddling\" names those of them that reach across the boundary (began before a \"before\" date but did not end before it, as a date with an open end never does): they are NOT in the timeline, so read them before saying nothing else happened. \"undated\" lists values that could not be read as dates: they are in no order and match no window, and while there are any (\"undated_count\") \"complete\" is false, because the timeline is not the whole story. \"hops\": 2 adds \"nearby\": the linked records with their own links. The answer is cut to \"budget\" characters (default {DEFAULT}, at most {MAX}; \"source\" not counted): \"complete\" is false when ANYTHING was left out, could not be read or could not be placed in order, a shortened list says \"more\", and \"truncated\" counts what went: \"nearby\" records, \"timeline_oldest\" entries (the oldest go first), \"candidates\", \"link_targets\", \"text_cut\" (values ending \"… (cut)\"), \"fields\" (each record says \"fields_omitted\"), whole \"entities\"; and what was never read: \"text_clipped\" (long values), \"dated_records_not_read\", \"nearby_not_listed\", \"about_not_packed\". Raise the budget, ask about fewer records, or `get` one record for all it holds. At most {N} records per call.", DEFAULT = crate::scene::DEFAULT_BUDGET, MAX = crate::scene::MAX_BUDGET, N = crate::scene::MAX_ENTITIES),
             "inputSchema": {"type": "object", "properties": {
                 "about": {"description": "Record ids or names; one or a list.",
                           "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
@@ -346,6 +416,18 @@ fn overview(s: &Session) -> Result<Value, String> {
         out["relationships_note"] = json!("some layers carry no relationship summary: the list and the record counts are incomplete");
     }
     out["semantic"] = s.semantic.status_json();
+    if let Some(mem) = &s.memory {
+        let records: HashSet<&str> = mem.facts().iter().filter(|f| f.header.created).map(|f| f.resource_id.as_str()).collect();
+        let mut m = json!({
+            "facts": mem.facts().len(),
+            "records": records.len(),
+            "note": "your own layer over the base (`remember`). The record counts above include what you remembered; answers mark it \"remembered\".",
+        });
+        if !mem.signed() {
+            m["unsigned"] = json!("the memory layer is not signed (no --memory-key)");
+        }
+        out["memory"] = m;
+    }
     out["source"] = s.source(s.reader.has_text_index());
     // Only here, and only when there is something to say: where two layers
     // write one field group of the same record.
@@ -676,6 +758,9 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
                 }
                 if let Some(q) = qualified.remove(id) {
                     o.insert("qualified".into(), Value::Object(q));
+                }
+                if let Some(mark) = s.memory.as_ref().and_then(|m| m.mark(id)) {
+                    o.insert("remembered".into(), json!(mark));
                 }
                 Value::Object(o)
             })
@@ -1147,6 +1232,20 @@ fn name_links(v: &mut Value, links: &HashMap<String, Vec<String>>, names: &HashM
     }
 }
 
+/// What of record `id` came from the memory layer: `{"record": true}` when
+/// the record itself did, and its remembered `facts` (tile id, fields, note).
+/// `None` when nothing did, or the server has no memory.
+pub(crate) fn remembered_json(s: &Session, id: &str) -> Option<Value> {
+    let mem = s.memory.as_ref()?;
+    let mark = mem.mark(id)?;
+    let mut o = Map::new();
+    if mark == "record" {
+        o.insert("record".into(), json!(true));
+    }
+    o.insert("facts".into(), Value::Array(mem.facts_json(id)));
+    Some(Value::Object(o))
+}
+
 fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     let given = req.id.trim();
     let mut entries = s.reader.resource_entries(&[given.to_string()]).map_err(|e| e.to_string())?;
@@ -1248,6 +1347,9 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     }
     if !wanted.is_empty() {
         out.insert("fields".into(), json!(wanted));
+    }
+    if let Some(r) = remembered_json(s, &req.id) {
+        out.insert("remembered".into(), r);
     }
     log_json(&resolver.log, &mut out);
     out.insert("source".into(), s.source(false));
