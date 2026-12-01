@@ -1235,42 +1235,64 @@ fn missing_and_has_value_work_on_any_field_and_the_has_link_refusal_names_them()
 }
 
 /// The brief `source` keeps what qualifies the ONE answer (which layers or
-/// fields a text search did not cover) and drops only what `overview` holds.
+/// fields a text search did not cover) and drops only what `overview` holds;
+/// and it is never used while a layer is not verified.
 #[test]
 fn the_brief_source_keeps_what_qualifies_one_answer() {
     use ros_madair_mcp::protocol::compact;
-    let s = open(base());
+    // The base head, copied and signed: its one layer is `verified`.
+    let (head, graphs) = base().clone();
+    let signed = scratch("tools-signed");
+    for entry in std::fs::read_dir(&head).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, signed.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    ros_madair_emit::sign_head(&signed, &scratch("tools-key").join("publisher.key")).unwrap();
+    let s = open(&(signed, graphs));
     let full = ok(&s, "query", json!({"model": "site", "count_only": true}));
-    let answer = || {
-        let mut v = full.clone();
+    assert_eq!(full["source"]["layers"][0]["trust"], "verified", "{full}");
+    let answer = |s: &Session| {
+        let mut v = ok(s, "query", json!({"model": "site", "count_only": true}));
         v["source"]["text_unindexed"] = json!([{"layer": 0, "model": "Site"}]);
         v["source"]["text_note"] = json!("text matches are not exhaustive");
         v["semantic"] = s.semantic.status_json();
         v
     };
     // First time in a session: whole (with an id).
-    let mut first = answer();
+    let mut first = answer(&s);
     compact(&s, "query", &mut first);
     assert!(first["source"]["layers"].is_array() && first["source"]["id"].is_string(), "{first}");
     assert!(first["semantic"].as_str().unwrap().starts_with("absent:"), "{first}");
     // Then brief, the caveats of this answer kept.
-    let mut then = answer();
+    let mut then = answer(&s);
     compact(&s, "query", &mut then);
     assert_eq!(
         then["source"],
-        json!({"id": first["source"]["id"], "trust": ["unsigned"],
+        json!({"id": first["source"]["id"], "trust": "verified",
                "text_unindexed": [{"layer": 0, "model": "Site"}], "text_note": "text matches are not exhaustive"}),
     );
     assert_eq!(then["semantic"], "absent", "{then}");
     assert_eq!(then["count"], full["count"], "nothing else is touched");
     // `overview` is always whole; so is everything under --full-source.
-    let mut o = answer();
+    let mut o = answer(&s);
     compact(&s, "overview", &mut o);
     assert!(o["source"]["layers"].is_array(), "{o}");
     s.wire.full.set(true);
-    let mut whole = answer();
+    let mut whole = answer(&s);
     compact(&s, "query", &mut whole);
     assert!(whole["source"]["layers"].is_array() && whole["semantic"].as_str().unwrap().len() > 20, "{whole}");
+    // An unsigned head is never abbreviated, however often it has been sent.
+    let u = open(base());
+    for n in 0..3 {
+        let mut v = answer(&u);
+        compact(&u, "query", &mut v);
+        assert_eq!(v["source"]["layers"][0]["trust"], "unsigned", "{v}");
+        assert!(v["source"].get("trust").is_none() && v["source"]["text_note"].is_string(), "{v}");
+        // `semantic` is not about trust: whole the first time, then cut.
+        assert_eq!(v["semantic"].as_str().unwrap() == "absent", n > 0, "{v}");
+    }
     // The tool list is what a caller reads before its first question: it was
     // 15.5 kB (22.6 kB with memory) and must not creep back.
     let list = ros_madair_mcp::tools::tool_list(false).to_string();

@@ -415,7 +415,11 @@ fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
     assert_eq!(e["id"], person(1), "{sc}");
     assert_eq!(group(e, "links", "handler")["to"], json!([{"id": informant(1), "unreadable": true}]), "{sc}");
     assert!(e["fields"].get("secret_notes").is_none(), "{sc}");
-    assert_eq!(e["fields"]["epithet"], json!(["Old Bran", "the Landlord"]), "{sc}");
+    // Both, in the order of their tiles; the remembered tile's id is of the
+    // layer's own (random) namespace, so which comes first is not fixed.
+    let mut epithets: Vec<&str> = e["fields"]["epithet"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    epithets.sort_unstable();
+    assert_eq!(epithets, ["Old Bran", "the Landlord"], "{sc}");
     let layer = s.memory.as_ref().unwrap().layer().unwrap();
     let mut bytes = Vec::new();
     for entry in std::fs::read_dir(&layer).unwrap() {
@@ -511,16 +515,18 @@ fn the_memory_layer_is_signed_when_a_key_is_given_and_no_policy_is_weakened() {
     assert!(w["source"]["layers"].is_array() && w["source"]["id"] != first["source"]["id"], "{w}");
     let v = answer(handle_line(&s, &line(4, "query", count.clone())).unwrap());
     assert_eq!(v["source"], json!({"id": w["source"]["id"], "trust": "verified"}), "{v}");
-    // A stack that is not all verified names the state of each layer, every time.
+    // A stack that is not all verified (an unsigned base under a signed
+    // memory layer) is never abbreviated: every answer carries the block
+    // whole, with the state of each layer.
     let dir = fixture::scratch("mem-wire-mixed");
     let mut s = open_with(&[&full], &graphs, TrustPolicy::permissive());
     s.attach_memory(&dir.join("memory"), Some(&dir.join("player.key"))).unwrap();
     remember(&mut s, json!({"facts": [{"about": person(3), "set": {"epithet": "the Hammer"}}]}));
-    let first = answer(handle_line(&s, &line(1, "query", count.clone())).unwrap());
-    assert!(first["source"]["layers"].is_array(), "{first}");
-    for id in 2..4 {
+    for id in 1..4 {
         let v = answer(handle_line(&s, &line(id, "find", json!({"name": "the Hammer"}))).unwrap());
-        assert_eq!(v["source"], json!({"id": first["source"]["id"], "trust": ["unsigned", "verified"]}), "{v}");
+        let states: Vec<&str> = v["source"]["layers"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(|l| l["trust"].as_str().unwrap()).collect();
+        assert_eq!(states, ["unsigned", "verified"], "{v}");
+        assert!(v["source"].get("trust").is_none(), "{v}");
     }
 }
 
@@ -531,7 +537,13 @@ fn the_memory_layer_is_signed_when_a_key_is_given_and_no_policy_is_weakened() {
 #[test]
 fn replace_on_a_list_field_replaces_ones_own_entries_and_says_what_it_did() {
     let (mut s, _) = gm("mem-replace-list");
-    let homes = |s: &Session| names(&group(&ok(s, "scene", json!({"about": [person(4)]}))["entities"][0], "links", "lives_in")["to"]);
+    // (Sorted: remembered tiles have ids of the layer's own random namespace,
+    // and the order of a link list follows the tiles'.)
+    let homes = |s: &Session| {
+        let mut h = names(&group(&ok(s, "scene", json!({"about": [person(4)]}))["entities"][0], "links", "lives_in")["to"]);
+        h.sort();
+        h
+    };
     assert_eq!(homes(&s), ["Marrow Ford"]);
     // The base's entry cannot be retracted: said, and the value is added.
     let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Greywatch"}, "replace": true}]}));
@@ -539,14 +551,14 @@ fn replace_on_a_list_field_replaces_ones_own_entries_and_says_what_it_did() {
     let said = first["replace"].as_str().unwrap_or_else(|| panic!("the flag is answered: {v}"));
     assert!(said.contains("NOT applied") && said.contains("'lives_in' holds a list") && said.contains("cannot be retracted"), "{said}");
     assert!(v["remembered"][0].get("replaced").is_none(), "{v}");
-    assert_eq!(homes(&s), ["Marrow Ford", "Greywatch"]);
+    assert_eq!(homes(&s), ["Greywatch", "Marrow Ford"]);
     // A second move: one's own Greywatch goes, the base's Marrow Ford stays.
     let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Hollowmere"}, "replace": true}]}));
     let said = v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap();
     assert!(said.contains("your 1 earlier entry here was replaced") && said.contains("the base's 1 cannot be retracted"), "{said}");
     assert_eq!(v["remembered"][0]["replaced"], json!([first["tile"]]), "{v}");
     assert_eq!(v["memory"]["facts"], 1, "{v}");
-    assert_eq!(homes(&s), ["Marrow Ford", "Hollowmere"]);
+    assert_eq!(homes(&s), ["Hollowmere", "Marrow Ford"]);
     // Without the flag a list field gains the value, as before, and says nothing.
     let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Cael Tower"}}]}));
     assert!(v["remembered"][0]["tiles"][0].get("replace").is_none(), "{v}");

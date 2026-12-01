@@ -36,16 +36,16 @@ candidates). See `docs/design/term-vectors.md`.
 
 Without `--strict` the reader's permissive policy applies: only a layer proven
 altered is refused. A layer the policy refuses stops the server before it
-serves anything. Every answer carries a `source`: in full (each layer, its
-trust state, signer key ids and snapshot) in the `initialize` result (`_meta`),
-in every `overview`, and in the first answer after it changes (a `remember`
-restacks the layers); otherwise as `{"id", "trust"}`, where `trust` is
-`"verified"` when every layer is and else the state of EACH layer in stack
-order (`["verified", "unsigned"]`), so a layer that is not verified is named in
-every reply. A layer with no manifest, an unreadable one, or a failed check
-makes every answer carry the block whole. `semantic` is cut the same way
-(`"on"` / `"absent"`; whole when a layer's vectors were ignored).
-`--full-source` (`RM_MCP_FULL_SOURCE=1`) sends both whole every time.
+serves anything. Every answer carries a `source` block with each layer's trust
+state, signer key ids and snapshot. While EVERY layer is verified, and only
+then, it is sent in full once per session (the `initialize` result's `_meta`,
+every `overview`, and the first answer after it changes, as when a `remember`
+restacks the layers) and otherwise as `{"id", "trust": "verified"}`, the id
+naming the block last sent. While any layer is unsigned, unverifiable or
+failed, every answer carries the block whole: a trust state that is not clean
+is never abbreviated. `semantic` is cut to `"on"` / `"absent"` when unchanged
+(whole when a layer's vectors were ignored). `--full-source`
+(`RM_MCP_FULL_SOURCE=1`) sends both whole every time.
 
 It speaks MCP on stdio (newline-delimited JSON-RPC 2.0). stdout is protocol
 only; logs, one line per tool call with its duration, go to stderr.

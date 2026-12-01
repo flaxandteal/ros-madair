@@ -62,8 +62,9 @@ one or a few records in one call, use `scene` (their fields, what they link to a
 the dated entries around them in order); check \"complete\" and \"truncated\" before concluding that \
 something is absent.\n\
 Every answer has a \
-\"source\": the trust state of the layers it came from (verified, unsigned, …) and an id. `overview` gives it in full \
-(which layers, their signers and snapshots), as does any answer after it changes; report it if asked.",
+\"source\" saying which layers it came from and whether they are signed. While every layer is verified it is \
+brief ({{\"id\", \"trust\": \"verified\"}}) and `overview` gives it in full; an answer carries it in full \
+whenever a layer is not verified or the layers have changed. Report it if asked.",
         if ontology { ONTOLOGY_YES } else { ONTOLOGY_NO }
     )
 }

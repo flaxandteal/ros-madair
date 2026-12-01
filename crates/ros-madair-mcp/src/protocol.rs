@@ -13,22 +13,24 @@
 //! Every tool answer is built with the full `source` block (which layers,
 //! their trust, signers, snapshots) and, where names were matched, the full
 //! `semantic` block. Sent whole with every reply they were a fifth to a third
-//! of the bytes a caller read. The wire ([`compact`]) therefore sends each IN
-//! FULL once per session — in the `initialize` result (`_meta`), in every
-//! `overview`, and again in the first reply after it CHANGES (a `remember`
-//! restacks the layers) — and otherwise in brief:
+//! of the bytes a caller read. The wire ([`compact`]) sends `source` IN FULL:
 //!
-//! - `"source": {"id": …, "trust": …}`: `id` names the full block last sent;
-//!   `trust` is `"verified"` when every layer is, else the state of EACH layer
-//!   in stack order (`["verified", "unsigned"]`). A layer that is not verified
-//!   is therefore named as such in every single reply. Keys that qualify the
-//!   one answer (`text_*`: which layers or fields a text search did not cover)
-//!   are always kept.
-//! - Any layer in a state other than `verified`, `unsigned` or a device-signed
-//!   slice (no manifest, an unreadable manifest, a failed check) makes every
-//!   reply carry the block in full.
-//! - `"semantic": "on"` / `"absent"`; in full whenever a layer's vectors were
-//!   ignored.
+//! - once per session: in the `initialize` result (`_meta`), or failing that
+//!   in the first answer;
+//! - in every `overview`;
+//! - in the first answer after it CHANGES (a `remember` restacks the layers);
+//! - in EVERY answer while any layer is in a state other than `verified`
+//!   (unsigned, a device-signed slice, no manifest, an unreadable manifest, a
+//!   failed check). A trust state that is not clean is never abbreviated.
+//!
+//! Only otherwise, that is while every layer is verified and nothing has
+//! changed since the block last went out, is it sent in brief:
+//! `"source": {"id": …, "trust": "verified"}`, where `id` names the full
+//! block last sent. Keys that qualify the one answer (`text_*`: which layers
+//! or fields a text search did not cover) are always kept.
+//!
+//! `semantic` says nothing about trust and is cut whenever it is unchanged:
+//! `"on"` / `"absent"`; in full whenever a layer's vectors were ignored.
 //!
 //! `--full-source` (`RM_MCP_FULL_SOURCE=1`) turns the brief forms off.
 
@@ -60,8 +62,8 @@ fn block_id(block: &Value) -> String {
     id.simple().to_string()[..8].to_string()
 }
 
-/// The states a brief `source` may stand for. Anything else is sent in full.
-const BRIEF_STATES: [&str; 3] = ["verified", "unsigned", "offline slice (device-signed)"];
+/// The one trust state a brief `source` may stand for.
+const CLEAN: &str = "verified";
 
 /// The full `source` block of `session`, with its id.
 pub fn full_source(session: &Session) -> Value {
@@ -85,18 +87,16 @@ pub fn compact(session: &Session, tool: &str, answer: &mut Value) {
             .flatten()
             .map(|l| l["trust"].as_str().unwrap_or("unknown").to_string())
             .collect();
-        let degraded = states.is_empty() || states.iter().any(|s| !BRIEF_STATES.contains(&s.as_str()));
+        // Not clean: any layer that is not verified. Then the block is never cut.
+        let clean = !states.is_empty() && states.iter().all(|s| s == CLEAN);
         let unchanged = wire.source_sent.borrow().as_deref() == Some(id.as_str());
-        if wire.full.get() || tool == "overview" || degraded || !unchanged {
+        if wire.full.get() || tool == "overview" || !clean || !unchanged {
             given["id"] = json!(id);
             *wire.source_sent.borrow_mut() = Some(id);
         } else {
             let mut brief = Map::new();
             brief.insert("id".into(), json!(id));
-            brief.insert(
-                "trust".into(),
-                if states.iter().all(|s| s == "verified") { json!("verified") } else { json!(states) },
-            );
+            brief.insert("trust".into(), json!(CLEAN));
             for (k, v) in given.as_object().into_iter().flatten() {
                 if k.starts_with("text_") {
                     brief.insert(k.clone(), v.clone());

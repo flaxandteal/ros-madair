@@ -287,42 +287,68 @@ fn layers_and_graphs_come_from_the_environment_too() {
     child.wait().unwrap();
 }
 
+/// The base head, copied and signed: every layer of it is `verified`.
+fn signed_base() -> (std::path::PathBuf, std::path::PathBuf) {
+    let (head, graphs) = base().clone();
+    let dir = scratch("stdio-signed");
+    for entry in std::fs::read_dir(&head).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    ros_madair_emit::sign_head(&dir, &scratch("stdio-key").join("publisher.key")).unwrap();
+    (dir, graphs)
+}
+
 /// Blind re-run: `source` and `semantic` were a fifth to a third of every byte
-/// returned. They go out in full once (`initialize`, `overview`, and again
-/// when they change) and otherwise as an id and each layer's trust state,
-/// which is therefore still in every single answer.
+/// returned. While EVERY layer is verified, `source` goes out in full once
+/// (`initialize`, `overview`, and again when it changes) and otherwise as its
+/// id. While any layer is not verified it is never abbreviated.
 #[test]
-fn source_is_sent_in_full_once_and_in_brief_after_with_the_trust_always_stated() {
-    let mut s = Server::start(base(), &[]);
+fn source_is_brief_only_while_every_layer_is_verified() {
+    // A signed head: in full in `initialize`, then brief.
+    let signed = signed_base();
+    let mut s = Server::start(&signed, &[]);
     let init = s.initialize();
     let full = &init["result"]["_meta"]["source"];
-    assert_eq!(full["layers"][0]["trust"], "unsigned", "{init}");
-    assert!(full["layers"][0]["snapshot"].is_string() && full["id"].is_string(), "{init}");
+    assert_eq!(full["layers"][0]["trust"], "verified", "{init}");
+    assert!(full["layers"][0]["snapshot"].is_string() && full["layers"][0]["signers"].is_array() && full["id"].is_string(), "{init}");
     assert!(init["result"]["_meta"]["semantic"].as_str().unwrap().starts_with("absent"), "{init}");
     assert!(init["result"]["instructions"].as_str().unwrap().contains("`overview` gives it in full"));
-    // After that: the id and the state of EACH layer; an unsigned layer is
-    // never folded into silence.
     let v = s.ok("query", json!({"model": "site", "count_only": true}));
-    assert_eq!(v["source"], json!({"id": full["id"], "trust": ["unsigned"]}), "{v}");
+    assert_eq!(v["source"], json!({"id": full["id"], "trust": "verified"}), "{v}");
     let v = s.ok("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "gold"}}}}));
     assert_eq!(v["status"], "needs_choice");
     assert_eq!(v["semantic"], "absent", "{v}");
-    assert_eq!(v["source"]["trust"], json!(["unsigned"]), "{v}");
+    assert_eq!(v["source"]["trust"], "verified", "{v}");
     // `overview` always carries both whole.
     let v = s.ok("overview", json!({}));
     assert_eq!(v["source"]["layers"], full["layers"], "{v}");
     assert_eq!(v["source"]["id"], full["id"], "{v}");
     assert!(v["semantic"].as_str().unwrap().len() > 20, "{v}");
-    // --full-source: the old behaviour, every answer whole.
-    let mut whole = Server::start(base(), &["--full-source"]);
+    // --full-source: every answer whole, as before.
+    let mut whole = Server::start(&signed, &["--full-source"]);
     whole.initialize();
     let v = whole.ok("query", json!({"model": "site", "count_only": true}));
-    assert_eq!(v["source"]["layers"][0]["trust"], "unsigned", "{v}");
-    // A caller that never initialised (or never saw the block) gets it whole
-    // on its first answer, then in brief.
-    let mut cold = Server::start(base(), &[]);
+    assert_eq!(v["source"]["layers"][0]["trust"], "verified", "{v}");
+    // A caller that never initialised gets the block whole on its first
+    // answer, then in brief.
+    let mut cold = Server::start(&signed, &[]);
     let v = cold.ok("query", json!({"model": "site", "count_only": true}));
     assert!(v["source"]["layers"].is_array(), "{v}");
     let v = cold.ok("query", json!({"model": "site", "count_only": true}));
-    assert!(v["source"].get("layers").is_none() && v["source"]["trust"] == json!(["unsigned"]), "{v}");
+    assert_eq!(v["source"], json!({"id": full["id"], "trust": "verified"}), "{v}");
+
+    // An UNSIGNED head: the block is whole in every single answer, whatever
+    // was sent before. `semantic` (which is not about trust) is still cut.
+    let mut u = Server::start(base(), &[]);
+    let init = u.initialize();
+    assert_eq!(init["result"]["_meta"]["source"]["layers"][0]["trust"], "unsigned", "{init}");
+    for _ in 0..3 {
+        let v = u.ok("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "gold"}}}}));
+        assert_eq!(v["source"]["layers"][0]["trust"], "unsigned", "never abbreviated: {v}");
+        assert!(v["source"]["layers"][0]["snapshot"].is_string() && v["source"].get("trust").is_none(), "{v}");
+        assert_eq!(v["semantic"], "absent", "{v}");
+    }
 }

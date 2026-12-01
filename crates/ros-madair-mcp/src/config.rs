@@ -17,7 +17,7 @@
 //! | `--expansion <file>` | `RM_MCP_EXPANSION` | JSON `{"sub_classes": {...}, "sub_properties": {...}, "inverse_properties": {...}}` |
 //! | `--vectors-model <dir>` | `RM_MCP_VECTORS_MODEL` | the embedding model directory (`model.onnx`, `tokenizer.json`, `rm-embed.json`) for the semantic channel; needs a build with the `vectors` feature. Read by [`vectors`], not [`parse`] |
 //! | `--vectors-threads <n>` | `RM_MCP_VECTORS_THREADS` | model threads (default: the runtime's choice) |
-//! | `--full-source` | `RM_MCP_FULL_SOURCE=1` | every answer carries the whole `source` / `semantic` block (default: in full once and when changed, else an id and each layer's trust state). Read by [`full_source`] |
+//! | `--full-source` | `RM_MCP_FULL_SOURCE=1` | every answer carries the whole `source` / `semantic` block (default: while every layer is verified, in full once and when changed, else its id; always in full while a layer is not verified). Read by [`full_source`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
 //! policy applies: only a layer proven altered is refused.
@@ -37,8 +37,9 @@ pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …]
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
        RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_FULL_SOURCE=1\n\
---full-source sends the whole \"source\" (and \"semantic\") block with every answer; by default it is sent\n\
-in full once (initialize, overview, and again when it changes) and otherwise as an id and the layers' trust.\n\
+--full-source sends the whole \"source\" (and \"semantic\") block with every answer. By default, while every\n\
+layer is verified, it is sent in full once (initialize, overview, and again when it changes) and otherwise\n\
+as its id; while any layer is not verified it is always sent in full.\n\
 --memory makes the server writable: it gains the `remember` tool, which keeps a per-player layer\n\
 in that directory (signed with --memory-key when given). Without it the server is read-only.\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
