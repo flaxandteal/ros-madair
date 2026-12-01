@@ -102,6 +102,20 @@ pub struct ComposeTile<T> {
     pub tile: T,
 }
 
+/// The key of a cardinality-1 scope: a top-level nodegroup is one scope per
+/// resource whatever parent its tiles name (the SQL form keys it on the pair);
+/// a nested one is a scope per parent tile id. The two cannot collide: the
+/// nested key carries a marker.
+fn scope_key<T>(scope: ComposeScope, t: &ComposeTile<T>) -> (String, Option<String>) {
+    match scope {
+        ComposeScope::SingleNested => (
+            t.nodegroup_id.clone(),
+            Some(format!("p:{}", t.parent_tile_id.as_deref().unwrap_or(""))),
+        ),
+        _ => (t.nodegroup_id.clone(), None),
+    }
+}
+
 /// Compose ONE resource's tiles across a stack, in memory: the same rule the
 /// layered views apply in SQL, for the callers that hold tiles rather than
 /// views (`hydrate_layers`, `DuckReader::resource_tiles`).
@@ -118,20 +132,6 @@ pub struct ComposeTile<T> {
 /// cardinality-1 rule is re-parented onto the tile that replaced it (alizarin's
 /// `unify_cardinality_one_tiles`). Returned topmost layer first, each layer's
 /// tiles in the order given.
-/// The key of a cardinality-1 scope: a top-level nodegroup is one scope per
-/// resource whatever parent its tiles name (the SQL form keys it on the pair);
-/// a nested one is a scope per parent tile id. The two cannot collide: the
-/// nested key carries a marker.
-fn scope_key<T>(scope: ComposeScope, t: &ComposeTile<T>) -> (String, Option<String>) {
-    match scope {
-        ComposeScope::SingleNested => (
-            t.nodegroup_id.clone(),
-            Some(format!("p:{}", t.parent_tile_id.as_deref().unwrap_or(""))),
-        ),
-        _ => (t.nodegroup_id.clone(), None),
-    }
-}
-
 pub fn compose_resource_tiles<T>(
     resource_id: &str,
     layers: Vec<(&LayerCompose, Vec<ComposeTile<T>>)>,
@@ -209,8 +209,15 @@ pub fn compose_resource_tiles<T>(
         out.extend(keep);
     }
     for t in &mut out {
-        if let Some(new) = t.parent_tile_id.as_ref().and_then(|p| redirect.get(p)) {
-            t.parent_tile_id = Some(new.clone());
+        // Follow a chain (the replacing tile may itself have been superseded),
+        // bounded by the number of layers.
+        for _ in 0..hides.len() {
+            match t.parent_tile_id.as_ref().and_then(|p| redirect.get(p)) {
+                Some(new) if Some(new) != t.parent_tile_id.as_ref() => {
+                    t.parent_tile_id = Some(new.clone());
+                }
+                _ => break,
+            }
         }
     }
     out

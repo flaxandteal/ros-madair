@@ -46,9 +46,12 @@
 //!
 //! `state`, `lists`, `extra` are cardinality-1; `multi` is cardinality-n;
 //! `child` is cardinality-1 under `multi`; `sub` is cardinality-n under `state`.
+//! Every `multi` tile also carries a date (`when`, an `edtf` year set by its
+//! mark), and every base resource a point (`site`, for the offline slice).
 //! Case e (the derived stores) is checked for EVERY resource: what the concept
-//! index, the edges, the text index and the facets answer is recomputed from the
-//! tiles the layered reader returns, and must match.
+//! index, the ordered store (date ranges), the edges, the text index and the
+//! facets answer is recomputed from the tiles the layered reader returns, and
+//! must match.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -72,6 +75,17 @@ const NG_MULTI: &str = "a2000000-0000-4000-8000-0000000000b0";
 const N_MARK: &str = "a2000000-0000-4000-8000-0000000000b1";
 const N_LABEL: &str = "a2000000-0000-4000-8000-0000000000b2";
 const N_ALLY: &str = "a2000000-0000-4000-8000-0000000000b3";
+/// A dated field (`edtf`) in `multi`: the ordered store's interval rows.
+const N_WHEN: &str = "a2000000-0000-4000-8000-0000000000b4";
+/// The year a `multi` tile is dated, by its mark.
+fn year_of(mark: &str) -> &'static str {
+    match mark {
+        ALPHA => "1200",
+        BETA => "1300",
+        _ => "1400",
+    }
+}
+const YEARS: [&str; 3] = ["1200", "1300", "1400"];
 const NG_LISTS: &str = "a2000000-0000-4000-8000-0000000000c0";
 const N_TAGS: &str = "a2000000-0000-4000-8000-0000000000c1";
 const N_ALLIES: &str = "a2000000-0000-4000-8000-0000000000c2";
@@ -151,6 +165,7 @@ fn graph_doc() -> Value {
     for (from, to) in [
         (ROOT, NG_STATE), (NG_STATE, N_STATUS), (NG_STATE, N_NOTE),
         (ROOT, NG_MULTI), (NG_MULTI, N_MARK), (NG_MULTI, N_LABEL), (NG_MULTI, N_ALLY),
+        (NG_MULTI, N_WHEN),
         (ROOT, NG_LISTS), (NG_LISTS, N_TAGS), (NG_LISTS, N_ALLIES),
         (ROOT, NG_EXTRA), (NG_EXTRA, N_EXTRA),
         (NG_MULTI, NG_CHILD), (NG_CHILD, N_DETAIL),
@@ -170,6 +185,7 @@ fn graph_doc() -> Value {
             node(N_MARK, NG_MULTI, "mark", "concept", coll()),
             node(N_LABEL, NG_MULTI, "label", "string", json!({})),
             node(N_ALLY, NG_MULTI, "ally", "resource-instance", json!({})),
+            node(N_WHEN, NG_MULTI, "when", "edtf", json!({})),
             node(NG_LISTS, NG_LISTS, "lists", "semantic", json!({})),
             node(N_TAGS, NG_LISTS, "tags", "concept-list", coll()),
             node(N_ALLIES, NG_LISTS, "allies", "resource-instance-list", json!({})),
@@ -237,7 +253,11 @@ fn state(layer: usize, n: usize, slot: usize, status: &str, note: Option<&str>) 
     (tile_id(layer, n, slot), NG_STATE, data)
 }
 fn multi(layer: usize, n: usize, slot: usize, mark: &str, label: &str, ally: &str) -> TileSpec {
-    (tile_id(layer, n, slot), NG_MULTI, json!({N_MARK: mark, N_LABEL: text(label), N_ALLY: link(ally)}))
+    (
+        tile_id(layer, n, slot),
+        NG_MULTI,
+        json!({N_MARK: mark, N_LABEL: text(label), N_ALLY: link(ally), N_WHEN: year_of(mark)}),
+    )
 }
 fn lists(layer: usize, n: usize, slot: usize, tag: &str, ally: &str) -> TileSpec {
     (tile_id(layer, n, slot), NG_LISTS, json!({N_TAGS: [tag], N_ALLIES: link(ally)}))
@@ -412,6 +432,17 @@ struct Held {
     words: BTreeSet<String>,
 }
 
+/// The years the `multi` tiles of `tiles` are dated (`when`).
+fn years(tiles: &Tiles) -> BTreeSet<String> {
+    tiles
+        .iter()
+        .filter_map(|(_, _, data, _)| {
+            let data: BTreeMap<String, Value> = serde_json::from_str(data).unwrap();
+            data.get(N_WHEN).and_then(Value::as_str).map(str::to_string)
+        })
+        .collect()
+}
+
 fn held(tiles: &Tiles) -> Held {
     let mut out = Held::default();
     for (_, _, data, _) in tiles {
@@ -545,6 +576,25 @@ impl Stack {
             }
         }
         out
+    }
+
+    /// The years of [`YEARS`] the ORDERED store (date intervals) answers for
+    /// resource `n`: a range over each year's own days.
+    fn dated(&self, n: usize) -> BTreeSet<String> {
+        let bounds = |y: &str| ros_madair_handlers::date_bounds("edtf", y).unwrap();
+        YEARS
+            .iter()
+            .filter(|y| {
+                let b = bounds(y);
+                let leaf = Expr::Range {
+                    path: "when".into(),
+                    lo: b.lower.unwrap(),
+                    hi: b.upper.unwrap(),
+                };
+                self.matches(n, leaf)
+            })
+            .map(|y| y.to_string())
+            .collect()
     }
 
     /// The same, by FACETS over the one resource (concept and link buckets).
@@ -764,10 +814,13 @@ fn e_derived_stores_and_facets_agree_with_the_layered_tiles() {
     for n in CASES {
         let want = held(&s.rm_tiles(n));
         assert_eq!(s.filtered(n), want, "resource {n}: filters vs tiles");
+        assert_eq!(s.dated(n), years(&s.rm_tiles(n)), "resource {n}: date ranges vs tiles");
         let faceted = s.faceted(n);
         assert_eq!(faceted.concepts, want.concepts, "resource {n}: concept facets vs tiles");
         assert_eq!(faceted.links, want.links, "resource {n}: link facets vs tiles");
     }
+    assert_eq!(s.dated(3), years(&s.rm_tiles(3)));
+    assert_eq!(s.dated(3).into_iter().collect::<Vec<_>>(), ["1300"], "b: the overlay's date only");
 }
 
 /// **One writer per field group, made checkable.** The stack's report lists
@@ -904,6 +957,7 @@ fn contributing_derived_stores_facets_and_hydrate_layers_agree_with_the_tiles() 
         let faceted = s.faceted(n);
         assert_eq!(faceted.concepts, want.concepts, "resource {n}: concept facets vs tiles");
         assert_eq!(faceted.links, want.links, "resource {n}: link facets vs tiles");
+        assert_eq!(s.dated(n), years(&s.rm_tiles(n)), "resource {n}: date ranges vs tiles");
         assert_eq!(s.hydrated_words(n), want.words, "resource {n}: hydrate_layers vs tiles");
         let tree = s.duck.hydrate(&place(n), &s.graph, &["en"]).expect("hydrate").to_string();
         for w in WORDS {
@@ -920,6 +974,10 @@ fn contributing_derived_stores_facets_and_hydrate_layers_agree_with_the_tiles() 
             .any(|h| h.resource_id == place(n))
     };
     assert!(hit("baselabel", 3) && hit("toplabel", 3), "b: both tiles' words");
+    // The ordered store (date intervals): both tiles' dates; and for 11 the
+    // restated tile's old date is gone while its sibling's stays.
+    assert_eq!(s.dated(3).into_iter().collect::<Vec<_>>(), ["1200", "1300"]);
+    assert_eq!(s.dated(11).into_iter().collect::<Vec<_>>(), ["1300", "1400"]);
     assert!(!hit("baselabel", 11) && hit("keptlabel", 11) && hit("toplabel", 11));
 }
 

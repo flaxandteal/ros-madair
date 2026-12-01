@@ -287,6 +287,63 @@ with no such declaration builds no table and reads nothing at open, as before. C
 ids (alizarin's `canonical_tile_id`, the same id in every layer) make the probe find nothing to
 add: the same-tile-id rule already covers them.
 
+### What it costs (measured 2026-12-01, `rm-bench-data/layer-compose/`)
+
+**Head size.** A head with no text index is byte-identical (the pin in `ros-madair-emit`'s
+`tier_carriers` did not move). The only data file that changes is `text_<graphid>.parquet`:
+
+| Zipf corpus, 250,000 documents, 9.71M postings | text store | whole head |
+|---|--:|--:|
+| before (format 8, no `tile_id`) | 69,536,855 | 148,035,680 |
+| now; every text field is in a top-level cardinality-1 nodegroup, so every `tile_id` is NULL | 69,557,660 (+0.03%) | 148,056,485 |
+| the same postings with a tile id on EVERY one (an interim build; the shape of a corpus whose text is all in cardinality-n fields) | 124,592,135 (+79%) | 203,090,961 (+37%) |
+
+So a tile id costs about 5.7 bytes per posting where it is written (it is as incompressible as
+the `resource_id` beside it), and nothing where it is not. That is why the emitter writes it
+only for fields that can have several tiles per resource.
+
+**Text queries** (`text_bench`, one head, p50 of 20 warm runs; the lowest of 3 alternating
+rounds, because the machine was under other load; "before" is a build without this change
+reading the format 8 head without the column):
+
+| | before | now, no tile id set | now, a tile id on every posting |
+|---|--:|--:|--:|
+| `Text` filter, common term (62,645 ids) | 33.3 ms | 34.1 | 33.5 |
+| `Text` filter, rare term | 5.5 | 6.2 | 6.1 |
+| ranked top 20, common term | 27.5 | 29.9 | 38.3 |
+| ranked top 20, two terms | 26.3 | 27.7 | 35.9 |
+| ranked top 20, rare term | 10.1 | 9.2 | 10.1 |
+
+The ranked search groups a term's postings by field only when a store of the stack has a tile
+id set or a layer is contributing; that grouping is the +35–40% in the last column on a term
+with tens of thousands of postings. Nothing else in the text path changed measurably.
+
+**Layered reads** (`facet_bench` on the format 8 1M-edge corpus with a 1000-Building overlay
+that restates one tile per Building under the base's tile id, so the edit and contributing
+stacks give the same answers; p50 of 20 warm runs, median of 6 alternating rounds):
+
+| | no overlay | edit overlay | contributing overlay |
+|---|--:|--:|--:|
+| count, Buildings in a bbox of 1000 | 4.4 ms | 8.4 | 11.3 |
+| count, all Buildings | 5.8 | 14.9 | 15.4 |
+| count, two hops to a seed | 11.9 | 19.1 | 26.1 |
+| concept facet, Buildings in a bbox of 1000 | 11.3 | 19.4 | 24.6 |
+| concept facet, all Buildings | 16.8 | 27.9 | 31.2 |
+| link facet top 10, all Buildings | 43.0 | 52.2 | 56.4 |
+| concept facet, two hops | 18.0 | 31.6 | 40.7 |
+
+A contributing layer costs 0.5 to 9 ms more than an edit layer on these (two small anti-joins
+per store, on the pair and on the tile, where an edit layer has one). The per-resource tile
+read (`layered_tiles_bench`, 200 resources) showed no difference: about 10 ms either way for a
+resource both layers hold.
+
+**Not measured:** the nested cardinality-1 probe at open (the bench corpus has no nested
+cardinality-1 nodegroup; only the 11-resource test fixture exercises it, locally and over
+HTTP); requests and bytes of a contributing stack over HTTP; the 10M corpus; emit time in
+isolation (the two Zipf emits here took 2 min 35 s and 3 min 21 s at `--memory-limit 12GB` on a
+machine with a load average near 10, against 54 s recorded on an idle one); ranked search over a
+contributing stack at scale.
+
 ### Where a contributing stack and alizarin still differ
 
 - **Sort order.** alizarin sorts the merged tiles by `(nodegroup, sortorder)` before collapsing

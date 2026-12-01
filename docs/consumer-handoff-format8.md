@@ -298,7 +298,16 @@ What a consumer does:
 Cost, measured (`rm-bench-data/layer-compose/`, a machine under other load; see the design
 note for what was not measured):
 
-@@COSTS@@
+- a head with no text index: byte-identical;
+- `text_<graphid>.parquet`: +0.03% where every text field is in a top-level cardinality-1
+  nodegroup (Zipf corpus, 9.71M postings: 69,536,855 → 69,557,660 bytes); about 5.7 bytes per
+  posting where a tile id is written — +79% of the text store if every posting has one;
+- text queries: no measurable change unless a store has tile ids set or a layer contributes;
+  then the ranked search sums postings per field, +35–40% on a term with tens of thousands of
+  postings (27.5 → 38.3 ms); the `Text` filter is unchanged;
+- a contributing overlay against an edit overlay of the same data (1M-edge corpus, 1000
+  Buildings overlaid): counts and facets 0.5 to 9 ms slower (bbox count 8.4 → 11.3 ms; concept
+  facet over all Buildings 27.9 → 31.2 ms); the per-resource tile read the same.
 
 ## Checklist
 
