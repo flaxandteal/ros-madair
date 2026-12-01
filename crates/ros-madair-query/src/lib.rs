@@ -94,6 +94,14 @@ pub enum Expr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
     },
+    /// PRESENCE predicate: resources that hold a value on the field `path` (any
+    /// datatype). `Not(HasValue)` is "has no value": the complement within the
+    /// model in scope. A value is whatever the record's tile stores at the node,
+    /// other than JSON `null`, an empty string, an empty list or an empty object.
+    /// Exact (negatable); no format change: it reads the stores a head already
+    /// has (the melted concept store for a concept field, the edge table for a
+    /// link field, the tile rows otherwise). JSON: `{"has_value": {"path": "colour"}}`.
+    HasValue { path: String },
     /// Ordered-scalar RANGE predicate on an `Ordered` node (date / edtf / number).
     /// `lo`/`hi` are the QUANTIZED endpoints (inclusive) — the caller quantizes raw
     /// values into the head's key space with the SAME function the emitter used
@@ -1128,6 +1136,7 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
         } => {
             format!("{path} lies in a grid cell overlapping ({min_lng}, {min_lat})–({max_lng}, {max_lat})")
         }
+        Expr::HasValue { path } => format!("{path} has a value"),
         Expr::HasLink { path, target } => {
             let path = explain_field(path);
             match target {
@@ -1238,6 +1247,7 @@ fn tile_group_name(children: &[Expr], resolver: &PathResolver, graph: &StaticGra
 fn explain_leaf_ng(expr: &Expr, resolver: &PathResolver) -> Option<String> {
     match expr {
         Expr::Concept { path, .. }
+        | Expr::HasValue { path }
         | Expr::Range { path, .. }
         | Expr::Before { path, .. }
         | Expr::After { path, .. }

@@ -128,6 +128,7 @@ pub fn uses_text(expr: &crate::Expr) -> bool {
         Expr::Not(inner) => uses_text(inner),
         Expr::OnLink { r#where, .. } | Expr::OnBacklink { r#where, .. } => uses_text(r#where),
         Expr::Concept { .. }
+        | Expr::HasValue { .. }
         | Expr::HasLink { .. }
         | Expr::Range { .. }
         | Expr::Before { .. }
