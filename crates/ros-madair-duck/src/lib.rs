@@ -267,6 +267,11 @@ fn layer_stores(base_url: &str, manifest: &ros_madair_format::Manifest) -> Layer
     // Order matters: `redges_`/`concept_catalog` before the `edges_`/`concepts_`
     // prefixes they could be confused with.
     for f in manifest.artifacts.iter().map(|a| a.path.as_str()) {
+        // A head lists JSON beside its stores (`tiles_<g>.nodegroup_intervals.json`,
+        // a sealed-in graph): only Parquet is a store.
+        if !f.ends_with(".parquet") {
+            continue;
+        }
         let url = format!("{base}/{f}");
         if f.starts_with("tiles_") {
             s.tiles.push(url);
@@ -2345,10 +2350,24 @@ impl DuckReader {
                 ),
             ),
         };
+        // A nodegroup some layer's tier excludes is not read out of a layer that
+        // still holds it (a full head under a tiered one): the same union of
+        // exclusions a query on the field is refused by.
+        let field_cut = match self.excluded_nodegroups.is_empty() {
+            true => String::new(),
+            false => format!(
+                " AND nodegroup_id NOT IN ({})",
+                self.excluded_nodegroups
+                    .iter()
+                    .map(|ng| format!("'{}'", sql_lit(ng)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT nodegroup_id, tileid, parenttile_id, sortorder, data \
              FROM tiles \
-             WHERE {key_filter} AND resource_id = ?"
+             WHERE {key_filter} AND resource_id = ?{field_cut}"
         ))?;
         let rows = stmt.query_map(duckdb::params![cluster_key, uuid], |r| {
             Ok((

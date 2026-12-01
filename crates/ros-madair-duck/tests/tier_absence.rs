@@ -41,6 +41,9 @@ use serde_json::{json, Value};
 
 #[path = "support/absence_scan.rs"]
 mod absence_scan;
+#[allow(dead_code)]
+#[path = "support/trust_fixture.rs"]
+mod trust_fixture;
 
 const G_BUILDING: &str = "b1000000-0000-4000-8000-000000000001";
 const G_PERSON: &str = "b1000000-0000-4000-8000-000000000002";
@@ -918,6 +921,14 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         );
         // …nor a link field in an excluded nodegroup.
         assert!(!rels.iter().any(|r| r.src_nodegroup == NG_SECRET), "{name}: {rels:?}");
+        // A kept record's tiles: every layer's (the tiered head wrote the hall
+        // under another cluster key, having dropped its name and geometry), but
+        // never an excluded nodegroup's, which the full layer still holds.
+        let tiles = duck.resource_tiles(HALL).expect("tiles");
+        let groups: BTreeSet<&str> = tiles.iter().map(|t| t.nodegroup_id.as_str()).collect();
+        assert_eq!(groups, BTreeSet::from([NG_OPEN]), "{name}");
+        let tree = duck.hydrate(HALL, &building, &["en"]).expect("hydrate").to_string();
+        assert!(tree.contains("granary") && !tree.to_lowercase().contains("zqsecret"), "{name}: {tree}");
         // What is kept still answers, and an unrestricted search does not
         // return the excluded model's records.
         let kept = query(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) });
@@ -925,4 +936,35 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         let any = duck.search("zqxrecord", &ros_madair_duck::SearchOptions::default()).expect("search");
         assert!(any.hits.is_empty(), "{name}: {:?}", any.hits);
     }
+}
+
+/// The same over HTTP: the remote openers take the union of the layers'
+/// excluded models as they do the nodegroups, locate a record's tiles in every
+/// layer, and report nodegroups with more than one writer.
+/// Needs `python3` and DuckDB's `httpfs` extension:
+/// `cargo test --release -p ros-madair-duck --test tier_absence -- --ignored`.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn http_a_stack_refuses_an_excluded_model_and_reads_every_layers_tiles() {
+    let tiered = head("xh-tiered", Some(&tier()), false);
+    let full = head("xh-full", None, false);
+    let (sf, st) = (trust_fixture::Server::start(&full), trust_fixture::Server::start(&tiered));
+    let x = load(&x_graph());
+    let on_x = Query { model: G_X.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+    let denied = |e: ros_madair_duck::DuckError| {
+        let e = e.to_string();
+        assert!(e.contains(&format!("denied: model '{G_X}' is out of scope for this tier")), "{e}");
+    };
+    // One remote tiered head, and the full head under it.
+    let one = DuckReader::open_http(st.url.as_str()).expect("open_http");
+    denied(one.resolve_ids(&on_x, &x, &default_registry()).expect_err("refused"));
+    let duck = DuckReader::open_http_layers(&[sf.url.as_str(), st.url.as_str()]).expect("open_http_layers");
+    assert_eq!(duck.excluded_models(), HashSet::from([G_X.to_string()]));
+    denied(duck.resolve_ids(&on_x, &x, &default_registry()).expect_err("refused"));
+    denied(duck.resource_tiles(XREC1).expect_err("refused"));
+    let groups: BTreeSet<String> =
+        duck.resource_tiles(HALL).expect("tiles").into_iter().map(|t| t.nodegroup_id).collect();
+    assert_eq!(groups, BTreeSet::from([NG_OPEN.to_string()]));
+    let writers = duck.multi_writer_nodegroups().expect("report");
+    assert!(writers.iter().any(|w| w.nodegroup_id == NG_OPEN && w.layers == [0, 1]), "{writers:?}");
 }
