@@ -123,6 +123,39 @@ impl DuckReader {
         &self.excluded_nodegroups
     }
 
+    /// The language tags the `concept_labels` view records for labels (`pref`,
+    /// `alt`, `hidden`), with how many label rows carry each; `''` (none
+    /// stated) is left out. One grouped read of one column. Empty without the
+    /// view: a head whose labels come from the catalogue alone states no
+    /// language for them.
+    pub fn label_languages(&self) -> Result<Vec<(String, u64)>, DuckError> {
+        if !self.has_concept_labels {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT lang, count(*) FROM concept_labels \
+             WHERE kind IN ('pref', 'alt', 'hidden') AND lang <> '' AND text <> '' \
+             GROUP BY lang ORDER BY lang",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The `data` JSON of the first `limit` tiles of one nodegroup, as the
+    /// composed `tiles` view yields them: a cheap SAMPLE (no order, no count),
+    /// for looking at what a field's values are like (which languages its
+    /// strings are tagged with). Nothing for a nodegroup a tier excluded.
+    pub fn tile_data_sample(&self, nodegroup_id: &str, limit: usize) -> Result<Vec<String>, DuckError> {
+        if self.excluded_nodegroups.contains(nodegroup_id) {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT data FROM tiles WHERE nodegroup_id = ? LIMIT {limit}"))?;
+        let rows = stmt.query_map([nodegroup_id], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// The vocabulary as rows: intervals from the catalogue, labels from the
     /// `concept_labels` view when there is one and from the catalogue otherwise.
     pub fn vocabulary(&self) -> Result<Vocabulary, DuckError> {

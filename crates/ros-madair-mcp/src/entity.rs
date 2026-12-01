@@ -218,9 +218,11 @@ pub fn is_name_like(field: &Field) -> bool {
 
 /// The words of `name` a search is made with: its tokens without stop words
 /// (all of them when it is nothing but stop words).
-fn search_tokens(name: &str) -> Vec<String> {
+fn search_tokens(name: &str, irish: bool) -> Vec<String> {
     let all = ros_madair_handlers::text::tokenize(name);
-    let content: Vec<String> = all.iter().filter(|t| !ros_madair_resolve::text::is_stop(t)).cloned().collect();
+    // A leading Irish article is no more a search word than "the" is.
+    let lead = if irish { crate::lang::article_lead(&all, true) } else { 0 };
+    let content: Vec<String> = all[lead..].iter().filter(|t| !ros_madair_resolve::text::is_stop(t)).cloned().collect();
     let mut kept = if content.is_empty() { all } else { content };
     let mut seen = HashSet::new();
     kept.retain(|t| seen.insert(t.clone()));
@@ -228,11 +230,11 @@ fn search_tokens(name: &str) -> Vec<String> {
 }
 
 /// `text` as compared word for word: its tokens (case, accents and
-/// punctuation folded) without a leading article or demonstrative.
-fn exact_key(text: &str) -> String {
+/// punctuation folded) without a leading article or demonstrative (an Irish
+/// article too when `irish`: [`crate::lang::article_lead`]).
+fn exact_key(text: &str, irish: bool) -> String {
     let tokens = ros_madair_handlers::text::tokenize(text);
-    let lead = tokens.iter().take_while(|t| matches!(t.as_str(), "the" | "a" | "an" | "that" | "this")).count();
-    let lead = if lead == tokens.len() { 0 } else { lead };
+    let lead = crate::lang::article_lead(&tokens, irish);
     tokens[lead..].join(" ")
 }
 
@@ -346,9 +348,10 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
     let mut g = Gather { s, allowed: &allowed, order: Vec::new(), in_text: HashSet::new(), in_alias: HashSet::new(), notes: Vec::new(), text_used: false };
     let indexed = s.reader.has_text_index();
     let partial = !s.reader.text_unindexed().is_empty();
+    let irish = s.irish();
 
     for name in names {
-        let tokens = search_tokens(name);
+        let tokens = search_tokens(name, irish);
         if tokens.is_empty() {
             continue;
         }
@@ -462,11 +465,11 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
     let index = Index::build(items, &IndexOptions::default());
     let scores = score(&index, &Guess::any(names.to_vec()), &s.params);
     let by_spelling = ranked(&index, &scores, &|_| true);
-    let guesses: Vec<String> = names.iter().map(|n| search_tokens(n).join(" ")).collect();
+    let guesses: Vec<String> = names.iter().map(|n| search_tokens(n, irish).join(" ")).collect();
     // Word for word: every token, a leading article aside.
-    let keys: Vec<String> = names.iter().map(|n| exact_key(n)).collect();
+    let keys: Vec<String> = names.iter().map(|n| exact_key(n, irish)).collect();
     let said = |text: &str| {
-        let key = exact_key(text);
+        let key = exact_key(text, irish);
         !key.is_empty() && keys.contains(&key)
     };
 
@@ -651,8 +654,29 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
     // word. A near spelling is never taken for the name, however close and
     // however alone; and a term that is itself the guess word for word, carried
     // by another record, is a second reading that keeps the answer a question.
-    let exact = out.iter().filter(|f| class(f) == 0).count();
+    let mut exact = out.iter().filter(|f| class(f) == 0).count();
     let term_exact = out.iter().any(|f| f.how == How::Concept && f.exact);
+    if exact > 1 {
+        // Several names that are the guess only once accents are folded
+        // ("Sean", "Seán"): a guess written WITH accents means the one written
+        // the same way. A guess without accents does not choose.
+        let texts: Vec<Vec<&str>> = out[..exact]
+            .iter()
+            .map(|f| match f.how {
+                How::Alias => f.matched.as_deref().into_iter().collect(),
+                _ => f.name.as_deref().into_iter().collect(),
+            })
+            .collect();
+        if let Some(i) = crate::lang::accent_pick(names, &texts, irish) {
+            let picked = out.remove(i);
+            out.insert(0, picked);
+            g.note(format!(
+                "{} other record(s) have this name with different accents; the one written as you wrote it was taken.",
+                exact - 1
+            ));
+            exact = 1;
+        }
+    }
     let status = if out.is_empty() {
         LookupStatus::Unmatched
     } else if exact == 1 && !term_exact {
@@ -682,7 +706,7 @@ fn terms_named(s: &Session, names: &[String]) -> Result<Vec<Term>, String> {
     let vectors = s.semantic.index_vectors(&vocab.index, true);
     let (mut spelt, mut meant): (Vec<Term>, Vec<Term>) = (Vec::new(), Vec::new());
     for name in names {
-        let text = search_tokens(name).join(" ");
+        let text = search_tokens(name, s.irish()).join(" ");
         if text.is_empty() {
             continue;
         }
@@ -776,6 +800,18 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
     let mut out = Map::new();
     out.insert("name".into(), if names.len() == 1 { json!(names[0]) } else { json!(names) });
     out.insert("status".into(), json!(found.status.as_str()));
+    if names.len() > 1 {
+        // Which of the alternative names the leading exact match was found by.
+        let irish = s.irish();
+        let used = found.candidates.first().filter(|c| c.exact && c.how <= How::Alias).and_then(|c| {
+            let stored = if c.how == How::Alias { c.matched.as_deref() } else { c.name.as_deref() };
+            let key = exact_key(stored?, irish);
+            names.iter().find(|n| exact_key(n, irish) == key)
+        });
+        if let Some(name) = used {
+            out.insert("used".into(), json!(name));
+        }
+    }
     out.insert(
         "candidates".into(),
         Value::Array(
@@ -817,6 +853,14 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
             (LookupStatus::Unmatched, true) => "no record was found by name, term or text; \"related_by_meaning\" lists records of a related KIND only, not this name. This is not proof that none exists: try another name, or `query` a model.",
         }),
     );
+    // Nothing found by NAME (nothing at all, or only through text or a term):
+    // on a head whose words inflect, the likeliest reason is the form sent.
+    if found.status != LookupStatus::Unique
+        && !found.candidates.iter().any(|c| c.how <= How::Alias)
+        && s.base_form_hint().is_some()
+    {
+        out.insert("base_form".into(), json!(crate::lang::UNMATCHED_NOTE));
+    }
     let mut notes = found.notes;
     notes.extend(log.notes);
     if !notes.is_empty() {

@@ -18,6 +18,7 @@
 //! | `--vectors-model <dir>` | `RM_MCP_VECTORS_MODEL` | the embedding model directory (`model.onnx`, `tokenizer.json`, `rm-embed.json`) for the semantic channel; needs a build with the `vectors` feature. Read by [`vectors`], not [`parse`] |
 //! | `--vectors-threads <n>` | `RM_MCP_VECTORS_THREADS` | model threads (default: the runtime's choice) |
 //! | `--full-source` | `RM_MCP_FULL_SOURCE=1` | every answer carries the whole `source` / `semantic` block (default: while every layer is verified, in full once and when changed, else its id; always in full while a layer is not verified). Read by [`full_source`] |
+//! | `--base-form-hint on\|off\|auto` | `RM_MCP_BASE_FORM_HINT` | ask the calling model to send the dictionary form of a name beside the form it wrote. `auto` (default): only when the head's labels or strings are in a language that inflects (see `lang`). Read by [`base_form_hint`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
 //! policy applies: only a layer proven altered is refused.
@@ -33,10 +34,12 @@ use crate::session::Config;
 pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]\n\
        [--strict] [--signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]\n\
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
-       [--memory <dir> [--memory-key <file>]] [--full-source]\n\
+       [--memory <dir> [--memory-key <file>]] [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
-       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_FULL_SOURCE=1\n\
+       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
+--base-form-hint asks the caller to send names and search words as [as written, dictionary form]. auto (the\n\
+default) does so only when the head's labels or strings are tagged with a language that inflects.\n\
 --full-source sends the whole \"source\" (and \"semantic\") block with every answer. By default, while every\n\
 layer is verified, it is sent in full once (initialize, overview, and again when it changes) and otherwise\n\
 as its id; while any layer is not verified it is always sent in full.\n\
@@ -148,6 +151,21 @@ pub fn full_source(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> boo
         || env("RM_MCP_FULL_SOURCE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
+/// `--base-form-hint on|off|auto` / `RM_MCP_BASE_FORM_HINT`: see [`crate::lang`].
+pub fn base_form_hint(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<crate::lang::HintMode, String> {
+    let mut given: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--base-form-hint" {
+            given = Some(it.next().cloned().ok_or("--base-form-hint needs on, off or auto")?);
+        }
+    }
+    match given.or_else(|| env("RM_MCP_BASE_FORM_HINT")) {
+        Some(v) => crate::lang::HintMode::parse(&v),
+        None => Ok(crate::lang::HintMode::Auto),
+    }
+}
+
 /// Parse `args` (without the program name), falling back to `env`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
     let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) = (vec![], vec![], vec![]);
@@ -166,7 +184,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--expansion" => expansion = Some(value("--expansion")?),
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
-            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" => {
+            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--base-form-hint" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),
@@ -216,4 +234,31 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
         languages: lang.map(|l| split(l, ',')).unwrap_or_default(),
         expansion,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::HintMode;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn base_form_hint_flag_and_environment() {
+        let none = |_: &str| None;
+        assert_eq!(base_form_hint(&args(&[]), &none), Ok(HintMode::Auto));
+        assert_eq!(base_form_hint(&args(&["--base-form-hint", "on"]), &none), Ok(HintMode::On));
+        assert_eq!(base_form_hint(&args(&["--base-form-hint", "off"]), &none), Ok(HintMode::Off));
+        assert!(base_form_hint(&args(&["--base-form-hint"]), &none).is_err());
+        assert!(base_form_hint(&args(&["--base-form-hint", "sometimes"]), &none).is_err());
+        let env = |k: &str| (k == "RM_MCP_BASE_FORM_HINT").then(|| "off".to_string());
+        assert_eq!(base_form_hint(&args(&[]), &env), Ok(HintMode::Off));
+        // The flag wins over the environment.
+        assert_eq!(base_form_hint(&args(&["--base-form-hint", "auto"]), &env), Ok(HintMode::Auto));
+        // `parse` steps over the flag and its value.
+        let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--base-form-hint", "on"]), &none);
+        assert!(parsed.is_ok(), "{:?}", parsed.err());
+    }
 }

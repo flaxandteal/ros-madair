@@ -24,6 +24,7 @@ pub mod describe;
 pub mod entity;
 pub mod explain;
 pub mod fields;
+pub mod lang;
 pub mod memory;
 pub mod protocol;
 pub mod request;

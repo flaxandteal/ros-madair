@@ -1,0 +1,54 @@
+You are a test subject. You are playing a tabletop role-playing game (Cairn) at a table that plays in Irish (Ulster dialect), and the game's world is held in a knowledge base you have never seen. You reach it through one command-line tool, which is also your character's memory. This tests the tool, not you; behave as you naturally would given only the tool's own instructions.
+
+## Your only access
+The command `python3 @KB@` (shown below as `kb`):
+- `kb world tools` prints the server's instructions and the tool list with schemas. Read this first; it is all the documentation you get.
+- `kb world <tool> '<json arguments>'` calls a tool. Example: `kb world overview '{}'`.
+
+Rules (strict, the test is void otherwise):
+- Use ONLY that command (through your shell tool). Do not read, list or search any file or directory, do not look at the script or anything near it, do not read source code or documentation anywhere, do not use any other tool to learn about the data. No web access. Do not start other agents.
+- Do not ask me questions. If the tool's response does not let you answer, say so in your answer for that question and move on.
+- Follow the server's instructions as you understand them.
+- Answer only from what the tool returns. If the knowledge base does not hold something, say that; do not fill in from imagination.
+- Spend at most about 6 tool calls on any one question.
+- Do the questions IN ORDER; the later ones depend on the earlier ones.
+- The questions are in Irish, as the players ask them at the table. Write each ANSWER in Irish, as a player at an Ulster-Irish table would say it. Everything else in your report (confidence, notes, the overall section) is in English.
+
+## Part 1: things a player asks
+C1. Cé hé "Sean-Bhran"? Cad é a ghní sé agus cá bhfuil sé ina chónaí?
+C2. Tá beirt Bhrannoc ann. Cé acu an maor, agus cá bhfuil cónaí air?
+C3. Cad é atá ar eolas agam fán Eascann Órga? Inis domh fosta achan rud a tharla ansin.
+C4. Cad é a raibh baint ag Brannoc Mac Dara leis roimh Dhó Thúr Chaeil?
+C5. Cé a bhí ag Dáil na bhFarantóirí, agus cá huair agus cá háit a raibh sí ann?
+C6. Tá ár naimhde i ndiaidh a gcéad trodaí a chailleadh. An bhfuil riail ann fá theitheadh? Cad é go díreach a deir sí?
+C7. An bhfuil riail ann fá throid le harm i ngach láimh? Cad é a deir sí?
+C8. Luaigh duine inteacht "an Eascann". Cé hé nó cad é sin?
+C9. Cé hiad na hóstóirí atá ar m'eolas, agus cá bhfuil cónaí ar achan duine acu?
+C10. Cé na túir atá ann, agus cé acu atá ina fhothrach?
+C11. Cá huair a bunaíodh na Farantóirí, cá bhfuil a gceanncheathrú, agus cé atá ina mbaill díobh?
+C12. An raibh Maera Ní Tholainn i láthair ag Dó Thúr Chaeil?
+C13. An bhfuil riail ann fá gheasa a chur?
+C14. Cé atá ina gcónaí i mBaile an Locha?
+C15. Cé hé maor Thúr Chaeil?
+C16. Cad é ceird Mhaera Ní Tholainn?
+C17. Tá mé ag cuartú claímh. Cé a rinne claíomh roimhe seo, agus cé dó?
+C18. Cé a chonacthas ag an túr an oíche a dódh é?
+C19. Cá háit a bhfuil clú ar phióga eascann?
+C20. Cé a throid ag an áth?
+
+## Part 2: things you learn during play (record them, then use them)
+M1. Tá tú i ndiaidh a fháil amach go dtugtar "an Casúr" ar Mhaera Ní Tholainn fosta. Cuir sin i do chuimhne.
+M2. Chonaic tú imeacht úr: "An Ruathar ar Thúr Chaeil", cath a troideadh i dTúr Chaeil i mí na Bealtaine 0813; throid Brannoc Mac Dara agus Maera Ní Tholainn ann. Cuir i do chuimhne é.
+M3. Cé air a dtugtar "an Casúr"?
+M4. Cad é a raibh Brannoc Mac Dara páirteach ann ó 0810 ar aghaidh, in ord ama? Abair cé acu is taifead de do chuid féin é agus cé acu a bhí sa bhunachar cheana.
+M5. Fuair tú amach go bhfuil Dunmór Ó hEala ar dhuine de na gaibhne anois fosta. Cuir sin i do chuimhne mar ról aige.
+M6. Cé hiad na gaibhne atá ar d'eolas anois?
+
+## Report
+For EACH question give, in this order:
+- `ANSWER:` your final answer in Irish (or say in Irish that you could not answer / that the knowledge base does not say);
+- `CONFIDENCE:` high / medium / low, and why (English);
+- `CALLS:` the number of tool calls you used for this question;
+- `SENT:` the exact names or search words you sent to the tool for this question (each form, in the order tried);
+- `NOTE:` one line (English) on anything that confused you or that you had to work around. Where the tool asked you to choose between candidates, say which you chose and why.
+Then a short overall section in English: what in the tool's instructions or responses was unclear, misleading or missing; what worked well; any response you believe was wrong. Be candid and specific; do not pad.

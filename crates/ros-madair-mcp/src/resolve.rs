@@ -265,7 +265,24 @@ impl<'a> Resolver<'a> {
         let spelt = blended
             .then(|| ranked(&scope.index, &score(&scope.index, &guess, &self.session.params), &in_scope));
         let decision = semantic.decide(&all, &params, spelt.as_deref(), &self.session.params, &guess, CANDIDATE_CAP);
-        let outcome = decision.outcome;
+        let mut outcome = decision.outcome;
+        if outcome.status == Status::Ambiguous {
+            // Terms that tie only because accents are folded: a guess written
+            // WITH accents means the term written the same way.
+            let texts: Vec<Vec<&str>> = outcome
+                .candidates
+                .iter()
+                .map(|c| scope.index.item(c.item).labels.iter().map(|l| l.text.as_str()).collect())
+                .collect();
+            if let Some(i) = crate::lang::accent_pick(&names, &texts, self.session.irish()) {
+                let others = outcome.candidates.len() - 1;
+                outcome.candidates = vec![outcome.candidates[i]];
+                outcome.status = Status::Resolved;
+                self.log.notes.push(format!(
+                    "{path}: {others} other term(s) differ from this one only by accents; the one written as you wrote it was taken."
+                ));
+            }
+        }
         match outcome.status {
             Status::Resolved => {
                 let c = &outcome.candidates[0];
@@ -847,11 +864,18 @@ impl<'a> Resolver<'a> {
                         "{path}.text: this head has no text index, so a text condition cannot be answered (it would not be exhaustive to pretend otherwise). Filter on a field instead; `overview` says whether text search is available."
                     ));
                 }
-                Some(Expr::Text {
-                    query: query.clone(),
-                    fields: fields.clone(),
-                    mode: *mode,
-                })
+                // Alternative wordings (the form as written and its
+                // dictionary form, say): any of them.
+                let mut any: Vec<Expr> = query
+                    .to_vec()
+                    .into_iter()
+                    .map(|q| Expr::Text { query: q, fields: fields.clone(), mode: *mode })
+                    .collect();
+                match any.len() {
+                    0 => return Err(format!("{path}.text: the query is empty")),
+                    1 => any.pop(),
+                    _ => Some(Expr::Any(any)),
+                }
             }
         })
     }

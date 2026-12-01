@@ -90,6 +90,29 @@ fn main() {
         session.models.len()
     );
     session.wire.full.set(config::full_source(&args, &|k| std::env::var(k).ok()));
+    session.hint_mode = match config::base_form_hint(&args, &|k| std::env::var(k).ok()) {
+        Ok(mode) => mode,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    {
+        let started = std::time::Instant::now();
+        let profile = session.lang_profile();
+        eprintln!(
+            "ros-madair-mcp: languages: {} ({} string field(s) sampled, {} not; {} ms); base-form hint: {}",
+            profile.to_json(),
+            profile.fields_sampled,
+            profile.fields_skipped,
+            started.elapsed().as_millis(),
+            match session.base_form_hint() {
+                Some(l) if l.is_empty() => "on (forced)".to_string(),
+                Some(l) => format!("on ({})", l.join(", ")),
+                None => "off".to_string(),
+            }
+        );
+    }
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     if let Err(e) = protocol::serve(&mut session, stdin.lock(), stdout.lock()) {

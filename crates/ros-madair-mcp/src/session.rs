@@ -237,6 +237,30 @@ pub struct Session {
     pub memory: Option<crate::memory::Memory>,
     /// What the wire has sent in full ([`crate::protocol::Wire`]).
     pub wire: crate::protocol::Wire,
+    /// `--base-form-hint` ([`crate::lang`]); `Auto` unless the caller sets it.
+    pub hint_mode: crate::lang::HintMode,
+    lang_profile: OnceCell<crate::lang::Profile>,
+}
+
+/// String fields whose tiles the language sample looks at, at most, and the
+/// tiles read of each: see [`Session::lang_profile`].
+const LANG_SAMPLE_FIELDS: usize = 24;
+const LANG_SAMPLE_TILES: usize = 8;
+
+/// Count the language tags of the localised strings in a tile value
+/// (`{"ga": {"value": "…"}}`, or a list of them).
+fn count_string_tags(v: &Value, out: &mut BTreeMap<String, u64>) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| count_string_tags(x, out)),
+        Value::Object(o) => {
+            for (tag, x) in o {
+                if x.get("value").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty()) {
+                    *out.entry(tag.clone()).or_default() += 1;
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Records per model. One layer: what its summary says (exact, and free). A
@@ -417,7 +441,78 @@ impl Session {
             policy: config.policy.clone(),
             memory: None,
             wire: Default::default(),
+            hint_mode: Default::default(),
+            lang_profile: OnceCell::new(),
         })
+    }
+
+    /// The languages the BASE layers' labels and strings are tagged with,
+    /// worked out once. Labels: every row of the label store, grouped. Strings:
+    /// a sample, the first few tiles of up to [`LANG_SAMPLE_FIELDS`] string
+    /// fields taken in turn from each readable model (a field or model a tier
+    /// excludes is not looked at). A read that fails counts as nothing found.
+    pub fn lang_profile(&self) -> &crate::lang::Profile {
+        self.lang_profile.get_or_init(|| {
+            let mut profile = crate::lang::Profile {
+                labels: self.reader.label_languages().unwrap_or_default().into_iter().collect(),
+                ..Default::default()
+            };
+            // Round-robin over the models, so one model's fields do not use up the cap.
+            let per_model: Vec<Vec<&Field>> = self
+                .models
+                .iter()
+                .enumerate()
+                .filter(|(m, _)| self.denied_model(*m).is_none())
+                .map(|(_, model)| {
+                    let mut seen = HashSet::new();
+                    model
+                        .fields
+                        .iter()
+                        .filter(|f| ros_madair_handlers::text::is_text_datatype(&f.datatype) && self.denied(f).is_none())
+                        .filter(|f| f.nodegroup.as_ref().is_some_and(|ng| seen.insert(ng.clone())))
+                        .collect()
+                })
+                .collect();
+            let deepest = per_model.iter().map(Vec::len).max().unwrap_or(0);
+            for depth in 0..deepest {
+                for field in per_model.iter().filter_map(|fields| fields.get(depth)) {
+                    if profile.fields_sampled >= LANG_SAMPLE_FIELDS {
+                        profile.fields_skipped += 1;
+                        continue;
+                    }
+                    profile.fields_sampled += 1;
+                    let ng = field.nodegroup.as_deref().unwrap_or_default();
+                    for data in self.reader.tile_data_sample(ng, LANG_SAMPLE_TILES).unwrap_or_default() {
+                        if let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&data) {
+                            if let Some(v) = o.get(&field.node_id) {
+                                count_string_tags(v, &mut profile.strings);
+                            }
+                        }
+                    }
+                }
+            }
+            profile
+        })
+    }
+
+    /// The languages the base-form hint is given for; `None` = no hint. Under
+    /// `Auto` this is [`crate::lang::hint_languages`] of the head's profile;
+    /// `On` gives the hint whatever the head says (naming the languages found,
+    /// if any), `Off` never.
+    pub fn base_form_hint(&self) -> Option<Vec<String>> {
+        match self.hint_mode {
+            crate::lang::HintMode::Off => None,
+            crate::lang::HintMode::On => Some(crate::lang::hint_languages(self.lang_profile())),
+            crate::lang::HintMode::Auto => {
+                Some(crate::lang::hint_languages(self.lang_profile())).filter(|l| !l.is_empty())
+            }
+        }
+    }
+
+    /// Whether names here are taken to be Irish: the head's labels or strings
+    /// are tagged `ga`. A record's display name carries no tag of its own.
+    pub fn irish(&self) -> bool {
+        self.lang_profile().has("ga")
     }
 
     /// Open the base layers, with `overlay` (a memory generation) on top when
@@ -697,6 +792,17 @@ impl Session {
             };
             if !info.labels.iter().any(|(k, t)| *k == kind && *t == l.text) {
                 info.labels.push((kind, l.text.clone()));
+            }
+            // An Irish label that leads with its article is also matched
+            // without it (a hidden label: matched, never shown), as a guess
+            // "the X" already finds an English "X". Only where the label says
+            // it is Irish.
+            if kind != LabelKind::Hidden && l.lang.as_deref().is_some_and(|t| crate::lang::primary_of(t) == "ga") {
+                if let Some(bare) = crate::lang::without_article(&l.text) {
+                    if !info.labels.iter().any(|(_, t)| *t == bare) {
+                        info.labels.push((LabelKind::Hidden, bare));
+                    }
+                }
             }
         }
         for (id, texts) in notes {
