@@ -24,7 +24,10 @@ const DIA: &str = "d1c70000-0000-4000-8000-00000000000c"; // dialect node
 const CAT: &str = "ca700000-0000-4000-8000-000000000001"; // the headword "cat"
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rm-nonspatial-{tag}-{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rm-nonspatial-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

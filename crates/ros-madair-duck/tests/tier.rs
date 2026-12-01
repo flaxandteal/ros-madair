@@ -34,7 +34,10 @@ const B3: &str = "33330000-0000-4000-8000-000000000003"; // NOT covered
 const KEYHOLDER: &str = "dddd0000-0000-4000-8000-000000000001"; // a contact concept value
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rm-tier-{tag}-{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rm-tier-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

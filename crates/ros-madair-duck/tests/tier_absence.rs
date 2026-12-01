@@ -212,7 +212,10 @@ fn allowed() -> BTreeSet<(String, String)> {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rm-tierabsence-{tag}-{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rm-tierabsence-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -483,6 +486,7 @@ fn published_graph(doc: &Value, tier: Option<&TierFilter>) -> Option<Value> {
 fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
     let input = scratch(&format!("{tag}-in"));
     write_corpus(&input);
+    INPUTS.lock().unwrap().insert(tag.to_string(), input.clone());
     let out = scratch(&format!("{tag}-out"));
     let cfg = ClusterConfig {
         render_fields: vec!["kind".into(), "zqnodealias_note".into(), "zqchildalias_value".into()],
@@ -517,8 +521,13 @@ fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
 
 /// The emit input directory of the head built under `tag` (see [`head`]).
 fn input_of(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("rm-tierabsence-{tag}-in-{}", std::process::id()))
+    INPUTS.lock().unwrap().get(tag).cloned().unwrap_or_else(|| panic!("no head was built under {tag:?}"))
 }
+
+/// Where [`head`] put each tag's emit input: scratch directories are unique
+/// per call, so the path cannot be recomputed from the tag.
+static INPUTS: std::sync::Mutex<std::collections::BTreeMap<String, PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Add `terms_vectors.parquet` to an emitted head the way the CLI's
 /// `vectors <head> --data <input>` does, with the model-free supplier. `data`

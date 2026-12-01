@@ -31,7 +31,10 @@ const FAR_H: &str = "aaaa0000-0000-4000-8000-000000000003"; // (100,100) Hospita
 const STRADDLE_H: &str = "aaaa0000-0000-4000-8000-000000000004";
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rm-grid-{tag}-{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rm-grid-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
