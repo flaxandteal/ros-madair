@@ -308,6 +308,11 @@ note for what was not measured):
 - a contributing overlay against an edit overlay of the same data (1M-edge corpus, 1000
   Buildings overlaid): counts and facets 0.5 to 9 ms slower (bbox count 8.4 → 11.3 ms; concept
   facet over all Buildings 27.9 → 31.2 ms); the per-resource tile read the same.
+- **in a browser, a contributing overlay costs bytes**: every scan of a lower layer's store
+  also reads its tile-id column, the least compressible one. On the 7 MB mixed head (Chromium,
+  range reads, cold): an unfiltered concept facet 704 KB → 5,239 KB, a date range 144 KB →
+  510 KB, a ranked search 450 KB → 478 KB; open is unchanged (86 requests, 212 KB). If the
+  overlay only ever needs alizarin's result and bytes matter, compose before emit instead.
 
 ## Checklist
 

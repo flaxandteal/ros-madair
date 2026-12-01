@@ -370,7 +370,10 @@ this before building on either.
   `(resource, nodegroup)` (one layer adding to some lists and correcting
   others), and the declaration may change before a release relies on it.
   **Limitations**, in short: a contributing layer cannot remove or clear an
-  entry except by reusing its tile id; alizarin keeps the lowest-`sortorder`
+  entry except by reusing its tile id; over HTTP it makes every query read the
+  lower layers' tile-id columns (an unfiltered facet on a 7 MB head: 0.7 MB
+  with an edit overlay, 5.2 MB with a contributing one), which composing before
+  emit does not; alizarin keeps the lowest-`sortorder`
   tile of a cardinality-1 nodegroup where a contributing stack keeps the topmost
   layer's; cardinality is read from the contributing layer's manifest, not from
   a graph; text below a contributing layer is composed tile by tile only for

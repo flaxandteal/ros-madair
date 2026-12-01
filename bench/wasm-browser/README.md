@@ -166,6 +166,28 @@ registered names. Package: `ros_madair_wasm_bg.wasm` 2,015,497 bytes.
 |---|---|--:|
 | `results-layer-compose` | the 78 cases of the third pass, with every layered view now built by `LayerStack`; and the 22 `mixed+overlay/` cases again over `mixed2c`, whose overlay is contributing | 100 of 100 |
 
+What a contributing overlay costs here, the first (cold) run of a case, requests and KB
+(`mixed+overlay/` against `mixed+contributing overlay/`, the same overlay data):
+
+| case | edit overlay | contributing overlay |
+|---|--:|--:|
+| open | 86, 212 | 86, 212 |
+| concept facet, all Sites | 35, 704 | 16, 5239 |
+| ordered facet (date boundaries) | 38, 800 | 19, 6313 |
+| link facet (parish, top 10) | 37, 736 | 16, 5312 |
+| concept facet + text filter | 10, 544 | 14, 1165 |
+| 4 facets + text AND concept filter | 24, 836 | 34, 3659 |
+| date range, overlap | 6, 144 | 9, 510 |
+| date in one year | 5, 128 | 7, 207 |
+| search, 2 terms | 5, 450 | 7, 478 |
+| all 22 cases, bytes | 8.5 MB | 47.8 MB |
+| all 22 cases, warm ms | 835 | 915 |
+
+A contributing layer makes each scan of the base read the base store's tile-id column to
+anti-join it, and that column (a unique UUID per row) is most of `tiles_*.parquet` in this head:
+the unfiltered facets fetch that file whole. The warm times are about equal. See
+`docs/design/layer-composition.md`, "What it costs".
+
 What the new cases show: a page that builds its views from `LayerStack.viewsSql` and
 `TextIndex.viewSql`, passing each layer's `manifest.compose`, answers a stack with a
 contributing overlay as `DuckReader::open_layers` does — ids, ranked hits and scores, every

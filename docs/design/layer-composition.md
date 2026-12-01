@@ -337,6 +337,34 @@ per store, on the pair and on the tile, where an edit layer has one). The per-re
 read (`layered_tiles_bench`, 200 resources) showed no difference: about 10 ms either way for a
 resource both layers hold.
 
+**Bytes over HTTP: the cost that matters.** Measured in the browser harness
+(`bench/wasm-browser`, fourth pass: Chromium, duckdb-wasm 1.33.1-dev57.0, range reads), the 7 MB
+"mixed" head under a 250-Site overlay, the same overlay emitted as an edit layer and as a
+contributing one, the first (cold) run of each case:
+
+| | edit overlay | contributing overlay |
+|---|--:|--:|
+| open (views, footers) | 86 requests, 212 KB | the same |
+| concept facet over all 20,000 Sites | 35 requests, 704 KB | 16 requests, 5,239 KB |
+| ordered (date) facet over all Sites | 38 requests, 800 KB | 19 requests, 6,313 KB |
+| concept facet + text filter | 10 requests, 544 KB | 14 requests, 1,165 KB |
+| date range, overlap | 6 requests, 144 KB | 9 requests, 510 KB |
+| date range matching only open ends | 3 requests, 48 KB | 5 requests, 158 KB |
+| ranked search, 2 terms | 5 requests, 450 KB | 7 requests, 478 KB |
+| all 22 cases | 8.5 MB | 47.8 MB |
+
+A contributing layer makes every scan of a LOWER layer's store read that store's tile-id
+column (`tileid`, `tile_id`, `src_tile`) to anti-join it. That column is one unique UUID per
+row, the least compressible in the file, where `resource_id` and `nodegroup_id` (all an edit
+layer needs) repeat and compress; in the mixed head it is most of `tiles_*.parquet`, so an
+unfiltered facet fetches that file whole. Warm times in the same runs are about equal (0.84 s
+against 0.91 s over the 22 cases): the cost is bytes fetched, which is what a browser or phone
+pays. It is inherent in composing by tile at read time and would be the same under the
+restate-mark candidate. What would reduce it is not built: knowing at open which lower
+`(resource, nodegroup)` pairs a contributing layer touches at all and anti-joining by tile only
+within those (two scans of the lower store, the tile-keyed one bounded by the overlay), or a
+tile ordinal that compresses.
+
 **Not measured:** the nested cardinality-1 probe at open (the bench corpus has no nested
 cardinality-1 nodegroup; only the 11-resource test fixture exercises it, locally and over
 HTTP); requests and bytes of a contributing stack over HTTP; the 10M corpus; emit time in
@@ -369,6 +397,9 @@ contributing stack at scale.
 
 ### Limitations
 
+- **Over HTTP a contributing layer costs bytes on every query**: each scan of a lower store
+  reads its tile-id column (see "What it costs": 0.7 MB → 5.2 MB for an unfiltered facet on a
+  7 MB head). Compose-before-emit has no such cost.
 - The mode is per layer (the owner's reservation above). A layer cannot add to one list and
   restate another, and a contributing layer **cannot remove**: an entry it does not restate
   stays visible from below, and a tile re-emitted with a value cleared hides the lower value
