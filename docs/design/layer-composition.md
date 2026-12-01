@@ -152,3 +152,28 @@ Why it is provisional, and what to weigh when returning to it:
   unreleased).
 - Layered reads were made faster under the current rule; the tile-keyed rule is unmeasured.
 - Consumers that compose before emit (cairn-world) are unaffected either way.
+
+### The owner's main reservation (2026-12-01)
+
+Of the doubts above, the one that matters most: **the need may be per nodegroup, not per
+layer.** One owner's layer may add to some lists and correct others, and may correct a list
+for one resource while only adding to it for the rest. A single mode per layer cannot say
+that.
+
+Candidate to weigh when returning to this, not yet decided or built: make tile-union the
+one rule (alizarin's), and let a layer mark the `(resource, nodegroup)` pairs it **restates**,
+meaning "my tiles for this pair are the complete set; hide everything below". Then:
+
+- a contributing layer marks nothing;
+- an edit layer marks every pair it touches, which is exactly today's behaviour;
+- a layer that adds to some lists and corrects others marks only the corrected pairs;
+- removal needs no new tile kind: the restated set simply omits the entry, and an empty
+  restated set clears the nodegroup for that resource;
+- a layer-wide or nodegroup-wide declaration in the manifest is then shorthand for marking
+  every pair, or every pair of that nodegroup.
+
+Read-side, this is today's anti-join applied only to the marked pairs, plus the tile-keyed
+rule for the rest. It still needs the tile id in every derived store. Open questions: where
+the marks live (a small store in the overlay, or a column on the tiles), how an author
+expresses "restate" in the source data, and whether alizarin's composition should learn the
+same mark so the two agree.
