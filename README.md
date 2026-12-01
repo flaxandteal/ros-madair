@@ -339,7 +339,11 @@ this before building on either.
   replaces the other entirely. This is a modelling constraint to settle when the
   models are cut, not something the reader can resolve later. (Models and
   resources themselves do compose across layers: each is the union of the
-  nodegroups and tiles the stacked layers hold.)
+  nodegroups and tiles the stacked layers hold.) This is not alizarin's
+  `composeResourceLayers`: there an upper layer's tile under a new tile id is
+  *added* to a cardinality-n nodegroup, where a stack replaces the lower tiles;
+  `docs/design/layer-composition.md` lists the cases that differ and what a
+  publisher does about them.
 - **Spatial ownership is UNDECIDED — and the shipped code conflicts with the
   recorded decision.** An earlier decision (memory `spatial-via-flatbush-not-
   geoclustering`) said spatial is *not* RM's job: a standalone R-tree (flatbush)
