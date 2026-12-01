@@ -42,12 +42,12 @@ use alizarin_core::graph::StaticGraph;
 use duckdb::Connection;
 use ros_madair_compile::sql_lit;
 use ros_madair_compile::text_search::{
-    footer_sql, read_footers, search_sql, store_stem, text_gaps, text_index_select, SearchSpec,
-    TextLayer, TEXT_COLS as COLS,
+    check_query_fields, check_search_fields, footer_sql, read_footers, search_sql, store_stem,
+    text_gaps, text_index_select, SearchSpec, TextCoverage, TextLayer, TEXT_COLS as COLS,
 };
-pub use ros_madair_compile::text_search::{TextGap, BM25_B, BM25_K1};
+pub use ros_madair_compile::text_search::{TextFieldGap, TextGap, BM25_B, BM25_K1};
 use ros_madair_format::text::{
-    FieldStats, TextStats, DESCRIPTOR_NODEGROUP, DEFAULT_TEXT_ROW_GROUP_SIZE, KV_STATS,
+    FieldStats, TextStats, DESCRIPTOR_NODEGROUP, DEFAULT_TEXT_ROW_GROUP_SIZE, KV_FIELDS, KV_STATS,
     KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
 };
 use ros_madair_query::{OntologyExpansion, Query, TextField};
@@ -77,6 +77,10 @@ pub(crate) struct TextState {
     refusal: Option<String>,
     /// The layers' statistics added up.
     stats: TextStats,
+    /// The layers as composed (base first), and which fields each one's text
+    /// stores index: what a request naming fields is checked against.
+    layers: Vec<TextLayer>,
+    coverage: TextCoverage,
 }
 
 fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
@@ -202,6 +206,7 @@ impl TextState {
             conn.execute_batch(&format!("CREATE VIEW text_index AS {select};"))?;
             state.has_index = true;
         }
+        state.layers = layers;
         Ok(state)
     }
 
@@ -214,7 +219,7 @@ impl TextState {
             rows.collect()
         })();
         let refusal = match rows {
-            Ok(rows) => read_footers(layer, files, rows, &mut self.stats),
+            Ok(rows) => read_footers(layer, files, rows, &mut self.stats, &mut self.coverage),
             Err(e) => Some(format!(
                 "layer {layer}: cannot read the text index's footer metadata: {e}"
             )),
@@ -302,12 +307,16 @@ pub struct SearchAnswer {
     /// ([`DuckReader::text_unindexed`]). Non-empty means `hits` is true as far as
     /// it goes but NOT exhaustive: an empty `hits` is then not "no match".
     pub unindexed: Vec<TextGap>,
+    /// Fields the search named that a layer's text store does not index, per
+    /// layer — the same caveat, for that layer and field. (A search ALL of whose
+    /// named fields are indexed nowhere is an error, not an answer.)
+    pub unindexed_fields: Vec<TextFieldGap>,
 }
 
 impl SearchAnswer {
-    /// Whether every layer's resources were searchable.
+    /// Whether every layer's resources were searchable, in every field named.
     pub fn is_complete(&self) -> bool {
-        self.unindexed.is_empty()
+        self.unindexed.is_empty() && self.unindexed_fields.is_empty()
     }
 }
 
@@ -332,12 +341,77 @@ impl DuckReader {
     }
 
     /// Refuse a query that needs the text index when this reader cannot answer
-    /// it (no store, or one built with a different tokeniser).
-    pub(crate) fn require_text_for(&self, query: &Query) -> Result<(), DuckError> {
+    /// it: no store, one built with a different tokeniser, or a `text` condition
+    /// restricted to fields that no layer indexes (it would silently match
+    /// nothing — or, under a `not`, exclude nothing).
+    pub(crate) fn require_text_for(
+        &self,
+        query: &Query,
+        graph: &StaticGraph,
+        graphs: &[&StaticGraph],
+        expansion: &OntologyExpansion,
+    ) -> Result<(), DuckError> {
+        self.text_field_gaps_in(query, graph, graphs, expansion)
+            .map(|_| ())
+    }
+
+    fn text_field_gaps_in(
+        &self,
+        query: &Query,
+        graph: &StaticGraph,
+        graphs: &[&StaticGraph],
+        expansion: &OntologyExpansion,
+    ) -> Result<Vec<TextFieldGap>, DuckError> {
         match &query.r#where {
-            Some(expr) if ros_madair_query::uses_text(expr) => self.text.require(),
-            _ => Ok(()),
+            Some(expr) if ros_madair_query::uses_text(expr) => {
+                self.text.require()?;
+                check_query_fields(
+                    &self.text.layers,
+                    &self.text.coverage,
+                    query,
+                    graph,
+                    graphs,
+                    expansion,
+                    &self.excluded_nodegroups,
+                )
+                .map_err(DuckError::Compile)
+            }
+            _ => Ok(Vec::new()),
         }
+    }
+
+    /// Whether a text request restricted to the field `node_id` of model
+    /// `graph_id` can find anything: some layer's text store indexes it. (`false`
+    /// for every field of a reader with no text index.) A browser of the schema
+    /// uses it to say which string fields are searchable; a request restricted
+    /// to fields for which this is `false` is refused.
+    pub fn text_indexes_field(&self, graph_id: &str, node_id: &str) -> bool {
+        let slice_like = !self.text.layers.iter().any(|l| l.stores.contains(graph_id));
+        self.text.coverage.layers.iter().any(|stores| {
+            stores
+                .iter()
+                .any(|(store, nodes)| (store == graph_id || slice_like) && nodes.contains(node_id))
+        })
+    }
+
+    /// For a query with `text` conditions that name fields: the (layer, field)
+    /// pairs where the layer's text store does not index the field, so the
+    /// matching set ([`resolve_ids`](Self::resolve_ids), a count, a facet) is not
+    /// exhaustive for that layer — the per-field counterpart of
+    /// [`text_unindexed`](Self::text_unindexed). Empty when every named field is
+    /// indexed wherever its model has a text store. An error when the query
+    /// would be refused (a condition all of whose fields are indexed nowhere).
+    pub fn text_field_gaps(
+        &self,
+        query: &Query,
+        graph: &StaticGraph,
+        linked: &[&StaticGraph],
+        expansion: &OntologyExpansion,
+    ) -> Result<Vec<TextFieldGap>, DuckError> {
+        let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + linked.len());
+        graphs.push(graph);
+        graphs.extend_from_slice(linked);
+        self.text_field_gaps_in(query, graph, &graphs, expansion)
     }
 
     /// Ranked full-text search: the resources in which EVERY term of `text`
@@ -375,17 +449,44 @@ impl DuckReader {
     /// reproducible.
     ///
     /// A reader with no text index, or one built with another tokeniser, is an
-    /// error. A stack only partly indexed answers and says so in
-    /// [`SearchAnswer::unindexed`].
+    /// error. So is a search restricted to `opts.fields` when NONE of them is in
+    /// the index of any layer: the error names them and lists the fields that
+    /// are indexed, where it used to answer "no hits". A stack only partly
+    /// indexed answers and says so in [`SearchAnswer::unindexed`] (a layer with
+    /// no text store) and [`SearchAnswer::unindexed_fields`] (a layer whose text
+    /// store lacks a named field).
     pub fn search(&self, text: &str, opts: &SearchOptions<'_>) -> Result<SearchAnswer, DuckError> {
         self.text.require()?;
         let unindexed = self.text.gaps.clone();
+        // The fields named must be in the index somewhere (else: refuse), and
+        // where a layer's store lacks one, say so.
+        let path_graph = opts.model.or(opts.filter.as_ref().map(|f| f.graph));
+        let mut known: Vec<&StaticGraph> = opts.model.into_iter().collect();
+        if let Some(f) = &opts.filter {
+            known.push(f.graph);
+            known.extend_from_slice(f.linked);
+        }
+        let mut unindexed_fields = check_search_fields(
+            &self.text.layers,
+            &self.text.coverage,
+            &opts.fields,
+            path_graph,
+            opts.model,
+            &known,
+            &self.excluded_nodegroups,
+        )
+        .map_err(DuckError::Compile)?;
         let filter_select = match &opts.filter {
             Some(f) => {
-                self.require_text_for(f.query)?;
                 let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + f.linked.len());
                 graphs.push(f.graph);
                 graphs.extend_from_slice(f.linked);
+                let expansion = OntologyExpansion::default();
+                for gap in self.text_field_gaps_in(f.query, f.graph, &graphs, &expansion)? {
+                    if !unindexed_fields.contains(&gap) {
+                        unindexed_fields.push(gap);
+                    }
+                }
                 Some(self.matching_ids_select(
                     f.query,
                     f.graph,
@@ -403,7 +504,7 @@ impl DuckReader {
             prefix: opts.prefix,
             limit: opts.limit,
             model: opts.model,
-            path_graph: opts.model.or(opts.filter.as_ref().map(|f| f.graph)),
+            path_graph,
             filter_select: filter_select.as_deref(),
             stats: &self.text.stats,
             excluded_nodegroups: &self.excluded_nodegroups,
@@ -412,6 +513,7 @@ impl DuckReader {
             return Ok(SearchAnswer {
                 hits: Vec::new(),
                 unindexed,
+                unindexed_fields,
             });
         };
         let mut stmt = self.conn.prepare(&sql)?;
@@ -426,7 +528,11 @@ impl DuckReader {
         for row in rows {
             hits.push(row?);
         }
-        Ok(SearchAnswer { hits, unindexed })
+        Ok(SearchAnswer {
+            hits,
+            unindexed,
+            unindexed_fields,
+        })
     }
 
     /// The text part of [`excise`](Self::excise): write `text_<stem>.parquet` for
@@ -491,17 +597,32 @@ impl DuckReader {
         }
         let stats_json = serde_json::to_string(&stats)
             .map_err(|e| DuckError::Compile(format!("excise: text statistics: {e}")))?;
+        // What the slice's store indexes: every field some layer of this reader
+        // indexes. (The slice merges layers and models into one store, so it
+        // cannot say more; a field with no value in the slice is still listed,
+        // which is what keeps "indexed, nothing matched" apart from "not indexed".)
+        let fields: std::collections::BTreeSet<&String> = self
+            .text
+            .coverage
+            .layers
+            .iter()
+            .flat_map(|stores| stores.values().flatten())
+            .collect();
+        let fields_json = serde_json::to_string(&fields)
+            .map_err(|e| DuckError::Compile(format!("excise: text fields: {e}")))?;
         let path = out_dir.join(format!("{TEXT_FILE_PREFIX}{stem}.parquet"));
         self.conn.execute_batch(&format!(
             "COPY (SELECT {COLS} FROM _rm_text_slice \
                    ORDER BY term, resource_id, nodegroup_id, node_id) \
              TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {DEFAULT_TEXT_ROW_GROUP_SIZE}, \
                       WRITE_BLOOM_FILTER false, \
-                      KV_METADATA {{'{KV_TOKENIZER}': '{}', '{KV_STATS}': '{}'}}); \
+                      KV_METADATA {{'{KV_TOKENIZER}': '{}', '{KV_STATS}': '{}', \
+                                   '{KV_FIELDS}': '{}'}}); \
              DROP TABLE _rm_text_slice;",
             sql_lit(&path.display().to_string()),
             sql_lit(TOKENIZER_ID),
             sql_lit(&stats_json),
+            sql_lit(&fields_json),
         ))?;
         Ok(Some(path))
     }

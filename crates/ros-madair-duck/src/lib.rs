@@ -49,7 +49,9 @@ mod hydrate;
 pub use hydrate::hydrate_tiles_with_labels;
 
 mod text;
-pub use text::{SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextGap, BM25_B, BM25_K1};
+pub use text::{
+    SearchAnswer, SearchFilter, SearchHit, SearchOptions, TextFieldGap, TextGap, BM25_B, BM25_K1,
+};
 
 mod vocab;
 pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
@@ -2479,7 +2481,7 @@ impl DuckReader {
         expansion: &OntologyExpansion,
     ) -> Result<String, DuckError> {
         // An `Expr::Text` needs the text index (and one built with this tokeniser).
-        self.require_text_for(query)?;
+        self.require_text_for(query, graph, graphs, expansion)?;
         Ok(compile_query_expanding(
             query,
             graph,

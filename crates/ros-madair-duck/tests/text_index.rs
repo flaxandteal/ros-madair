@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use alizarin_core::graph::StaticGraph;
 use ros_madair_duck::{
     export_offline_layers, verify_slice, verify_snapshot, DuckReader, HeadTrust, LayerSpec,
-    SearchFilter, SearchOptions, TextGap,
+    SearchFilter, SearchOptions, TextFieldGap, TextGap,
 };
 use ros_madair_emit::{ClusterConfig, TextIndexConfig, TierFilter};
 use ros_madair_handlers::default_registry;
@@ -522,6 +522,195 @@ fn only_configured_fields_are_indexed() {
     let duck = open(&[&head]);
     assert_eq!(notes(&duck, text("burst")), ids(&[N1]));
     assert!(duck.text_unindexed().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// A field the index does not cover
+// ---------------------------------------------------------------------------
+
+/// `body` and `pname` indexed, `secret` not (`--text-fields body,pname`).
+fn body_only() -> Option<TextIndexConfig> {
+    Some(TextIndexConfig {
+        fields: vec!["body".into(), "pname".into()],
+        ..Default::default()
+    })
+}
+
+/// A request restricted to a field NO layer indexes is refused, naming the field
+/// and listing what is indexed. It used to answer "no hits" / match nothing.
+#[test]
+fn a_field_that_is_not_indexed_is_refused_not_answered_with_nothing() {
+    let head = emit("unindexed", vec![n1(), n2(), n3(), n4()], people(), body_only(), None);
+    let duck = open(&[&head]);
+    let (n, p) = (note(), person());
+    let reg = default_registry();
+    let refused = |e: &str| {
+        assert!(
+            e.contains("text search refused: 'secret' is not in the text index of any layer"),
+            "{e}"
+        );
+        // What IS indexed, in the request's terms.
+        assert!(
+            e.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'body'."#),
+            "{e}"
+        );
+        assert!(e.contains("--text-fields secret"), "{e}");
+    };
+
+    // Ranked search.
+    let opts = |fields: Vec<TextField>| SearchOptions {
+        fields,
+        model: Some(&n),
+        ..Default::default()
+    };
+    refused(&err(duck.search("zebrafish", &opts(vec!["secret".into()]))));
+    // The indexed fields still answer, and completely.
+    let answer = duck.search("river", &opts(vec!["body".into()])).unwrap();
+    assert_eq!(answer.hits.len(), 2);
+    assert!(answer.is_complete());
+    // One indexed field among those named: answered, and the other reported.
+    let answer = duck
+        .search("river", &opts(vec!["body".into(), "secret".into()]))
+        .unwrap();
+    assert_eq!(answer.hits.len(), 2);
+    assert_eq!(
+        answer.unindexed_fields,
+        vec![TextFieldGap { layer: 0, store: G_N.into(), field: "secret".into() }]
+    );
+    assert!(!answer.is_complete());
+
+    // The filter leaf: refused, not "no rows" — also under `not`, where it would
+    // have excluded nothing and returned every note.
+    let q = |e: Expr| query(G_N, e);
+    let secret = || text_in("zebrafish", vec!["secret".into()]);
+    refused(&err(duck.resolve_ids_linked(&q(secret()), &n, &[&p], &reg)));
+    refused(&err(duck.resolve_ids_linked(&q(Expr::Not(Box::new(secret()))), &n, &[&p], &reg)));
+    refused(&err(duck.count_records_linked(&q(secret()), &n, &[&p], &reg)));
+    refused(&err(duck.resolve_ids_linked(
+        &q(Expr::All(vec![text("river"), secret()])),
+        &n,
+        &[&p],
+        &reg
+    )));
+    // As a search's structured filter, and under a facet.
+    refused(&err(duck.search(
+        "river",
+        &SearchOptions {
+            filter: Some(SearchFilter { query: &q(secret()), graph: &n, linked: &[&p], registry: &reg }),
+            ..Default::default()
+        }
+    )));
+    refused(&err(duck.facet_counts_linked(
+        &q(secret()),
+        &n,
+        &[&p],
+        &reg,
+        &[ros_madair_query::FacetSpec::Model]
+    )));
+    // Inside a hop the model in scope is the hop's: Person indexes `pname`.
+    let hop = Expr::OnLink {
+        path: "about".into(),
+        model: G_P.into(),
+        r#where: Box::new(text_in("miller", vec!["pname".into()])),
+    };
+    assert_eq!(notes(&duck, hop), ids(&[N2, N3]));
+    // The gaps of a query that IS answered are there to ask for.
+    let partial = q(text_in("river", vec!["body".into(), "secret".into()]));
+    assert_eq!(notes(&duck, partial.r#where.clone().unwrap()), ids(&[N1, N3]));
+    assert_eq!(
+        duck.text_field_gaps(&partial, &n, &[&p], &Default::default()).unwrap(),
+        vec![TextFieldGap { layer: 0, store: G_N.into(), field: "secret".into() }]
+    );
+
+    // "No such field" and "not a string field" stay their own errors.
+    let e = err(duck.search("x", &opts(vec!["nope".into()])));
+    assert!(e.contains("unknown field alias 'nope'"), "{e}");
+    let e = err(duck.search("x", &opts(vec!["kind".into()])));
+    assert!(e.contains("not a string field"), "{e}");
+    let e = err(duck.resolve_ids_linked(&q(text_in("x", vec!["nope".into()])), &n, &[&p], &reg));
+    assert!(e.contains("unknown path alias"), "{e}");
+}
+
+/// An INDEXED field that no resource has a value for is not "not indexed": the
+/// store's footer lists what it indexes, so the answer is "no hits".
+#[test]
+fn an_indexed_field_with_no_values_answers_no_hits() {
+    let mut bare = n2();
+    let tiles: Vec<Value> = bare["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["nodegroup_id"] != NG_SECRET && t["nodegroup_id"] != NG_BODY)
+        .cloned()
+        .collect();
+    bare["tiles"] = Value::Array(tiles);
+    let head = emit("empty-field", vec![bare], people(), all_strings(), None);
+    let duck = open(&[&head]);
+    assert!(
+        !duck.text_stats().fields.contains_key(N_SECRET),
+        "the fixture: no posting for the field"
+    );
+    let n = note();
+    let answer = duck
+        .search(
+            "zebrafish",
+            &SearchOptions { fields: vec!["secret".into()], model: Some(&n), ..Default::default() },
+        )
+        .unwrap();
+    assert!(answer.hits.is_empty());
+    assert!(answer.is_complete());
+    assert!(notes(&duck, text_in("zebrafish", vec!["secret".into()])).is_empty());
+}
+
+/// Some layers index the field and some do not: answered, with the gap reported
+/// per layer and field — as a layer with no text store at all is.
+#[test]
+fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
+    let head = base("part-base");
+    // The overlay re-emits note 1's secret, but its index covers `body` only.
+    let mut edited = n1();
+    for t in edited["tiles"].as_array_mut().unwrap() {
+        if t["nodegroup_id"] == NG_SECRET {
+            t["data"][N_SECRET] = localized("quagga keycode");
+        }
+    }
+    let over = emit("part-over", vec![edited], vec![], body_only(), None);
+    let duck = open(&[&head, &over]);
+    assert!(duck.text_unindexed().is_empty(), "both layers have a text store");
+    let n = note();
+    let gap = vec![TextFieldGap { layer: 1, store: G_N.into(), field: "secret".into() }];
+    let search = |q: &str| {
+        duck.search(
+            q,
+            &SearchOptions { fields: vec!["secret".into()], model: Some(&n), ..Default::default() },
+        )
+        .unwrap()
+    };
+    // The overlay's secret is not searchable, and it hides the base's.
+    let answer = search("quagga");
+    assert!(answer.hits.is_empty());
+    assert_eq!(answer.unindexed_fields, gap);
+    assert!(!answer.is_complete());
+    assert!(search("zebrafish").hits.is_empty(), "the base's posting is hidden");
+    // The base still answers for what the overlay did not touch.
+    let answer = search("quokka");
+    assert_eq!(answer.hits.len(), 1);
+    assert_eq!(answer.unindexed_fields, gap);
+    // `body` is indexed in both layers: complete.
+    let answer = duck
+        .search(
+            "river",
+            &SearchOptions { fields: vec!["body".into()], model: Some(&n), ..Default::default() },
+        )
+        .unwrap();
+    assert!(answer.is_complete());
+    // The filter leaf answers too; its gaps are there to ask for.
+    let q = query(G_N, text_in("quokka", vec!["secret".into()]));
+    assert_eq!(notes(&duck, q.r#where.clone().unwrap()).len(), 1);
+    assert_eq!(
+        duck.text_field_gaps(&q, &n, &[&person()], &Default::default()).unwrap(),
+        gap
+    );
 }
 
 // ---------------------------------------------------------------------------

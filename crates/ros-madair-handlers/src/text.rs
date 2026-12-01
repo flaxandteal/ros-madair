@@ -31,8 +31,9 @@
 //! posting per field: `tf` and `dl` are summed over those tiles.
 //!
 //! The Parquet footer's key-value metadata carries [`KV_TOKENIZER`] (the id of
-//! the tokeniser that built the file) and [`KV_STATS`] (the corpus statistics
-//! BM25 needs, see [`TextStats`]), so neither needs a scan of the postings.
+//! the tokeniser that built the file), [`KV_STATS`] (the corpus statistics
+//! BM25 needs, see [`TextStats`]) and [`KV_FIELDS`] (which fields the file
+//! indexes), so none of them needs a scan of the postings.
 
 use std::collections::BTreeMap;
 
@@ -85,6 +86,14 @@ pub fn is_text_datatype(datatype: &str) -> bool {
 pub const KV_TOKENIZER: &str = "rm.text.tokenizer";
 /// Parquet key-value metadata key: the file's [`TextStats`], as JSON.
 pub const KV_STATS: &str = "rm.text.stats";
+/// Parquet key-value metadata key: the fields the file INDEXES, as a JSON array
+/// of `node_id`s as stored in the postings ([`FIELD_NAME`] / [`FIELD_DESCRIPTION`]
+/// for the descriptors). A field is listed whether or not any resource has a
+/// value for it, so a reader can tell "indexed, nothing matched" from "not
+/// indexed" — which the statistics cannot, since they only list fields with a
+/// posting. A store without the key (written before it existed) is read as
+/// indexing the descriptors and the fields its statistics list.
+pub const KV_FIELDS: &str = "rm.text.fields";
 
 /// Per-field statistics: how many resources have the field (with at least one
 /// token) and the total token count over them. `len / docs` is the average

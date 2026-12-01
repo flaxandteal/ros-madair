@@ -31,8 +31,10 @@
 //! [`Compiler::compile_search`] gives the ranked statement. The view
 //! composition, the tokeniser check and the BM25 statement are the native
 //! reader's (`ros_madair_compile::text_search`). A `Query` with a `text` filter
-//! compiles through [`Compiler::compile`] as before; call `TextIndex.require()`
-//! first, since the compiler does not know whether the view exists.
+//! compiles through [`Compiler::compile`] as before; call
+//! [`Compiler::text_gaps`] first, since `compile` does not see the index: it
+//! throws when the view is not there or a condition names only fields the index
+//! does not cover, and returns the fields some layer's store lacks.
 //!
 //! The vocabulary detail (`concept_labels.parquet`): [`concept_labels_view_sql`]
 //! gives the `CREATE VIEW concept_labels AS …` over the layers' files, composed
@@ -161,7 +163,10 @@ impl Compiler {
     /// uses the `text` filter's wire form (`"alias"` or `{"descriptor": "name"}`);
     /// an alias needs `model` or `filter`. The capability booleans are for
     /// compiling `filter` (see the module docs). Throws when `index` cannot be
-    /// searched (`TextIndex.refusal`).
+    /// searched (`TextIndex.refusal`), and when `fields` (or a `text` condition
+    /// of `filter`) names only fields that no layer's text store indexes: the
+    /// message names them and lists the fields that are indexed. A field only
+    /// some layers index does not throw; `searchGaps` reports it.
     #[wasm_bindgen(js_name = compileSearch)]
     #[allow(clippy::too_many_arguments)]
     pub fn compile_search(
@@ -183,6 +188,34 @@ impl Compiler {
             [has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial],
         )
         .map_err(|e| JsError::new(&e))
+    }
+
+    /// For the search `compileSearch(…, options_json, index, …)` compiles: the
+    /// fields it names that a layer's text store does not index, as a JSON array
+    /// of `{"layer": i, "store": "<graph id>", "field": "<as named>"}` — the
+    /// per-field counterpart of `TextIndex.gaps`. The search still answers; what
+    /// those layers hold for those fields is not in it, and the page should say
+    /// so. `[]` when every named field is indexed wherever its model has a text
+    /// store. Throws exactly when `compileSearch` would.
+    #[wasm_bindgen(js_name = searchGaps)]
+    pub fn search_gaps(&self, options_json: &str, index: &TextIndex) -> Result<String, JsError> {
+        self.lower_search_full("", options_json, index, None)
+            .map(|(_, gaps)| gaps_json(&gaps))
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Check a `Query` that has `text` conditions against `index` before running
+    /// what `compile` / `compileFacets` gave for it (they do not see the index).
+    /// Throws when the index cannot answer (`TextIndex.refusal`) or when a
+    /// condition names only fields that no layer's text store indexes — it
+    /// would match nothing, or under a `not` exclude nothing. Returns the field
+    /// gaps as `searchGaps` does (`[]` for a query with no `text` condition).
+    /// Use it in place of `TextIndex.require()`.
+    #[wasm_bindgen(js_name = textGaps)]
+    pub fn text_gaps(&self, query_json: &str, index: &TextIndex) -> Result<String, JsError> {
+        self.query_text_gaps(query_json, index)
+            .map(|gaps| gaps_json(&gaps))
+            .map_err(|e| JsError::new(&e))
     }
 
     /// Convert a raw date / number literal to the quantized key an `ordered`
@@ -223,6 +256,8 @@ pub struct TextIndex {
     footers_read: Vec<bool>,
     refusal: Option<String>,
     stats: ros_madair_handlers::text::TextStats,
+    /// Which fields each layer's stores index (from the footers).
+    coverage: ros_madair_compile::text_search::TextCoverage,
 }
 
 #[wasm_bindgen]
@@ -365,6 +400,7 @@ impl TextIndex {
             layers,
             refusal: None,
             stats: Default::default(),
+            coverage: Default::default(),
         })
     }
 
@@ -389,8 +425,13 @@ impl TextIndex {
             };
             decoded.push((col("file_name")?, col("key")?, col("value")?));
         }
-        let refusal =
-            ros_madair_compile::text_search::read_footers(layer, files, decoded, &mut self.stats);
+        let refusal = ros_madair_compile::text_search::read_footers(
+            layer,
+            files,
+            decoded,
+            &mut self.stats,
+            &mut self.coverage,
+        );
         if let Some(why) = refusal {
             self.refusal.get_or_insert(why);
         }
@@ -522,6 +563,43 @@ impl Compiler {
         index: &TextIndex,
         caps: [bool; 6],
     ) -> Result<Option<String>, String> {
+        self.lower_search_full(text, options_json, index, Some(caps))
+            .map(|(sql, _)| sql)
+    }
+
+    /// The pure core of [`Compiler::text_gaps`].
+    fn query_text_gaps(
+        &self,
+        query_json: &str,
+        index: &TextIndex,
+    ) -> Result<Vec<ros_madair_compile::text_search::TextFieldGap>, String> {
+        let query: Query =
+            serde_json::from_str(query_json).map_err(|e| format!("query JSON: {e}"))?;
+        if !query.r#where.as_ref().is_some_and(ros_madair_query::uses_text) {
+            return Ok(Vec::new());
+        }
+        index.check()?;
+        let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
+        ros_madair_compile::text_search::check_query_fields(
+            &index.layers,
+            &index.coverage,
+            &query,
+            self.primary(&query)?,
+            &graph_refs,
+            &ros_madair_query::OntologyExpansion::default(),
+            &std::collections::HashSet::new(),
+        )
+    }
+
+    /// The statement and the field gaps of one search. `caps`: `None` to check
+    /// only (the filter is then not compiled, and no statement is returned).
+    fn lower_search_full(
+        &self,
+        text: &str,
+        options_json: &str,
+        index: &TextIndex,
+        caps: Option<[bool; 6]>,
+    ) -> Result<(Option<String>, Vec<ros_madair_compile::text_search::TextFieldGap>), String> {
         index.check()?;
         let opts: serde_json::Value = if options_json.trim().is_empty() {
             serde_json::json!({})
@@ -571,10 +649,44 @@ impl Compiler {
                     .map_err(|e| format!("options JSON: `filter`: {e}"))?,
             ),
         };
+        // The fields named — the search's own and those of the filter's `text`
+        // conditions — must be in the index somewhere, else this is refused.
+        let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
+        let no_cut = std::collections::HashSet::new();
+        let filter_graph = match &filter {
+            Some(query) => Some(self.primary(query)?),
+            None => None,
+        };
+        let mut gaps = ros_madair_compile::text_search::check_search_fields(
+            &index.layers,
+            &index.coverage,
+            &fields,
+            model.or(filter_graph),
+            model,
+            &graph_refs,
+            &no_cut,
+        )?;
+        if let (Some(query), Some(primary)) = (&filter, filter_graph) {
+            for gap in ros_madair_compile::text_search::check_query_fields(
+                &index.layers,
+                &index.coverage,
+                query,
+                primary,
+                &graph_refs,
+                &ros_madair_query::OntologyExpansion::default(),
+                &no_cut,
+            )? {
+                if !gaps.contains(&gap) {
+                    gaps.push(gap);
+                }
+            }
+        }
+        let Some(caps) = caps else {
+            return Ok((None, gaps));
+        };
         let (filter_select, filter_graph) = match &filter {
             Some(query) => {
                 let primary = self.primary(query)?;
-                let graph_refs: Vec<&StaticGraph> = self.graphs.iter().collect();
                 let [has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial] =
                     caps;
                 let select = ros_madair_compile::compile_query(
@@ -606,6 +718,7 @@ impl Compiler {
             stats: &index.stats,
             excluded_nodegroups: &std::collections::HashSet::new(),
         })
+        .map(|sql| (sql, gaps))
         .map_err(|e| e.0)
     }
 
@@ -673,6 +786,16 @@ impl Compiler {
         )
         .map_err(|e| e.0)
     }
+}
+
+/// `[{"layer": i, "store": "…", "field": "…"}]`.
+fn gaps_json(gaps: &[ros_madair_compile::text_search::TextFieldGap]) -> String {
+    serde_json::Value::Array(
+        gaps.iter()
+            .map(|g| serde_json::json!({ "layer": g.layer, "store": g.store, "field": g.field }))
+            .collect(),
+    )
+    .to_string()
 }
 
 /// One-shot convenience: parse the graph(s) AND compile one query. Prefer
@@ -1062,6 +1185,146 @@ mod tests {
         assert!(compiler
             .lower_search("x", r#"{"limt": 3}"#, &idx, [false; 6])
             .is_err());
+    }
+
+    /// A model with two string fields, and a text index (one layer, then two)
+    /// that covers `title` but not `notes`.
+    fn doc_graph_json() -> String {
+        let node = |alias: &str, datatype: &str| {
+            json!({ "nodeid": format!("n-{alias}"), "nodegroup_id": format!("ng-{alias}"),
+                    "name": alias, "alias": alias, "datatype": datatype, "graph_id": "doc-g",
+                    "is_collector": true })
+        };
+        let aliases = ["title", "notes", "kind"];
+        json!({
+            "graphid": "doc-g", "name": "Doc",
+            "root": { "nodeid": "root", "name": "Doc", "datatype": "semantic", "graph_id": "doc-g" },
+            "nodes": [
+                { "nodeid": "root", "name": "Doc", "datatype": "semantic", "graph_id": "doc-g" },
+                node("title", "string"), node("notes", "string"), node("kind", "concept"),
+            ],
+            "nodegroups": aliases.iter().map(|a| json!({
+                "nodegroupid": format!("ng-{a}"), "cardinality": "1", "parentnodegroup_id": null
+            })).collect::<Vec<_>>(),
+            "edges": aliases.iter().map(|a| json!({
+                "domainnode_id": "root", "rangenode_id": format!("n-{a}"), "graph_id": "doc-g"
+            })).collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+    fn doc_footer(file: &str, fields: &[&str]) -> String {
+        json!([
+            { "file_name": file, "key": "rm.text.tokenizer", "value": text_tokenizer_id() },
+            { "file_name": file, "key": "rm.text.stats",
+              "value": "{\"docs\":4,\"fields\":{\"n-title\":{\"docs\":4,\"len\":8}}}" },
+            { "file_name": file, "key": "rm.text.fields", "value": json!(fields).to_string() },
+        ])
+        .to_string()
+    }
+    fn doc_index(layers: &[&[&str]]) -> TextIndex {
+        let spec: Vec<serde_json::Value> = (0..layers.len())
+            .map(|i| json!({ "text": [format!("https://h/l{i}/text_doc-g.parquet")],
+                             "tiles": [format!("https://h/l{i}/tiles_doc-g.parquet")],
+                             "resources": [format!("https://h/l{i}/resources_doc-g.parquet")] }))
+            .collect();
+        let mut idx = TextIndex::parse(&json!(spec).to_string()).unwrap();
+        for (i, fields) in layers.iter().enumerate() {
+            idx.add_footer_rows(i, &doc_footer(&format!("https://h/l{i}/text_doc-g.parquet"), fields))
+                .unwrap();
+        }
+        idx
+    }
+
+    /// A search (or a `text` filter) restricted to a field the index does not
+    /// cover is refused, naming the field and what is indexed — it used to
+    /// compile to a statement that returns nothing.
+    #[test]
+    fn a_field_that_is_not_indexed_is_refused() {
+        let compiler = Compiler::new(&doc_graph_json()).unwrap();
+        let idx = doc_index(&[&["__name", "__description", "n-title"]]);
+        let search = |fields: serde_json::Value| {
+            compiler.lower_search(
+                "cairn",
+                &json!({ "model": "doc-g", "fields": fields }).to_string(),
+                &idx,
+                [false; 6],
+            )
+        };
+        assert!(search(json!(["title"])).unwrap().is_some());
+        let why = search(json!(["notes"])).unwrap_err();
+        assert!(
+            why.starts_with("text search refused: 'notes' is not in the text index of any layer"),
+            "{why}"
+        );
+        assert!(
+            why.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'."#),
+            "{why}"
+        );
+        // Named with an indexed field: compiled, and reported as a gap.
+        assert!(search(json!(["title", "notes"])).unwrap().is_some());
+        let gaps = |fields: serde_json::Value| {
+            compiler
+                .lower_search_full(
+                    "",
+                    &json!({ "model": "doc-g", "fields": fields }).to_string(),
+                    &idx,
+                    None,
+                )
+                .map(|(_, gaps)| gaps_json(&gaps))
+        };
+        assert_eq!(
+            gaps(json!(["title", "notes"])).unwrap(),
+            r#"[{"field":"notes","layer":0,"store":"doc-g"}]"#
+        );
+        assert_eq!(gaps(json!(["title"])).unwrap(), "[]");
+        assert!(gaps(json!(["notes"])).is_err());
+        // "No such field" and "not a string" are the lowering's own errors.
+        let why = search(json!(["nonesuch"])).unwrap_err();
+        assert!(why.contains("unknown field alias 'nonesuch'"), "{why}");
+        let why = search(json!(["kind"])).unwrap_err();
+        assert!(why.contains("not a string field"), "{why}");
+
+        // The filter leaf, checked before the compiled query is run.
+        let query = |w: serde_json::Value| {
+            json!({ "model": "doc-g", "measures": ["select_ids"], "where": w }).to_string()
+        };
+        let text = |fields: serde_json::Value| json!({ "text": { "query": "cairn", "fields": fields } });
+        assert_eq!(compiler.query_text_gaps(&query(text(json!(["title"]))), &idx).unwrap(), vec![]);
+        for w in [text(json!(["notes"])), json!({ "not": text(json!(["notes"])) })] {
+            let why = compiler.query_text_gaps(&query(w), &idx).unwrap_err();
+            assert!(why.contains("'notes' is not in the text index"), "{why}");
+        }
+        // As a search's filter too.
+        let why = compiler
+            .lower_search(
+                "cairn",
+                &json!({ "filter": serde_json::from_str::<serde_json::Value>(&query(text(json!(["notes"])))).unwrap() })
+                    .to_string(),
+                &idx,
+                [false; 6],
+            )
+            .unwrap_err();
+        assert!(why.contains("'notes' is not in the text index"), "{why}");
+        // A query with no text condition asks nothing of the index.
+        let bare = TextIndex::parse("[]").unwrap();
+        assert_eq!(
+            compiler
+                .query_text_gaps(&json!({ "model": "doc-g", "measures": [] }).to_string(), &bare)
+                .unwrap(),
+            vec![]
+        );
+        assert!(compiler.query_text_gaps(&query(text(json!([]))), &bare).is_err());
+    }
+
+    /// Indexed by the base, not by the overlay: answered, the gap per layer.
+    #[test]
+    fn a_field_only_some_layers_index_is_a_gap() {
+        let compiler = Compiler::new(&doc_graph_json()).unwrap();
+        let idx = doc_index(&[&["__name", "n-title", "n-notes"], &["__name", "n-title"]]);
+        let opts = json!({ "model": "doc-g", "fields": ["notes"] }).to_string();
+        assert!(compiler.lower_search("cairn", &opts, &idx, [false; 6]).unwrap().is_some());
+        let (_, gaps) = compiler.lower_search_full("", &opts, &idx, None).unwrap();
+        assert_eq!(gaps_json(&gaps), r#"[{"field":"notes","layer":1,"store":"doc-g"}]"#);
     }
 
     #[test]

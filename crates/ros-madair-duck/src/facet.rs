@@ -129,6 +129,8 @@ impl DuckReader {
         let mut graphs: Vec<&StaticGraph> = Vec::with_capacity(1 + linked.len());
         graphs.push(graph);
         graphs.extend_from_slice(linked);
+        // A `text` condition needs the text index, and its fields indexed.
+        self.require_text_for(query, graph, &graphs, expansion)?;
         let caps = Capabilities {
             has_catalog: self.has_catalog,
             has_edges: self.has_edges,

@@ -571,7 +571,30 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
         );
     }
     log_json(&log, &mut out);
-    out.insert("source".into(), s.source(log.text_used));
+    let mut source = s.source(log.text_used);
+    if log.text_used {
+        // A text condition restricted to fields: where a layer's text index
+        // does not cover one, the matches are not exhaustive for that layer.
+        let gaps = s
+            .reader
+            .text_field_gaps(&plan.query, graph, &linked, &s.expansion)
+            .map_err(|e| e.to_string())?;
+        if !gaps.is_empty() {
+            source["text_unindexed_fields"] = Value::Array(
+                gaps.iter()
+                    .map(|g| {
+                        let model = s
+                            .model_index(&g.store)
+                            .map(|m| s.models[m].name.clone())
+                            .unwrap_or_else(|| g.store.clone());
+                        json!({"layer": g.layer, "model": model, "field": g.field})
+                    })
+                    .collect(),
+            );
+            source["text_fields_note"] = json!("text matches are not exhaustive: in the layers listed the text index does not cover the field named, so what those layers hold for it was not searched. `browse` a model to see which fields take a text filter.");
+        }
+    }
+    out.insert("source".into(), source);
     Ok(Value::Object(out))
 }
 
