@@ -9,21 +9,19 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Python binding for the Rós Madair v2 query compiler (head-schema IR → SQL), with the CLM reference handler registered"
+description = "Python binding for the Rós Madair DuckDB + Parquet substrate: open a snapshot, resolve / count the Query IR, hydrate a resource (over ros-madair-duck, with the CLM reference handler registered)"
 
 [lib]
-# Deliberately NOT `ros_madair`: v1's ros-madair-builder ships a `ros_madair`
-# Python module (IndexBuilder/IndexReader) that Clódóir imports today. The v2
-# compiler lives under its own name so both can be installed side by side
-# during the transition.
+# The Python module is `ros_madair`. (The v1 stack's ros-madair-builder shipped a
+# module of the same name — IndexBuilder/IndexReader — and for a while this one
+# was kept apart from it; v1 is deleted, and this is the only `ros_madair`.)
 name = "ros_madair"
 crate-type = ["cdylib"]
 
 [dependencies]
-# pyo3 0.22, NOT alizarin-python's 0.21: pyo3 carries `links = "python"`, so the
-# whole workspace graph may contain exactly one version of it, and v1's
-# ros-madair-builder already pins ^0.22. abi3-py39 matches alizarin-python's
-# abi3 level (one wheel for py39+).
+# pyo3 0.22: it carries `links = "python"`, so the whole workspace graph may
+# contain exactly one version of it. abi3-py39 matches alizarin-python's abi3
+# level (one wheel for py39+).
 pyo3 = { version = "0.22", features = ["extension-module", "abi3-py39"] }
 alizarin-core.workspace = true
 ros-madair-query = { path = "../ros-madair-query", version = "0.1.0-alpha.34" }

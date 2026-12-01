@@ -32,6 +32,36 @@
 //! head/chunk hydration: both went with the v1 head engine. The substrate runs the
 //! query itself (`Reader.resolve`), rather than handing back SQL for the caller to
 //! run against a head.
+//!
+//! # What it covers, and what it does not (format 8)
+//!
+//! The surface is five calls: `Graph(json)`, `Reader(dir)`, `Reader.resolve` /
+//! `count` (the whole `Query` IR as JSON, so every leaf the compiler knows —
+//! `concept`, `range`, `before`, `after`, `text`, `has_link`, `bbox`, `all` /
+//! `any` / `not`, … — is reachable), `Reader.resource_tiles` and
+//! `Reader.hydrate`. Checked against a format 8 head by `tests/smoke.py`.
+//!
+//! Not covered — none of it is a compile break, all of it is absent surface:
+//!
+//! - **No gate.** `Reader(dir)` opens `dir/tiles_*.parquet` with
+//!   `DuckReader::open` (a glob): no FORMAT_VERSION check, no integrity or
+//!   signature check, no trust policy. A format 7 head opens; a query that
+//!   touches a store whose layout changed then fails inside the SQL, not with
+//!   "re-emit the snapshot".
+//! - **Tiers.** The manifest's `tier` is not read, so a field or model a tiered
+//!   head excludes is not refused by name (the data is absent all the same).
+//! - **Layers and slices.** One directory only: no base + overlay stack, no
+//!   offline slice opened by its root.
+//! - **Dates.** `range` / `before` / `after` take day-number keys; there is no
+//!   quantiser here (use alizarin's `quantize_edtf`) and no `date_coverage` /
+//!   `date_qualifiers`.
+//! - **Text.** A `text` filter works when the head has a text index, and a
+//!   field the index does not cover is refused by name; ranked search
+//!   (`DuckReader::search`) and the per-layer gap report are not exposed.
+//! - **Cross-model queries.** `resolve` / `count` take ONE graph, so an
+//!   `on_link` into another model, and a class-addressed query, fail to compile.
+//! - **Facets, the relationship summary, vocabulary labels, term vectors.** Not
+//!   exposed.
 
 use std::path::PathBuf;
 use std::sync::Arc;
