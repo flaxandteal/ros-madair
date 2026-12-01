@@ -1628,17 +1628,16 @@ impl TileStage {
         })
     }
 
-    /// The distinct `concept_id`s of the staged concept store, over every model:
-    /// what the head's `concepts_*` files will hold. For a tiered head this is
-    /// after the row and field cuts, which is what makes it the tier's OWN use of
-    /// the vocabulary (`crate::tiervocab`). Call after the appenders are finished.
-    pub(crate) fn observed_concepts(
-        &self,
-    ) -> Result<std::collections::HashSet<String>, EmitError> {
+    /// The distinct `(model_slug, node_id, concept_id)` of the staged concept
+    /// store, over every model: what the head's `concepts_*` files will hold, by
+    /// the field that holds it. For a tiered head this is after the row and
+    /// field cuts, which is what makes it the tier's OWN use of the vocabulary
+    /// (`crate::tiervocab`). Call after the appenders are finished.
+    pub(crate) fn observed_concepts(&self) -> Result<Vec<(String, String, String)>, EmitError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT DISTINCT concept_id FROM concepts_stage")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            .prepare("SELECT DISTINCT model_slug, node_id, concept_id FROM concepts_stage")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -1867,7 +1866,7 @@ ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 /// Both reach the VOCABULARY: `concept_catalog.parquet` and
 /// `concept_labels.parquet` hold only the collections the remaining fields
 /// declare and the concepts (with ancestors) the tier's own concept store holds
-/// — see [`crate::tiervocab`] for the rule. The match on a nodegroup is by exact
+/// under fields that declare none — see [`crate::tiervocab`] for the rule. The match on a nodegroup is by exact
 /// id: a child nodegroup of an excluded one is excluded only if listed.
 ///
 /// `None` tier = a normal full head. The filter is recorded verbatim into
@@ -2183,11 +2182,15 @@ pub fn emit_parquet_with_progress(
     appenders.finish()?;
     // The tier's vocabulary cut: declared collections of the remaining fields,
     // plus what the staged concept store (already past the row and field cuts)
-    // actually holds. DFS numbers are not reassigned.
+    // holds under fields that declare no collection. DFS numbers are not
+    // reassigned.
     if let (Some(t), Some(rows)) = (tier, tier_catalog.take()) {
         let declared = crate::tiervocab::declared_collections(&models, t);
-        let observed = stage.observed_concepts()?;
-        let rows = crate::tiervocab::cut_catalog(rows, &cache, &declared, &observed);
+        let staged = stage.observed_concepts()?;
+        let open = crate::tiervocab::open_observations(&models, &staged, &|c| {
+            cache.get_collection(c).is_some()
+        });
+        let rows = crate::tiervocab::cut_catalog(rows, &cache, &declared, &open);
         write_vocabulary(&cache, rows, &collection_labels, out)?;
     }
     // Land the ingest bar on the true resource count before the write phase.

@@ -248,13 +248,19 @@ excluded record or model is not emitted. The cut also reaches
 
 - the **vocabulary** — `concept_catalog.parquet` and `concept_labels.parquet`
   keep (a) every collection a remaining field declares (`rdmCollection` /
-  `controlledList`), whole, and (b) every concept the tier's own records hold,
-  with its ancestors, in each collection it sits in. A collection only excluded
-  fields or models use, or that no field uses, is otherwise absent — labels,
-  alternative labels, scope notes and its own name included. DFS intervals are
-  not renumbered, so hierarchy filters and roll-ups answer as on the full
-  vocabulary. By (b), a concept the tier's records use keeps its rows in every
-  collection that holds it, including one only an excluded field declares;
+  `controlledList`), whole, and (b) every concept the tier's own records hold
+  under a remaining field that declares NO collection, with its ancestors, in
+  each collection it sits in. A collection only excluded fields or models use,
+  or that no field uses, is otherwise absent — labels, alternative labels,
+  scope notes and its own name included. A concept held by a field that has a
+  pick-list keeps no row outside the declared collections, even when it also
+  sits in another one. DFS intervals are not renumbered, so hierarchy filters
+  and roll-ups answer as on the full vocabulary through every collection the
+  tier kept (not through one it dropped), and a tiered head stacked with its
+  full head answers as the full head. What remains by (b): a concept held by a
+  field with no declared collection keeps its rows in every collection that
+  lists it, including one only an excluded field declares. Declare a
+  collection on the field to close that;
 - the **per-resource columns** — `render_fields`, `render_summary`, the
   representative point and grid cells take nothing from an excluded nodegroup,
   and a kept link to a dropped record carries its id but not its title.

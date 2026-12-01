@@ -890,25 +890,57 @@ nodegroup is not in `exclude_nodegroups`. A tiered head's catalogue keeps a row
   (`config.rdmCollection` or `config.controlledList`): the whole collection
   stays, used or not; or
 - **(b)** the row's concept *occurs* in the tier's own concept store (after the
-  row and field cuts), or is an ancestor, in that row's collection, of one that
-  does. This is all an undeclared field keeps. It applies to declared fields
-  too: an observed concept keeps its row and its ancestors' in every collection
-  that holds it.
+  row and field cuts) under a remaining field that declares **no** collection
+  the vocabulary holds, or is an ancestor, in that row's collection, of one
+  that does. Nothing says which collection such a field draws from, so the
+  concept keeps its row and its ancestors' in every collection that lists it.
+
+(b) was first written for every observed concept, declared field or not. That
+kept, for a concept in two collections, its rows in BOTH even when only an
+excluded field declared the second: the tiered head then named that collection,
+gave the concept's place in it, and showed its ancestor there as a roll-up
+bucket on a kept field (`tests/tier_shared_collection.rs`: `Alloys` on
+`period`). Now a concept held by a field WITH a pick-list keeps rows only in
+collections remaining fields declare, which (a) keeps whole anyway. Three
+things follow:
+
+- *the residual disclosure* is (b) itself: a concept held by a field with no
+  declared collection still keeps its rows, ancestors and the collection's own
+  label row in every collection that lists it, one only an excluded field
+  declares included. Declaring a collection on the field closes it;
+- *an answer the tier alone no longer gives*: hierarchy belongs to the
+  vocabulary, so the full head finds a `period` of bronze under `alloys` when
+  Metals lists bronze there. A tiered head without that row finds nothing under
+  `alloys` and has no such bucket. Through every collection it kept it answers
+  as before;
+- a field whose pick-list IS in the vocabulary but whose records hold a concept
+  from outside every declared collection gets no row for that concept (the
+  value stays in the concept store, without a label or a place in a hierarchy).
+  A field whose declared collection the vocabulary does not hold falls under
+  (b).
 
 Everything else is absent from `concept_catalog.parquet` and
 `concept_labels.parquet`: a collection only excluded fields or excluded models
 use, a collection no field uses, and the unobserved part of a collection no
 remaining field declares. A collection's own `kind = 'collection'` row is
-written only when the collection has a kept concept. `value_ids` loses the ids
-that only a dropped row's collection stated (an observed concept keeps all of
-its ids). A tier that keeps no row writes neither file.
+written only when the collection has a kept concept, so a dropped collection's
+own row goes with it. `value_ids` loses the ids that only a dropped row's
+collection stated (a concept kept under (b) keeps every row, so every id). A
+tier that keeps no row writes neither file.
 
 The surviving rows are **not renumbered**: they keep the `dfs_enter` /
 `dfs_leave` of the full vocabulary. Containment still holds among them, so
 `descendant_or_self_of` and roll-up facets answer on the tiered head as on an
-untiered head of the same records (tested for every concept of a vocabulary,
-kept or cut), and a tiered head layered with a full head of the same vocabulary
-agrees with it on every interval.
+untiered head of the same records wherever no concept is shared with a dropped
+collection (tested for every concept of a vocabulary, kept or cut), and a
+tiered head layered with a full head of the same vocabulary agrees with it on
+every interval. The tighter (b) composes with the layered `concepts` view
+unchanged: a tiered head's rows for a concept are a SUBSET of the full head's
+in the same numbering, which `catalog_bands` takes for agreement, so the stack
+is one band holding the union and answers as the full head; two tiers that
+hold different numbers of a shared concept's rows compose the same way
+(`tests/tier_shared_collection.rs`, `tests/tier_stack.rs`, the latter also
+over HTTP).
 
 What is still present, by rule (b): when a concept the tier's records use also
 sits in a collection that only an excluded field declares, that concept's rows
