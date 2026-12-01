@@ -195,6 +195,14 @@ pub const CONCEPT_LABEL_KINDS: [&str; 5] = ["collection", "pref", "alt", "hidden
 /// a head without it is unchanged, so it needs no `FORMAT_VERSION` bump.
 pub use ros_madair_handlers::text;
 
+/// How a stacked head composes with the layers below it — the manifest's
+/// `compose` declaration and the in-memory composition. Defined in
+/// `ros-madair-handlers` so the query compiler (and through it the browser)
+/// shares it.
+pub use ros_madair_handlers::compose::{
+    compose_resource_tiles, ComposeMode, ComposeScope, ComposeTile, LayerCompose,
+};
+
 // ---------------------------------------------------------------------------
 // Snapshot id derivation (the ONE copy — writer and reader both call it)
 // ---------------------------------------------------------------------------
@@ -311,6 +319,21 @@ pub struct Manifest {
     /// [`DateCoverage`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub date_coverage: Vec<DateCoverage>,
+    /// How this head composes with the layers BELOW it when it is stacked
+    /// ([`LayerCompose`]). Absent = [`ComposeMode::Edit`], the rule every head
+    /// had before the field existed; absent is also skipped in serialization, so
+    /// such a head's manifest bytes and `snapshot_id` are unchanged. Covered by
+    /// the `snapshot_id` like every manifest field. PROVISIONAL
+    /// (`docs/design/layer-composition.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose: Option<LayerCompose>,
+}
+
+impl Manifest {
+    /// How this head composes when stacked (absent = edit).
+    pub fn compose_decl(&self) -> LayerCompose {
+        self.compose.clone().unwrap_or_default()
+    }
 }
 
 /// One `date` / `edtf` field's coverage in the ordered store: how many values the
@@ -716,6 +739,12 @@ pub struct SourceSnapshot {
 pub struct SliceLayer {
     pub dir: String,
     pub artifacts: Vec<ArtifactEntry>,
+    /// How the source this layer was cut from composes with the layers below
+    /// it ([`LayerCompose`]), copied from the source's manifest so the slice
+    /// stacks as its sources did even where no source manifest was carried.
+    /// Absent = edit. Covered by the slice id (it is in the slice manifest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose: Option<LayerCompose>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -747,6 +776,7 @@ mod tests {
                 max_group_count: 500,
             },
             date_coverage: Vec::new(),
+            compose: None,
         };
         let json = serde_json::to_string(&manifest).unwrap();
         assert!(!json.contains("snapshot_id"), "{json}");
@@ -779,6 +809,7 @@ mod tests {
                 max_group_count: 500,
             },
             date_coverage: Vec::new(),
+            compose: None,
         };
         // None → the key never appears, so the manifest bytes (and snapshot_id)
         // are identical to a build that predates the field.
@@ -827,6 +858,7 @@ mod tests {
                 artifacts: vec![],
                 budgets: Budgets { max_result_rows: 1000, max_group_count: 500 },
                 date_coverage: Vec::new(),
+                compose: None,
             }
         }
         // Each layer's id is a digest over its artifact hashes + its own manifest.

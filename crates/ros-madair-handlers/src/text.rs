@@ -23,12 +23,16 @@
 //! | `nodegroup_id` | VARCHAR | the field's nodegroup, or [`DESCRIPTOR_NODEGROUP`] |
 //! | `node_id` | VARCHAR | the field: a string node's id, or [`FIELD_NAME`] / [`FIELD_DESCRIPTION`] |
 //! | `tf` | INTEGER | occurrences of the term in that field of that resource |
-//! | `dl` | INTEGER | the field's length in tokens for that resource |
+//! | `dl` | INTEGER | the field's length in tokens for that resource, over all its tiles |
+//! | `tile_id` | VARCHAR | the tile the posting came from, where a resource can hold several tiles of the nodegroup (cardinality-n, or nested); NULL otherwise and for the descriptors |
 //!
 //! sorted by `(term, resource_id, nodegroup_id, node_id)`, so a term (or a term
 //! prefix) is one contiguous run of rows and a probe prunes on the row-group
-//! min/max of `term`. A resource with several tiles of one nodegroup has ONE
-//! posting per field: `tf` and `dl` are summed over those tiles.
+//! min/max of `term`. Where `tile_id` is set there is one posting per TILE
+//! (`tf` per tile, summed by a reader; `dl` the whole field's), so a stacked
+//! reader can hide one tile's words under a contributing layer; where it is
+//! NULL there is one posting per field. A store written before the column
+//! existed has no `tile_id` and is read as all NULL.
 //!
 //! The Parquet footer's key-value metadata carries [`KV_TOKENIZER`] (the id of
 //! the tokeniser that built the file), [`KV_STATS`] (the corpus statistics

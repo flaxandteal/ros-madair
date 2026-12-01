@@ -890,7 +890,16 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 /// the three `ordered_*.parquet` files and in no other file. What the pin
 /// protects from here on: a change to the tier cuts (or anything else) that
 /// moves an UNTIERED head has to be noticed and explained here.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "4e402cdfba6ec396";
+///
+/// Re-taken a fourth time (`4e402cdfba6ec396` before) on `feat/layer-compose-mode`:
+/// the text postings gained a `tile_id` column (inside the unreleased format
+/// 8), and the postings of a field whose nodegroup is cardinality-n or nested
+/// are now one row per tile, so the `text_*.parquet` files of this corpus
+/// differ. NOT checked file by file against the previous emitter this time;
+/// what was checked is that a head with no text index is byte-identical
+/// (`ros-madair-emit`'s `tier_carriers::untiered_bytes_are_unchanged`, whose pin
+/// did not move).
+const SNAPSHOT_UNTIERED_BEFORE: &str = "76f7d23632eaee23";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

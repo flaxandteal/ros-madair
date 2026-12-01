@@ -21,6 +21,7 @@ const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI
                      [--memory-limit SIZE] \
                      [--vectors-model MODEL_DIR [--vectors-threads N]] \
                      [--text-index] [--text-fields ALIAS,ALIAS...] [--text-all-strings] \
+                     [--compose edit|contribute] \
                      [--tier NAME [--exclude-nodegroup NG]... [--exclude-model GRAPHID]... \
                      [--include-resources IDS_FILE]] \
                      [--owner-name NAME] [--owner-colour HEX] [--as-of RFC3339] \
@@ -366,6 +367,8 @@ fn main() -> ExitCode {
     let mut closed_reasons: Vec<String> = Vec::new();
     let mut closed_friction_reason = false;
     let mut closed_friction_hold = false;
+    // How this head composes when stacked (`manifest.compose`); edit = undeclared.
+    let mut compose = ros_madair_format::ComposeMode::Edit;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -545,6 +548,17 @@ fn main() -> ExitCode {
                 let prior = std::env::var("ROS_MADAIR_EMIT_TEXT_FIELDS").unwrap_or_default();
                 std::env::set_var("ROS_MADAIR_EMIT_TEXT_FIELDS", format!("{prior},*"));
             }
+            "--compose" => {
+                i += 1;
+                compose = match args.get(i).map(String::as_str) {
+                    Some("edit") => ros_madair_format::ComposeMode::Edit,
+                    Some("contribute") => ros_madair_format::ComposeMode::Contribute,
+                    other => {
+                        eprintln!("--compose expects edit|contribute, got {other:?}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+            }
             "--memory-limit" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -672,7 +686,7 @@ fn main() -> ExitCode {
         }
         std::ops::ControlFlow::Continue(())
     };
-    match ros_madair_emit::emit_parquet_with_progress(
+    match ros_madair_emit::emit_parquet_composing(
         &positional[0],
         &positional[1],
         &base_uri,
@@ -681,6 +695,7 @@ fn main() -> ExitCode {
         tier.as_ref(),
         provenance.as_ref(),
         layer.as_ref(),
+        compose,
         &mut on_progress,
     ) {
         Ok(summaries) => {

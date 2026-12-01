@@ -8,7 +8,9 @@ What it covers: `Compiler.compile` with a `text` filter, `Compiler.compileSearch
 `TextIndex` (`viewSql`, `footerSql`, `addFooters`, `gaps`, `refusal`, `require`, `stats`),
 `Compiler.compileFacets` / `FacetPlan.sql` / `FacetPlan.assemble`, `Compiler.quantizeOrdered`
 (with its format 8 `end`), date `range` / `before` / `after` conditions,
-`conceptLabelsViewSql`, `tokenize`, `textTokenizerId`.
+`conceptLabelsViewSql`, `tokenize`, `textTokenizerId`, and `LayerStack` (`prepareSql`,
+`viewsSql`: every layered view of the structured stores, by each layer's declared mode) with
+`TextIndex`'s `compose` / `tileIdSql` / `setTileId` / `prepareSql`.
 
 | file | |
 |---|---|
@@ -61,6 +63,7 @@ included: 3 to 9 extra requests per search here, where the registered name
 | `aat2` | `aat` + `labels-aat/overlay-synonyms` | | a labels-only overlay: one preferred label replaced, 556 hidden labels added |
 | `mixed` | `mixed-base` | 7.0 MiB | 20,000 Sites and 40 Parishes with a concept hierarchy labelled in English and Irish, dates (`built`, full days; `dated`, an `edtf` field of years, months, days, approximate years, 25-year intervals, seasons, open starts, open ends and a few unreadable sets), links and a text index on `title`: every facet kind on one corpus |
 | `mixed2` | `mixed-base` + `mixed-overlay` | | 200 Sites re-emitted, 50 added |
+| `mixed2c` | `mixed-base` + `mixed-overlay-contrib` | | the same overlay emitted `--compose contribute`: composed by tile (`docs/design/layer-composition.md`) |
 | `mixed-gap` | `mixed-base` + `mixed-overlay-notext` | | the same overlay emitted without a text index |
 | `mixed-notes` | `mixed-base` + `mixed-overlay-notes` | | the same overlay with `notes` indexed too, over a base that indexes `title` only |
 
@@ -92,6 +95,7 @@ python3 -I bench/wasm-browser/gen_mixed.py $WORK/mixed-input
 E=target/release/ros-madair-emit
 $E $WORK/mixed-input/base    $WORK/mixed-base           --base-uri https://example.org/ --text-fields title
 $E $WORK/mixed-input/overlay $WORK/mixed-overlay        --base-uri https://example.org/ --text-fields title
+$E $WORK/mixed-input/overlay $WORK/mixed-overlay-contrib --base-uri https://example.org/ --text-fields title --compose contribute
 $E $WORK/mixed-input/overlay $WORK/mixed-overlay-notext --base-uri https://example.org/
 $E $WORK/mixed-input/overlay $WORK/mixed-overlay-notes  --base-uri https://example.org/ --text-fields title,notes
 
@@ -143,11 +147,55 @@ text store lacks (`searchGaps` / `textGaps` in the page, `unindexed_fields` / `t
 natively) must be the same list. A case's `expect` adds what it is there to show (a refusal and
 what it says, gaps, two languages, a particular label).
 
-The page composes `text_index` and `concept_labels` with the package. For the other views of a
-two-layer dataset it uses its own port of the native reader's `shadow_set_union` /
-`shadow_set_union_under`, because the package has no export for them; and it reads the topmost
-layer's concept catalogue, which is only right because the two mixed layers' catalogues are
-identical.
+The page composes every layered view with the package: the structured stores with
+`LayerStack`, `text_index` with `TextIndex`, `concept_labels` with `conceptLabelsViewSql`, each
+given the layer's `compose` block (`run.mjs` reads it from the layer's `manifest.json` into
+`site.json`). (Until the fourth pass the page carried its own port of the native reader's
+`shadow_set_union` / `shadow_set_union_under` for the structured stores.) It still reads the
+topmost layer's concept catalogue, which is only right because the two mixed layers' catalogues
+are identical: the catalogue banding of the native reader is not SQL text and is not exported.
+
+## Results, fourth pass: layers that declare how they compose
+
+`results/layer-compose/`, on `feat/layer-compose-mode`. Heads re-emitted with this branch's
+emitter (the text stores gain `tile_id`), under `rm-bench-data/layer-compose/wasm/`; the AAT
+head is the third pass's. Same browser, duckdb-wasm 1.33.1-dev57.0 (DuckDB v1.5.4), range reads,
+registered names. Package: `ros_madair_wasm_bg.wasm` 2,015,497 bytes.
+
+| run | what | cases agreeing with native |
+|---|---|--:|
+| `results-layer-compose` | the 78 cases of the third pass, with every layered view now built by `LayerStack`; and the 22 `mixed+overlay/` cases again over `mixed2c`, whose overlay is contributing | 100 of 100 |
+
+What a contributing overlay costs here, the first (cold) run of a case, requests and KB
+(`mixed+overlay/` against `mixed+contributing overlay/`, the same overlay data):
+
+| case | edit overlay | contributing overlay |
+|---|--:|--:|
+| open | 86, 212 | 86, 212 |
+| concept facet, all Sites | 35, 704 | 16, 5239 |
+| ordered facet (date boundaries) | 38, 800 | 19, 6313 |
+| link facet (parish, top 10) | 37, 736 | 16, 5312 |
+| concept facet + text filter | 10, 544 | 14, 1165 |
+| 4 facets + text AND concept filter | 24, 836 | 34, 3659 |
+| date range, overlap | 6, 144 | 9, 510 |
+| date in one year | 5, 128 | 7, 207 |
+| search, 2 terms | 5, 450 | 7, 478 |
+| all 22 cases, bytes | 8.5 MB | 47.8 MB |
+| all 22 cases, warm ms | 835 | 915 |
+
+A contributing layer makes each scan of the base read the base store's tile-id column to
+anti-join it, and that column (a unique UUID per row) is most of `tiles_*.parquet` in this head:
+the unfiltered facets fetch that file whole. The warm times are about equal. See
+`docs/design/layer-composition.md`, "What it costs".
+
+What the new cases show: a page that builds its views from `LayerStack.viewsSql` and
+`TextIndex.viewSql`, passing each layer's `manifest.compose`, answers a stack with a
+contributing overlay as `DuckReader::open_layers` does — ids, ranked hits and scores, every
+facet kind, the date conditions. What they do not show: the mixed overlay restates its tiles
+under the base's tile ids, so the contributing stack's ANSWERS equal the edit stack's (the
+statements differ: tile-keyed anti-joins); a contributing overlay that appends tiles under new
+ids, and one with nested cardinality-1 nodegroups (`prepareSql` not empty), are covered by the
+native tests (`crates/ros-madair-duck/tests/layer_composition.rs`) and not in a browser.
 
 ## Results, third pass: format 8 (dates as intervals)
 

@@ -63,7 +63,12 @@ const layers = Object.fromEntries(layerNames.map(l => [l, fs.readdirSync(path.jo
 const datasets = Object.fromEntries(Object.entries(spec.datasets).map(([k, d]) => [k, {
   ...d, graphFiles: fs.readdirSync(path.join(SITE, 'graphs', d.graphs)).filter(f => f.endsWith('.json')).sort(),
 }]));
-fs.writeFileSync(path.join(SITE, 'site.json'), JSON.stringify({ datasets, layers, metadataCache: !args['no-metadata-cache'], files: FILES, http: HTTP, entryUniverse: !!args['entry-universe'] }));
+// Each layer's composition declaration (`manifest.compose`; absent = edit).
+const compose = Object.fromEntries(layerNames.map(l => {
+  const m = path.join(SITE, 'heads', l, 'manifest.json');
+  return [l, fs.existsSync(m) ? (JSON.parse(fs.readFileSync(m, 'utf8')).compose ?? null) : null];
+}));
+fs.writeFileSync(path.join(SITE, 'site.json'), JSON.stringify({ datasets, layers, compose, metadataCache: !args['no-metadata-cache'], files: FILES, http: HTTP, entryUniverse: !!args['entry-universe'] }));
 fs.copyFileSync(path.join(HERE, 'page', 'index.html'), path.join(SITE, 'index.html'));
 try { fs.unlinkSync(path.join(SITE, 'duckdb')); } catch { /* not there yet */ }
 fs.symlinkSync(path.join(DUCKDB_PKG, 'dist'), path.join(SITE, 'duckdb'));

@@ -36,10 +36,12 @@
 //!
 //! # Multi-writer nodegroups
 //!
-//! Layer precedence is per `(resource, nodegroup)`: where two layers hold a
-//! tile for one pair the upper replaces the lower whole
-//! (`docs/design/layer-composition.md`). A consumer whose rule is "each field
-//! group has one writer" can check it:
+//! Where two layers hold a tile for one `(resource, nodegroup)` pair, the
+//! upper composes with the lower as it DECLARES (`manifest.compose`): an edit
+//! layer (the default) replaces the lower one's tiles for the pair whole, a
+//! contributing layer adds to them by tile
+//! (`docs/design/layer-composition.md`, `ros_madair_compile::layering`). A
+//! consumer whose rule is "each field group has one writer" can check it:
 //! [`multi_writer_nodegroups`](DuckReader::multi_writer_nodegroups) lists the
 //! nodegroups for which that happens, and
 //! [`require_single_writer`](DuckReader::require_single_writer) makes any an
@@ -139,7 +141,7 @@ pub(crate) fn register_layers(
 ) -> Result<(), DuckError> {
     for (rank, src) in tiles {
         conn.execute_batch(&format!(
-            "CREATE VIEW {LAYER_TILES}{rank} AS SELECT resource_id, nodegroup_id FROM {src};"
+            "CREATE VIEW {LAYER_TILES}{rank} AS SELECT * FROM {src};"
         ))?;
     }
     if !resources.is_empty() {
@@ -151,6 +153,27 @@ pub(crate) fn register_layers(
         conn.execute_batch(&format!("CREATE VIEW {RESOURCES_ALL} AS {all};"))?;
     }
     Ok(())
+}
+
+/// The view over ONE layer's own tiles (unshadowed), by rank.
+pub(crate) fn layer_tiles_view(rank: usize) -> String {
+    format!("{LAYER_TILES}{rank}")
+}
+
+/// The ranks of the layers whose tiles were registered, ascending.
+pub(crate) fn tile_ranks(conn: &Connection) -> Vec<usize> {
+    let Ok(mut stmt) = conn.prepare(&format!(
+        "SELECT view_name FROM duckdb_views() WHERE starts_with(view_name, '{LAYER_TILES}')"
+    )) else {
+        return Vec::new();
+    };
+    let Ok(names) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    let mut ranks: Vec<usize> =
+        names.flatten().filter_map(|n| n[LAYER_TILES.len()..].parse().ok()).collect();
+    ranks.sort_unstable();
+    ranks
 }
 
 /// A nodegroup that more than one layer writes for the same resource.
@@ -309,17 +332,7 @@ impl DuckReader {
             )
             .unwrap_or(false);
         if !cached {
-            let mut ranks: Vec<usize> = {
-                let mut stmt = self.conn.prepare(&format!(
-                    "SELECT view_name FROM duckdb_views() WHERE starts_with(view_name, '{LAYER_TILES}')"
-                ))?;
-                let names = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                names
-                    .flatten()
-                    .filter_map(|n| n[LAYER_TILES.len()..].parse().ok())
-                    .collect()
-            };
-            ranks.sort_unstable();
+            let ranks = tile_ranks(&self.conn);
             let sql = match ranks.as_slice() {
                 [] | [_] => format!(
                     "CREATE TEMP TABLE {MULTI_WRITER_TABLE} AS \
@@ -397,7 +410,8 @@ impl DuckReader {
             .join("; ");
         Err(DuckError::Compile(format!(
             "open_layers: more than one layer writes the same nodegroup of a resource \
-             (the upper layer replaces the lower one's tiles whole): {list}"
+             (an edit layer replaces the lower one's tiles whole; a contributing \
+             layer adds to them by tile): {list}"
         )))
     }
 }

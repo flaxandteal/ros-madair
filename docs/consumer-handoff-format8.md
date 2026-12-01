@@ -255,6 +255,65 @@ larger requests than native DuckDB with httpfs makes for the same statement (13 
 is ONE request of one block: nothing is read for the closed rows, whose row groups are all
 pruned on `q_lo` / `q_hi`, and the open rows' row group is found by `open_ends`.
 
+## Added inside format 8 after the first format 8 heads: how a layer composes
+
+`FORMAT_VERSION` is still 8 (unreleased). These are every on-disk and manifest change of
+`feat/layer-compose-mode`; design, cases and limits are in `docs/design/layer-composition.md`.
+The declaration is **provisional**: it may change before a release relies on it.
+
+| where | change | who is affected |
+|---|---|---|
+| `manifest.json` | optional `compose: {"mode": "contribute", "single_nodegroups": […], "single_nested_nodegroups": […]}`. Written only by `--compose contribute`; absent = edit (today's rule). Covered by `snapshot_id` | a head emitted without the flag has the same manifest bytes as before |
+| `text_<graphid>.parquet` | new last column `tile_id VARCHAR`. Set for a posting of a field whose nodegroup is cardinality-n or nested under a parent nodegroup, and then there is **one posting per (term, resource, field, tile)**, `tf` per tile; NULL (one posting per field, as before) for a top-level cardinality-1 nodegroup and for the descriptors | **every head with a text index gets new `text_*.parquet` bytes and a new `snapshot_id` on re-emit.** A head without a text index is byte-identical |
+| slice `manifest.json` | optional `layers[i].compose`, the source layer's block. Absent = edit. Covered by the slice id | a slice of undeclared layers is unchanged |
+| every other store | unchanged | |
+
+What a consumer does:
+
+- **Nothing, to keep today's behaviour.** Undeclared layers compose exactly as before, with one
+  exception that is a behaviour change and not a format change: the native free function
+  `hydrate_layers` now composes by the layers' declarations like the query views. For a stack of
+  undeclared layers it therefore renders the topmost layer's tiles of a nodegroup, where it used
+  to render the union of the layers' tiles (alizarin's composition). To keep the union, emit the
+  upper layer with `--compose contribute`.
+- **To have an overlay ADD to the layers below** (alizarin's `composeResourceLayers` result at
+  read time): emit it with `--compose contribute`. Re-emit the layers BELOW it with this
+  emitter too if they have a text index: without the `tile_id` column their text is hidden by
+  `(resource, nodegroup)` under the contributing layer, as under an edit layer.
+- **Own SQL over `text_*.parquet`**: a field can now have several rows per (term, resource) —
+  one per tile. Sum `tf` over them (`GROUP BY resource_id, nodegroup_id, node_id`); `dl` is the
+  same on each. `SELECT DISTINCT resource_id` filters need no change.
+- **The wasm package** has a new class, `LayerStack(layersJson)`: `prepareSql` (a JSON array of
+  statements to run first, usually `[]`) and `viewsSql` (the `CREATE VIEW` statements for
+  `tiles`, `edges`, `edges_rev`, `concept_index`, `ordered_index`, `grid`, `resources`). A page
+  with more than one layer no longer writes those views itself, and must not if any layer may
+  be contributing. Each layer object takes `compose` (the layer's `manifest.compose`, verbatim
+  or absent). `TextIndex` takes the same `compose` key and has `tileIdSql(i)` (one row:
+  `has_column`, `any_set`) / `setTileId(i, hasColumn, anySet)` (run once per layer with a text
+  store, before `viewSql` and before compiling a search) and `prepareSql`. A page that
+  passes no `compose` gets the edit views it always got.
+- **A reader or package built before this** ignores `compose` and composes a contributing layer
+  as an edit layer, silently. Do not mix.
+
+Cost, measured (`rm-bench-data/layer-compose/`, a machine under other load; see the design
+note for what was not measured):
+
+- a head with no text index: byte-identical;
+- `text_<graphid>.parquet`: +0.03% where every text field is in a top-level cardinality-1
+  nodegroup (Zipf corpus, 9.71M postings: 69,536,855 → 69,557,660 bytes); about 5.7 bytes per
+  posting where a tile id is written — +79% of the text store if every posting has one;
+- text queries: no measurable change unless a store has tile ids set or a layer contributes;
+  then the ranked search sums postings per field, +35–40% on a term with tens of thousands of
+  postings (27.5 → 38.3 ms); the `Text` filter is unchanged;
+- a contributing overlay against an edit overlay of the same data (1M-edge corpus, 1000
+  Buildings overlaid): counts and facets 0.5 to 9 ms slower (bbox count 8.4 → 11.3 ms; concept
+  facet over all Buildings 27.9 → 31.2 ms); the per-resource tile read the same.
+- **in a browser, a contributing overlay costs bytes**: every scan of a lower layer's store
+  also reads its tile-id column, the least compressible one. On the 7 MB mixed head (Chromium,
+  range reads, cold): an unfiltered concept facet 704 KB → 5,239 KB, a date range 144 KB →
+  510 KB, a ranked search 450 KB → 478 KB; open is unchanged (86 requests, 212 KB). If the
+  overlay only ever needs alizarin's result and bytes matter, compose before emit instead.
+
 ## Checklist
 
 1. Re-emit with the format 8 binary; read its stderr for unindexed values. Compare

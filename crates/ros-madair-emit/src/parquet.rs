@@ -2091,6 +2091,72 @@ pub fn emit_parquet_with_progress(
     layer: Option<&ros_madair_format::LayerPairing>,
     on_progress: &mut dyn FnMut(crate::EmitProgress) -> std::ops::ControlFlow<()>,
 ) -> Result<Vec<ParquetModelSummary>, EmitError> {
+    emit_parquet_composing(
+        data_dir,
+        out_dir,
+        base_uri,
+        registry,
+        config_by_graph,
+        tier,
+        provenance,
+        layer,
+        ros_madair_format::ComposeMode::Edit,
+        on_progress,
+    )
+}
+
+/// The cardinality-1 nodegroups of `graphs`, as a contributing head declares
+/// them (`manifest.compose`): those with no parent nodegroup, and those with
+/// one. A nodegroup with no stated cardinality is cardinality-1, as alizarin's
+/// `unify_cardinality_one_tiles` reads it. `excluded` (the tier's field cut) is
+/// left out: the head holds no tile of those, and their ids are not its to name.
+pub fn compose_declaration<'a>(
+    mode: ros_madair_format::ComposeMode,
+    graphs: impl IntoIterator<Item = &'a StaticGraph>,
+    excluded: &std::collections::HashSet<String>,
+) -> Option<ros_madair_format::LayerCompose> {
+    if mode == ros_madair_format::ComposeMode::Edit {
+        return None;
+    }
+    let mut top = std::collections::BTreeSet::new();
+    let mut nested = std::collections::BTreeSet::new();
+    for graph in graphs {
+        for ng in graph.nodegroups_slice() {
+            if ng.cardinality.as_deref() == Some("n") || excluded.contains(&ng.nodegroupid) {
+                continue;
+            }
+            if ng.parentnodegroup_id.as_deref().is_some_and(|p| !p.is_empty()) {
+                nested.insert(ng.nodegroupid.clone());
+            } else {
+                top.insert(ng.nodegroupid.clone());
+            }
+        }
+    }
+    Some(ros_madair_format::LayerCompose {
+        mode,
+        single_nodegroups: top.into_iter().collect(),
+        single_nested_nodegroups: nested.into_iter().collect(),
+    })
+}
+
+/// [`emit_parquet_with_progress`] for a head that declares how it composes
+/// when stacked (`manifest.compose`, CLI `--compose`). `Edit` writes nothing
+/// and is exactly [`emit_parquet_with_progress`]; `Contribute` records the mode
+/// and the emitted models' cardinality-1 nodegroups ([`compose_declaration`]).
+/// The data files do not depend on the mode.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_parquet_composing(
+    data_dir: &str,
+    out_dir: &str,
+    base_uri: &str,
+    registry: &ExtensionTypeRegistry,
+    config_by_graph: &HashMap<String, ClusterConfig>,
+    tier: Option<&TierFilter>,
+    provenance: Option<&ros_madair_format::ProvenanceManifest>,
+    layer: Option<&ros_madair_format::LayerPairing>,
+    compose: ros_madair_format::ComposeMode,
+    on_progress: &mut dyn FnMut(crate::EmitProgress) -> std::ops::ControlFlow<()>,
+) -> Result<Vec<ParquetModelSummary>, EmitError> {
     let empty_ngs = std::collections::HashSet::new();
     let data_dir = Path::new(data_dir);
     let out = Path::new(out_dir);
@@ -2510,6 +2576,14 @@ pub fn emit_parquet_with_progress(
             max_group_count: 500,
         },
         date_coverage,
+        // How this head composes when stacked. `Edit` → None → skipped → no id
+        // change; a contributing head names its cardinality-1 nodegroups, minus
+        // the tier's field cut.
+        compose: compose_declaration(
+            compose,
+            models.iter().map(|m| &m.graph),
+            exclude_ngs,
+        ),
     };
     manifest.snapshot_id = ros_madair_format::snapshot_id(
         &manifest.artifacts,
