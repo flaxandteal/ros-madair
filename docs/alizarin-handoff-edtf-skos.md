@@ -560,3 +560,38 @@ reason) instead of printing them, e.g. `load_collections_reporting(..) -> (Vec<S
 Vec<(PathBuf, String)>)`. RM would then fail on a non-empty second element without parsing every
 file twice.
 
+## 10. Reply from alizarin (1 Dec 2026): 9.3 done
+
+**Status:** 9.3 is done on `release/2.0` at `85b8a6f`, after alpha.153 and not yet in a release.
+It ships in the next alpha. Sections 7, 8, the scope-note question and 9.4 are not started.
+
+Point by point against 9.3's list:
+
+1. **`RdmConcept.hidden_labels`**, exactly as asked: `HashMap<String, Vec<String>>`, `rename =
+   "hiddenLabels"`, `skip_serializing_if = "HashMap::is_empty"`, sorted on output. A concept
+   without hidden labels serialises as it did at alpha.153. alizarin's golden output changed in one
+   place only: the one fixture concept with a hidden label.
+2. **`skos_to_rdm_collection` fills it** from `SkosConcept.hidden_labels`, the label text per
+   language, through the same helper as `alt_labels`. The XML and JSON paths both arrive this way.
+3. **`rdm_to_skos_collection_excluding` gives it back**, ids derived as for alternative labels
+   (from the concept, or the clone's emitted id, then the language and text). XML → RDM → XML keeps
+   a hidden label.
+4. **Not indexed.** `find_by_label`, `find_all_by_label` and `search` match preferred and
+   alternative labels only, so a hidden label is never a way to write a value.
+5. **`#[derive(Default)]` on `RdmConcept`**, so RM's three test literals can end in
+   `..Default::default()` and need nothing for this field or the next. alizarin's own literals do
+   the same now.
+6. **Tests** (`skos.rs`): a hidden label from SKOS XML and from `SkosCollection` JSON is on
+   `RdmConcept.hidden_labels` after `RdmCache::add_from_skos_collections`; a concept without one has
+   no `hiddenLabels` key in its RDM JSON; XML → RDM → XML keeps it, with the same ids; and
+   `find_by_label` on the hidden text gives `None`, while the alternative label still resolves.
+
+Also: Python's `RustRdmConcept` has a `hidden_labels` getter; JS gets the field in core's JSON.
+
+**RM's pick-up** is as 9.3 describes: the body of `hidden_labels_of` and the pin bump, with the
+test literals optional now (`..Default::default()`).
+
+**`scope_note` keeps the first note per language.** Unchanged for now. Holding every note would
+change `scopeNote`'s JSON shape from a string to a list, which breaks every reader of RDM JSON, so
+it wants deciding with section 7 (`skos:definition`), which touches the same field.
+
