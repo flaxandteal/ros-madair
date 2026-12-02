@@ -398,17 +398,23 @@ impl std::fmt::Display for EmitOutOfMemory {
 
 impl std::error::Error for EmitOutOfMemory {}
 
-/// A limit to suggest in place of `current`: four times it, at least 2 GB, and
-/// at least half as much again as a sorted write of the measured rows needs.
+/// A limit to suggest in place of `current`: half as much again as a sorted
+/// write of the measured rows needs, where they were measured, else four times
+/// the current one; never less than double it. Rounded to a size one would type.
 fn suggest_limit(current: &str, rows: Option<(u64, u64)>) -> String {
-    let next = parse_size(current)
-        .map(|b| b.saturating_mul(4))
-        .unwrap_or(0)
-        .max(2_000_000_000);
-    let need = rows
-        .map(|(n, w)| sorted_copy_floor(w, n) * 3 / 2)
-        .unwrap_or(0);
-    format!("{}GB", next.max(need).div_ceil(1_000_000_000))
+    const MB: u64 = 1_000_000;
+    let current = parse_size(current).unwrap_or(0);
+    let target = match rows {
+        Some((n, w)) => sorted_copy_floor(w, n) * 3 / 2,
+        None => current.saturating_mul(4).max(1000 * MB),
+    }
+    .max(current.saturating_mul(2));
+    if target < 1000 * MB {
+        format!("{}MB", target.div_ceil(256 * MB) * 256)
+    } else {
+        // 1,024 MB to the "GB", so four times 512MB reads 2GB and not 3GB.
+        format!("{}GB", target.div_ceil(1024 * MB))
+    }
 }
 
 /// DuckDB's out-of-memory failures. A statement's carries the `Out of Memory
@@ -643,6 +649,19 @@ mod tests {
     }
 
     #[test]
+    fn the_suggested_limit_follows_what_was_measured() {
+        // Measured rows: half as much again as the floor (223 MB -> 335 -> 512MB).
+        assert_eq!(suggest_limit("128MB", Some((76_760, 1665))), "512MB");
+        assert_eq!(suggest_limit("512MB", Some((1_000_000, 1300))), "2GB");
+        // Nothing measured: four times the limit, at least 1 GB.
+        assert_eq!(suggest_limit("512MB", None), "2GB");
+        assert_eq!(suggest_limit("6MB", None), "1GB");
+        assert_eq!(suggest_limit("2GB", None), "8GB");
+        // Never less than double, even when the estimate says it should fit.
+        assert_eq!(suggest_limit("2GB", Some((10, 100))), "4GB");
+    }
+
+    #[test]
     fn wide_rows_get_fewer_threads() {
         let mb = 1_000_000u64;
         // Edge-like rows: the stage's setting stands.
@@ -681,7 +700,7 @@ mod tests {
             "out of memory writing the tiles",
             "512MB (the default)",
             "retried at 2 threads",
-            "--memory-limit 3GB",
+            "--memory-limit 2GB",
             "1000000 rows averaging 1300 bytes",
             "about 862 MB at 2 threads",
             MEMORY_LIMIT_ENV,
