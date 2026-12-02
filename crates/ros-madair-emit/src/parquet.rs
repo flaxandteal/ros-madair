@@ -1591,10 +1591,10 @@ impl TileStage {
         // The tile row is the emitter's widest (`data`, with the render cache in
         // it): its sorted write is given as many workers as that width allows
         // (`memory::threads_for_rows`). One extra read of the column to know.
-        let tile_row_bytes = crate::memory::mean_row_bytes(
+        let tile_rows = crate::memory::wide_rows(
             &self.conn,
             &format!(
-                "SELECT avg(strlen(data) + coalesce(strlen(descriptor_name), 0)) \
+                "SELECT count(*), avg(strlen(data) + coalesce(strlen(descriptor_name), 0)) \
                  FROM stage WHERE model_slug = '{slug_lit}'"
             ),
             // five ids as strings, the fixed columns, and the row format's overhead
@@ -1642,7 +1642,7 @@ impl TileStage {
                      TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                     path.display()
                 ),
-                tile_row_bytes,
+                tile_rows,
             )?;
             (path.display().to_string(), path.display().to_string(), 0)
         };
@@ -1755,10 +1755,10 @@ impl TileStage {
         let resources_path = sibling("resources");
         // The entry table and the grid carry the render columns: wide rows too.
         let render_width = |table: &str| {
-            crate::memory::mean_row_bytes(
+            crate::memory::wide_rows(
                 &self.conn,
                 &format!(
-                    "SELECT avg(coalesce(strlen(descriptor), 0) + coalesce(strlen(geo_descriptor), 0) \
+                    "SELECT count(*), avg(coalesce(strlen(descriptor), 0) + coalesce(strlen(geo_descriptor), 0) \
                      + coalesce(strlen(render_summary), 0) + coalesce(strlen(render_fields), 0)) \
                      FROM {table} WHERE model_slug = '{slug_lit}'"
                 ),

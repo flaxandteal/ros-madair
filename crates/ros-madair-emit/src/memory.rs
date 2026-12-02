@@ -158,9 +158,11 @@ pub fn sorted_copy_bytes_per_thread(row_bytes: u64) -> u64 {
     2 * SORT_BATCH_ROWS * row_bytes.max(1) * 5 / 4
 }
 
-/// The limit a sorted `COPY` of rows of `row_bytes` needs at the 2-thread floor.
-pub fn sorted_copy_floor(row_bytes: u64) -> u64 {
-    BASE_BYTES + 2 * sorted_copy_bytes_per_thread(row_bytes)
+/// The limit a sorted `COPY` of `rows` rows of `row_bytes` needs at the
+/// 2-thread floor: four batches' worth, or the whole store if it is smaller.
+pub fn sorted_copy_floor(row_bytes: u64, rows: u64) -> u64 {
+    let held = rows.min(4 * SORT_BATCH_ROWS);
+    BASE_BYTES + held * row_bytes.max(1) * 5 / 4
 }
 
 /// The worker count for a sorted `COPY` of rows averaging `row_bytes` under a
@@ -306,7 +308,7 @@ pub struct EmitOutOfMemory {
     pub memory_limit: String,
     /// Whether that limit was the default.
     pub memory_limit_is_default: bool,
-    /// DuckDB worker threads when it failed.
+    /// DuckDB worker threads the statement was first run with.
     pub threads: Option<usize>,
     /// Whether the statement was retried at 2 threads before giving up.
     pub retried_at_two_threads: bool,
@@ -317,9 +319,9 @@ pub struct EmitOutOfMemory {
     /// Whether DuckDB ran out of spill space (`max_temp_directory_size`)
     /// rather than of memory.
     pub temp_space_exhausted: bool,
-    /// The mean row width of the store being written, where the emitter
-    /// measured it (the wide stores: tiles, entry table, grid).
-    pub row_bytes: Option<u64>,
+    /// The row count and mean row width of the store being written, where the
+    /// emitter measured them (the wide stores: tiles, entry table, grid).
+    pub rows: Option<(u64, u64)>,
     /// The first line of DuckDB's own error.
     pub detail: String,
 }
@@ -366,15 +368,15 @@ impl std::fmt::Display for EmitOutOfMemory {
                 stage = self.stage,
                 limit = self.memory_limit,
                 dir = self.temp_dir,
-                suggest = suggest_limit(&self.memory_limit, self.row_bytes),
+                suggest = suggest_limit(&self.memory_limit, self.rows),
             )?;
-            if let Some(w) = self.row_bytes {
+            if let Some((rows, w)) = self.rows {
                 write!(
                     f,
-                    " (this store's rows average {w} bytes, and writing them sorted takes about \
-                     {} MB at 2 threads; --no-render-cache and --partition-by-nodegroup make \
-                     tile rows and sorts smaller)",
-                    sorted_copy_floor(w) / 1_000_000
+                    " (this store has {rows} rows averaging {w} bytes, and writing them sorted \
+                     takes about {} MB at 2 threads; --no-render-cache and \
+                     --partition-by-nodegroup make tile rows and sorts smaller)",
+                    sorted_copy_floor(w, rows) / 1_000_000
                 )?;
             }
             if self.temp_dir_ram_backed {
@@ -397,13 +399,15 @@ impl std::fmt::Display for EmitOutOfMemory {
 impl std::error::Error for EmitOutOfMemory {}
 
 /// A limit to suggest in place of `current`: four times it, at least 2 GB, and
-/// at least half as much again as a sorted write of `row_bytes` rows needs.
-fn suggest_limit(current: &str, row_bytes: Option<u64>) -> String {
+/// at least half as much again as a sorted write of the measured rows needs.
+fn suggest_limit(current: &str, rows: Option<(u64, u64)>) -> String {
     let next = parse_size(current)
         .map(|b| b.saturating_mul(4))
         .unwrap_or(0)
         .max(2_000_000_000);
-    let need = row_bytes.map(|w| sorted_copy_floor(w) * 3 / 2).unwrap_or(0);
+    let need = rows
+        .map(|(n, w)| sorted_copy_floor(w, n) * 3 / 2)
+        .unwrap_or(0);
     format!("{}GB", next.max(need).div_ceil(1_000_000_000))
 }
 
@@ -454,7 +458,13 @@ fn current_limit(conn: &Connection) -> Option<u64> {
     .and_then(|s| parse_size(&s))
 }
 
-fn out_of_memory(conn: &Connection, stage: &str, msg: &str, retried: bool) -> EmitOutOfMemory {
+fn out_of_memory(
+    conn: &Connection,
+    stage: &str,
+    msg: &str,
+    threads: Option<usize>,
+    retried: bool,
+) -> EmitOutOfMemory {
     let settings = StageSettings::from_env();
     let temp_dir: String = conn
         .query_row("SELECT current_setting('temp_directory')", [], |r| r.get(0))
@@ -463,12 +473,12 @@ fn out_of_memory(conn: &Connection, stage: &str, msg: &str, retried: bool) -> Em
         stage: stage.to_string(),
         memory_limit: settings.memory_limit,
         memory_limit_is_default: settings.memory_limit_is_default,
-        threads: current_threads(conn),
+        threads,
         retried_at_two_threads: retried,
         temp_dir_ram_backed: is_ram_backed(Path::new(&temp_dir)),
         temp_dir,
         temp_space_exhausted: is_temp_exhausted(msg),
-        row_bytes: None,
+        rows: None,
         detail: oom_line(msg),
     }
 }
@@ -497,7 +507,7 @@ pub(crate) fn run_with(
     }
     let threads = current_threads(conn);
     if is_temp_exhausted(&first) || threads.is_none_or(|t| t <= 2) {
-        return Err(Box::new(out_of_memory(conn, stage, &first, false)));
+        return Err(Box::new(out_of_memory(conn, stage, &first, threads, false)));
     }
     let threads = threads.unwrap_or(2);
     eprintln!(
@@ -510,7 +520,7 @@ pub(crate) fn run_with(
     let retried = conn.execute_batch(sql).map_err(|e| e.to_string());
     let failure = retried.err().map(|msg| -> EmitError {
         if is_oom(&msg) {
-            Box::new(out_of_memory(conn, stage, &msg, true))
+            Box::new(out_of_memory(conn, stage, &msg, Some(threads), true))
         } else {
             format!("duckdb {stage}, retried at 2 threads: {msg}").into()
         }
@@ -526,7 +536,7 @@ pub(crate) fn run(conn: &Connection, stage: &str, sql: &str) -> Result<(), EmitE
     run_with(conn, stage, sql, &|| {})
 }
 
-/// [`run`] for a sorted `COPY` of a store whose rows average `row_bytes`: run
+/// [`run`] for a sorted `COPY` of a store of `rows` rows averaging `row_bytes`: run
 /// with [`threads_for_rows`] workers (never more than the stage's setting),
 /// then put the setting back. An out-of-memory failure carries the row width,
 /// so the message can say what the write needs.
@@ -534,7 +544,7 @@ pub(crate) fn run_wide(
     conn: &Connection,
     stage: &str,
     sql: &str,
-    row_bytes: u64,
+    (rows, row_bytes): (u64, u64),
 ) -> Result<(), EmitError> {
     let configured = current_threads(conn);
     let fitted = match (configured, current_limit(conn)) {
@@ -547,7 +557,7 @@ pub(crate) fn run_wide(
     }
     let result = run(conn, stage, sql).map_err(|e| match e.downcast::<EmitOutOfMemory>() {
         Ok(mut oom) => {
-            oom.row_bytes = Some(row_bytes);
+            oom.rows = Some((rows, row_bytes));
             oom as EmitError
         }
         Err(other) => other,
@@ -559,15 +569,19 @@ pub(crate) fn run_wide(
     result
 }
 
-/// The mean row width of a wide store, from `sql` (one row, one number: the
-/// mean bytes of its variable-width columns) plus `fixed` for the rest.
-pub(crate) fn mean_row_bytes(conn: &Connection, sql: &str, fixed: u64) -> u64 {
-    let mean: f64 = conn
-        .query_row(sql, [], |r| r.get::<_, Option<f64>>(0))
-        .ok()
-        .flatten()
-        .unwrap_or(0.0);
-    fixed + mean.max(0.0) as u64
+/// The row count and mean row width of a wide store, from `sql` (one row:
+/// `count(*)`, then the mean bytes of its variable-width columns) plus `fixed`
+/// bytes for the rest of the row.
+pub(crate) fn wide_rows(conn: &Connection, sql: &str, fixed: u64) -> (u64, u64) {
+    let (rows, mean) = conn
+        .query_row(sql, [], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<f64>>(1)?))
+        })
+        .unwrap_or((0, None));
+    (
+        rows.max(0) as u64,
+        fixed + mean.unwrap_or(0.0).max(0.0) as u64,
+    )
 }
 
 /// Turn a raw DuckDB out-of-memory error that escaped [`run`] (the ingest's
@@ -591,7 +605,7 @@ pub(crate) fn explain(e: EmitError, stage: &str, scratch: &Path) -> EmitError {
         temp_dir: scratch.display().to_string(),
         temp_dir_ram_backed: is_ram_backed(scratch),
         temp_space_exhausted: is_temp_exhausted(&msg),
-        row_bytes: None,
+        rows: None,
         detail: oom_line(&msg),
     })
 }
@@ -641,7 +655,10 @@ mod tests {
         // Never below the 2-thread floor, never above the setting.
         assert_eq!(threads_for_rows(64 * mb, 100_000, 16), 2);
         assert_eq!(threads_for_rows(64_000 * mb, 10, 3), 3);
-        assert_eq!(sorted_copy_floor(1024) / mb, 693);
+        // The floor is four batches' worth, or the whole store if smaller
+        // (measured: 76,760 rows of 1,665 bytes fit in 256 MB and not in 192).
+        assert_eq!(sorted_copy_floor(1024, 2_000_000) / mb, 693);
+        assert_eq!(sorted_copy_floor(1665, 76_760) / mb, 223);
     }
 
     #[test]
@@ -655,7 +672,7 @@ mod tests {
             temp_dir: "/dev/shm/out/.rmstage".into(),
             temp_dir_ram_backed: true,
             temp_space_exhausted: false,
-            row_bytes: Some(1300),
+            rows: Some((1_000_000, 1300)),
             detail: "Out of Memory Error: could not allocate block".into(),
         };
         let s = e.to_string();
@@ -665,7 +682,7 @@ mod tests {
             "512MB (the default)",
             "retried at 2 threads",
             "--memory-limit 3GB",
-            "rows average 1300 bytes",
+            "1000000 rows averaging 1300 bytes",
             "about 862 MB at 2 threads",
             MEMORY_LIMIT_ENV,
             "/dev/shm/out/.rmstage",
