@@ -794,6 +794,10 @@ pub struct DuckReader {
     /// [`entry_table_is_universe`](Self::entry_table_is_universe). Empty for the
     /// glob openers (no manifest read: never).
     entry_universe: facet::EntryUniverse,
+    /// Whether the stack's link cut has anything to cut (`layers`, "Links into
+    /// an excluded model"): some layer holds records of a model a tier of the
+    /// stack excludes. Never for a single head or a glob-opened reader.
+    link_cut: bool,
 }
 
 /// Where DuckDB's spatial extension comes from. `json` is statically bundled
@@ -966,6 +970,7 @@ impl DuckReader {
             layer_compose: Vec::new(),
             date_coverage: Vec::new(),
             entry_universe: facet::EntryUniverse::default(),
+            link_cut: false,
         })
     }
 
@@ -1072,6 +1077,8 @@ impl DuckReader {
                 entry_table: (!s.resources.is_empty()).then(|| url_src(&s.resources, false)),
                 ..facet::EntryLayerSource::head(Some(&head.manifest))
             }]),
+            // A single head holds no record of a model its own tier excludes.
+            link_cut: false,
         })
     }
 
@@ -1224,6 +1231,7 @@ impl DuckReader {
             &excluded_nodegroups,
         )?;
         layers::register_layers(&conn, &tiles, &resources)?;
+        let link_cut = layers::register_link_cut(&conn, has_resources)?;
         let summary = summary::LayerSummaries::load(&conn, &summaries)?;
         let text = text::TextState::register(
             &conn,
@@ -1267,6 +1275,7 @@ impl DuckReader {
                     .collect(),
             ),
             layer_compose: heads.iter().map(|h| h.manifest.compose_decl()).collect(),
+            link_cut,
         })
     }
 
@@ -1715,7 +1724,7 @@ impl DuckReader {
         if !self.has_grid {
             return Ok(None);
         }
-        Ok(self
+        let summary = self
             .conn
             .query_row(
                 "SELECT render_summary FROM grid WHERE resource_id = ? LIMIT 1",
@@ -1723,7 +1732,8 @@ impl DuckReader {
                 |r| r.get::<_, Option<String>>(0),
             )
             .ok()
-            .flatten())
+            .flatten();
+        self.cut_render_summary(summary)
     }
 
     /// Attach a concept catalog (the `concept_catalog.parquet` projected from
@@ -2052,6 +2062,9 @@ impl DuckReader {
             &excluded_nodegroups,
         )?;
         layers::register_layers(&conn, &tile_layers, &resource_layers)?;
+        // The link cut of a tiered stack: before the summaries load and before
+        // anything reads the edge views.
+        let link_cut = layers::register_link_cut(&conn, has_resources)?;
         // Relationship summaries: one per layer, concatenated with the layer index
         // (never merged). Loaded AFTER the verify gate above, so a signed layer's
         // summary is only ever read once its bytes have been checked against the
@@ -2106,7 +2119,23 @@ impl DuckReader {
                 facet::EntryUniverse::of(entry_layers)
             },
             layer_compose,
+            link_cut,
         })
+    }
+
+    /// Load DuckDB's `spatial` extension into this OPEN reader, from `source`,
+    /// and return whether `ST_Intersects` is now available. The layered openers
+    /// load no extension (no network call at open), so a `Bbox` on a reader
+    /// they return compiles to the coarse bounding-box overlap — a superset —
+    /// and a negated `Bbox` is refused; after a successful load both are
+    /// answered exactly, as the glob openers answer them. Best-effort, like
+    /// [`open_with`](Self::open_with): `Auto` needs the network (or an
+    /// already-installed extension), `OfflineDir` a local binary, and a failed
+    /// load leaves the reader as it was (`false`).
+    pub fn load_spatial(&mut self, source: SpatialSource) -> bool {
+        configure_spatial(&self.conn, &source);
+        self.spatial = probe_spatial(&self.conn);
+        self.spatial
     }
 
     /// Whether some layer above the base is a contributing one, so a
@@ -2400,6 +2429,8 @@ impl DuckReader {
         })?;
         for row in rows {
             let (id, descriptor, geo_descriptor, summary, fields) = row?;
+            // The stack's link cut: no title of a record of an excluded model.
+            let summary = self.cut_render_summary(summary)?;
             out.entry(id)
                 .or_insert((descriptor, geo_descriptor, summary, fields));
         }
@@ -2674,7 +2705,11 @@ impl DuckReader {
             ));
         }
         if !by_layer {
-            return Ok(tiles.into_iter().map(|(_, t)| t).collect());
+            let mut tiles: Vec<StaticTile> = tiles.into_iter().map(|(_, t)| t).collect();
+            // The stack's link cut (`layers`): no value naming a record of an
+            // excluded model, whichever layer the tile came from.
+            self.cut_tile_links(&mut tiles)?;
+            return Ok(tiles);
         }
         let edit = ros_madair_format::LayerCompose::default();
         let mut stack: Vec<(&ros_madair_format::LayerCompose, Vec<StaticTile>)> = ranks
@@ -2686,7 +2721,9 @@ impl DuckReader {
                 stack[i].1.push(tile);
             }
         }
-        Ok(compose_static_tiles(uuid, stack))
+        let mut tiles = compose_static_tiles(uuid, stack);
+        self.cut_tile_links(&mut tiles)?;
+        Ok(tiles)
     }
 
     /// Hydrate a resource to a display JSON tree from Parquet: tiles from the

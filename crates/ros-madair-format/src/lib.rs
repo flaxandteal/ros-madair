@@ -402,6 +402,20 @@ pub struct TierManifest {
     pub exclude_nodegroups: Vec<String>,
     #[serde(default)]
     pub exclude_models: Vec<String>,
+    /// The emitter cut the LINKS INTO the excluded models: a kept link field
+    /// holds no value whose target was known, at emit, to be a record of a
+    /// model in `exclude_models` — the target was a record of the emitter's
+    /// input, or every target model the field declares is excluded. Their ids
+    /// are then in no store of the head. A link whose target's model could not
+    /// be established (a record outside the input, under a field that declares
+    /// no target models or a kept one) is NOT cut.
+    ///
+    /// Absent (`false`) on a head emitted before the rule, which may still
+    /// hold such ids in kept link fields: re-emit it. Additive: a reader that
+    /// ignores the marker is as safe as one that reads it, the data being
+    /// absent. Written only for a tier that excludes a model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub links_cut: bool,
 }
 
 /// Owner-declared provenance & currency metadata for one emitted head.

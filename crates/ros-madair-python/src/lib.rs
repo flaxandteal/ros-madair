@@ -14,7 +14,8 @@
 //!
 //! ```python
 //! g = ros_madair.Graph(open("Group.json").read())
-//! r = ros_madair.Reader("/path/to/snapshot")   # its tiles_*/edges_*/concept_catalog
+//! r = ros_madair.Reader("/path/to/snapshot")   # gated: version, integrity, tier
+//! r = ros_madair.Reader([base, overlay])       # a stack, base first
 //! ids  = r.resolve(ir_json, g)                     # matching resource ids
 //! n    = r.count(ir_json, g)                       # COUNT(*)
 //! tree = r.hydrate(uuid, g)                        # schema-shaped JSON tree
@@ -35,23 +36,72 @@
 //!
 //! # What it covers, and what it does not (format 8)
 //!
-//! The surface is five calls: `Graph(json)`, `Reader(dir)`, `Reader.resolve` /
-//! `count` (the whole `Query` IR as JSON, so every leaf the compiler knows —
-//! `concept`, `range`, `before`, `after`, `text`, `has_link`, `bbox`, `all` /
-//! `any` / `not`, … — is reachable), `Reader.resource_tiles` and
-//! `Reader.hydrate`. Checked against a format 8 head by `tests/smoke.py`.
+//! The surface is `Graph(json)`, `Reader(layers, pinned_signers=None)`,
+//! `Reader.layer_trust()`, `Reader.resolve` / `count` (the whole `Query` IR as
+//! JSON, so every leaf the compiler knows — `concept`, `range`, `before`,
+//! `after`, `text`, `has_link`, `bbox`, `all` / `any` / `not`, … — is
+//! reachable), `Reader.resource_tiles` and `Reader.hydrate`. Checked against
+//! format 8 heads by `tests/smoke.py`.
+//!
+//! # The gate
+//!
+//! `Reader` opens through `DuckReader::open_layers_with_policy`, the gated
+//! opener every other reader uses. `layers` is one directory or a list of them,
+//! base first (an upper layer composes with the lower ones as its manifest
+//! declares); an entry may be the root of an offline slice. Each layer is
+//! judged once at open:
+//!
+//! - **FORMAT_VERSION**: a layer emitted at another format version is refused
+//!   ("re-emit the snapshot"), not opened and failed later inside the SQL;
+//! - **integrity**: for a SIGNED head (one with an `attestations.json`) every
+//!   file the manifest lists is re-hashed, an unlisted data file is refused and
+//!   the signature is checked: a head altered since it was signed does not
+//!   open, under any policy. An UNSIGNED head is not judged for integrity (with
+//!   no signature its manifest is evidence of nothing); it opens as
+//!   `"unsigned"` under the default policy, and removing a head's signature
+//!   therefore downgrades it to that — which is what the strict policy is for;
+//! - **trust policy**: with `pinned_signers=None` the policy is the permissive
+//!   default (only a proven tamper is fatal; unsigned and manifest-less
+//!   directories open). With a list of public keys (`z6Mk…` multibase, as
+//!   `ros-madair-emit pubkey` prints them) it is `TrustPolicy::strict`: every
+//!   layer must be signed by one of them, and an unsigned layer, a layer with no
+//!   manifest, and an offline slice are refused. An empty list refuses
+//!   everything;
+//! - **tiers**: the union of the layers' `manifest.tier` applies. A query on a
+//!   field in an excluded nodegroup, or addressed to an excluded model, raises
+//!   `ValueError` naming it (`denied: … out of scope for this tier`);
+//!   `resource_tiles` / `hydrate` return no tile of an excluded nodegroup and
+//!   refuse a record of an excluded model, also when a full layer of the stack
+//!   holds it.
+//!
+//! `layer_trust()` reports what the open established, one entry per layer.
+//!
+//! ## What changed for a caller of the earlier, ungated `Reader(dir)`
+//!
+//! - A directory with no `tiles_*.parquet` in it, a format 7 head, and a signed
+//!   head whose files do not match its manifest now raise at construction.
+//! - A directory WITHOUT a `manifest.json` still opens under the default policy
+//!   (ungated, as before; `layer_trust()` says `"manifest": "missing"`).
+//! - **`bbox`**: unchanged in what it returns. The earlier reader tried to
+//!   install and load DuckDB's `spatial` extension from the network at open
+//!   and, where that worked, answered a `bbox` exactly (`ST_Intersects` on the
+//!   geometry); where it did not, by the coarse overlap of bounding boxes — a
+//!   superset — and refused a NEGATED `bbox`. `open_layers` never loads
+//!   `spatial` (it makes no network call), which alone would have made every
+//!   `bbox` coarse and every negated `bbox` an error. `Reader` therefore still
+//!   makes the same best-effort attempt after the gated open
+//!   (`DuckReader::load_spatial`), so a machine that answered exactly before
+//!   answers exactly now, and an offline one answers coarse, as before.
+//! - The stores beside the tiles are all registered (edges and reverse edges,
+//!   concept and ordered stores, the entry table, the grid, the vocabulary
+//!   labels, the text index, the relationship summary), not only the edges and
+//!   the catalogue: a `grid_box` leaf, for one, now compiles.
 //!
 //! Not covered — none of it is a compile break, all of it is absent surface:
 //!
-//! - **No gate.** `Reader(dir)` opens `dir/tiles_*.parquet` with
-//!   `DuckReader::open` (a glob): no FORMAT_VERSION check, no integrity or
-//!   signature check, no trust policy. A format 7 head opens; a query that
-//!   touches a store whose layout changed then fails inside the SQL, not with
-//!   "re-emit the snapshot".
-//! - **Tiers.** The manifest's `tier` is not read, so a field or model a tiered
-//!   head excludes is not refused by name (the data is absent all the same).
-//! - **Layers and slices.** One directory only: no base + overlay stack, no
-//!   offline slice opened by its root.
+//! - **Remote heads.** Local directories only (`open_http*` is not exposed).
+//! - **Slice device pins.** A strict policy accepts no offline slice (there is
+//!   no way to pin a device key from Python).
 //! - **Dates.** `range` / `before` / `after` take day-number keys; there is no
 //!   quantiser here (use alizarin's `quantize_edtf`) and no `date_coverage` /
 //!   `date_qualifiers`.
@@ -71,7 +121,7 @@ use pyo3::prelude::*;
 
 use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
-use ros_madair_duck::DuckReader;
+use ros_madair_duck::{DuckReader, HeadTrust, ManifestStatus, SignerKey, SpatialSource, TrustPolicy};
 use ros_madair_handlers::HandlerDecl;
 use ros_madair_query::Query;
 
@@ -140,10 +190,10 @@ impl Graph {
     }
 }
 
-/// A Parquet snapshot reader: opens the tile-row Parquet (plus `edges_*.parquet`
-/// and `concept_catalog.parquet` when present) under `dir`, and answers the
-/// `Query` IR + hydrates through `ros-madair-duck`. `unsendable`: it holds a
-/// DuckDB connection, accessed from the calling thread.
+/// A reader over one head or a stack of them, opened through the GATED opener
+/// (`DuckReader::open_layers_with_policy`): format version, integrity, trust
+/// policy and tier exclusions all apply — see the module docs. `unsendable`: it
+/// holds a DuckDB connection, accessed from the calling thread.
 #[pyclass(unsendable)]
 pub struct Reader {
     inner: DuckReader,
@@ -158,23 +208,93 @@ impl Reader {
     }
 }
 
+/// `layers` as given from Python: one directory (`str` / `os.PathLike`) or a
+/// list of them, base first.
+fn layer_dirs(layers: &Bound<'_, PyAny>) -> PyResult<Vec<PathBuf>> {
+    if let Ok(one) = layers.extract::<PathBuf>() {
+        return Ok(vec![one]);
+    }
+    let dirs: Vec<PathBuf> = layers.extract().map_err(|_| {
+        PyValueError::new_err("layers must be a directory path or a list of directory paths (base first)")
+    })?;
+    if dirs.is_empty() {
+        return Err(PyValueError::new_err("layers is an empty list: give at least one directory"));
+    }
+    Ok(dirs)
+}
+
 #[pymethods]
 impl Reader {
-    /// Open a snapshot directory: `tiles_*.parquet` (required), plus
-    /// `edges_*.parquet` and `concept_catalog.parquet` if they are present.
+    /// Open `layers`: one head directory, or a list of them base first (an
+    /// entry may be an offline slice's root). `pinned_signers=None` opens under
+    /// the permissive policy; a list of `z6Mk…` public keys requires every
+    /// layer to be signed by one of them. Raises `ValueError`, naming the layer
+    /// and the reason, when a layer is of another format version, does not
+    /// match its manifest, or is not accepted by the policy.
     #[new]
-    fn new(dir: String) -> PyResult<Self> {
-        let dir = PathBuf::from(dir);
-        let glob = format!("{}/tiles_*.parquet", dir.display());
-        let mut inner =
-            DuckReader::open(&glob).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let catalog = dir.join("concept_catalog.parquet");
-        if catalog.is_file() {
-            inner = inner
-                .with_catalog(&catalog.to_string_lossy())
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        }
+    #[pyo3(signature = (layers, pinned_signers=None))]
+    fn new(layers: &Bound<'_, PyAny>, pinned_signers: Option<Vec<String>>) -> PyResult<Self> {
+        let dirs = layer_dirs(layers)?;
+        let policy = match pinned_signers {
+            None => TrustPolicy::permissive(),
+            Some(keys) => {
+                let keys = keys
+                    .iter()
+                    .map(|k| {
+                        SignerKey::from_multibase(k).map_err(|e| {
+                            PyValueError::new_err(format!("pinned signer {k:?} is not a public key: {e}"))
+                        })
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                TrustPolicy::strict(keys)
+            }
+        };
+        let refs: Vec<&std::path::Path> = dirs.iter().map(PathBuf::as_path).collect();
+        let mut inner = DuckReader::open_layers_with_policy(&refs, &policy)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        // The earlier (ungated) Reader loaded `spatial` best-effort; keep that,
+        // so a `bbox` is answered as exactly as it was (module docs).
+        inner.load_spatial(SpatialSource::Auto);
         Ok(Reader { inner })
+    }
+
+    /// What the open established about each layer, in stack order, as a JSON
+    /// array of `{source, slice_root, trust, reason, manifest, snapshot_id,
+    /// signers, signer_key_ids}`. `trust` is `"verified"`, `"unsigned"` or
+    /// `"slice"` (a layer that failed never opens); `manifest` is `"present"`,
+    /// `"missing"` or `"unreadable"` — when not present, NEITHER read gate was
+    /// applied to that layer. `signers` are the `z6Mk…` keys whose signatures
+    /// made the layer verified (for a slice: the device keys).
+    fn layer_trust(&self) -> PyResult<String> {
+        let layers: Vec<serde_json::Value> = self
+            .inner
+            .layer_trust()
+            .iter()
+            .map(|t| {
+                let (trust, reason) = match &t.trust {
+                    HeadTrust::Verified { .. } => ("verified", None),
+                    HeadTrust::Unsigned => ("unsigned", None),
+                    HeadTrust::Slice { .. } => ("slice", None),
+                    HeadTrust::Failed { reason } => ("failed", Some(reason.clone())),
+                };
+                let (manifest, why) = match &t.manifest {
+                    ManifestStatus::Present => ("present", None),
+                    ManifestStatus::Missing => ("missing", None),
+                    ManifestStatus::Unreadable(why) => ("unreadable", Some(why.clone())),
+                };
+                serde_json::json!({
+                    "source": t.source,
+                    "slice_root": t.slice_root,
+                    "trust": trust,
+                    "reason": reason.or(why),
+                    "manifest": manifest,
+                    "snapshot_id": t.snapshot_id,
+                    "signers": t.signers.iter().map(|k| k.multibase()).collect::<Vec<_>>(),
+                    "signer_key_ids": t.signer_key_ids(),
+                })
+            })
+            .collect();
+        serde_json::to_string(&layers).map_err(|e| PyValueError::new_err(format!("serialize error: {e}")))
     }
 
     /// Resolve the query IR to the matching resource ids. `manifest_json`

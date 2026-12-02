@@ -1600,8 +1600,19 @@ impl<'a> Lowering<'a> {
                 Ok(Frag::sql(format!("t.resource_id {}", id_list_cond(ids))))
             }
             // The SAME tile stores a value at the node (whatever its datatype).
+            // A link field is read from the edge table, as the record-level
+            // `HasValue` reads it: one edge row per link, and a stack's link cut
+            // (links into a model a tier excludes) applies to the edges.
             Expr::HasValue { path } => {
-                let (node, _) = resolve(graph, path)?;
+                let (node, ng) = resolve(graph, path)?;
+                if self.has_edges && matches!(index_class(node, registry), IndexClass::Link) {
+                    return Ok(Frag::sql(format!(
+                        "t.tileid IN (SELECT src_tile FROM edges \
+                         WHERE src_node = '{}' AND src_nodegroup = '{}')",
+                        sql_lit(&node.nodeid),
+                        sql_lit(&ng)
+                    )));
+                }
                 Ok(Frag::sql(has_value_predicate("t.", &node.nodeid)))
             }
             Expr::OnTile(_) => Err(CompileError(
@@ -2621,8 +2632,18 @@ mod tests {
         assert_eq!(bare(&has("related")).unwrap(), tile_scan(NG_LINK, "n-link"));
         // An unknown path is the usual path error.
         assert!(bare(&has("nope")).unwrap_err().0.contains("unknown path alias 'nope'"));
-        // Inside on_tile: the SAME tile holds the value (correlated on `t`).
+        // Inside on_tile: the SAME tile holds the value (correlated on `t`). A
+        // link field is read from the edge table there too…
         let on_tile = lower(&Expr::OnTile(vec![has("related"), links_to("x")]));
+        assert!(
+            on_tile.contains(
+                "FROM tiles t WHERE t.nodegroup_id = 'ng-link' AND (t.tileid IN (SELECT src_tile FROM edges \
+                 WHERE src_node = 'n-link' AND src_nodegroup = 'ng-link')"
+            ),
+            "{on_tile}"
+        );
+        // …and from the tile row without one, as any other field is.
+        let on_tile = bare(&Expr::OnTile(vec![has("related")])).unwrap();
         assert!(
             on_tile.contains("FROM tiles t WHERE t.nodegroup_id = 'ng-link' AND ((json_extract(t.data, '$.\"n-link\"') IS NOT NULL"),
             "{on_tile}"

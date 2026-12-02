@@ -101,10 +101,16 @@ row stay in the player head, so the excluded record's id (`66000000-…-01`) and
 person 1 has a handler are in the files (run: a scan of a player head emitted with the fixture's
 own flags finds that id in `tiles_b1…`, `edges_b1…`, `redges_b1…`). No name or text of the excluded model is
 there, and `crates/ros-madair-mcp/tests/scene.rs` scans for names only. Whether a link into an
-excluded model should be cut with it is a design question for the tier, not decided here. The
-review site's player head adds `--exclude-nodegroup b1600000-…` so that nothing of the excluded
-model is in its files, and says so (`build_site.py`); its absence scan covers ids as well as
-names, in the raw bytes and in the decoded Parquet rows.
+excluded model should be cut with it was a design question for the tier, not decided here.
+
+**Decided since, and built** (`fix/tier-link-cut`; `docs/design/llm-query-resolution.md`, "Links
+into an excluded model are cut"): the tier removes a kept link field's values whose target is
+known to be a record of an excluded model. Person / Handler declares the Informant model as its
+only target, so the field is emptied whole, its tiles are dropped and `tier-graph` removes the
+node. The review site's player head no longer adds `--exclude-nodegroup b1600000-…` (it did, so
+that nothing of the excluded model was in its files): the fixture's own tier flags are now
+enough, and `build_site.py` says so. Its absence scan covers ids as well as names, in the raw
+bytes and in the decoded Parquet rows, and was re-run on a head built that way.
 
 ## Gaps, plainly
 

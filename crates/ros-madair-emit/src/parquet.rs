@@ -2029,6 +2029,9 @@ ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 ///   resources (the insurer's covered book) are emitted; a model listed in
 ///   `exclude_models` is skipped wholesale. A record that is cut is not a title
 ///   source for a kept record's link cache.
+/// - **link cut** (follows `exclude_models`): a kept link field's values whose
+///   target is known to be a record of an excluded model are removed, and a
+///   tile left with no value is dropped — see [`crate::tiercut`].
 ///
 /// Both reach the VOCABULARY: `concept_catalog.parquet` and
 /// `concept_labels.parquet` hold only the collections the remaining fields
@@ -2232,6 +2235,41 @@ pub fn emit_parquet_composing(
         .enumerate()
         .map(|(i, m)| (m.graph.graphid.as_str(), i))
         .collect();
+    // The LINK cut (`crate::tiercut`, "Links into an excluded model"): what each
+    // model's link fields are under the tier, and — read here, before anything is
+    // written — which records of the input belong to a model the tier excludes.
+    // One extra pass over the business data, only for a tier that excludes a
+    // model.
+    let link_models: Vec<crate::tiercut::ModelLinkCut> = models
+        .iter()
+        .map(|m| match tier {
+            Some(t) => crate::tiercut::ModelLinkCut::of(&m.graph, t, registry),
+            None => Default::default(),
+        })
+        .collect();
+    // The nodegroups the head neither lists nor numbers: the field cut, plus
+    // those the link cut leaves with no field (`ModelLinkCut::emptied_nodegroups`).
+    let unlisted_ngs: std::collections::HashSet<String> = exclude_ngs
+        .iter()
+        .chain(link_models.iter().flat_map(|m| m.emptied_nodegroups.iter()))
+        .cloned()
+        .collect();
+    let mut link_cut = crate::tiercut::LinkCut::default();
+    if let Some(t) = tier.filter(|t| !t.exclude_models.is_empty()) {
+        for path in crate::input::business_data_files(data_dir)? {
+            let file = fs::File::open(&path)?;
+            let _ = alizarin_core::stream_business_data_resources(file, |_offset, bytes| {
+                if let Ok(r) = alizarin_core::parse_business_data_resource_bytes(bytes) {
+                    link_cut.observe(
+                        t,
+                        &r.resourceinstance.graph_id,
+                        &r.resourceinstance.resourceinstanceid,
+                    );
+                }
+                Ok(())
+            });
+        }
+    }
 
     // Per-model config + nodegroup DFS intervals, computed once. A graph with no
     // explicit config gets the default; `ROS_MADAIR_EMIT_PARTITION_BY_NODEGROUP`
@@ -2285,14 +2323,14 @@ pub fn emit_parquet_composing(
     let ng_intervals: Vec<HashMap<String, (i64, i64)>> = models
         .iter()
         .map(|m| {
-            if exclude_ngs.is_empty() {
+            if unlisted_ngs.is_empty() {
                 return nodegroup_dfs_intervals(m.graph.nodegroups_slice());
             }
             let remaining: Vec<StaticNodegroup> = m
                 .graph
                 .nodegroups_slice()
                 .iter()
-                .filter(|ng| !exclude_ngs.contains(ng.nodegroupid.as_str()))
+                .filter(|ng| !unlisted_ngs.contains(ng.nodegroupid.as_str()))
                 .cloned()
                 .collect();
             nodegroup_dfs_intervals(&remaining)
@@ -2340,15 +2378,24 @@ pub fn emit_parquet_composing(
                 if let Ok(mut r) = alizarin_core::parse_business_data_resource_bytes(bytes) {
                     // The tier's ROW cut applies here too: a record the tier does
                     // not carry is not a title source, so a kept link to it
-                    // resolves to nothing in `__cache` / `render_summary` (the
-                    // link's target id stays — it is the kept field's value).
+                    // resolves to nothing in `__cache` / `render_summary`. (A
+                    // link to a record of an EXCLUDED MODEL is cut altogether,
+                    // below; the id of a record dropped by `include_resources`
+                    // stays, as the kept field's value.)
                     if tier.is_some_and(|t| !t.carries(&r)) {
                         return Ok(());
                     }
                     // …and the FIELD cut: a title rendered from an excluded field
                     // is not a title source either.
                     match by_graph.get(r.resourceinstance.graph_id.as_str()) {
-                        Some(&gi) => descriptor_cuts[gi].apply(&mut r),
+                        Some(&gi) => {
+                            descriptor_cuts[gi].apply(&mut r);
+                            // …and the LINK cut: a title rendered from a link
+                            // into an excluded model is not one either.
+                            if let Some(t) = tier {
+                                link_cut.apply(&link_models[gi], &mut r, &models[gi].graph, t, registry);
+                            }
+                        }
                         // A record whose model was not loaded cannot be judged
                         // against the tier at all (is its model excluded? does
                         // its title draw on an excluded field?), so in a TIERED
@@ -2392,6 +2439,13 @@ pub fn emit_parquet_composing(
                 // anything reads it (entry table, tile rows, grid, text index,
                 // cluster key) — see `crate::tiercut`.
                 descriptor_cuts[gi].apply(&mut r);
+                // The link cut: values of a kept link field whose target is a
+                // record of an excluded model are removed from the record before
+                // any store is written from it (tile `data`, edges, the cache, the
+                // render columns, the text index, the relationship summary).
+                if let Some(t) = tier {
+                    link_cut.apply(&link_models[gi], &mut r, &models[gi].graph, t, registry);
+                }
                 // PASS 2: fill `r.cache` (__cache) with each linked target's title +
                 // descriptors from the pass-1 summary registry. enrich/recompute are
                 // OFF — we only want the cache (hydrate re-derives descriptors from
@@ -2571,6 +2625,10 @@ pub fn emit_parquet_composing(
             ros_madair_format::TierManifest {
                 name: t.name.clone(),
                 exclude_nodegroups,
+                // Links into the excluded models were cut where the target's
+                // model was known (`crate::tiercut`). Not set for a tier that
+                // excludes no model, whose bytes this rule does not touch.
+                links_cut: !exclude_models.is_empty(),
                 exclude_models,
             }
         }),
@@ -2597,7 +2655,7 @@ pub fn emit_parquet_composing(
         compose: compose_declaration(
             compose,
             models.iter().map(|m| &m.graph),
-            exclude_ngs,
+            &unlisted_ngs,
         ),
     };
     manifest.snapshot_id = ros_madair_format::snapshot_id(

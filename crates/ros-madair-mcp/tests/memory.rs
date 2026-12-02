@@ -376,7 +376,7 @@ fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
         // A record of the excluded model, by id; a new one of that model.
         (json!({"facts": [{"about": informant(1), "set": {"cover": "tinker"}}]}), denied_model.as_str()),
         (json!({"facts": [{"about": {"new": {"model": "informant", "name": "Grey Tam"}}, "set": {"cover": "tinker"}}]}), denied_model.as_str()),
-        // A link to the excluded record, by the id a `scene` shows as unreadable, and by its name.
+        // A link to the excluded record, by its id and by its name.
         (json!({"facts": [{"about": person(2), "set": {"handler": informant(1)}}]}), "not a record these layers let you read"),
         (json!({"facts": [{"about": person(2), "set": {"handler": "Sable Wren"}}]}), "not a record these layers let you read"),
     ] {
@@ -390,8 +390,8 @@ fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
     let hidden = refused(&mut s, json!({"facts": [{"about": person(2), "set": {"handler": informant(1)}}]}));
     assert_eq!(gone.replace("99999999-0000-4000-8000-000000000001", "X"), hidden.replace(&informant(1), "X"));
     // A fact on the record that links to the excluded one: its name is restated
-    // in the overlay, the excluded target stays an unreadable id, and nothing
-    // withheld is in any answer or in the overlay's own files.
+    // in the overlay, the link to the excluded target is not shown (it is cut),
+    // and nothing withheld is in any answer or in the overlay's own files.
     let v = remember(&mut s, json!({"facts": [{"about": person(1), "set": {"epithet": "the Landlord"}, "note": "what the ferrymen call him"}]}));
     assert_eq!(v["remembered"][0]["name"], "Brannoc Reed", "{v}");
     let scan = |v: &Value| {
@@ -413,7 +413,9 @@ fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
     let sc = ok(&s, "scene", json!({"about": "the Landlord"}));
     let e = &sc["entities"][0];
     assert_eq!(e["id"], person(1), "{sc}");
-    assert_eq!(group(e, "links", "handler")["to"], json!([{"id": informant(1), "unreadable": true}]), "{sc}");
+    // The link into the excluded model is cut, with the memory layer on top too.
+    assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "handler"), "{sc}");
+    assert!(!sc.to_string().contains(&informant(1)), "{sc}");
     assert!(e["fields"].get("secret_notes").is_none(), "{sc}");
     // Both, in the order of their tiles; the remembered tile's id is of the
     // layer's own (random) namespace, so which comes first is not fixed.
