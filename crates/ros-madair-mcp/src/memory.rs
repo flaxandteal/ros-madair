@@ -760,6 +760,190 @@ pub fn unwritable(datatype: &str) -> Option<&'static str> {
     }
 }
 
+// ------------------------------------------- the field list and the text cap
+
+/// The limit for a record's NAME while the text cap is on, unless
+/// `--memory-name-cap` says otherwise.
+pub const NAME_CAP: usize = 60;
+/// Characters of a field's own description the field list carries.
+const FIELD_NOTE_CHARS: usize = 48;
+/// Target models of a link field the field list names before it writes `…`.
+const FIELD_TARGETS: usize = 5;
+
+/// Whether `field` of `model` holds the record's display NAME (as against a
+/// note). Told two ways, in this order:
+///
+/// 1. the model's descriptor function says so: a function of the graph with
+///    `descriptor_types.name` whose `string_template` has a `<Node Name>`
+///    placeholder equal to the field's node name;
+/// 2. the model has no such function (the name arrives already rendered in
+///    the data, as in the Cairn models): the string field whose alias is
+///    exactly `name`.
+///
+/// Only a `string` field can be one.
+pub fn is_name_field(model: &crate::session::Model, field: &crate::session::Field) -> bool {
+    if field.datatype != "string" {
+        return false;
+    }
+    let mut templates = model
+        .graph
+        .functions_x_graphs
+        .iter()
+        .flatten()
+        .filter_map(|f| f.config.get("descriptor_types")?.get("name")?.get("string_template")?.as_str())
+        .peekable();
+    if templates.peek().is_none() {
+        return field.alias == "name";
+    }
+    templates.any(|t| t.split('<').skip(1).filter_map(|rest| rest.split_once('>')).any(|(name, _)| name == field.name))
+}
+
+/// The EXPERIMENTAL text cap (`--memory-text-cap`), as `remember` applies it.
+///
+/// **Capped at `text`:** the value given in `"set"` for a `string` field that
+/// is not a name field; a fact's `"note"`; a new record's `"description"`.
+/// **Capped at `name`** (longer, so that names stay writable): a new record's
+/// `"name"`, and the value of a name field ([`is_name_field`]).
+/// **Not capped,** because they name something that exists and are not
+/// stored as text: a value in `"entry"` (it picks an entry), a vocabulary
+/// term or a record name given for a term or link field, a date, a tile id.
+/// **Not covered:** strings inside a GeoJSON Feature's `properties`.
+/// Lengths are counted in characters, after trimming.
+#[derive(Debug, Clone, Copy)]
+pub struct TextCap {
+    pub text: usize,
+    pub name: usize,
+}
+
+impl TextCap {
+    pub fn of(s: &Session) -> Option<TextCap> {
+        s.memory_text_cap.map(|text| TextCap { text, name: s.memory_name_cap.max(text) })
+    }
+
+    /// The refusal for `text` at `path` when it is over the cap for its kind
+    /// (`what`: how the refusal calls the thing; `name`: whether it is a name).
+    fn check(&self, path: &str, what: &str, text: &str, name: bool) -> Result<(), String> {
+        let n = text.trim().chars().count();
+        if name {
+            return if n <= self.name {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{path}: {what} is {n} characters long and a name may be at most {} here (--memory-name-cap; experimental). Give the record a short name and put the rest into its fields. Nothing was written",
+                    self.name
+                ))
+            };
+        }
+        if n <= self.text {
+            return Ok(());
+        }
+        Err(format!(
+            "{path}: {what} is {n} characters of free text and this server takes at most {} (--memory-text-cap; experimental). Do not shorten the prose: put what it says into STRUCTURED fields instead (a date, a number, true/false, a vocabulary term, a link to a record; make a new record for a new person, place, thing or event and link it). `overview` lists every model's fields under \"memory\".\"fields\". A record's name may be up to {} characters. Nothing was written",
+            self.text, self.name
+        ))
+    }
+
+    pub fn to_json(self) -> Value {
+        json!({
+            "experimental": true,
+            "free_text_chars": self.text,
+            "name_chars": self.name,
+            "note": "`remember` refuses longer text in a text field, a \"note\" or a new record's \"description\"; a record's name has the longer limit. Record what you learn in structured fields (dates, numbers, true/false, terms, links, new records)."
+        })
+    }
+}
+
+/// How the field list calls a datatype (its legend says so).
+fn short_type(datatype: &str) -> &str {
+    match datatype {
+        "string" => "text",
+        "boolean" => "bool",
+        "edtf" => "date",
+        "concept" => "term",
+        "concept-list" | "reference" => "terms",
+        "resource-instance" => "link",
+        "resource-instance-list" => "links",
+        "geojson-feature-collection" => "geo",
+        other => other,
+    }
+}
+
+/// Every readable model's fields, compactly, for `overview` on a server with
+/// a memory directory (`--memory-fields`, on unless turned off): per field
+/// its alias, datatype, whether the record holds one or several, whether
+/// `remember` writes it, what a link points at, and the first words of the
+/// model's own description of it.
+///
+/// **The tier:** a model some layer's tier excludes is not listed
+/// (`Session::denied_model`), a field of an excluded nodegroup is not listed
+/// (`Session::denied`), and an excluded model is not named as a link's target.
+pub fn field_list(s: &Session) -> Value {
+    let mut models = Map::new();
+    for (m, model) in s.models.iter().enumerate() {
+        if s.denied_model(m).is_some() {
+            continue;
+        }
+        // Fields of one field group are shown together: set together they
+        // make one entry.
+        let mut groups: Vec<(String, Vec<&crate::session::Field>)> = Vec::new();
+        for f in model.fields.iter().filter(|f| f.datatype != "semantic" && s.denied(f).is_none()) {
+            let Some(ng) = f.nodegroup.clone() else { continue };
+            match groups.iter_mut().find(|g| g.0 == ng) {
+                Some(g) => g.1.push(f),
+                None => groups.push((ng, vec![f])),
+            }
+        }
+        let one = |f: &crate::session::Field, many: bool| -> String {
+            let mut text = format!("{} {}", f.reference, short_type(&f.datatype));
+            if many {
+                text.push('+');
+            }
+            if unwritable(&f.datatype).is_some() {
+                text.push('!');
+            }
+            let targets: Vec<&str> = f
+                .target_models
+                .iter()
+                .filter_map(|g| s.model_index(g))
+                .filter(|i| s.denied_model(*i).is_none())
+                .map(|i| s.models[i].name.as_str())
+                .collect();
+            if !targets.is_empty() {
+                let shown = &targets[..targets.len().min(FIELD_TARGETS)];
+                text.push_str(&format!(" > {}{}", shown.join("|"), if shown.len() < targets.len() { "|…" } else { "" }));
+            }
+            if let Some(d) = &f.description {
+                let d = d.split_whitespace().collect::<Vec<_>>().join(" ");
+                let cut: String = d.chars().take(FIELD_NOTE_CHARS).collect();
+                text.push_str(&format!(" ({cut}{})", if cut.len() < d.len() { "…" } else { "" }));
+            }
+            text
+        };
+        let mut parts: Vec<String> = Vec::new();
+        for (ng, fields) in &groups {
+            let many = model.graph.get_nodegroup_by_id(ng).is_some_and(|n| n.cardinality.as_deref() == Some("n"));
+            if let [f] = fields[..] {
+                parts.push(one(f, many));
+            } else {
+                // The group's own name: its grouping node's alias, when it has one.
+                let name = model.fields.iter().find(|f| f.node_id == *ng && f.datatype == "semantic").map(|f| f.reference.as_str()).unwrap_or("");
+                // Inside a named group the fields go by their bare aliases
+                // where those are what `remember` takes.
+                parts.push(format!(
+                    "{name}{}{{{}}}",
+                    if many { "+" } else { "" },
+                    fields.iter().map(|f| one(f, false)).collect::<Vec<_>>().join("; ")
+                ));
+            }
+        }
+        models.insert(model.name.clone(), json!(parts.join("; ")));
+    }
+    json!({
+        "how_to_read": "per model, the fields `remember` can set, as NAME TYPE. Types: text (string), number, bool, date, term / terms (one / several terms of the field's vocabulary: concept, concept-list), link / links (one / several records: resource-instance, -list; `> Model` says of which kind), geo (GeoJSON geometry). `+` after the type: a record holds SEVERAL of it, and setting it adds one beside the others; no `+`: it holds ONE, and setting it again needs \"replace\": true. `group+{…}`: fields of one entry, set together; with `+` a record holds several such entries. `!`: `remember` cannot write it. (words): the model's own description of the field. `browse` on a model says more.",
+        "models": models,
+    })
+}
+
 /// One fact, planned: its tiles, the remembered tiles it replaces, and what
 /// the answer says of it.
 type Planned = (Vec<Fact>, Vec<String>, Value);
@@ -1273,6 +1457,11 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     if fact.set.is_empty() {
         return Err(format!("{at}: \"set\" is empty: give at least one field and its value"));
     }
+    // The experimental text cap: checked before anything is resolved.
+    let cap = TextCap::of(s);
+    if let (Some(cap), Some(note)) = (cap, &fact.note) {
+        cap.check(&format!("{at}.note"), "the note", note, false)?;
+    }
     // The record.
     let (id, m, header, is_new) = match &fact.about {
         About::Record(about) => match crate::scene::subject_of(s, about)? {
@@ -1301,6 +1490,12 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
             let name = new.name.trim();
             if name.is_empty() {
                 return Err(format!("{at}: a new record needs a name"));
+            }
+            if let Some(cap) = cap {
+                cap.check(&format!("{at}.about.new.name"), "the new record's name", name, true)?;
+                if let Some(d) = &new.description {
+                    cap.check(&format!("{at}.about.new.description"), "the new record's description", d, false)?;
+                }
             }
             let picked = crate::fields::resolve_model_with(&s.models, &new.model, &format!("{at}.about.new.model"), &s.params, &s.expansion, Some(&s.semantic), &mut resolver.log)
                 .and_then(|p| s.refuse_excluded(p))?;
@@ -1351,6 +1546,10 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         let Some(ng) = field.nodegroup.clone().filter(|_| field.datatype != "semantic") else {
             return Err(format!("{path}: '{}' holds no value ({})", field.reference, unwritable("semantic").unwrap_or_default()));
         };
+        if let (Some(cap), "string", Some(text)) = (cap, field.datatype.as_str(), value.as_str()) {
+            let name = is_name_field(model, field);
+            cap.check(&path, &format!("the value for '{}'", field.reference), text, name)?;
+        }
         let Some((stored, shown)) = stored_value(s, m, f, value, &path, resolver, so_far)? else {
             pending = true;
             continue;

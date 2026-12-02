@@ -227,7 +227,10 @@ fn a_remembered_record_is_found_linked_dated_and_survives_a_restart() {
         assert_eq!(e["description"], "Told by the ferryman.", "{sc}");
         assert_eq!(e["fields"]["kind"], "Meeting", "{sc}");
         assert_eq!(names(&group(e, "links", "participants")["to"]), ["Ysolde Marr", "Dunmor Hale"], "{sc}");
-        assert_eq!(ok(s, "overview", json!({}))["memory"], json!({"facts": 5, "records": 1,
+        let mut memory = ok(s, "overview", json!({}))["memory"].clone();
+        // The field list has its own test.
+        assert!(memory.as_object_mut().unwrap().remove("fields").is_some(), "the field list is on unless turned off");
+        assert_eq!(memory, json!({"facts": 5, "records": 1,
             "note": "your own layer over the base (`remember`). The record counts above include what you remembered; answers mark it \"remembered\".",
             "writable": "every field of every model",
             "unsigned": "the memory layer is not signed (no --memory-key)"}));
@@ -701,4 +704,142 @@ fn remember_over_the_protocol() {
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     let init = handle_line_mut(&mut s, &json!({"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {}}).to_string()).unwrap();
     assert!(init["result"]["instructions"].as_str().unwrap().contains("REMEMBERS"), "{init}");
+}
+
+/// `--memory-fields` (on unless turned off): `overview` lists every readable
+/// model's fields with type, one or several, and what a link points at; a
+/// tiered server lists no excluded model, no field of an excluded nodegroup,
+/// and names no excluded model as a link's target.
+#[test]
+fn overview_lists_every_models_fields_and_the_tier_holds() {
+    let (mut s, _) = gm("mem-fields");
+    let v = ok(&s, "overview", json!({}));
+    let fields = &v["memory"]["fields"];
+    let models = fields["models"].as_object().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(models.keys().map(String::as_str).collect::<Vec<_>>(), ["Event", "Group", "Informant", "Person", "Place", "Rule"], "{fields}");
+    // Every field of the model: alias, type, `+` for a
+    // group a record holds several of, and the target of a link.
+    assert_eq!(
+        models["Person"],
+        "born date+; epithet text+; handler links+ > Informant; label text+; lives_in links+ > Place; member_of links+ > Group; role terms+; secret_notes text+",
+        "{fields}"
+    );
+    assert_eq!(models["Event"], "account text+; kind terms+; label text+; participants links+ > Person; took_place_at links+ > Place; when date+", "{fields}");
+    assert!(fields["how_to_read"].as_str().unwrap().contains("\"replace\": true"), "{fields}");
+    // The instructions say where it is.
+    assert!(ros_madair_mcp::tools::instructions_for(&s).contains("\"memory\".\"fields\""));
+    println!("field list, fixture world (6 models): {} bytes", fields.to_string().len());
+    // Turned off: not in `overview`, not in the instructions; the rest of the block stands.
+    s.memory_fields = false;
+    let off = ok(&s, "overview", json!({}));
+    assert!(off["memory"].get("fields").is_none() && off["memory"]["writable"].is_string(), "{off}");
+    assert!(!ros_madair_mcp::tools::instructions_for(&s).contains("\"memory\".\"fields\""));
+    drop(s);
+
+    // A player's tier: no `Informant` model, no `secret_notes`.
+    let p = player_with(&fixture::scratch("mem-fields-tier"));
+    let v = ok(&p, "overview", json!({}));
+    let fields = &v["memory"]["fields"];
+    let models = fields["models"].as_object().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(models.keys().map(String::as_str).collect::<Vec<_>>(), ["Event", "Group", "Person", "Place", "Rule"], "{fields}");
+    // The link field stays (it is not in an excluded nodegroup) but its
+    // target, an excluded model, is not named.
+    assert_eq!(
+        models["Person"], "born date+; epithet text+; handler links+; label text+; lives_in links+ > Place; member_of links+ > Group; role terms+",
+        "{fields}"
+    );
+    let text = fields.to_string().to_lowercase();
+    for withheld in ["informant", "secret", "cover", "watches", G_INFORMANT, "pedlar", "saltpetre"] {
+        assert!(!text.contains(&withheld.to_lowercase()), "the field list names '{withheld}': {fields}");
+    }
+}
+
+/// `--memory-text-cap` (EXPERIMENTAL; no cap unless given): free text over
+/// the cap is refused, naming the cap and pointing at structured fields;
+/// names keep their own, longer limit; what only NAMES an existing value is
+/// not capped.
+#[test]
+fn the_text_cap_refuses_prose_and_spares_names() {
+    let (mut s, _) = gm("mem-cap");
+    let long = "A ruined tower above the ford, burned in the autumn of 0811.";
+    // No cap unless asked for: prose is taken, and nothing mentions a cap.
+    assert!(s.memory_text_cap.is_none());
+    remember(&mut s, json!({"facts": [{"about": event(1), "set": {"account": long}, "note": "as the warden told it at the ford"}]}));
+    remember(&mut s, json!({"facts": [{"about": person(5), "set": {"epithet": "the Quiet One of Marrow Ford"}}]}));
+    assert!(ok(&s, "overview", json!({}))["memory"].get("text_cap").is_none());
+    assert!(!ros_madair_mcp::tools::instructions_for(&s).contains("TEXT CAP"));
+
+    s.memory_text_cap = Some(10);
+    let cap = ok(&s, "overview", json!({}))["memory"]["text_cap"].clone();
+    assert_eq!((cap["experimental"].clone(), cap["free_text_chars"].clone(), cap["name_chars"].clone()), (json!(true), json!(10), json!(60)), "{cap}");
+    let said = ros_madair_mcp::tools::instructions_for(&s);
+    assert!(said.contains("EXPERIMENTAL TEXT CAP") && said.contains("longer than 10 characters") && said.contains("up to 60"), "{said}");
+
+    // A text field's value: refused with the cap and where to put it instead.
+    let e = refused(&mut s, json!({"facts": [{"about": person(2), "set": {"epithet": "the Warden of the Ford"}}]}));
+    assert!(e.contains("facts[0].set.epithet") && e.contains("22 characters of free text") && e.contains("at most 10"), "{e}");
+    assert!(e.contains("--memory-text-cap; experimental") && e.contains("STRUCTURED fields") && e.contains("\"memory\".\"fields\"") && e.contains("Nothing was written"), "{e}");
+    // At the cap exactly, counted in characters (not bytes) after trimming: taken.
+    let v = remember(&mut s, json!({"facts": [{"about": person(2), "set": {"epithet": "  Súil Ghéar "}, "note": "the smith"}]}));
+    assert_eq!(v["remembered"][0]["tiles"][0]["fields"]["epithet"], "Súil Ghéar", "{v}");
+    // A note and a new record's description are free text too.
+    let e = refused(&mut s, json!({"facts": [{"about": person(3), "set": {"born": "0780"}, "note": "Ysolde said so at the Moot"}]}));
+    assert!(e.contains("facts[0].note: the note is 26 characters of free text"), "{e}");
+    let e = refused(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "The Night Crossing", "description": "Told by the ferryman."}}, "set": {"when": "0812-04"}}]}));
+    assert!(e.contains("facts[0].about.new.description") && e.contains("at most 10"), "{e}");
+    // One long fact refuses the whole call, as every refusal does.
+    refused(&mut s, json!({"facts": [{"about": person(3), "set": {"born": "0780"}}, {"about": person(3), "set": {"epithet": "the Smith of Hollowmere"}}]}));
+
+    // A new record's NAME keeps the longer limit, and no more.
+    let v = remember(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "The Night Crossing of the Marrow"}}, "set": {"when": "0812-04", "kind": "Meeting", "took_place_at": "Marrow Ford"}}]}));
+    assert_eq!(v["remembered"][0]["name"], "The Night Crossing of the Marrow", "{v}");
+    let e = refused(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "The night the ferrymen crossed the Marrow in the rain and nobody saw them"}}, "set": {"when": "0812-04"}}]}));
+    assert!(e.contains("facts[0].about.new.name") && e.contains("73 characters") && e.contains("at most 60") && e.contains("--memory-name-cap"), "{e}");
+    s.memory_name_cap = 20;
+    let e = refused(&mut s, json!({"facts": [{"about": {"new": {"model": "event", "name": "The Second Night Crossing"}}, "set": {"when": "0812-05"}}]}));
+    assert!(e.contains("at most 20"), "{e}");
+    s.memory_name_cap = 60;
+
+    // Not capped: what names something that exists. A link target and a term
+    // by a name longer than the cap, and the text that picks an entry.
+    remember(&mut s, json!({"facts": [{"about": person(3), "set": {"lives_in": "The Gilded Eel", "member_of": "The Ferrymen"}}]}));
+    let v = remember(&mut s, json!({"facts": [{"about": event(1), "entry": {"account": long}, "set": {"account": "Burned"}}]}));
+    assert_eq!(v["remembered"][0]["tiles"][0]["fields"]["account"], "Burned", "{v}");
+    // The cap is on the write, not on what is already there: text written
+    // before the cap is still read back.
+    let listed = remember(&mut s, json!({"list": true}));
+    assert!(listed.to_string().contains("the Quiet One of Marrow Ford"), "{listed}");
+}
+
+/// How a name field is told from a note field under the text cap: by the
+/// model's descriptor function where it has one, else by the alias `name`.
+#[test]
+fn a_name_field_is_the_descriptors_or_the_one_called_name() {
+    use fixture::{model, F};
+    let g = "c7000000-0000-4000-8000-0000000000a0";
+    let doc = |with_function: bool| {
+        let mut doc = model(g, "Thing", "E22_Human-Made_Object", &[
+            F("name", "Name", "string", None, None, json!({})),
+            F("title", "Title", "string", None, None, json!({})),
+            F("description", "Description", "string", None, None, json!({})),
+            F("weight", "Weight", "number", None, None, json!({})),
+        ]);
+        if with_function {
+            doc["graph"][0]["functions_x_graphs"] = json!([{"config": {"descriptor_types": {
+                "name": {"nodegroup_id": fixture::ng(g, 2), "string_template": "<Title>"},
+                "description": {"nodegroup_id": fixture::ng(g, 3), "string_template": "<Description>"}}},
+                "function_id": "60000000-0000-0000-0000-000000000001", "graph_id": g, "id": "c7000000-0000-4000-8000-0000000000f1"}]);
+        }
+        let dir = fixture::scratch(if with_function { "name-field-fn" } else { "name-field" });
+        std::fs::write(dir.join("thing.json"), doc.to_string()).unwrap();
+        let graph = ros_madair_mcp::session::load_graphs(&[dir]).expect("graph").remove(0);
+        ros_madair_mcp::session::Model::from_graph(graph, &ros_madair_handlers::default_registry(), None, &[])
+    };
+    let names = |m: &ros_madair_mcp::session::Model| -> Vec<String> {
+        m.fields.iter().filter(|f| ros_madair_mcp::memory::is_name_field(m, f)).map(|f| f.alias.clone()).collect()
+    };
+    // No descriptor function (the name arrives rendered in the data): the alias decides.
+    assert_eq!(names(&doc(false)), ["name"]);
+    // A descriptor function: the field its `name` template draws on, and only that.
+    assert_eq!(names(&doc(true)), ["title"]);
 }

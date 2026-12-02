@@ -13,7 +13,7 @@ Code: `crates/ros-madair-mcp/src/memory.rs`; tests: `tests/memory.rs`, `tests/st
 (`tests/scene.rs`); measurements: `bench/mcp-scene/results/scene.md`.
 
 **Starting it.** `ros-madair-mcp … --memory <dir> [--memory-key <file>]` (or `RM_MCP_MEMORY`,
-`RM_MCP_MEMORY_KEY`). Without `--memory` the server is as before: `remember` is not in the tool
+`RM_MCP_MEMORY_KEY`); also `--memory-fields on|off` and the experimental `--memory-text-cap`, below. Without `--memory` the server is as before: `remember` is not in the tool
 list, the instructions do not mention it, nothing says which fields are writable, and a call to
 it is an unknown tool.
 
@@ -176,6 +176,69 @@ Only with a memory directory: `browse {"model"}` marks each field `remember` wou
 saying so and that `GROUP.FIELD` paths are fields of one entry; `browse … "describe"` marks the
 same on its field candidates; `overview`'s `memory` block has `"writable"`: either `"every field
 of every model"` or `{"every_field_except": ["Model.field (datatype)", …]}`.
+
+### The field list up front (`--memory-fields`, on unless turned off)
+
+Added 2026-12-02 for the second session test (`bench/mcp-scene/session/RESULTS-2.md`): in the
+first, fields that existed and were writable went unused because no player found them.
+
+With a memory directory, `overview`'s `memory` block carries `fields`: per readable model one
+line, `NAME TYPE; …` (`memory::field_list`). Per field: its alias as `remember` takes it; its
+datatype in a short form the block's own legend spells out (`text`, `number`, `bool`, `date`,
+`term`/`terms`, `link`/`links`, `geo`); `+` when a record holds several (the field group's
+cardinality is `n`), nothing when it holds one and a second write needs `"replace": true`;
+`group+{a …; b …}` for fields that make one entry together; `!` when `remember` cannot write it;
+`> Model|Model` for what a link points at (the first five); and the first 48 characters of the
+model's own description of the field, where it has one.
+
+- **Where, and why there.** In the `overview` answer, not in the server instructions. The
+  instructions already tell every caller to call `overview` first, and in the first session
+  every player did, at the start of every scene. `overview` is where the models are listed, by
+  the same tier-filtered walk. The instructions are sent to every client at `initialize` and
+  many clients keep them in the system prompt for the whole conversation: seven kilobytes of
+  field names there would be paid for on every turn by callers who never write. The
+  instructions gain one sentence saying where the list is.
+- **Size.** Hollowmere's player tier (21 models, 189 fields): 6,998 bytes of JSON (37 a field),
+  which takes `overview` from about 12 kB to 19 kB. The fixture world (6 models): 1,215 bytes.
+- **The tier.** A model a tier excludes is not listed, a field of an excluded nodegroup is not
+  listed, and an excluded model is not named as a link's target
+  (`overview_lists_every_models_fields_and_the_tier_holds`).
+- **The option.** `--memory-fields on|off` (`RM_MCP_MEMORY_FIELDS`), default on. A head with
+  hundreds of models should turn it off: the list grows with the number of fields and is sent
+  whole. With it off the block is as before and the instructions do not mention it.
+
+### The text cap (`--memory-text-cap <chars>`, EXPERIMENTAL, off unless given)
+
+Also added for the second session test, to see what a player does when prose is not available.
+**Experimental: it exists to run that test, it is not a recommendation, and it may go.**
+
+`--memory-text-cap N` (`RM_MCP_MEMORY_TEXT_CAP`) makes `remember` refuse free text longer than
+N characters (`memory::TextCap`). Lengths are counted in characters after trimming. A refusal
+names the cap and the flag, tells the caller to put the content into structured fields (not to
+shorten the prose) and where the field list is, and, like every refusal, leaves nothing written.
+
+| | limit |
+|---|---|
+| the value given in `"set"` for a `string` field that is not a name field | N |
+| a fact's `"note"` | N |
+| a new record's `"description"` | N |
+| a new record's `"name"`; the value of a name field | `--memory-name-cap` (`RM_MCP_MEMORY_NAME_CAP`), default 60, never below N |
+| a value in `"entry"` (it picks an existing entry and is not stored) | none |
+| a vocabulary term or a record name given for a term or link field; a date; a tile id | none |
+| strings inside a GeoJSON Feature's `properties` | none: **not covered** |
+
+**How a name field is told from a note field** (`memory::is_name_field`): only a `string`
+field can be one; where the model has a descriptor function, it is the field its `name`
+template draws on (`functions_x_graphs[].config.descriptor_types.name.string_template`, a
+`<Node Name>` placeholder equal to the field's node name); where the model has none (the name
+arrives already rendered in the data, as in the Cairn models), it is the field whose alias is
+exactly `name`. The names are spared so that a new person, place or thing can still be made.
+The price is known and was measured: a name of up to 60 characters is the one place left for a
+sentence.
+
+With the cap on, the instructions say so up front (the caller is not left to find out by being
+refused) and `overview`'s `memory` block carries `text_cap`. The cap is on the write only: text
+already in the layer is read back as it is.
 
 ### Refusals that remain, and why
 

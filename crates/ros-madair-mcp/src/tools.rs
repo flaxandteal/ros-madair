@@ -123,12 +123,30 @@ ties, each with a person and a kind), you can add an entry or CHANGE one: name t
 entries are untouched and yours is seen in place of the base's. `browse` on a model marks the few fields that \
 cannot be written.";
 
+/// And when `overview` carries the field list (`--memory-fields`, on unless
+/// turned off).
+const MEMORY_FIELDS_INSTRUCTIONS: &str = "\n\
+`overview` lists every model's fields under \"memory\".\"fields\" (name, type, whether a record holds one or \
+several, whether it can be written): look there for the field that fits a fact BEFORE writing it as text.";
+
 /// The instructions for `session`: [`instructions`], plus the paragraph on
 /// `remember` when it has a memory directory.
 pub fn instructions_for(session: &Session) -> String {
     let mut text = instructions(session.has_ontology());
     if session.memory.is_some() {
         text.push_str(MEMORY_INSTRUCTIONS);
+        if session.memory_fields {
+            text.push_str(MEMORY_FIELDS_INSTRUCTIONS);
+        }
+        if let Some(cap) = crate::memory::TextCap::of(session) {
+            text.push_str(&format!(
+                "\nEXPERIMENTAL TEXT CAP: this server refuses free text longer than {} characters in `remember` (a text \
+field's value, a \"note\", a new record's \"description\"); a record's name may be up to {}. So record what you \
+learn as STRUCTURE, not prose: dates, numbers, true/false, vocabulary terms, links between records, and a new \
+record for each new person, place, thing or event.",
+                cap.text, cap.name
+            ));
+        }
     }
     if let Some(languages) = session.base_form_hint() {
         text.push_str(&crate::lang::instructions(&languages));
@@ -529,6 +547,12 @@ fn overview(s: &Session) -> Result<Value, String> {
         });
         if !mem.signed() {
             m["unsigned"] = json!("the memory layer is not signed (no --memory-key)");
+        }
+        if let Some(cap) = crate::memory::TextCap::of(s) {
+            m["text_cap"] = cap.to_json();
+        }
+        if s.memory_fields {
+            m["fields"] = crate::memory::field_list(s);
         }
         out["memory"] = m;
     }

@@ -76,12 +76,24 @@ fn main() {
             eprintln!("ros-madair-mcp: cannot attach the memory directory: {message}");
             std::process::exit(1);
         }
+        if let Some(on) = memory.fields {
+            session.memory_fields = on;
+        }
+        session.memory_text_cap = memory.text_cap;
+        if let Some(n) = memory.name_cap {
+            session.memory_name_cap = n;
+        }
         let mem = session.memory.as_ref().unwrap();
         eprintln!(
-            "ros-madair-mcp: memory: {} ({} remembered fact(s); {})",
+            "ros-madair-mcp: memory: {} ({} remembered fact(s); {}; field list in overview: {}; text cap: {})",
             dir.display(),
             mem.facts().len(),
-            if mem.signed() { "signed" } else { "UNSIGNED: no --memory-key" }
+            if mem.signed() { "signed" } else { "UNSIGNED: no --memory-key" },
+            if session.memory_fields { "on" } else { "off" },
+            match session.memory_text_cap {
+                Some(n) => format!("EXPERIMENTAL, {n} characters (names {})", session.memory_name_cap),
+                None => "none".to_string(),
+            }
         );
     }
     eprintln!(

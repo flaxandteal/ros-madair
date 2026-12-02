@@ -18,6 +18,9 @@
 //! | `--vectors-model <dir>` | `RM_MCP_VECTORS_MODEL` | the embedding model directory (`model.onnx`, `tokenizer.json`, `rm-embed.json`) for the semantic channel; needs a build with the `vectors` feature. Read by [`vectors`], not [`parse`] |
 //! | `--vectors-threads <n>` | `RM_MCP_VECTORS_THREADS` | model threads (default: the runtime's choice) |
 //! | `--full-source` | `RM_MCP_FULL_SOURCE=1` | every answer carries the whole `source` / `semantic` block (default: while every layer is verified, in full once and when changed, else its id; always in full while a layer is not verified). Read by [`full_source`] |
+//! | `--memory-fields on\|off` | `RM_MCP_MEMORY_FIELDS` | with `--memory`: whether `overview` lists every readable model's fields (type, one or several, writable) under `memory.fields`. Default `on`; turn it `off` for a head with very many models. Read by [`memory`] |
+//! | `--memory-text-cap <chars>` | `RM_MCP_MEMORY_TEXT_CAP` | EXPERIMENTAL. With `--memory`: `remember` refuses free text longer than this (a string field's value, a `note`, a new record's `description`). Default: no cap. Read by [`memory`] |
+//! | `--memory-name-cap <chars>` | `RM_MCP_MEMORY_NAME_CAP` | EXPERIMENTAL. The separate limit for a record's NAME while the text cap is on (default 60). Read by [`memory`] |
 //! | `--base-form-hint on\|off\|auto` | `RM_MCP_BASE_FORM_HINT` | ask the calling model to send the dictionary form of a name beside the form it wrote. `auto` (default): only when the head's labels or strings are in a language that inflects (see `lang`). Read by [`base_form_hint`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
@@ -34,10 +37,13 @@ use crate::session::Config;
 pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]\n\
        [--strict] [--signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]\n\
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
-       [--memory <dir> [--memory-key <file>]] [--full-source] [--base-form-hint on|off|auto]\n\
+       [--memory <dir> [--memory-key <file>] [--memory-fields on|off]\n\
+        [--memory-text-cap <chars> [--memory-name-cap <chars>]]]\n\
+       [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
-       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
+       RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_MEMORY_FIELDS, RM_MCP_MEMORY_TEXT_CAP, RM_MCP_MEMORY_NAME_CAP,\n\
+       RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
 --base-form-hint asks the caller to send names and search words as [as written, dictionary form]. auto (the\n\
 default) does so only when the head's labels or strings are tagged with a language that inflects.\n\
 --full-source sends the whole \"source\" (and \"semantic\") block with every answer. By default, while every\n\
@@ -45,6 +51,12 @@ layer is verified, it is sent in full once (initialize, overview, and again when
 as its id; while any layer is not verified it is always sent in full.\n\
 --memory makes the server writable: it gains the `remember` tool, which keeps a per-player layer\n\
 in that directory (signed with --memory-key when given). Without it the server is read-only.\n\
+--memory-fields on|off (default on): `overview` lists every readable model's fields, with type, whether\n\
+one or several, and whether writable, so a caller can choose a field without asking. Turn it off for a\n\
+head with very many models.\n\
+--memory-text-cap <chars> is EXPERIMENTAL (default: no cap): `remember` refuses free text longer than\n\
+that (a text field's value, a \"note\", a new record's \"description\") and tells the caller to use a\n\
+structured field. A record's NAME has its own limit, --memory-name-cap (default 60).\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
 
 fn lists(v: &Value, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
@@ -122,26 +134,65 @@ pub struct MemoryConfig {
     pub dir: Option<PathBuf>,
     /// The key the memory layer is signed with; `None` = it is left unsigned.
     pub key: Option<PathBuf>,
+    /// `--memory-fields`: `overview` carries the field list. `None` = not said
+    /// (the session's default, on).
+    pub fields: Option<bool>,
+    /// `--memory-text-cap` (EXPERIMENTAL): the longest free text `remember`
+    /// takes, in characters. `None` = no cap.
+    pub text_cap: Option<usize>,
+    /// `--memory-name-cap` (EXPERIMENTAL): the limit for a record's name
+    /// while the text cap is on. `None` = the session's default.
+    pub name_cap: Option<usize>,
 }
 
-/// Read `--memory` / `--memory-key` (or their environment variables) out of
-/// the same arguments [`parse`] takes.
+/// Read `--memory` / `--memory-key` / `--memory-fields` / `--memory-text-cap`
+/// / `--memory-name-cap` (or their environment variables) out of the same
+/// arguments [`parse`] takes.
 pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<MemoryConfig, String> {
     let (mut dir, mut key): (Option<String>, Option<String>) = (None, None);
+    let (mut fields, mut text_cap, mut name_cap): (Option<String>, Option<String>, Option<String>) = (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--memory" => dir = Some(it.next().cloned().ok_or("--memory needs a directory")?),
             "--memory-key" => key = Some(it.next().cloned().ok_or("--memory-key needs a key file")?),
+            "--memory-fields" => fields = Some(it.next().cloned().ok_or("--memory-fields needs on or off")?),
+            "--memory-text-cap" => text_cap = Some(it.next().cloned().ok_or("--memory-text-cap needs a number of characters")?),
+            "--memory-name-cap" => name_cap = Some(it.next().cloned().ok_or("--memory-name-cap needs a number of characters")?),
             _ => {}
         }
     }
-    let dir = dir.or_else(|| env("RM_MCP_MEMORY")).filter(|d| !d.trim().is_empty());
-    let key = key.or_else(|| env("RM_MCP_MEMORY_KEY")).filter(|k| !k.trim().is_empty());
-    if key.is_some() && dir.is_none() {
-        return Err("--memory-key was given without --memory".into());
+    let said = |flag: Option<String>, var: &str| flag.or_else(|| env(var)).filter(|d| !d.trim().is_empty());
+    let dir = said(dir, "RM_MCP_MEMORY");
+    let key = said(key, "RM_MCP_MEMORY_KEY");
+    let fields = match said(fields, "RM_MCP_MEMORY_FIELDS").map(|v| v.trim().to_ascii_lowercase()) {
+        None => None,
+        Some(v) if ["on", "1", "true"].contains(&v.as_str()) => Some(true),
+        Some(v) if ["off", "0", "false"].contains(&v.as_str()) => Some(false),
+        Some(v) => return Err(format!("--memory-fields: '{v}' is neither on nor off")),
+    };
+    let chars = |flag: &str, v: Option<String>| -> Result<Option<usize>, String> {
+        match v {
+            None => Ok(None),
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if n > 0 => Ok(Some(n)),
+                _ => Err(format!("{flag}: '{v}' is not a number of characters (1 or more)")),
+            },
+        }
+    };
+    let text_cap = chars("--memory-text-cap", said(text_cap, "RM_MCP_MEMORY_TEXT_CAP"))?;
+    let name_cap = chars("--memory-name-cap", said(name_cap, "RM_MCP_MEMORY_NAME_CAP"))?;
+    if dir.is_none() {
+        for (given, flag) in [(key.is_some(), "--memory-key"), (fields.is_some(), "--memory-fields"), (text_cap.is_some(), "--memory-text-cap")] {
+            if given {
+                return Err(format!("{flag} was given without --memory"));
+            }
+        }
     }
-    Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from) })
+    if name_cap.is_some() && text_cap.is_none() {
+        return Err("--memory-name-cap was given without --memory-text-cap".into());
+    }
+    Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from), fields, text_cap, name_cap })
 }
 
 /// `--full-source` / `RM_MCP_FULL_SOURCE=1`: every answer carries the whole
@@ -184,7 +235,8 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--expansion" => expansion = Some(value("--expansion")?),
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
-            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--base-form-hint" => {
+            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
+            | "--base-form-hint" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),
@@ -243,6 +295,38 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn memory_options_flag_and_environment() {
+        let none = |_: &str| None;
+        let m = memory(&args(&["--memory", "/m"]), &none).unwrap();
+        assert_eq!((m.fields, m.text_cap, m.name_cap), (None, None, None), "no cap and the default field list unless said");
+        let m = memory(&args(&["--memory", "/m", "--memory-fields", "off", "--memory-text-cap", "10", "--memory-name-cap", "40"]), &none).unwrap();
+        assert_eq!((m.fields, m.text_cap, m.name_cap), (Some(false), Some(10), Some(40)));
+        let env = |k: &str| match k {
+            "RM_MCP_MEMORY" => Some("/m".to_string()),
+            "RM_MCP_MEMORY_TEXT_CAP" => Some("12".to_string()),
+            "RM_MCP_MEMORY_FIELDS" => Some("on".to_string()),
+            _ => None,
+        };
+        let m = memory(&args(&[]), &env).unwrap();
+        assert_eq!((m.fields, m.text_cap, m.name_cap), (Some(true), Some(12), None));
+        // The flag wins over the environment.
+        assert_eq!(memory(&args(&["--memory-text-cap", "30"]), &env).unwrap().text_cap, Some(30));
+        for bad in [
+            &["--memory", "/m", "--memory-text-cap", "0"][..],
+            &["--memory", "/m", "--memory-text-cap", "ten"],
+            &["--memory", "/m", "--memory-fields", "maybe"],
+            &["--memory", "/m", "--memory-name-cap", "60"],
+            &["--memory-text-cap", "10"],
+            &["--memory-fields", "on"],
+        ] {
+            assert!(memory(&args(bad), &none).is_err(), "{bad:?}");
+        }
+        // `parse` steps over the flags and their values.
+        let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--memory", "/m", "--memory-fields", "on", "--memory-text-cap", "10", "--memory-name-cap", "60"]), &none);
+        assert!(parsed.is_ok(), "{:?}", parsed.err());
     }
 
     #[test]

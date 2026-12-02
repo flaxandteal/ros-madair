@@ -246,6 +246,17 @@ pub struct Session {
     /// The memory directory, when the server was started with one
     /// ([`attach_memory`](Self::attach_memory)). `None` = read-only.
     pub memory: Option<crate::memory::Memory>,
+    /// `--memory-fields`: with a memory directory, `overview` lists every
+    /// readable model's fields ([`crate::memory::field_list`]). On unless
+    /// turned off.
+    pub memory_fields: bool,
+    /// `--memory-text-cap` (EXPERIMENTAL): the longest free text `remember`
+    /// takes, in characters; `None` (the default) = no cap. See
+    /// [`crate::memory::TextCap`].
+    pub memory_text_cap: Option<usize>,
+    /// `--memory-name-cap` (EXPERIMENTAL): the limit for a record's name while
+    /// the text cap is on ([`crate::memory::NAME_CAP`] unless set).
+    pub memory_name_cap: usize,
     /// What the wire has sent in full ([`crate::protocol::Wire`]).
     pub wire: crate::protocol::Wire,
     /// `--base-form-hint` ([`crate::lang`]); `Auto` unless the caller sets it.
@@ -461,6 +472,9 @@ impl Session {
             base_layers: config.layers.clone(),
             policy: config.policy.clone(),
             memory: None,
+            memory_fields: true,
+            memory_text_cap: None,
+            memory_name_cap: crate::memory::NAME_CAP,
             wire: Default::default(),
             hint_mode: Default::default(),
             lang_profile: OnceCell::new(),
