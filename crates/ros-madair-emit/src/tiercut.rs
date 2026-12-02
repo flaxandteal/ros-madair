@@ -427,8 +427,10 @@ impl LinkCut {
                 }
             }
             // A tile the cut left with no value is dropped, unless a remaining
-            // tile is its child.
-            linkcut::drop_emptied_tiles(tiles, &changed);
+            // tile (one the field cut does not drop) is its child.
+            linkcut::drop_emptied_tiles(tiles, &changed, &|t| {
+                !tier.exclude_nodegroups.contains(t.nodegroup_id.as_str())
+            });
         }
         // The cache the input may carry: no entry for a cut target, none under
         // a closed field.

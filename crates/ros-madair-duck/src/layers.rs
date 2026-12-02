@@ -334,7 +334,8 @@ impl DuckReader {
                 changed.push(i);
             }
         }
-        linkcut::drop_emptied_tiles(tiles, &changed);
+        // The tiles read are already past the field cut: all of them remain.
+        linkcut::drop_emptied_tiles(tiles, &changed, &|_| true);
         Ok(())
     }
 

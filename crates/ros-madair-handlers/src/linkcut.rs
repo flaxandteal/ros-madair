@@ -125,7 +125,15 @@ pub fn tile_has_values<'a>(data: impl IntoIterator<Item = (&'a String, &'a Value
 /// ([`tile_has_values`]) is removed, unless a remaining tile names it as its
 /// parent. Repeated to a fixpoint, so an emptied child goes before its emptied
 /// parent is looked at. A tile the cut did not edit is never dropped.
-pub fn drop_emptied_tiles(tiles: &mut Vec<alizarin_core::StaticTile>, changed: &[usize]) {
+///
+/// `remains` says whether a tile will be in the result at all: the emitter
+/// passes "its nodegroup is not excluded", so a child the field cut is about to
+/// drop does not keep an emptied parent.
+pub fn drop_emptied_tiles(
+    tiles: &mut Vec<alizarin_core::StaticTile>,
+    changed: &[usize],
+    remains: &dyn Fn(&alizarin_core::StaticTile) -> bool,
+) {
     let mut dropped: std::collections::HashSet<usize> = std::collections::HashSet::new();
     loop {
         let next = changed.iter().copied().find(|i| {
@@ -134,6 +142,7 @@ pub fn drop_emptied_tiles(tiles: &mut Vec<alizarin_core::StaticTile>, changed: &
                 && !tiles.iter().enumerate().any(|(j, t)| {
                     !dropped.contains(&j)
                         && j != *i
+                        && remains(t)
                         && t.parenttile_id.is_some()
                         && t.parenttile_id == tiles[*i].tileid
                 })
@@ -194,6 +203,37 @@ mod tests {
         assert_eq!(cut_render_summary(r#"{"n1":[{"id":"x","title":"X"}]}"#, &cut), None);
         let same = r#"{"n2":[{"id":"a","title":"A"}]}"#;
         assert_eq!(cut_render_summary(same, &cut).as_deref(), Some(same));
+    }
+
+    fn tile(id: &str, parent: Option<&str>, data: Value) -> alizarin_core::StaticTile {
+        serde_json::from_value(json!({
+            "tileid": id, "nodegroup_id": "ng", "parenttile_id": parent,
+            "resourceinstance_id": "r", "sortorder": 0, "provisionaledits": null, "data": data
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_emptied_tile_is_dropped_unless_a_remaining_tile_is_its_child() {
+        let ids = |tiles: &[alizarin_core::StaticTile]| -> Vec<String> {
+            tiles.iter().map(|t| t.tileid.clone().unwrap()).collect()
+        };
+        let mut tiles = vec![
+            tile("emptied", None, json!({"a": null})),
+            tile("parent", None, json!({"a": null})),
+            tile("child", Some("parent"), json!({"b": "x"})),
+            tile("never-had-a-value", None, json!({"a": null})),
+            tile("kept-value", None, json!({"a": null, "b": 1})),
+            tile("grandparent", None, json!({"a": null})),
+            tile("emptied-child", Some("grandparent"), json!({"a": null, "__cache": {}})),
+        ];
+        // Every tile but "never-had-a-value" and "child" was edited by the cut.
+        drop_emptied_tiles(&mut tiles, &[0, 1, 4, 5, 6], &|_| true);
+        // The emptied child goes first, and then its emptied parent.
+        assert_eq!(ids(&tiles), ["parent", "child", "never-had-a-value", "kept-value"]);
+        // A child that will not be in the result keeps no parent.
+        drop_emptied_tiles(&mut tiles, &[0], &|t| t.tileid.as_deref() != Some("child"));
+        assert_eq!(ids(&tiles), ["child", "never-had-a-value", "kept-value"]);
     }
 
     #[test]
