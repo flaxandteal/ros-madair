@@ -1025,10 +1025,108 @@ What a tiered head still says, and why: `manifest.tier` holds the tier's name,
 the excluded nodegroup ids and the excluded model ids, nothing else. The reader
 uses the nodegroup ids to refuse a query on an excluded field (when handed the
 full graph, or in a stack with a full head). It does not use the model ids; they
-stay because a consumer shows from them that something is withheld. The id of a
-dropped record stays where a kept link field points at it, once in that tile's
-`data` and once as `target_resource` in each edge store; the summary counts the
-link with no target model.
+stay because a consumer shows from them that something is withheld (the reader
+now reads them too: it refuses what is addressed to an excluded model). The id
+of a record dropped by `include_resources` stays where a kept link field points
+at it, once in that tile's `data` and once as `target_resource` in each edge
+store; the summary counts the link with no target model.
+
+**Links into an excluded model are cut** (`fix/tier-link-cut`, an owner
+decision). Until then the id of an excluded MODEL's record stayed in a kept link
+field in the same way: no name, but the id, and the fact of the link (found on
+the scene fixture, whose player tier keeps Person / Handler -> Informant). The
+rule, as built (`ros-madair-emit/src/tiercut.rs`, "Links into an excluded
+model"):
+
+- A link VALUE is removed when its target is **known** at cut time to be a
+  record of a model in `exclude_models`. Known means one of two things. (1) The
+  target is a record of the emitter's input whose `graph_id` is excluded: the
+  emitter reads every record's id and model in a pass of its own before it
+  writes anything (one extra read of the business data, only for a tier that
+  excludes a model). (2) The field is *closed*: its `config.graphs` is a
+  non-empty list of excluded models only; every value of it goes, whatever it
+  names.
+- A link whose target's model **cannot be established is kept**: the target is
+  not a record of the input, and the field declares no target models or at
+  least one kept model. The emitter does not guess from the id. Exclude the
+  field's nodegroup to withhold it. The cut also follows `exclude_models` only,
+  not `include_resources`.
+- The record is cut before any store is written from it, so everything derived
+  follows without a rule of its own: the tile `data`, `edges_*` / `redges_*`,
+  `summary.parquet` (no row reaches an excluded model, named or as "not in this
+  head"), the link facets, `__cache` and `render_summary` (also a cache the
+  business data brought with it). The text index holds no ids; the intervals
+  sidecar, the ordered store, `date_coverage` and the term vectors are not
+  touched by a link value.
+- A list keeps its permitted values, in order. A field left with none is JSON
+  `null`. **A tile left with no value at all is dropped** — what the field cut
+  does to an excluded nodegroup's tile — **unless a remaining tile is its
+  child**, in which case it stays, empty, so the child keeps its parent. (A
+  dated value on such a tile keeps the tile, so no date is lost to the cut.)
+- **Descriptors.** A name, description, map popup or slug whose template names
+  the link field by a `<Node Name>` placeholder is dropped for a record that
+  lost a value of it, and for every record of the model when the field is
+  closed; dropped, not re-rendered, as for an excluded nodegroup. A descriptor
+  with no template in the graph is kept as supplied, as before.
+- **`tier-graph`.** A closed field is removed from the model file as a node of
+  an excluded nodegroup is (node, edges, widgets, constraint entries, descriptor
+  templates naming it; a nodegroup and card left with no node). Emptying its
+  `config.graphs` instead would have turned "Informants only" into Arches'
+  "any model". A field with a kept target model beside the excluded one keeps
+  the kept entries, as before.
+- **`manifest.tier.links_cut: true`** marks a head cut this way; additive JSON,
+  no `FORMAT_VERSION` change, written only when the tier excludes a model. A
+  reader that ignores it is as safe as one that reads it: the data is absent.
+  A head emitted before the rule has no marker and may hold the ids: it must be
+  re-emitted (it cannot be patched in place: the tile store, both edge stores,
+  the summary and the manifest hashes all change).
+
+**The stacked read side**, with no format change (`ros-madair-duck/src/layers.rs`,
+"Links into an excluded model"). A full head under a tiered one still holds the
+links. The layered openers read the ids of every layer's records of an excluded
+model from the entry tables into a temp table at open — at read time "known"
+means: some layer of the stack holds the target under an excluded model — and
+
+- re-define the composed `edges` / `edges_rev` views as an anti-join on it, so
+  `has_link`, `has_value` on a link field (record-level and, now, inside
+  `on_tile`), `on_link` / `on_backlink`, `cited_by`, `links_to`, `neighbours`,
+  the link facets and `composed_link_counts` do not see such a link;
+- cut the same values (and their `__cache` entries) from the tile `data` that
+  `resource_tiles`, `resource_tiles_many` and `hydrate` return, dropping an
+  emptied tile by the emitter's rule;
+- cut those titles from `render_summaries` / `render_summary_of`;
+- load no relationship-summary row that reaches an excluded model (it used to
+  be loaded as reaching "a model not in the layer").
+
+Nothing is built for a single head (a tiered head holds no record of a model it
+excludes, so there is nothing to key on, and nothing to cut in a head emitted
+under the rule). **What the read side does not reach**, plainly:
+
+1. SQL a caller runs itself over the `tiles`, `resources` or `grid` views reads
+   the layers' own `data` / `render_summary` text. Rewriting that JSON inside
+   the views would put a JSON edit on every tile row read.
+2. The browser runtime (`ros-madair-wasm`, `LayerStack`) enforces no tier at
+   all, by its existing design: it does not drop excluded nodegroups either. A
+   browser deployment is protected by what the head it is given does not
+   contain, that is by the emit-time cut.
+3. The tile `data` edit recognises the core link shapes (a bare id, an object
+   carrying `resourceId`, a list of those) and does not consult the graph, so
+   it also removes a bare string value that IS such a record's id from any
+   field. An extension link datatype with another value shape loses its edges
+   in a stack but keeps its tile value.
+4. A pre-rule tiered head opened ALONE cannot be repaired at read time: it
+   holds the link but no record of the excluded model, so the target's model is
+   as unknown to the reader as it would be to anyone holding the file.
+5. An offline slice cut from a stack keeps, in the layer cut from the FULL
+   head, the tile `data` of the records it carries (as it keeps their excluded
+   nodegroups' tiles: a slice of a full head is as sensitive as the full head).
+   The closure is resolved over the composed stack, so it does not follow a
+   cut link, and an edge is exported only with both endpoints; but the value in
+   the exported tile `data` is cut on reading the slice only if the slice also
+   carries the target's entry row (it can: `ids_in_bbox` seeds by place and
+   does not apply the tier, as before).
+6. The free functions over bare directories (`hydrate_layers`, …) read no
+   manifest, as before.
 
 **Slices.** `excise` has never copied the catalogue, so an offline slice carries
 neither file and has no `concepts` or `concept_labels` view.
@@ -1148,10 +1246,13 @@ The answer is cut to `budget` characters (default 6,000) in a fixed order
 text, fields, records); every cut is counted in `truncated`, a shortened list
 says `more`, and `complete` is false when anything was left out.
 
-**Tier.** A record of an excluded model is never a candidate and never named
-as a link target (the link shows the id and `"unreadable": true`, which is all
-a tiered head holds of it); it is not listed under `linked_from`, `nearby` or
-the timeline; a field in an excluded nodegroup is absent. Writing the tests for
+**Tier.** A record of an excluded model is never a candidate and never a link
+target: a kept link field into the excluded model has no such value (the link
+cut, above — before it the link showed the bare id with `"unreadable": true`,
+which was all a tiered head held of it; that marking remains for a target that
+cannot be read for another reason, such as one no layer holds); it is not
+listed under `linked_from`, `nearby` or the timeline; a field in an excluded
+nodegroup is absent. Writing the tests for
 this showed that `get` and a link facet named such a record when a full head
 lies under the tiered one (the names came from `DuckReader::descriptors`, which
 answers for whatever the layers hold): both now withhold it

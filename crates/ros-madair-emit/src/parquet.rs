@@ -2029,6 +2029,9 @@ ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 ///   resources (the insurer's covered book) are emitted; a model listed in
 ///   `exclude_models` is skipped wholesale. A record that is cut is not a title
 ///   source for a kept record's link cache.
+/// - **link cut** (follows `exclude_models`): a kept link field's values whose
+///   target is known to be a record of an excluded model are removed, and a
+///   tile left with no value is dropped — see [`crate::tiercut`].
 ///
 /// Both reach the VOCABULARY: `concept_catalog.parquet` and
 /// `concept_labels.parquet` hold only the collections the remaining fields
@@ -2244,6 +2247,13 @@ pub fn emit_parquet_composing(
             None => Default::default(),
         })
         .collect();
+    // The nodegroups the head neither lists nor numbers: the field cut, plus
+    // those the link cut leaves with no field (`ModelLinkCut::emptied_nodegroups`).
+    let unlisted_ngs: std::collections::HashSet<String> = exclude_ngs
+        .iter()
+        .chain(link_models.iter().flat_map(|m| m.emptied_nodegroups.iter()))
+        .cloned()
+        .collect();
     let mut link_cut = crate::tiercut::LinkCut::default();
     if let Some(t) = tier.filter(|t| !t.exclude_models.is_empty()) {
         for path in crate::input::business_data_files(data_dir)? {
@@ -2313,14 +2323,14 @@ pub fn emit_parquet_composing(
     let ng_intervals: Vec<HashMap<String, (i64, i64)>> = models
         .iter()
         .map(|m| {
-            if exclude_ngs.is_empty() {
+            if unlisted_ngs.is_empty() {
                 return nodegroup_dfs_intervals(m.graph.nodegroups_slice());
             }
             let remaining: Vec<StaticNodegroup> = m
                 .graph
                 .nodegroups_slice()
                 .iter()
-                .filter(|ng| !exclude_ngs.contains(ng.nodegroupid.as_str()))
+                .filter(|ng| !unlisted_ngs.contains(ng.nodegroupid.as_str()))
                 .cloned()
                 .collect();
             nodegroup_dfs_intervals(&remaining)
@@ -2645,7 +2655,7 @@ pub fn emit_parquet_composing(
         compose: compose_declaration(
             compose,
             models.iter().map(|m| &m.graph),
-            exclude_ngs,
+            &unlisted_ngs,
         ),
     };
     manifest.snapshot_id = ros_madair_format::snapshot_id(

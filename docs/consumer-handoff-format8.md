@@ -375,6 +375,69 @@ note for what was not measured):
   510 KB, a ranked search 450 KB → 478 KB; open is unchanged (86 requests, 212 KB). If the
   overlay only ever needs alizarin's result and bytes matter, compose before emit instead.
 
+## Added inside format 8: a tier cuts the links into a model it excludes
+
+Only for a publisher of TIERED heads (`--tier … --exclude-model …`). No `FORMAT_VERSION` change,
+no schema change: a format 8 reader opens a head emitted either way.
+
+**What was wrong.** A tier that excluded a model but kept a field of another model that links to
+it left the target's bare record id in the tiered head: in the kept tile's `data`, in `edges_*`
+and `redges_*`, and in what is derived from them (a "target not in this head" row of
+`summary.parquet`, a bucket of a link facet, `{"id": …, "unreadable": true}` in the MCP `scene`).
+No name or text of the excluded record, but its id and the fact of the link.
+
+**What the emitter does now.** It removes a kept link field's VALUES whose target is known, at
+emit, to be a record of an excluded model:
+
+- the target is a record of the emitter's input whose model is excluded; or
+- every target model the field declares (`config.graphs`) is excluded, in which case every value
+  of the field goes and `tier-graph` removes the field from the model file.
+
+A list keeps its other values. A tile left with no value is not written (unless another tile is
+its child). A descriptor whose template names the field is dropped for the records that lost a
+value. `manifest.tier.links_cut` is `true` on a head cut this way.
+
+**What it does not do.** A link whose target is NOT a record of the input, under a field that
+declares no target models or at least one kept model, stays: the emitter cannot know that
+record's model and does not guess. A link to a record dropped by `--include-resources` (a
+record of a kept model) stays too, as before. If such a field must not be published, exclude its
+nodegroup.
+
+**You must re-emit a tiered head that excludes a model.** A head emitted before this has no
+`manifest.tier.links_cut` and may hold those ids. It cannot be patched: the tile store, both edge
+stores, the summary and every hash in the manifest change, and with them the `snapshot_id` and
+any signature. Check after re-emitting: `manifest.tier.links_cut === true`, and search the head
+for the id of one record of the excluded model (raw bytes AND decoded Parquet rows; the stores
+are compressed). A tier that excludes only nodegroups or resources is byte-identical to before
+and needs nothing.
+
+**What changes for a consumer of such a head.**
+
+- A link field into the excluded model has no such values: no facet bucket, no `has_link` match,
+  no `handler: {"id": …}` in a hydrated record, no `unreadable` entry in a `scene`. A UI that drew
+  "linked to something you cannot see" from the bare id no longer has anything to draw; if you
+  want that affordance, it now has to come from a field the publisher keeps for it.
+- Asking for the excluded model itself is still refused by name
+  (`denied: model '<graph id>' is out of scope for this tier (excluded model)`); asking about the
+  link field is not an error, it is empty.
+- `summary.parquet` of the tiered head has no row for a field whose every link was cut.
+- **A stack with a full head under the tiered one** (native reader, MCP server): the layered
+  reader applies the same cut to what the full layer holds — the composed `edges` / `edges_rev`
+  views, `resource_tiles`, `resource_tiles_many`, `hydrate`, `render_summaries`, the relationship
+  summary — keyed on the excluded model's records that the stack's entry tables hold. It does
+  not rewrite the `data` / `render_summary` text for SQL you run yourself over the `tiles`,
+  `resources` or `grid` views.
+- **In a browser** nothing enforces a tier (`ros-madair-wasm` never has): a page is protected by
+  what the head it loads does not contain. Do not stack a full head under a tiered one in a page
+  that must not show the full head's content; that was true before and is unchanged.
+
+**The Python module** (`ros-madair-python`) now opens through the same gated opener as every
+other reader: `Reader(dir_or_list, pinned_signers=None)`. A format 7 head and a signed head that
+does not match its manifest are refused at construction, tier exclusions apply (an excluded field
+or model raises `ValueError` naming it), a list of directories is a stack (base first), and
+`Reader.layer_trust()` reports what was opened. A `bbox` is answered as before (exactly where
+DuckDB's `spatial` extension loads, by bounding-box overlap where it does not).
+
 ## Checklist
 
 1. Re-emit with the format 8 binary; read its stderr for unindexed values. Compare
@@ -397,9 +460,14 @@ note for what was not measured):
 7. Hand-written SQL: `q_ordered` → the two-branch overlap above.
 8. Facet UI: handle `spans`.
 9. Read `date_coverage` and surface `unindexed`.
+10. If you publish a tiered head that excludes a model: re-emit it, and check
+    `manifest.tier.links_cut` and that an excluded record's id is nowhere in it (above).
 
 ## Not verified
 
 As the format 7 note lists (Firefox, WebKit, a real CDN, cairn-world's own build, which was
 read and not run), and for this step: the page's own draft rows in the new shape; a tiered or
-signed head in the browser.
+signed head in the browser. For the link cut: the stacked read side over HTTP (`open_http_layers`
+takes the same code path as the local opener, but the remote tests are `#[ignore]`d and were not
+run); a corpus with an extension link datatype; the cost of the extra id pass and of the
+open-time id table on a large corpus.

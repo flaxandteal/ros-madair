@@ -107,7 +107,7 @@ fn building_graph() -> Value {
             node(NG_MAIN, NG_MAIN, "Main", "main", "semantic", json!({})),
             node(N_KIND, NG_MAIN, "Kind", "kind", "string", json!({})),
             node(N_OWNERS, NG_MAIN, "Owners", "owners", "resource-instance-list", json!({})),
-            // The nodegroup's own node IS the closed link field.
+            // A nodegroup whose only value-bearing field is the closed link.
             node(NG_KEEPER, NG_KEEPER, "Keepergroup", "keepergroup", "semantic", json!({})),
             node(N_KEEPER, NG_KEEPER, "Keeper", "keeper", "resource-instance",
                  json!({"graphs": [{"graphid": G_PERSON, "name": "Person"}]})),
@@ -312,6 +312,12 @@ fn the_excluded_records_ids_are_in_no_file_of_the_tiered_head() {
     };
     assert_eq!(manifest(&tiered)["tier"]["links_cut"], json!(true));
     assert_eq!(manifest(&tiered)["format_version"], manifest(&full)["format_version"]);
+    // The nodegroup the closed field leaves empty has no tile and is not
+    // listed: its id is nowhere in the head, the manifest included (it is not
+    // one of the tier's `exclude_nodegroups`).
+    assert!(!files_containing(&full, NG_KEEPER).is_empty(), "control");
+    assert_eq!(files_containing(&tiered, NG_KEEPER), BTreeSet::new());
+    assert_eq!(manifest(&tiered)["tier"]["exclude_nodegroups"], json!([]));
     assert!(manifest(&full).get("tier").is_none());
 }
 
@@ -453,10 +459,13 @@ fn tier_graph_removes_a_closed_link_field_and_keeps_a_mixed_one() {
     let cut = ros_madair_emit::tier_graph(&building_graph(), &tier()).unwrap().expect("a kept model");
     let g = &cut["graph"][0];
     let node_ids: Vec<&str> = g["nodes"].as_array().unwrap().iter().filter_map(|n| n["nodeid"].as_str()).collect();
-    // The closed field is gone; its nodegroup still has its own node.
-    assert!(!node_ids.contains(&N_KEEPER), "{node_ids:?}");
-    assert!(node_ids.contains(&NG_KEEPER));
-    assert!(!g["edges"].to_string().contains(N_KEEPER));
+    // The closed field is gone, and with it its nodegroup, which it leaves
+    // with nothing but its grouping node.
+    assert!(!node_ids.contains(&N_KEEPER) && !node_ids.contains(&NG_KEEPER), "{node_ids:?}");
+    assert!(!g["edges"].to_string().contains(N_KEEPER) && !g["edges"].to_string().contains(NG_KEEPER));
+    let nodegroups: Vec<&str> =
+        g["nodegroups"].as_array().unwrap().iter().filter_map(|n| n["nodegroupid"].as_str()).collect();
+    assert_eq!(nodegroups, [NG_MAIN, NG_CONTACT, NG_PARENT, NG_CHILD]);
     // A field that also declares a kept model stays, without the excluded one.
     let contact = g["nodes"].as_array().unwrap().iter().find(|n| n["nodeid"] == N_CONTACT).unwrap();
     assert_eq!(contact["config"]["graphs"], json!([{"graphid": G_ORG, "name": "Org"}]));

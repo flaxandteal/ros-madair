@@ -77,6 +77,12 @@
 //!   derived from the cut tiles, so they have no such target;
 //! - the target's entry in the related-resource cache (`__cache`, and from it
 //!   `render_summary`), also when the input carried a cache of its own;
+//! - a nodegroup whose only value-bearing fields are closed (nothing but
+//!   grouping nodes is left, and no remaining nodegroup hangs below it) has no
+//!   tile in the head, and the head does not list or number it either (the
+//!   interval sidecar, `ng_order`, `manifest.compose`). Its id is NOT added to
+//!   `manifest.tier.exclude_nodegroups`, which stays the publisher's field cut:
+//!   a query on a closed field is answered (with nothing), not refused;
 //! - a descriptor (name, description, map popup, slug) whose template names
 //!   the field by a `<Node Name>` placeholder: dropped for that record when a
 //!   value of the field was cut from it, and for EVERY record of the model
@@ -264,6 +270,12 @@ struct LinkField {
 #[derive(Debug, Default)]
 pub(crate) struct ModelLinkCut {
     fields: HashMap<String, LinkField>,
+    /// Nodegroups the closed fields leave with nothing but grouping nodes (and
+    /// no remaining nodegroup below): every tile of one is emptied and dropped
+    /// by the cut, so the head neither lists nor numbers it (the interval
+    /// sidecar, `ng_order`, `manifest.compose`) — as `tier_graph` removes it
+    /// from the model file. NOT part of `manifest.tier.exclude_nodegroups`.
+    pub(crate) emptied_nodegroups: HashSet<String>,
     /// The descriptors every record of the model loses: a template names a
     /// closed field.
     closed_descriptors: DescriptorCut,
@@ -302,6 +314,38 @@ impl ModelLinkCut {
             out.fields.insert(n.nodeid.clone(), LinkField { closed, link, kinds });
         }
         out.closed_descriptors = descriptor_cut_of(&closed_kinds);
+        // To a fixpoint, for a parent emptied once its child is.
+        loop {
+            let next: Vec<String> = graph
+                .nodegroups_slice()
+                .iter()
+                .map(|ng| ng.nodegroupid.as_str())
+                .filter(|id| !tier.exclude_nodegroups.contains(*id) && !out.emptied_nodegroups.contains(*id))
+                .filter(|id| {
+                    let mut any_closed = false;
+                    let only_grouping = graph
+                        .nodes_slice()
+                        .iter()
+                        .filter(|n| n.nodegroup_id.as_deref() == Some(*id))
+                        .all(|n| {
+                            let closed = out.fields.get(&n.nodeid).is_some_and(|f| f.closed);
+                            any_closed |= closed;
+                            closed || n.datatype == "semantic"
+                        });
+                    let has_child = graph.nodegroups_slice().iter().any(|c| {
+                        c.parentnodegroup_id.as_deref() == Some(*id)
+                            && !tier.exclude_nodegroups.contains(c.nodegroupid.as_str())
+                            && !out.emptied_nodegroups.contains(c.nodegroupid.as_str())
+                    });
+                    only_grouping && any_closed && !has_child
+                })
+                .map(str::to_string)
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            out.emptied_nodegroups.extend(next);
+        }
         out
     }
 }

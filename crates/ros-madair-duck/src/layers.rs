@@ -21,9 +21,9 @@
 //! - a ranked search restricted to it; an unrestricted search drops its hits;
 //! - `resource_tiles` / `hydrate` of one of its records, or with its graph;
 //! - the relationship summary does not describe it: its model row and its
-//!   relationship rows are not loaded, a row REACHING it is loaded as reaching
-//!   a model not in the layer, and a link field in an excluded NODEGROUP is not
-//!   loaded either.
+//!   relationship rows are not loaded, nor is a row REACHING it (links into an
+//!   excluded model are cut, below), and a link field in an excluded NODEGROUP
+//!   is not loaded either.
 //!
 //! The wording follows the nodegroup refusal: `denied: model '<graph id>' is
 //! out of scope for this tier (excluded model)`.
