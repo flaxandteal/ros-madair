@@ -25,8 +25,8 @@ server, no storage, no retrieval engine.
   CRMinf 1.0 (`https://cidoc-crm.org/extensions/crminf/rdfs/1.0/CRMinf_v1.0.rdf`),
   both fetched 2026-12-02; sha256 of each file is in `ontology.json` `meta`.
   The Cairn models use 7.x identifiers (P177, P183i), which is why 7.1.3 and
-  not a 6.2 copy already on disk. 90 classes (81 CRM, the CRMinf classes and
-  the few CRMsci classes CRMinf names), 342 properties.
+  not a 6.2 copy already on disk. 90 classes (76 CRM: the 81 of the text less the five
+  primitive classes the RDFS leaves out; 14 CRMinf), 342 properties.
 - `cairn_fields.csv`: the Cairn models' fields, flattened read-only by
   `build_cairn_fields.py` from `cairn-world/worlds/cairn/model/*.csv`
   (204 fields, 21 models).
