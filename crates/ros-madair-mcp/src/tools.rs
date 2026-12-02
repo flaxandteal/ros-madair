@@ -115,7 +115,13 @@ const MEMORY_INSTRUCTIONS: &str = "\n\
 This server also REMEMBERS: `remember` records a fact you have learnt (a value of a field of an existing \
 record, or a new record) in your own layer over the knowledge base. What you remember is yours, not the \
 base's: every answer marks it \"remembered\", so tell what you were told from what is established. You can \
-forget or replace your own facts; you cannot retract a fact of the base.";
+forget or replace your own facts; you cannot retract a fact of the base. It writes text, numbers, true/false, \
+dates, vocabulary terms (a field's kind, status or type: store those as the TERM, not as prose in a description), \
+links to records, and geometry (GeoJSON). Where a record holds several entries of one group of fields (an NPC's \
+ties, each with a person and a kind), you can add an entry or CHANGE one: name the entry by what it says \
+(\"entry\": {\"tie_with\": \"Marta\"}) and set what is now true (\"set\": {\"tie_kind\": \"Enemy\"}); the record's other \
+entries are untouched and yours is seen in place of the base's. `browse` on a model marks the few fields that \
+cannot be written.";
 
 /// The instructions for `session`: [`instructions`], plus the paragraph on
 /// `remember` when it has a memory directory.
@@ -154,14 +160,16 @@ pub fn tool_list_for(session: &Session) -> Value {
         let tools = list["tools"].as_array_mut().unwrap();
         tools.push(json!({
             "name": "remember",
-            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}) or, for a link field, a record id or exact name (or a list). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted (a term that is not in the field's vocabulary is refused, naming the nearest terms it has); if a name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A field that holds a list gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. On a field that holds a list, \"replace\": true replaces your OWN earlier entries of it on that record, never the base's; the answer says under \"replace\" what it did. \"note\" keeps where you learnt it. To correct yourself give \"replaces\": TILE_ID on the new fact; to drop facts give \"forget\": [TILE_ID, …]. Only your own facts can be replaced or forgotten: a fact of the base cannot be retracted, only contradicted by a note. \"dry_run\": true checks without writing. \"list\": true writes nothing and lists what you have remembered, oldest first (tile id, record, fields, note, when), \"limit\" / \"offset\" paging it. At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Every read marks what came from here \"remembered\": a record or result as \"record\" (it exists only because you remembered it) or \"facts\" (a base record carrying facts of yours; `get` and `scene` list them with their tile ids), a link target as \"link\" or \"record\", a timeline entry as true.", MAX = crate::memory::MAX_FACTS),
+            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}; a list of them where the field holds several), for a link field a record id or exact name (or a list), or for a geometry field a GeoJSON Geometry, Feature or FeatureCollection (positions are [longitude, latitude]; polygon rings must be closed). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted (a term that is not in the field's vocabulary is refused, naming the nearest terms it has; a malformed geometry is refused, saying where); if a name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A field that holds a list gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. On a field that holds a list, \"replace\": true replaces your OWN earlier entries of it on that record, never the base's; the answer says under \"replace\" what it did. ENTRIES: fields that `browse` shows under one group (GROUP.FIELD) make one entry when set together, and a record may hold several entries. To CHANGE one entry and leave the others, name it: \"entry\": {{FIELD: the value it has now}} (it must match exactly one entry; a refusal lists the entries with their tile ids) or \"replaces\": TILE_ID; \"set\" then gives only what changes and the entry's other fields are kept. Changing an entry of the base puts yours in its place in your view (\"stands_in_for\"); forgetting yours brings the base's back. A field of a group NESTED under another group is written under one entry of that group: the only one the record has, the one \"entry\" names, the one \"under\": TILE_ID names, or a new one (\"under\": \"new\", or automatically when the record has none). \"note\" keeps where you learnt it. To drop facts give \"forget\": [TILE_ID, …] (what was remembered under a forgotten entry goes with it). Only your own facts can be forgotten: an entry of the base can be changed in your view but not removed. \"dry_run\": true checks without writing. \"list\": true writes nothing and lists what you have remembered, oldest first (tile id, record, fields, note, when), \"limit\" / \"offset\" paging it. At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Every read marks what came from here \"remembered\": a record or result as \"record\" (it exists only because you remembered it) or \"facts\" (a base record carrying facts of yours; `get` and `scene` list them with their tile ids), a link target as \"link\" or \"record\", a timeline entry as true.", MAX = crate::memory::MAX_FACTS),
             "inputSchema": {"type": "object", "properties": {
                 "facts": {"type": "array", "items": {"type": "object", "properties": {
                     "about": {"description": "A record id or unique name, or {\"new\": {\"model\", \"name\", \"description\"?, \"allow_duplicate\"?}}."},
-                    "set": {"type": "object", "description": "Field alias → value."},
+                    "set": {"type": "object", "description": "Field alias → value: a string, number, boolean, date string, vocabulary term (or a list), record id or name (or a list), or a GeoJSON object for a geometry field."},
                     "note": {"type": "string", "description": "Where or from whom you learnt it."},
                     "replace": {"type": "boolean", "description": "Override a single-valued field's value in your view; on a list field, replace your own earlier entries."},
-                    "replaces": {"type": "string", "description": "The tile id of an earlier remembered fact this one corrects."}
+                    "replaces": {"type": "string", "description": "The tile id of the entry this fact changes: an earlier remembered fact (it is forgotten) or an entry of the base (yours stands in for it). The entry's other fields are kept."},
+                    "entry": {"type": "object", "description": "The entry this fact changes, named by what it says now: field alias → value, matching exactly one entry of that field group on the record. With a field nested under that group in \"set\", the entry to write under."},
+                    "under": {"type": "string", "description": "For a nested field: the tile id of the parent entry to write under, or \"new\" for a new one. Not needed when the record has one such entry or none."}
                 }, "required": ["about", "set"], "additionalProperties": false}},
                 "forget": {"type": "array", "items": {"type": "string"}, "description": "Tile ids of remembered facts to drop."},
                 "dry_run": {"type": "boolean"},
@@ -499,9 +507,24 @@ fn overview(s: &Session) -> Result<Value, String> {
     }
     if let Some(mem) = &s.memory {
         let records: HashSet<&str> = mem.facts().iter().filter(|f| f.header.created).map(|f| f.resource_id.as_str()).collect();
+        // Per field, what `remember` would refuse: listed once, here.
+        let not_writable: Vec<String> = s
+            .models
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| s.denied_model(*i).is_none())
+            .flat_map(|(_, model)| model.fields.iter().map(move |f| (model, f)))
+            .filter(|(_, f)| f.datatype != "semantic" && s.denied(f).is_none() && crate::memory::unwritable(&f.datatype).is_some())
+            .map(|(model, f)| format!("{}.{} ({})", model.name, f.reference, f.datatype))
+            .collect();
         let mut m = json!({
-            "facts": mem.facts().len(),
+            "facts": mem.told().count(),
             "records": records.len(),
+            "writable": if not_writable.is_empty() {
+                json!("every field of every model")
+            } else {
+                json!({"every_field_except": not_writable, "why": "`browse` on the model says why, per field"})
+            },
             "note": "your own layer over the base (`remember`). The record counts above include what you remembered; answers mark it \"remembered\".",
         });
         if !mem.signed() {
@@ -1173,12 +1196,20 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
                 }
                 _ => {}
             }
+            // Only what `remember` would refuse is marked: the rest is writable.
+            if let (true, Some(why)) = (s.memory.is_some(), crate::memory::unwritable(&field.datatype)) {
+                o.insert("writable".into(), json!(false));
+                o.insert("not_writable_because".into(), json!(why));
+            }
             list.push(Value::Object(o));
         }
         let mut out = json!({
             "model": model.models.iter().map(|m| json!({"id": s.models[*m].graph_id, "name": s.models[*m].name})).collect::<Vec<_>>(),
             "fields": list,
         });
+        if s.memory.is_some() {
+            out["remember"] = json!("`remember` can set every field listed here, except one marked \"writable\": false. A field whose \"path\" has a group before it (GROUP.FIELD) belongs to an entry of that group: fields of one group set together make one entry.");
+        }
         if more > 0 {
             out["more"] = json!(more);
         }

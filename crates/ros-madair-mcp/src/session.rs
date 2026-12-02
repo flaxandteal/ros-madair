@@ -251,6 +251,18 @@ pub struct Session {
     /// `--base-form-hint` ([`crate::lang`]); `Auto` unless the caller sets it.
     pub hint_mode: crate::lang::HintMode,
     lang_profile: OnceCell<crate::lang::Profile>,
+    concept_values: OnceCell<ConceptValues>,
+}
+
+/// The label VALUE ids of the vocabulary: what a `concept` / `concept-list`
+/// tile stores in place of the concept's own id (see
+/// `DuckReader::concept_value_ids`).
+#[derive(Debug, Default)]
+pub struct ConceptValues {
+    /// concept id → `(language tag if known, value id)`, as the reader lists them.
+    pub of_concept: HashMap<String, Vec<(Option<String>, String)>>,
+    /// value id → concept id.
+    pub concept_of: HashMap<String, String>,
 }
 
 /// String fields whose tiles the language sample looks at, at most, and the
@@ -452,6 +464,7 @@ impl Session {
             wire: Default::default(),
             hint_mode: Default::default(),
             lang_profile: OnceCell::new(),
+            concept_values: OnceCell::new(),
         })
     }
 
@@ -728,6 +741,51 @@ impl Session {
                 field.reference
             )
         })
+    }
+
+    /// The vocabulary's label value ids, read once (the vocabulary is the
+    /// base's: a memory layer carries none).
+    pub fn concept_values(&self) -> Result<&ConceptValues, String> {
+        if self.concept_values.get().is_none() {
+            let mut out = ConceptValues::default();
+            for (concept, lang, value) in self.reader.concept_value_ids().map_err(|e| e.to_string())? {
+                out.concept_of.entry(value.clone()).or_insert_with(|| concept.clone());
+                out.of_concept.entry(concept).or_default().push((lang, value));
+            }
+            let _ = self.concept_values.set(out);
+        }
+        Ok(self.concept_values.get().unwrap())
+    }
+
+    /// The id a `concept` tile stores for `concept`: the value id of its
+    /// preferred label in the first of the session's languages it has one in,
+    /// then English, then its lowest language tag, then a value id of unknown
+    /// language (the lowest). `None` when the vocabulary gives the concept no
+    /// value id: it is then stored under its own id.
+    pub fn value_id_of(&self, concept: &str) -> Result<Option<String>, String> {
+        let Some(values) = self.concept_values()?.of_concept.get(concept) else {
+            return Ok(None);
+        };
+        let rank = |lang: &Option<String>| -> (usize, String) {
+            match lang {
+                Some(l) => {
+                    let at = self
+                        .languages
+                        .iter()
+                        .position(|want| l == want || l.starts_with(&format!("{want}-")))
+                        .unwrap_or(self.languages.len() + usize::from(l != "en"));
+                    (at, l.clone())
+                }
+                None => (self.languages.len() + 2, String::new()),
+            }
+        };
+        Ok(values.iter().min_by_key(|(lang, value)| (rank(lang), value.clone())).map(|(_, v)| v.clone()))
+    }
+
+    /// The concept a stored id stands for: the concept of a label value id,
+    /// or the id itself when it is not one (a concept stored under its own id).
+    pub fn concept_of_value(&self, id: &str) -> String {
+        self.concept_values().ok().and_then(|v| v.concept_of.get(id).cloned()).unwrap_or_else(|| id.to_string())
     }
 
     /// The concept id → label map hydration renders references with.

@@ -249,7 +249,7 @@ fn resources() -> Vec<(&'static str, &'static str, Vec<Value>)> {
 }
 
 /// Emit switches are process environment; every emit holds this.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
+pub static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 pub const YELLOW: &str = "c0000000-0000-4000-8000-00000000000a";
 

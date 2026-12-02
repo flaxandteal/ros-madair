@@ -61,6 +61,11 @@ fn nearest_fields(s: &Session, scope: &[usize], text: &str, limit: usize) -> Vec
             // Always say which model: the list may span several.
             let mut out = field_candidate(&s.models, scope, m, f, "");
             out.extra.insert("model".into(), json!(s.models[m].name));
+            // As `browse` marks it: only what `remember` would refuse.
+            if let (true, Some(why)) = (s.memory.is_some(), crate::memory::unwritable(&s.models[m].fields[f].datatype)) {
+                out.extra.insert("writable".into(), json!(false));
+                out.extra.insert("not_writable_because".into(), json!(why));
+            }
             Some(with_match(out, how))
         })
         .collect()

@@ -229,6 +229,7 @@ fn a_remembered_record_is_found_linked_dated_and_survives_a_restart() {
         assert_eq!(names(&group(e, "links", "participants")["to"]), ["Ysolde Marr", "Dunmor Hale"], "{sc}");
         assert_eq!(ok(s, "overview", json!({}))["memory"], json!({"facts": 5, "records": 1,
             "note": "your own layer over the base (`remember`). The record counts above include what you remembered; answers mark it \"remembered\".",
+            "writable": "every field of every model",
             "unsigned": "the memory layer is not signed (no --memory-key)"}));
     };
     check(&s);
@@ -293,7 +294,9 @@ fn a_single_valued_field_needs_replace_and_forgetting_restores_the_base() {
     assert!(e.contains("number field") && e.contains("\"two\""), "{e}");
 }
 
-/// "replaces" corrects one's own list-valued fact; a base fact is not replaceable.
+/// "replaces" corrects one's own list-valued fact (it is forgotten in favour
+/// of the new one). Naming an entry of the BASE puts the new value in its
+/// place in the caller's view; forgetting that brings the base's back.
 #[test]
 fn replaces_swaps_a_remembered_fact_for_another() {
     let (mut s, _) = gm("mem-replaces");
@@ -308,7 +311,21 @@ fn replaces_swaps_a_remembered_fact_for_another() {
     assert_eq!((&f["status"], &f["candidates"][0]["id"], &f["candidates"][0]["remembered"]), (&json!("unique"), &json!(person(3)), &json!("facts")), "{f}");
     assert_eq!(ok(&s, "get", json!({"id": person(3)}))["name"], "Maera Tolland");
     let base_tile = format!("10{}", &person(1)[2..]);
-    let e = refused(&mut s, json!({"facts": [{"about": person(1), "set": {"epithet": "Young Bran"}, "replaces": base_tile}]}));
+    let v = remember(&mut s, json!({"facts": [{"about": person(1), "set": {"epithet": "Young Bran"}, "replaces": base_tile}]}));
+    assert_eq!(v["remembered"][0]["tiles"][0]["tile"], base_tile.as_str(), "the base entry's own tile id: {v}");
+    assert!(v["remembered"][0]["tiles"][0]["stands_in_for"].as_str().unwrap().contains("in your view only"), "{v}");
+    assert!(v["remembered"][0].get("replaced").is_none(), "nothing remembered was forgotten: {v}");
+    let said = |s: &Session, words: &str| ids(&ok(s, "query", json!({"model": "person", "where": {"text": {"query": words}}})));
+    assert_eq!(said(&s, "Old Bran"), Vec::<String>::new(), "the base's entry is stood in for");
+    assert_eq!(said(&s, "Young Bran"), [person(1)]);
+    assert_eq!(ok(&s, "find", json!({"name": "Young Bran"}))["candidates"][0]["id"], person(1).as_str());
+    remember(&mut s, json!({"forget": [base_tile]}));
+    assert_eq!(said(&s, "Old Bran"), [person(1)], "forgetting it brings the base's back");
+    assert_eq!(said(&s, "Young Bran"), Vec::<String>::new());
+    // An id that is no entry of the record is refused; so is REMOVING a base entry.
+    let e = refused(&mut s, json!({"facts": [{"about": person(1), "set": {"epithet": "Young Bran"}, "replaces": format!("10{}", &person(4)[2..])}]}));
+    assert!(e.contains("is not an entry of this record"), "{e}");
+    let e = refused(&mut s, json!({"forget": [base_tile]}));
     assert!(e.contains("not a remembered fact") && e.contains("cannot be retracted"), "{e}");
 }
 
@@ -431,6 +448,10 @@ fn a_player_cannot_write_into_or_point_at_what_its_tier_excludes() {
         }
     }
     bytes.extend(std::fs::read(dir.join("journal.jsonl")).unwrap());
+    // What the overlay restates of the base record's entry row (its render
+    // columns) is read through the tier, so it holds nothing withheld either.
+    let restated = std::fs::read(dir.join("src").join("restate.json")).unwrap_or_default();
+    bytes.extend(restated);
     let text = String::from_utf8_lossy(&bytes).to_lowercase();
     for token in WITHHELD {
         assert!(!text.contains(token), "the memory layer holds '{token}'");

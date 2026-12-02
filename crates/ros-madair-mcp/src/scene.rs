@@ -134,13 +134,22 @@ fn compact(v: &Value, clipped: &mut usize) -> Value {
 }
 
 /// The record's own values out of its hydrated tree: `(alias, values)` in
-/// tree order, link fields and geometry left out.
+/// tree order, link fields left out and a geometry said in a few words (its
+/// kind, how much of it there is, its bounding box): `get` has the coordinates.
 fn flatten(v: &Value, model: &Model, out: &mut Vec<(String, Vec<Value>)>, clipped: &mut usize) {
     match v {
         Value::Object(o) => {
             for (k, x) in o {
                 match model.fields.iter().find(|f| f.alias == *k && f.datatype != "semantic") {
-                    Some(f) if matches!(filter_of(f), "link" | "bbox") => {}
+                    Some(f) if filter_of(f) == "link" => {}
+                    Some(f) if filter_of(f) == "bbox" => {
+                        if let Some(summary) = ros_madair_handlers::geojson::summary(x) {
+                            match out.iter_mut().find(|(alias, _)| alias == k) {
+                                Some((_, have)) => have.push(summary),
+                                None => out.push((k.clone(), vec![summary])),
+                            }
+                        }
+                    }
                     Some(_) => {
                         let value = compact(x, clipped);
                         let values = match value {
@@ -1068,7 +1077,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 o.insert("qualified".into(), json!(f.qualified));
             }
             if let Some(mem) = &s.memory {
-                if mem.holds(&f.id, &f.node_id) {
+                if mem.dated(&f.id, &f.node_id, &f.raw) {
                     o.insert("remembered".into(), json!(true));
                 } else if mem.mark(&f.id) == Some("record") {
                     o.insert("remembered".into(), json!("record"));
