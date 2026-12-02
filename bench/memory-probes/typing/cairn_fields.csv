@@ -1,0 +1,205 @@
+model,model_class,field,inside_field,label,datatype,class,property,links_to
+Place,E53_Place,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Place,E53_Place,description,,Description,string,E62_String,P3_has_note,
+Place,E53_Place,kind,,Kind,concept,E55_Type,P2_has_type,Place Kind
+Place,E53_Place,status,,Status,string,E62_String,P3_has_note,
+Place,E53_Place,hex,,Hex,string,E41_Appellation,P1_is_identified_by,
+Place,E53_Place,within,,Within,resource-instance-list,E53_Place,P89_falls_within,place
+Place,E53_Place,terrain,,Terrain,concept,E55_Type,P2_has_type,Terrain Difficulty
+Place,E53_Place,geometry,,Geometry,geojson-feature-collection,E94_Space_Primitive,P168_place_is_defined_by,
+Route,E53_Place,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Route,E53_Place,description,,Description,string,E62_String,P3_has_note,
+Route,E53_Place,kind,,Kind,concept,E55_Type,P2_has_type,Route Kind
+Route,E53_Place,connects,,Connects,resource-instance-list,E53_Place,cairn:connects,place
+Route,E53_Place,hazards,,Hazards,resource-instance-list,E18_Physical_Thing,P53i_is_former_or_current_location_of,creature
+Route,E53_Place,distance,,Distance,concept,E55_Type,P2_has_type,Path Distance
+Route,E53_Place,terrain,,Terrain,concept,E55_Type,P2_has_type,Terrain Difficulty
+Route,E53_Place,watches,,Watches,number,E60_Number,P3_has_note,
+Group,E74_Group,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Group,E74_Group,description,,Description,string,E62_String,P3_has_note,
+Group,E74_Group,type,,Type,concept-list,E55_Type,P2_has_type,Group Type
+Group,E74_Group,form,,Form,concept,E55_Type,P2_has_type,Group Form
+Group,E74_Group,role,,Role,concept-list,E55_Type,P2_has_type,Group Role
+Group,E74_Group,disposition,,Disposition,concept,E55_Type,P2_has_type,Disposition
+Group,E74_Group,base,,Base,resource-instance-list,E53_Place,P74_has_current_or_former_residence,place
+Group,E74_Group,allies,,Allies,resource-instance-list,E74_Group,cairn:allied_with,group
+Group,E74_Group,enemies,,Enemies,resource-instance-list,E74_Group,cairn:hostile_to,group
+Group,E74_Group,member_of,,Member of,resource-instance-list,E74_Group,P107i_is_current_or_former_member_of,group
+NPC,E21_Person,name,,Name,string,E41_Appellation,P1_is_identified_by,
+NPC,E21_Person,description,,Description,string,E62_String,P3_has_note,
+NPC,E21_Person,hp,,HP,number,E54_Dimension,P43_has_dimension,
+NPC,E21_Person,str,,STR,number,E54_Dimension,P43_has_dimension,
+NPC,E21_Person,dex,,DEX,number,E54_Dimension,P43_has_dimension,
+NPC,E21_Person,wil,,WIL,number,E54_Dimension,P43_has_dimension,
+NPC,E21_Person,armor,,Armor,number,E54_Dimension,P43_has_dimension,
+NPC,E21_Person,member_of,,Member of,resource-instance-list,E74_Group,P107i_is_current_or_former_member_of,group
+NPC,E21_Person,home,,Home,resource-instance-list,E53_Place,P74_has_current_or_former_residence,place
+NPC,E21_Person,background,,Background,resource-instance-list,E55_Type,P2_has_type,background
+NPC,E21_Person,statblock,,Stat block,resource-instance-list,E55_Type,P2_has_type,monstertype
+NPC,E21_Person,ties,,Ties,semantic,E13_Attribute_Assignment,P140i_was_attributed_by,
+NPC,E21_Person,tie_with,ties,With,resource-instance,E21_Person,P141_assigned,npc|pc
+NPC,E21_Person,tie_kind,ties,Kind,concept,E55_Type,P177_assigned_property_of_type,Tie Kind
+Creature,E20_Biological_Object,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Creature,E20_Biological_Object,description,,Description,string,E62_String,P3_has_note,
+Creature,E20_Biological_Object,type,,Type,resource-instance-list,E55_Type,P2_has_type,monstertype
+Creature,E20_Biological_Object,hp,,Current HP,number,E54_Dimension,P43_has_dimension,
+Creature,E20_Biological_Object,location,,Location,resource-instance-list,E53_Place,P55_has_current_location,place
+Relic,E22_Human-Made_Object,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Relic,E22_Human-Made_Object,description,,Description,string,E62_String,P3_has_note,
+Relic,E22_Human-Made_Object,itemtype,,Item type,resource-instance-list,E55_Type,P2_has_type,itemtype
+Relic,E22_Human-Made_Object,location,,Location,resource-instance-list,E53_Place,P55_has_current_location,place
+Relic,E22_Human-Made_Object,holder,,Holder,resource-instance-list,E39_Actor,P52_has_current_owner,npc|group|pc
+Relic,E22_Human-Made_Object,carries,,Carries,resource-instance-list,E31_Document,P128_carries,document
+Event,E5_Event,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Event,E5_Event,kind,,Kind,concept,E55_Type,P2_has_type,Event Kind
+Event,E5_Event,description,,Description,string,E62_String,P3_has_note,
+Event,E5_Event,session,,Session,number,E52_Time-Span,P4_has_time-span,
+Event,E5_Event,when,,When,string,E52_Time-Span,P4_has_time-span,
+Event,E5_Event,date,,Date,edtf,E52_Time-Span,P4_has_time-span,
+Event,E5_Event,after,,After,resource-instance-list,E2_Temporal_Entity,P183i_starts_after_the_end_of,event
+Event,E5_Event,place,,Place,resource-instance-list,E53_Place,P7_took_place_at,place
+Event,E5_Event,participants,,Participants,resource-instance-list,E39_Actor,P11_had_participant,npc|group|pc
+Event,E5_Event,involved,,Involved,resource-instance-list,E77_Persistent_Item,P12_occurred_in_the_presence_of,relic|document|creature
+Rule,E89_Propositional_Object,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Rule,E89_Propositional_Object,description,,Text,string,E62_String,P3_has_note,
+Rule,E89_Propositional_Object,category,,Category,concept,E55_Type,P2_has_type,Rule Category
+Rule,E89_Propositional_Object,section,,Section,number,E60_Number,P3_has_note,
+Rule,E89_Propositional_Object,part_of,,Part of,resource-instance-list,E89_Propositional_Object,P148i_is_component_of,rule
+Rule,E89_Propositional_Object,refers_to,,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,rule|rolltable|itemtype|spellbook|monstertype|monstergroup|background|hireling
+Rule,E89_Propositional_Object,source,,Source,string,E62_String,P3_has_note,
+Roll Table,E89_Propositional_Object,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Roll Table,E89_Propositional_Object,description,,Description,string,E62_String,P3_has_note,
+Roll Table,E89_Propositional_Object,die,,Die,string,E62_String,P3_has_note,
+Roll Table,E89_Propositional_Object,columns,,Columns,string,E62_String,P3_has_note,
+Roll Table,E89_Propositional_Object,entries,,Entries,string,E62_String,P3_has_note,
+Roll Table,E89_Propositional_Object,section,,Section,number,E60_Number,P3_has_note,
+Roll Table,E89_Propositional_Object,part_of,,Part of,resource-instance-list,E89_Propositional_Object,P148i_is_component_of,rule
+Roll Table,E89_Propositional_Object,about,,About,resource-instance-list,E1_CRM_Entity,P129_is_about,background|campaign
+Roll Table,E89_Propositional_Object,refers_to,,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,rule|rolltable|itemtype|spellbook|monstertype|monstergroup|background|hireling
+Roll Table,E89_Propositional_Object,source,,Source,string,E62_String,P3_has_note,
+Background,E55_Type,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Background,E55_Type,description,,Description,string,E62_String,P3_has_note,
+Background,E55_Type,names,,Names,string,E62_String,P3_has_note,
+Background,E55_Type,gear,,Starting gear (as written),string,E62_String,P3_has_note,
+Background,E55_Type,starting_gear,,Starting gear,resource-instance-list,E55_Type,cairn:starts_with,itemtype|spellbook
+Background,E55_Type,roll,,Roll,number,E60_Number,P3_has_note,
+Background,E55_Type,listed_in,,Listed in,resource-instance-list,E89_Propositional_Object,P67i_is_referred_to_by,rule|rolltable
+Background,E55_Type,text_refs,,Refers to,semantic,E33_Linguistic_Object,P67i_is_referred_to_by,
+Background,E55_Type,refers_to,text_refs,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,rule|rolltable|itemtype|spellbook|monstertype|monstergroup|background|hireling
+Background,E55_Type,source,,Source,string,E62_String,P3_has_note,
+Monster Type,E55_Type,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Monster Type,E55_Type,description,,Description,string,E62_String,P3_has_note,
+Monster Type,E55_Type,hp,,HP,number,E54_Dimension,P43_has_dimension,
+Monster Type,E55_Type,armor,,Armor,number,E54_Dimension,P43_has_dimension,
+Monster Type,E55_Type,str,,STR,number,E54_Dimension,P43_has_dimension,
+Monster Type,E55_Type,dex,,DEX,number,E54_Dimension,P43_has_dimension,
+Monster Type,E55_Type,wil,,WIL,number,E54_Dimension,P43_has_dimension,
+Monster Type,E55_Type,attacks,,Attacks,string,E62_String,P3_has_note,
+Monster Type,E55_Type,group,,Group,resource-instance-list,E55_Type,P127_has_broader_term,monstergroup
+Monster Type,E55_Type,spells,,Spells,resource-instance-list,E55_Type,cairn:wields,spellbook
+Monster Type,E55_Type,listed_in,,Listed in,resource-instance-list,E89_Propositional_Object,P67i_is_referred_to_by,rule|rolltable
+Monster Type,E55_Type,text_refs,,Refers to,semantic,E33_Linguistic_Object,P67i_is_referred_to_by,
+Monster Type,E55_Type,refers_to,text_refs,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,rule|rolltable|itemtype|spellbook|monstertype|monstergroup|background|hireling
+Monster Type,E55_Type,source,,Source,string,E62_String,P3_has_note,
+Monster Group,E55_Type,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Monster Group,E55_Type,description,,Description,string,E62_String,P3_has_note,
+Monster Group,E55_Type,roll,,Roll,number,E60_Number,P3_has_note,
+Monster Group,E55_Type,listed_in,,Listed in,resource-instance-list,E89_Propositional_Object,P67i_is_referred_to_by,rule|rolltable
+Monster Group,E55_Type,source,,Source,string,E62_String,P3_has_note,
+Item Type,E55_Type,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Item Type,E55_Type,description,,Description,string,E62_String,P3_has_note,
+Item Type,E55_Type,kind,,Kind,concept,E55_Type,P2_has_type,Item Kind
+Item Type,E55_Type,damage,,Damage,string,E62_String,P3_has_note,
+Item Type,E55_Type,armor,,Armor,number,E54_Dimension,P43_has_dimension,
+Item Type,E55_Type,slots,,Slots,number,E54_Dimension,P43_has_dimension,
+Item Type,E55_Type,uses,,Uses,number,E54_Dimension,P43_has_dimension,
+Item Type,E55_Type,charges,,Charges,number,E54_Dimension,P43_has_dimension,
+Item Type,E55_Type,properties,,Properties,concept-list,E55_Type,P2_has_type,Item Property
+Item Type,E55_Type,recharge,,Recharge,string,E62_String,P3_has_note,
+Item Type,E55_Type,price,,Price (gp),number,E54_Dimension,P43_has_dimension,
+Item Type,E55_Type,spell,,Spell,resource-instance-list,E55_Type,cairn:holds_spell,spellbook
+Item Type,E55_Type,listed_in,,Listed in,resource-instance-list,E89_Propositional_Object,P67i_is_referred_to_by,rule|rolltable
+Item Type,E55_Type,text_refs,,Refers to,semantic,E33_Linguistic_Object,P67i_is_referred_to_by,
+Item Type,E55_Type,refers_to,text_refs,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,rule|rolltable|itemtype|spellbook|monstertype|monstergroup|background|hireling
+Item Type,E55_Type,source,,Source,string,E62_String,P3_has_note,
+Spellbook,E55_Type,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Spellbook,E55_Type,description,,Effect,string,E62_String,P3_has_note,
+Spellbook,E55_Type,quirk,,Quirk,string,E62_String,P3_has_note,
+Spellbook,E55_Type,roll,,Roll,number,E60_Number,P3_has_note,
+Spellbook,E55_Type,listed_in,,Listed in,resource-instance-list,E89_Propositional_Object,P67i_is_referred_to_by,rule|rolltable
+Spellbook,E55_Type,text_refs,,Refers to,semantic,E33_Linguistic_Object,P67i_is_referred_to_by,
+Spellbook,E55_Type,refers_to,text_refs,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,rule|rolltable|itemtype|spellbook|monstertype|monstergroup|background|hireling
+Spellbook,E55_Type,source,,Source,string,E62_String,P3_has_note,
+Hireling Role,E55_Type,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Hireling Role,E55_Type,description,,Description,string,E62_String,P3_has_note,
+Hireling Role,E55_Type,wage,,Wage (gp/day),number,E54_Dimension,P43_has_dimension,
+Hireling Role,E55_Type,listed_in,,Listed in,resource-instance-list,E89_Propositional_Object,P67i_is_referred_to_by,rule
+Hireling Role,E55_Type,source,,Source,string,E62_String,P3_has_note,
+Universe,E89_Propositional_Object,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Universe,E89_Propositional_Object,description,,Description,string,E62_String,P3_has_note,
+Universe,E89_Propositional_Object,published,,Published,boolean,E62_String,P3_has_note,
+Era,E4_Period,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Era,E4_Period,description,,Description,string,E62_String,P3_has_note,
+Era,E4_Period,universe,,Universe,resource-instance-list,E89_Propositional_Object,cairn:period_of,universe
+Era,E4_Period,when,,When,string,E62_String,P3_has_note,
+Era,E4_Period,dates,,Dates,edtf,E52_Time-Span,P4_has_time-span,
+Era,E4_Period,sequence,,Order,number,E60_Number,P3_has_note,
+Era,E4_Period,published,,Published,boolean,E62_String,P3_has_note,
+Campaign,E7_Activity,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Campaign,E7_Activity,description,,Description,string,E62_String,P3_has_note,
+Campaign,E7_Activity,universes,,Set in,resource-instance-list,E1_CRM_Entity,cairn:set_in,universe|era
+Campaign,E7_Activity,dates,,Dates,edtf,E52_Time-Span,P4_has_time-span,
+Campaign,E7_Activity,published,,Published,boolean,E62_String,P3_has_note,
+PC,E21_Person,name,,Name,string,E41_Appellation,P1_is_identified_by,
+PC,E21_Person,player,,Player,string,E62_String,cairn:played_by,
+PC,E21_Person,description,,Description,string,E62_String,P3_has_note,
+PC,E21_Person,member_of,,Member of,resource-instance-list,E74_Group,P107i_is_current_or_former_member_of,group
+PC,E21_Person,home,,Home,resource-instance-list,E53_Place,P74_has_current_or_former_residence,place
+PC,E21_Person,background,,Background,resource-instance-list,E55_Type,P2_has_type,background
+PC,E21_Person,age,,Age,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,str,,STR,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,dex,,DEX,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,wil,,WIL,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,str_max,,Max STR,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,dex_max,,Max DEX,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,wil_max,,Max WIL,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,hp,,HP,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,hp_max,,Max HP,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,armor,,Armor,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,gold,,Gold (gp),number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,fatigue,,Fatigue,number,E54_Dimension,P43_has_dimension,
+PC,E21_Person,deprived,,Deprived,boolean,E62_String,P3_has_note,
+PC,E21_Person,physique,,Physique,concept,E55_Type,P2_has_type,Physique
+PC,E21_Person,skin,,Skin,concept,E55_Type,P2_has_type,Skin
+PC,E21_Person,hair,,Hair,concept,E55_Type,P2_has_type,Hair
+PC,E21_Person,face,,Face,concept,E55_Type,P2_has_type,Face
+PC,E21_Person,speech,,Speech,concept,E55_Type,P2_has_type,Speech
+PC,E21_Person,clothing,,Clothing,concept,E55_Type,P2_has_type,Clothing
+PC,E21_Person,virtue,,Virtue,concept,E55_Type,P2_has_type,Virtue
+PC,E21_Person,vice,,Vice,concept,E55_Type,P2_has_type,Vice
+PC,E21_Person,bond,,Bond,string,E62_String,P3_has_note,
+PC,E21_Person,omen,,Omen,string,E62_String,P3_has_note,
+PC,E21_Person,inventory,,Inventory,resource-instance-list,E55_Type,cairn:carries,itemtype|spellbook
+PC,E21_Person,scars,,Scars,semantic,E3_Condition_State,P44_has_condition,
+PC,E21_Person,scar_kind,scars,Scar,concept,E55_Type,P2_has_type,Scar
+PC,E21_Person,scar_note,scars,Note,string,E62_String,P3_has_note,
+PC,E21_Person,ties,,Ties,semantic,E13_Attribute_Assignment,P140i_was_attributed_by,
+PC,E21_Person,tie_with,ties,With,resource-instance,E21_Person,P141_assigned,npc|pc
+PC,E21_Person,tie_kind,ties,Kind,concept,E55_Type,P177_assigned_property_of_type,Tie Kind
+Document,E31_Document,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Document,E31_Document,description,,Content,string,E62_String,P3_has_note,
+Document,E31_Document,kind,,Kind,concept,E55_Type,P2_has_type,Document Kind
+Document,E31_Document,created,,Creation,semantic,E65_Creation,P94i_was_created_by,
+Document,E31_Document,created_by,created,Created by,resource-instance-list,E39_Actor,P14_carried_out_by,npc|pc|group
+Document,E31_Document,created_when,created,When,string,E52_Time-Span,P4_has_time-span,
+Document,E31_Document,refers_to,,Refers to,resource-instance-list,E1_CRM_Entity,P67_refers_to,place|route|relic|itemtype|npc|pc|group|creature|event|document|monstertype|spellbook
+Session,E7_Activity,name,,Name,string,E41_Appellation,P1_is_identified_by,
+Session,E7_Activity,number,,Session,number,E52_Time-Span,P4_has_time-span,
+Session,E7_Activity,played_on,,Played on,string,E52_Time-Span,P4_has_time-span,
+Session,E7_Activity,description,,Recap,string,E62_String,P3_has_note,
+Session,E7_Activity,campaign,,Part of,resource-instance-list,E7_Activity,P9i_forms_part_of,campaign
+Session,E7_Activity,continues,,Continues,resource-instance-list,E7_Activity,P134_continued,session
+Session,E7_Activity,characters,,Characters played,resource-instance-list,E21_Person,P11_had_participant,pc
+Session,E7_Activity,events,,Played out,resource-instance-list,E5_Event,cairn:played_out,event
+Session,E7_Activity,left_off,,Where it ended,string,E62_String,P3_has_note,
+Session,E7_Activity,threads,,For next time,string,E62_String,P3_has_note,

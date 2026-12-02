@@ -1,0 +1,23 @@
+{
+ "note": "Assigned before any model was run. 'model' is the value passed to the subagent launcher; the participant is not told it. Each participant is a fresh subagent that is given only prompts/cond<N>.md.",
+ "participants": [
+  {"pid": "c1-sonnet-a", "cond": 1, "model": "sonnet"},
+  {"pid": "c1-sonnet-b", "cond": 1, "model": "sonnet"},
+  {"pid": "c1-haiku-a", "cond": 1, "model": "haiku"},
+  {"pid": "c1-haiku-b", "cond": 1, "model": "haiku"},
+  {"pid": "c1-opus-a", "cond": 1, "model": "opus"},
+  {"pid": "c1-fable-a", "cond": 1, "model": "fable"},
+  {"pid": "c2-sonnet-a", "cond": 2, "model": "sonnet"},
+  {"pid": "c2-sonnet-b", "cond": 2, "model": "sonnet"},
+  {"pid": "c2-haiku-a", "cond": 2, "model": "haiku"},
+  {"pid": "c2-haiku-b", "cond": 2, "model": "haiku"},
+  {"pid": "c2-opus-a", "cond": 2, "model": "opus"},
+  {"pid": "c2-fable-a", "cond": 2, "model": "fable"},
+  {"pid": "c3-sonnet-a", "cond": 3, "model": "sonnet"},
+  {"pid": "c3-sonnet-b", "cond": 3, "model": "sonnet"},
+  {"pid": "c3-haiku-a", "cond": 3, "model": "haiku"},
+  {"pid": "c3-haiku-b", "cond": 3, "model": "haiku"},
+  {"pid": "c3-opus-a", "cond": 3, "model": "opus"},
+  {"pid": "c3-fable-a", "cond": 3, "model": "fable"}
+ ]
+}
