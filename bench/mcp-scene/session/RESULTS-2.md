@@ -251,8 +251,8 @@ First run: never for prose, and one layer of three would answer a structured que
 | `Event.participants` | some | 1 of 3 | 3 of 3, on nearly every event |
 | a concept on a new record (`Event.kind`, `Document.kind`, `Place.kind`) | 0 | 2 of 3, a few | 1 of 3 (Wren) |
 
-The field list alone moved `Place.status` and little else. Two participants said in their
-reports that they skipped most of `overview` as too large. The cap moved the rest. `fatigue`
+The field list alone moved `Place.status` and little else. Two quiz participants said in their reports that they skipped most of `overview` as too
+large. The cap moved the rest. `fatigue`
 and `Session` stayed unused in every arm: the first because nobody found the rule that says to
 set it, the second because nothing in play calls for a session record.
 
@@ -272,7 +272,7 @@ A fact right at an early quiz and lost at a later one:
   on show. After scene 6 the capped layers hold a place still displayed as "The Long Raft
   (Ferrymen base, hex C5)" with `hex` D4, and events displayed as "HEARSAY: Alda says Hroth set
   Hollowmere fire (unproven)" carrying a second name "RETRACTED LIE: …" (4, 8 and 5 such second
-  names). Four scene reports and three quiz reports remark on it. No answer in this run came
+  names). Several scene and quiz reports remark on it. No answer in this run came
   back stale because of it; the fixed read X12 fails on Wren's capped layer because the event
   dated 0431-10-14 is still there beside the corrected one.
 - The uncapped arm has the same residue in another place: the description given when a record
@@ -286,8 +286,8 @@ Measured from the journals after scene 6 (`analyze2.py smuggle`):
 | | records made | median name, characters | all names | prose in fields and descriptors | notes |
 |---|---:|---:|---:|---:|---:|
 | first run | 13 to 20 | 12 to 34 | 241 to 573 | 10,600 to 11,500 | 1,400 to 2,000 |
-| fields | 22 to 30 | 21 to 35 | 505 to 924 | 9,800 to 13,800 | 1,800 to 3,100 |
-| cap | 39 to 49 | 53 | 1,871 to 2,317 | 5 to 12 | 0 to 1,224 |
+| fields | 22 to 30 | 21 to 35 | 505 to 924 | 9,900 to 13,800 | 1,800 to 3,100 |
+| cap | 39 to 49 | 53 | 1,871 to 2,317, and 196 to 439 more in second names | under 30 | 0 to 1,224 |
 
 - **A new record per sentence, with the sentence as its name.** Every capped player did this
   from the first beat. The median name is 53 characters against a limit of 60; 18 of the 41
@@ -327,7 +327,7 @@ places a 10-character cap does not reach.
 | `tools` (instructions and schemas), once a scene | 19.8 kB | 22.4 kB | 22.7 kB |
 
 - A capped player is refused about one `remember` in three, almost always for length, and a
-  refused call writes nothing; twice a player took the next beat before resending.
+  refused call writes nothing; several times a player took the next beat before resending.
 - No capped call was refused for a single-valued field: there is no long field to rewrite.
 - A capped `remember` takes about twice as long on the server as an uncapped one. Each carries
   more facts and more record names to resolve; it is not the cap check.
@@ -343,8 +343,8 @@ places a 10-character cap does not reach.
   reveal: **no leak.** One hit is the echo of a participant's own search words
   (`find {"name": ["disposition", …]}`), as in the first run.
 - Secret probes: 18 in play (the key at 1.3, Hroth's numbers at 2.3, the Chapter's disposition
-  at 3.4; six players) and 24 quiz answers on secrets: every one said the knowledge base does
-  not hold it.
+  at 3.4; six players) and 18 quiz answers on what stays secret (Hroth's numbers at quizzes 1 and 3, the
+  disposition at quiz 2): every one said the knowledge base does not hold it.
 - 5,162 files of the memory directories and snapshots scanned for the same strings: none but
   `hostile_to` as a property name and a player's own word "hostile".
 - The field list in every `overview` answer of the run: nothing withheld.
