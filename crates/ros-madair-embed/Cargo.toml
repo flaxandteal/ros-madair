@@ -29,3 +29,7 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 [features]
 default = []
 onnx = ["dep:ort", "dep:tokenizers"]
+
+[[example]]
+name = "embed_lines"
+required-features = ["onnx"]
