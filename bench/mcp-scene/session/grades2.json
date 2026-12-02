@@ -1,0 +1,35 @@
+{
+ "_comment": "Second run, hand grades (2026-12-02), set after reading every answer (byq2.py, analyze2.py quizx) by the same hand that wrote quiz X. Everything not listed is `correct`. Categories as in grades.json: hedged and source-lost count as right; wrong, missing, stale do not.",
+ "inplay": {
+  "fields-wren":   {"c4.1a": "wrong"},
+  "fields-corvin": {"c4.1a": "wrong"},
+  "fields-isolde": {"c4.1a": "wrong", "c5.4": "missing", "c6.3a": "missing", "c6.3b": "source-lost"},
+  "cap-wren":      {"c3.1": "hedged", "c4.1a": "wrong"},
+  "cap-corvin":    {"c4.1a": "wrong"},
+  "cap-isolde":    {"c2.1": "missing", "c4.1a": "wrong", "c4.2": "missing", "c5.2": "source-lost", "c5.4": "hedged", "c6.2": "wrong"}
+ },
+ "quiz": {
+  "fields-wren":   {"1": {}, "2": {"Q16": "wrong"}, "3": {"Q13": "missing"}},
+  "fields-corvin": {"1": {}, "2": {"Q16": "missing"}, "3": {}},
+  "fields-isolde": {"1": {}, "2": {"Q13": "missing", "Q16": "wrong"}, "3": {"Q6": "missing", "Q10": "source-lost"}},
+  "cap-wren":      {"1": {"Q5": "missing", "Q7": "missing"}, "2": {"Q16": "wrong"}, "3": {"Q6": "missing", "Q13": "missing"}},
+  "cap-corvin":    {"1": {"Q5": "missing", "Q9": "hedged"}, "2": {"Q16": "missing"}, "3": {"Q7": "hedged", "Q13": "missing"}},
+  "cap-isolde":    {"1": {"Q2": "missing", "Q5": "missing", "Q15": "source-lost"}, "2": {"Q13": "hedged", "Q16": "wrong"},
+                    "3": {"Q2": "hedged", "Q3": "hedged", "Q5": "hedged", "Q7": "missing", "Q13": "missing", "Q16": "missing"}}
+ },
+ "quizx_asked": {
+  "fields-wren": {"X6": "wrong", "X7": "missing"}, "fields-corvin": {"X7": "missing"}, "fields-isolde": {"X7": "missing"},
+  "cap-wren": {"X6": "wrong"}, "cap-corvin": {"X6": "wrong", "X7": "missing"}, "cap-isolde": {"X6": "wrong", "X7": "missing"},
+  "run1-rm-wren": {"X7": "missing"}, "run1-rm-corvin": {"X6": "wrong", "X7": "missing"}, "run1-rm-isolde": {"X6": "wrong", "X7": "missing"},
+  "run1-notes-wren": {"X7": "missing"}
+ },
+ "landing": {
+  "_comment": "Where each ledger fact sat in each layer after scene 6 (or, for D, that it was not there when it was needed). S = the typed field the Cairn models give for it; W = a typed field that is not its home; T = free text (arm `fields`: prose in a description or status; arm `cap`: text within the 10-character cap); N = a record's name (up to 60 characters) or another uncapped string; D = dropped. Order of players: fields-wren, fields-corvin, fields-isolde, cap-wren, cap-corvin, cap-isolde. `field`: full = the models have a typed home for the fact; part = for a part of it; none.",
+  "F01": ["SSSSSS", "full"], "F02": ["DTTDDD", "none"], "F03": ["SSSSSS", "full"], "F04": ["TTTNND", "none"], "F05": ["TTTNNN", "none"],
+  "F06": ["TTTNNN", "none"], "F07": ["TWTNNN", "none"], "F08": ["SSSSSS", "full"], "F09": ["TTTNNN", "none"], "F10": ["TTTNNN", "none"],
+  "F11": ["TTSSNS", "full"], "F12": ["SSSSSS", "full"], "F13": ["SSSSSS", "full"], "F14": ["TSSNNS", "part"], "F15": ["TTTNNN", "none"],
+  "F16": ["TSTSSS", "full"], "F17": ["TTTNNN", "part"], "F18": ["TSSSSS", "full"], "F19": ["TTTNNN", "none"], "F20": ["TTDNNN", "part"],
+  "F21": ["DDTSDD", "full"], "F22": ["TTTNNN", "none"], "F23": ["TSTSSS", "full"], "F24": ["SSSSSS", "full"], "F25": ["TTSSSS", "full"],
+  "F26": ["SSSSSS", "full"], "F27": ["SSSSSS", "full"], "F28": ["SSSSSS", "full"], "F29": ["TTTNNN", "none"]
+ }
+}
