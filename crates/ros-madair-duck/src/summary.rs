@@ -303,14 +303,15 @@ impl LayerSummaries {
             }
         }
         // The stack's tier cut (`crate::layers`): an excluded model is not
-        // described — no model row, no relationship row from it — a row reaching
-        // it reads as reaching a model not in the layer (what a tiered head's own
-        // summary says), and a link field in an excluded nodegroup has no row.
+        // described — no model row, no relationship row from it, and no row
+        // REACHING it: links into an excluded model are cut (a tiered head's own
+        // summary has no such row; a full layer's is dropped here, as its edges
+        // are from the composed views) — and a link field in an excluded
+        // nodegroup has no row.
         if let Some(models) = crate::layers::registered_sql_list(conn, "model") {
             conn.execute_batch(&format!(
                 "DELETE FROM {SUMMARY_TABLE} WHERE src_graph IN ({models}); \
-                 UPDATE {SUMMARY_TABLE} SET tgt_graph = NULL, tgt_model_class = NULL \
-                 WHERE tgt_graph IN ({models});"
+                 DELETE FROM {SUMMARY_TABLE} WHERE tgt_graph IN ({models});"
             ))?;
         }
         if let Some(nodegroups) = crate::layers::registered_sql_list(conn, "nodegroup") {

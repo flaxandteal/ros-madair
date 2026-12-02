@@ -28,6 +28,38 @@
 //! The wording follows the nodegroup refusal: `denied: model '<graph id>' is
 //! out of scope for this tier (excluded model)`.
 //!
+//! # Links into an excluded model
+//!
+//! A tiered head emitted under the link cut holds no link value whose target
+//! was known to be a record of an excluded model
+//! (`manifest.tier.links_cut`). A FULL layer stacked with it still does, and
+//! so does a tiered head emitted before the rule. The layered openers apply
+//! the same cut to what the stack composes, with no change to any file:
+//!
+//! - at open, the ids of every layer's records of an excluded model are read
+//!   from the entry tables into a temp table ([`CUT_TARGETS`]). That is what
+//!   "known" means here: the target is a record some layer of the stack holds
+//!   under an excluded model. Empty (and nothing below is done) for a stack
+//!   whose layers hold no such record — every single head, since a tiered head
+//!   carries no record of a model it excludes;
+//! - the composed `edges` / `edges_rev` views leave out every edge whose
+//!   target is one of those ids, so nothing that reads them — `HasLink`,
+//!   `HasValue` on a link field, `OnLink`, `OnBacklink`, `cited_by`,
+//!   `links_to`, `neighbours`, the link facets,
+//!   `composed_link_counts` — sees the link;
+//! - `resource_tiles`, `resource_tiles_many` and `hydrate` remove those values
+//!   from the tile `data` they return, with the target's `__cache` entry; a
+//!   tile left with no value is not returned unless a returned tile is its
+//!   child (the emitter's rule);
+//! - `render_summaries` / `render_summary_of` drop those targets' titles;
+//! - the relationship summary has no row reaching an excluded model.
+//!
+//! Not covered: SQL a caller runs itself over the `tiles`, `resources` or
+//! `grid` views reads the layers' own `data` / `render_summary` text; and the
+//! tile `data` edit recognises the core link shapes (a bare id, an object
+//! carrying `resourceId`, a list of those) — an extension link datatype with
+//! another shape loses its edges but keeps its tile value in a stack.
+//!
 //! Not covered: lookups addressed by RESOURCE ID or by place rather than by
 //! model (`render_summaries`, `resource_entries`, `descriptors`, `cited_by`,
 //! `ids_in_bbox`, `neighbours`, `geo_points`) return what the layers hold, and
@@ -61,6 +93,44 @@ const LAYER_TILES: &str = "_rm_layer_tiles_";
 /// only the topmost row per resource).
 pub(crate) const RESOURCES_ALL: &str = "_rm_resources_all";
 const MULTI_WRITER_TABLE: &str = "_rm_multi_writer";
+/// The ids of the stack's records of an excluded model: `(resource_id VARCHAR)`.
+pub(crate) const CUT_TARGETS: &str = "_rm_cut_targets";
+const EDGES_UNCUT: &str = "_rm_edges_uncut";
+const EDGES_REV_UNCUT: &str = "_rm_edges_rev_uncut";
+
+/// Apply the stack's link cut (module docs, "Links into an excluded model"):
+/// build [`CUT_TARGETS`] and re-define the edge views over it. Call after
+/// [`register_tier`] and [`register_layers`], with the composed `edges` /
+/// `edges_rev` views in place. Returns whether there is anything to cut.
+pub(crate) fn register_link_cut(conn: &Connection, has_resources: bool) -> Result<bool, DuckError> {
+    let Some(models) = registered_sql_list(conn, "model") else {
+        return Ok(false);
+    };
+    if !has_resources {
+        return Ok(false);
+    }
+    let entries = if crate::view_exists(conn, RESOURCES_ALL)? { RESOURCES_ALL } else { "resources" };
+    conn.execute_batch(&format!(
+        "CREATE OR REPLACE TEMP TABLE {CUT_TARGETS} AS          SELECT DISTINCT resource_id FROM {entries} WHERE graph_id IN ({models});"
+    ))?;
+    let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {CUT_TARGETS}"), [], |r| r.get(0))?;
+    if n == 0 {
+        conn.execute_batch(&format!("DROP TABLE {CUT_TARGETS};"))?;
+        return Ok(false);
+    }
+    for (view, uncut) in [("edges", EDGES_UNCUT), ("edges_rev", EDGES_REV_UNCUT)] {
+        if !crate::view_exists(conn, view)? {
+            continue;
+        }
+        // The composed view keeps its definition under another name; the cut is
+        // an anti-join on the small in-memory id table, so a filter on any edge
+        // column still reaches each layer's scan.
+        conn.execute_batch(&format!(
+            "ALTER VIEW {view} RENAME TO {uncut};              CREATE VIEW {view} AS SELECT e.* FROM {uncut} e              WHERE NOT EXISTS (SELECT 1 FROM {CUT_TARGETS} c WHERE c.resource_id = e.target_resource);"
+        ))?;
+    }
+    Ok(true)
+}
 
 /// The union of `manifest.tier.exclude_models` over `manifests`.
 pub(crate) fn excluded_models_of<'a>(
@@ -192,7 +262,106 @@ fn denied_model(graph_id: &str) -> DuckError {
     ))
 }
 
+/// Longest bare string looked up as a possible link target.
+const MAX_TARGET_ID: usize = 255;
+
 impl DuckReader {
+    /// Which of `ids` are cut targets (records of an excluded model some layer
+    /// holds). Empty when the stack has no link cut.
+    pub(crate) fn cut_targets_among(&self, ids: &[&str]) -> Result<HashSet<String>, DuckError> {
+        let mut out = HashSet::new();
+        if !self.link_cut {
+            return Ok(out);
+        }
+        let mut ids: Vec<&str> = ids.iter().copied().filter(|i| i.len() <= MAX_TARGET_ID).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for chunk in ids.chunks(500) {
+            let list = chunk.iter().map(|i| format!("'{}'", sql_lit(i))).collect::<Vec<_>>().join(", ");
+            let mut stmt = self
+                .conn
+                .prepare(&format!("SELECT resource_id FROM {CUT_TARGETS} WHERE resource_id IN ({list})"))?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                out.insert(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The link cut over one record's tiles as read from the stack: the values
+    /// naming a cut target go, with their cache entries, and so does a tile
+    /// left with no value (unless a remaining tile is its child).
+    pub(crate) fn cut_tile_links(&self, tiles: &mut Vec<alizarin_core::StaticTile>) -> Result<(), DuckError> {
+        use ros_madair_handlers::linkcut::{self, LinkValueCut, CACHE_KEY};
+        if !self.link_cut || tiles.is_empty() {
+            return Ok(());
+        }
+        let mut candidates: Vec<&str> = Vec::new();
+        for tile in tiles.iter() {
+            for (key, value) in &tile.data {
+                if key != CACHE_KEY {
+                    candidates.extend(linkcut::link_targets(value));
+                }
+            }
+        }
+        let cut = self.cut_targets_among(&candidates)?;
+        if cut.is_empty() {
+            return Ok(());
+        }
+        let is_cut = |id: &str| cut.contains(id);
+        let mut changed: Vec<usize> = Vec::new();
+        for (i, tile) in tiles.iter_mut().enumerate() {
+            let mut touched = false;
+            for (key, value) in tile.data.iter_mut() {
+                if key == CACHE_KEY {
+                    linkcut::cut_cache_slice(value, &is_cut);
+                    continue;
+                }
+                match linkcut::cut_link_value(value, &is_cut) {
+                    LinkValueCut::Unchanged => {}
+                    LinkValueCut::Kept(v) => {
+                        *value = v;
+                        touched = true;
+                    }
+                    LinkValueCut::Emptied => {
+                        *value = serde_json::Value::Null;
+                        touched = true;
+                    }
+                }
+            }
+            if touched {
+                changed.push(i);
+            }
+        }
+        linkcut::drop_emptied_tiles(tiles, &changed);
+        Ok(())
+    }
+
+    /// A `render_summary` without the titles of cut targets.
+    pub(crate) fn cut_render_summary(&self, summary: Option<String>) -> Result<Option<String>, DuckError> {
+        let Some(text) = summary else {
+            return Ok(None);
+        };
+        if !self.link_cut {
+            return Ok(Some(text));
+        }
+        let ids: Vec<String> = match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(nodes)) => nodes
+                .values()
+                .filter_map(|v| v.as_array())
+                .flatten()
+                .filter_map(|e| e.get("id")?.as_str().map(str::to_string))
+                .collect(),
+            _ => return Ok(Some(text)),
+        };
+        let cut = self.cut_targets_among(&ids.iter().map(String::as_str).collect::<Vec<_>>())?;
+        if cut.is_empty() {
+            return Ok(Some(text));
+        }
+        Ok(ros_madair_handlers::linkcut::cut_render_summary(&text, &|id| cut.contains(id)))
+    }
+
     /// The models some layer's tier excludes (`manifest.tier.exclude_models`,
     /// unioned over the stack). Anything addressed to one is refused; see the
     /// module docs. Empty for an untiered stack and for a glob-opened reader.

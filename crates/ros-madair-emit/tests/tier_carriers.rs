@@ -17,7 +17,7 @@
 //!
 //! Also pinned: what a tiered head DOES still say about an excluded field (its
 //! nodegroup id, in the manifest's own declaration and nowhere else) and about
-//! an excluded record (its id, as the target of a kept link).
+//! an excluded model's record (nothing: a kept link to it is cut).
 //!
 //! The whole-head version of this — every name, label and id a tier excludes,
 //! with the model graphs copied in — is `ros-madair-duck/tests/tier_absence.rs`.
@@ -302,9 +302,10 @@ fn per_resource_columns_carry_nothing_of_an_excluded_field_or_model() {
 ///   REMAINING nodegroups, so it gives neither the id nor the count of the
 ///   excluded ones;
 /// - the excluded MODEL id: in `manifest.tier`;
-/// - the id of an excluded model's record that a KEPT link field points at: in
-///   the kept tile's `data` and in the edge stores. The link is the kept
-///   field's value; the record itself (its name, its tiles) is absent.
+/// - the id of an excluded model's record that a KEPT link field points at:
+///   NOWHERE. The link value is cut (`tests/tier_link_cut.rs` has the rule);
+///   before that rule the id stayed in the kept tile's `data` and in the edge
+///   stores.
 #[test]
 fn what_a_tiered_head_still_states_about_what_it_excludes() {
     let (_full, tiered) = heads("states");
@@ -322,12 +323,17 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
         files_containing(&tiered, G_PERSON),
         BTreeSet::from(["manifest.json".to_string()])
     );
-    let ursula = files_containing(&tiered, URSULA);
+    // Control: the untiered head holds the link.
+    let ursula = files_containing(&_full, URSULA);
     for f in [format!("edges_{G_BUILDING}.parquet"), format!("tiles_{G_BUILDING}.parquet")] {
         assert!(ursula.contains(&f), "{f}: {ursula:?}");
     }
-    assert!(!ursula.iter().any(|f| f.contains(G_PERSON)), "{ursula:?}");
+    assert_eq!(files_containing(&tiered, URSULA), BTreeSet::new());
     assert!(files_containing(&tiered, "Ursula").is_empty());
+    // The kept tile is still there with its other value.
+    assert_eq!(column(&tiered, &format!("tiles_{G_BUILDING}.parquet"), "nodegroup_id"), vec![Some(NG_OPEN.to_string())]);
+    let m: Value = serde_json::from_slice(&std::fs::read(tiered.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["tier"]["links_cut"], json!(true));
 }
 
 /// The snapshot id of [`write_corpus`] emitted UNTIERED (render fields, a

@@ -806,6 +806,70 @@ fn assert_withholds(tag: &str, v: &Value) {
     for token in WITHHELD {
         assert!(!text.contains(token), "{tag}: the answer holds '{token}': {v}");
     }
+    // …nor the excluded model's record ids: a kept link into the model is cut.
+    assert!(!text.contains(&informant(1)), "{tag}: the answer holds an excluded record's id: {v}");
+}
+
+/// Every file under `dir`, recursively.
+fn files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            files_under(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// The files of a head that hold `token`: in their raw bytes, or (Parquet) in
+/// a decoded row cast to text — the stores are compressed, so a stored string
+/// need not be in the raw bytes.
+fn files_holding(head: &std::path::Path, token: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    files_under(head, &mut files);
+    files.sort();
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    let mut hits = Vec::new();
+    for f in files {
+        let name = f.strip_prefix(head).unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&f).unwrap();
+        let raw = bytes.windows(token.len()).any(|w| w == token.as_bytes());
+        let decoded = name.ends_with(".parquet")
+            && conn
+                .query_row(
+                    &format!(
+                        "SELECT count(*) FROM read_parquet('{}') t WHERE contains(CAST(t AS VARCHAR), '{token}')",
+                        f.display()
+                    ),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+                > 0;
+        if raw || decoded {
+            hits.push(name);
+        }
+    }
+    hits
+}
+
+/// The player head's FILES hold nothing of the excluded model's record: not
+/// its names or text, and — since the link cut — not its id either, which the
+/// kept `handler` field used to carry (tile, edge and reverse-edge rows). The
+/// excluded MODEL's id is named in `manifest.tier`, by design, and nowhere
+/// else. The full head is the positive control.
+#[test]
+fn the_player_head_holds_no_id_of_an_excluded_record() {
+    let (full, _) = full().clone();
+    let (player, _) = player().clone();
+    for token in [informant(1).as_str(), "Sable Wren", "pedlar"] {
+        assert!(!files_holding(&full, token).is_empty(), "control: {token} is in the full head");
+        assert_eq!(files_holding(&player, token), Vec::<String>::new(), "{token}");
+    }
+    assert_eq!(files_holding(&player, G_INFORMANT), ["manifest.json"]);
+    let m: Value = serde_json::from_slice(&std::fs::read(player.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["tier"]["links_cut"], true);
 }
 
 /// Nothing of the excluded model or the excluded field is named by `find`,
@@ -845,9 +909,11 @@ fn a_players_tier_names_nothing_it_excludes_through_any_tool() {
         }
         assert_eq!(names(&v["entities"]), ["Maera Tolland"], "{tag}: {v}");
         assert_withholds(tag, &v);
-        // The record that links to it: the link is there as an id marked
-        // unreadable; the excluded record's own link back is not listed; the
-        // excluded field is not among the fields.
+        // The record that links to it: the kept `handler` field has no such
+        // value (the link is cut: absent from the tier's own files, and not
+        // read out of the full head under it), so nothing is left out and
+        // nothing is marked unreadable; the excluded record's own link back is
+        // not listed; the excluded field is not among the fields.
         for args in [
             json!({"about": [person(1)]}),
             json!({"about": "Brannoc Reed", "hops": 2, "budget": 24000}),
@@ -857,25 +923,24 @@ fn a_players_tier_names_nothing_it_excludes_through_any_tool() {
             assert_withholds(tag, &v);
             let e = &v["entities"][0];
             assert_eq!(e["id"], person(1), "{tag} {args}: {v}");
-            assert_eq!(
-                group(e, "links", "handler")["to"],
-                json!([{"id": informant(1), "unreadable": true}]),
-                "{tag}: {v}"
-            );
+            assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "handler"), "{tag}: {v}");
             assert!(e["linked_from"].as_array().unwrap().iter().all(|g| g["field"] != "watches"), "{tag}: {v}");
             assert!(e["fields"].get("secret_notes").is_none(), "{tag}: {v}");
-            assert_eq!(v["complete"], false, "an unreadable link is something left out: {v}");
-            assert_eq!(v["unreadable_links"], 1, "{tag}: {v}");
+            assert!(v.get("unreadable_links").is_none(), "{tag}: {v}");
             assert!(v["nearby"].as_array().into_iter().flatten().all(|n| n["id"] != informant(1)), "{tag}: {v}");
         }
         // `get` names its linked records from the same layers: not this one.
         let v = ok(&s, "get", json!({"id": person(1)}));
         assert_withholds(tag, &v);
-        assert_eq!(v["record"]["handler_group"][0]["handler"], json!({"id": informant(1)}), "{tag}: {v}");
-        // Nor does a facet over the link.
+        assert!(v["record"].get("handler_group").is_none(), "{tag}: {v}");
+        // Nor does a facet over the link, or a filter on it: the field is
+        // still a field (asking is not refused), and it has no such value.
         let v = ok(&s, "query", json!({"model": "person", "facets": [{"link": {"field": "handler"}}], "limit": 0}));
         assert_withholds(tag, &v);
-        assert_eq!(v["facets"][0]["buckets"], json!([{"id": informant(1), "count": 1}]), "{tag}: {v}");
+        assert_eq!(v["facets"][0]["buckets"], json!([]), "{tag}: {v}");
+        let v = ok(&s, "query", json!({"model": "person", "where": {"has_link": {"path": "handler"}}}));
+        assert_withholds(tag, &v);
+        assert_eq!(v["count"], 0, "{tag}: {v}");
         // The overview names the model nowhere.
         assert_withholds(tag, &ok(&s, "overview", json!({})));
     }
@@ -986,10 +1051,12 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     assert_eq!(names(&group(e, "links", "member_of")["to"]), ["The Ferrymen"]);
     assert_eq!(timeline(&v).last().unwrap().1, "The Ferrymen's Moot");
     let eel = group(e, "links", "lives_in")["to"][0]["id"].as_str().unwrap().to_string();
-    // Not complete, though nothing was cut: one link target cannot be read.
-    assert_eq!((&v["complete"], &v["unreadable_links"]), (&json!(false), &json!(1)));
+    // His `handler` link points into the model the player's tier excludes: the
+    // link is cut, so the pack neither shows it nor counts it as unreadable.
+    assert!(v.get("unreadable_links").is_none(), "{v}");
+    assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "handler"), "{v}");
     assert!(v.get("truncated").is_none());
-    findings.push((1, "Brannoc Reed's `handler` link points at a record the player's tier does not hold: the pack shows the id with `\"unreadable\": true`, counts it in `unreadable_links` and sets `complete: false`. The player learns that he HAS a handler, which the tier leaves in the kept field by design (the head itself keeps that id); whether that is acceptable for a game is the publisher's call, not something the server can hide".into()));
+    findings.push((1, "Brannoc Reed's `handler` link points at a record of a model the player's tier excludes. The tier cuts such links (the player head's files hold neither the link nor the record's id, and the full head under it is not read for them), so the pack does not show the field and the player does not learn that he HAS a handler. Before the link cut the pack showed the bare id with `\"unreadable\": true`".into()));
     assert_eq!(timeline(&v).first().unwrap().1, "Brannoc Reed", "his birth, not his group's founding");
 
     // 2. "Who is the innkeeper?" There are two in the world; the party is at
