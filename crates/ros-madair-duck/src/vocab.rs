@@ -156,6 +156,52 @@ impl DuckReader {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The value ids a `concept` / `concept-list` tile may store for each
+    /// concept: `(concept_id, language tag if known, value_id)`. A tile of those
+    /// datatypes holds the id of a preferred-label VALUE, not of the concept
+    /// (Arches; alizarin's `coerce_concept_value`), so a writer needs this to
+    /// store a concept, and a reader to tell which concept a stored value is.
+    ///
+    /// From the `concept_labels` view where it has preferred labels with a value
+    /// id (the language is then known), and from the catalogue's `value_ids`
+    /// for any value id the view did not give (language unknown). Empty for a
+    /// head with neither, and for a vocabulary whose labels carry no value ids
+    /// (a `reference` list): such a concept is stored under its own id.
+    pub fn concept_value_ids(&self) -> Result<Vec<(String, Option<String>, String)>, DuckError> {
+        let mut out: Vec<(String, Option<String>, String)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        if self.has_concept_labels() {
+            let mut stmt = self.conn.prepare(
+                "SELECT DISTINCT concept_id, lang, value_id FROM concept_labels \
+                 WHERE kind = 'pref' AND concept_id IS NOT NULL AND value_id IS NOT NULL AND value_id <> '' \
+                 ORDER BY concept_id, lang, value_id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.filter(|l| !l.is_empty()), r.get::<_, String>(2)?))
+            })?;
+            for row in rows {
+                let row = row?;
+                seen.insert(row.2.clone());
+                out.push(row);
+            }
+        }
+        if self.has_catalog {
+            let mut stmt = self.conn.prepare(
+                "SELECT DISTINCT concept_id, unnest(value_ids) AS value_id FROM concepts \
+                 WHERE value_ids IS NOT NULL ORDER BY concept_id, value_id",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+            for row in rows {
+                if let (concept, Some(value)) = row? {
+                    if !value.is_empty() && seen.insert(value.clone()) {
+                        out.push((concept, None, value));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The vocabulary as rows: intervals from the catalogue, labels from the
     /// `concept_labels` view when there is one and from the catalogue otherwise.
     pub fn vocabulary(&self) -> Result<Vocabulary, DuckError> {

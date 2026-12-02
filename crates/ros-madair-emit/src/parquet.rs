@@ -956,6 +956,16 @@ fn append_resource_rows(
     let geo_descriptor: Option<String> = r.resourceinstance.descriptors.point.clone().or_else(|| {
         centroid.map(|(lng, lat)| format!(r#"{{"type":"Point","coordinates":[{lng},{lat}]}}"#))
     });
+    // An overlay's restatement of the lower layers' row (`crate::restate`):
+    // the pin where this layer has none of its own, the render columns as given.
+    let (geo_descriptor, summary, fields) = match stage.restated.get(rid.as_str()) {
+        None => (geo_descriptor, summary, fields),
+        Some(e) => (
+            geo_descriptor.or_else(|| e.geo_descriptor.clone()),
+            e.render_summary.clone().or(summary),
+            e.render_fields.clone().or(fields),
+        ),
+    };
     {
         let seq = stage.next_seq();
         stage.resources.append_row(params![
@@ -1323,6 +1333,9 @@ pub(crate) struct StageAppenders<'a> {
     seq: u64,
     /// What could and could not be indexed, per dated field (`Manifest::date_coverage`).
     date_coverage: DateCoverageCounts,
+    /// Entry-row columns an overlay restates of the layers below it
+    /// (`restate.json`, see `crate::restate`); empty for every other emit.
+    restated: HashMap<String, crate::restate::RestatedEntry>,
 }
 
 /// Per `(graph, node)` counts of `date` / `edtf` values seen and values that
@@ -1423,6 +1436,7 @@ impl<'a> StageAppenders<'a> {
             appended_resources: 0,
             seq: 0,
             date_coverage: DateCoverageCounts::default(),
+            restated: HashMap::new(),
         })
     }
 
@@ -2359,7 +2373,14 @@ fn emit_parquet_staged(
     let collections = crate::closure::load_collections(data_dir, base_uri)?;
     let mut cache = RdmCache::new();
     cache.add_from_skos_collections(&collections);
-    let (catalog_rows, value_to_concept) = build_concept_catalog(&cache);
+    let (catalog_rows, mut value_to_concept) = build_concept_catalog(&cache);
+    // What an overlay restates of the layers below it (`restate.json`): value
+    // ids of a vocabulary this data directory does not carry, and entry-row
+    // columns. The data directory's own vocabulary wins over a restated id.
+    let restate = crate::restate::load(data_dir)?;
+    for (value_id, concept_id) in &restate.value_concepts {
+        value_to_concept.entry(value_id.clone()).or_insert_with(|| concept_id.clone());
+    }
     let collection_labels = crate::closure::collection_labels(&collections);
     // The vocabulary files. An untiered head carries the whole catalogue and it
     // is written here, as it always was. A TIERED head carries only the
@@ -2505,6 +2526,7 @@ fn emit_parquet_staged(
     // model routing tags each row with `model_slug`.
     let stage = TileStage::new(scratch)?;
     let mut appenders = StageAppenders::new(&stage)?;
+    appenders.restated = restate.entries;
     let mut nonempty = vec![false; models.len()];
     // Progress: tick every PROGRESS_STEP resources through the (long) ingest. total
     // is unknown while streaming, so report `done` with total:0; the caller maps it

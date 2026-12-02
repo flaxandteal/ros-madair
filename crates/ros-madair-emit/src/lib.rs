@@ -105,6 +105,11 @@
 //!   data), and a resource's `metadata`: kept as given, since nothing says
 //!   which fields they came from.
 //!
+//! Overlay input: an optional `restate.json` in the data directory carries what
+//! an overlay restates of the layers below it (a value id → concept id map for
+//! concepts of a vocabulary the overlay does not carry, and a base record's
+//! map pin and render columns); see the `restate` module.
+//!
 //! Vocabulary input: SKOS XML and `SkosCollection` JSON, under
 //! `reference_data/{concepts,collections,controlled_lists,staging}` or
 //! `vocabularies/`, all through alizarin's SKOS loading (there is no second
@@ -128,6 +133,7 @@ mod labels;
 mod manifest;
 pub mod memory;
 mod parquet;
+mod restate;
 mod text;
 mod tiercut;
 mod tiergraph;
@@ -186,6 +192,7 @@ pub use crate::parquet::{
     ParquetModelSummary, TierFilter,
 };
 pub use crate::memory::{EmitOutOfMemory, StageSettings};
+pub use crate::restate::RESTATE_FILE;
 pub use crate::text::TextIndexConfig;
 pub use crate::tiergraph::tier_graph;
 pub use ros_madair_format::TERM_VECTORS_FILE;
