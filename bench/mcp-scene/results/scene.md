@@ -12,38 +12,38 @@ one machine.
 | turns | 20 (12 of lookups, 8 that remember, correct, read back and restart) |
 | tool calls | 24 |
 | calls per turn | 1.20 (max 2) |
-| bytes returned, total | 28232 |
-| bytes per turn | 1412 |
-| bytes per turn without the `source` and `semantic` blocks | 999 |
-| latency per READ call, first pass (cold session; n = 20) | p50 48.6 ms, p95 96.6 ms, max 176.7 ms |
-| latency per READ call, passes 2 to 6 (n = 100) | p50 50.7 ms, p95 107.6 ms, max 170.2 ms |
-| latency per `remember` call that wrote (all passes, the clean-up call included; n = 24) | p50 169.7 ms, p95 358.8 ms, max 359.5 ms |
-| of which: validate / re-emit the overlay / reopen the stack | p50 15.1 / 69.5 / 72.7 ms; p95 206.9 / 73.0 / 79.9 ms |
-| restart (open the stack, replay the journal, attach; n = 6) | p50 208.0 ms, max 213.3 ms |
+| bytes returned, total | 28119 |
+| bytes per turn | 1406 |
+| bytes per turn without the `source` and `semantic` blocks | 993 |
+| latency per READ call, first pass (cold session; n = 20) | p50 56.3 ms, p95 153.5 ms, max 168.5 ms |
+| latency per READ call, passes 2 to 6 (n = 100) | p50 51.0 ms, p95 130.6 ms, max 173.0 ms |
+| latency per `remember` call that wrote (all passes, the clean-up call included; n = 24) | p50 179.0 ms, p95 377.4 ms, max 404.4 ms |
+| of which: validate / re-emit the overlay / reopen the stack | p50 14.4 / 71.3 / 86.9 ms; p95 208.1 / 78.2 / 93.7 ms |
+| restart (open the stack, replay the journal, attach; n = 6) | p50 238.9 ms, max 245.4 ms |
 
 ## Per turn
 
 | turn | calls | tools | bytes | first pass ms | later passes ms (median) |
 |---|---|---|---|---|---|
-| 1 | 2 | find, scene | 2654 | 70.0 | 59.2 |
-| 2 | 1 | find | 1086 | 93.3 | 92.7 |
-| 3 | 1 | scene | 1799 | 55.7 | 54.8 |
-| 4 | 2 | find, scene | 2526 | 77.0 | 82.6 |
-| 5 | 1 | scene | 1438 | 29.2 | 29.7 |
-| 6 | 1 | scene | 1607 | 30.3 | 30.2 |
-| 7 | 1 | scene | 627 | 44.4 | 46.8 |
-| 8 | 1 | find | 746 | 48.6 | 49.5 |
-| 9 | 2 | find, scene | 1205 | 65.8 | 71.0 |
-| 10 | 1 | scene | 1737 | 96.6 | 106.7 |
-| 11 | 1 | find | 568 | 49.5 | 51.1 |
-| 12 | 1 | find | 646 | 42.6 | 41.9 |
-| 13 | 1 | remember | 1799 | 359.5 | 351.6 |
-| 14 | 1 | remember | 921 | 216.9 | 210.9 |
-| 15 | 1 | remember | 1026 | 169.7 | 156.8 |
-| 16 | 1 | scene | 1988 | 176.7 | 165.7 |
-| 17 | 2 | find, find | 1545 | 158.6 | 150.4 |
-| 18 | 1 | scene | 2149 | 50.0 | 51.5 |
-| 19 | 1 | scene | 1938 | 80.9 | 80.4 |
+| 1 | 2 | find, scene | 2542 | 142.6 | 64.8 |
+| 2 | 1 | find | 1086 | 153.5 | 97.3 |
+| 3 | 1 | scene | 1799 | 69.7 | 56.6 |
+| 4 | 2 | find, scene | 2526 | 94.6 | 82.8 |
+| 5 | 1 | scene | 1438 | 38.7 | 32.4 |
+| 6 | 1 | scene | 1607 | 38.6 | 32.7 |
+| 7 | 1 | scene | 627 | 54.8 | 48.2 |
+| 8 | 1 | find | 746 | 55.4 | 50.3 |
+| 9 | 2 | find, scene | 1205 | 79.7 | 74.1 |
+| 10 | 1 | scene | 1737 | 118.3 | 107.3 |
+| 11 | 1 | find | 568 | 57.5 | 51.0 |
+| 12 | 1 | find | 646 | 51.5 | 42.8 |
+| 13 | 1 | remember | 1798 | 404.4 | 370.8 |
+| 14 | 1 | remember | 921 | 247.1 | 229.5 |
+| 15 | 1 | remember | 1026 | 179.0 | 173.9 |
+| 16 | 1 | scene | 1988 | 168.5 | 166.4 |
+| 17 | 2 | find, find | 1545 | 142.6 | 147.3 |
+| 18 | 1 | scene | 2149 | 50.9 | 52.5 |
+| 19 | 1 | scene | 1938 | 129.8 | 128.2 |
 | 20 | 1 | remember | 227 | 0.0 | 0.0 |
 
 Turn 19 is read after a restart; the restart itself is in the table above, not in the turn.
@@ -55,12 +55,12 @@ epithet on a person) when the layer already holds n facts; the median of three.
 
 | facts in the layer | whole call ms | re-emit ms | reopen ms |
 |---|---|---|---|
-| 0 | 128 | 41 | 74 |
-| 10 | 133 | 46 | 72 |
-| 100 | 137 | 49 | 73 |
-| 500 | 163 | 70 | 76 |
-| 1000 | 191 | 89 | 83 |
-| 2000 | 232 | 126 | 84 |
+| 0 | 147 | 47 | 84 |
+| 10 | 145 | 44 | 86 |
+| 100 | 149 | 49 | 86 |
+| 500 | 159 | 64 | 79 |
+| 1000 | 181 | 78 | 87 |
+| 2000 | 208 | 106 | 85 |
 
 ## Against the four older tools
 
@@ -71,15 +71,15 @@ script; the median later pass of the new one).
 
 | turn | calls before | bytes before | ms before | calls now | bytes now | ms now |
 |---|---|---|---|---|---|---|
-| 1 | 7 | 4357 | 75.6 | 2 | 2654 | 59.2 |
-| 3 | 7 | 4503 | 81.0 | 1 | 1799 | 54.8 |
-| 5 | 2 | 1314 | 27.6 | 1 | 1438 | 29.7 |
+| 1 | 7 | 4279 | 75.1 | 2 | 2542 | 64.8 |
+| 3 | 7 | 4500 | 83.9 | 1 | 1799 | 56.6 |
+| 5 | 2 | 1314 | 28.8 | 1 | 1438 | 32.4 |
 
 ## What a player would be misled by
 
 Found while replaying; each is asserted or detected by the test.
 
-- **Turn 1.** Brannoc Reed's `handler` link points at a record the player's tier does not hold: the pack shows the id with `"unreadable": true`, counts it in `unreadable_links` and sets `complete: false`. The player learns that he HAS a handler, which the tier leaves in the kept field by design (the head itself keeps that id); whether that is acceptable for a game is the publisher's call, not something the server can hide.
+- **Turn 1.** Brannoc Reed's `handler` link points at a record of a model the player's tier excludes. The tier cuts such links (the player head's files hold neither the link nor the record's id, and the full head under it is not read for them), so the pack does not show the field and the player does not learn that he HAS a handler. Before the link cut the pack showed the bare id with `"unreadable": true`.
 - **Turn 2.** "the innkeeper" is two people. With `near` (the inn the party is in) the one linked to it is listed first and marked; WITHOUT it the order is the head's, and the first listed is not "the one here". Either way the status is `candidates`: a caller that takes the first without reading `near` is guessing.
 - **Turn 3.** "A Quiet Bargain" (dated "some night after rain") is under `undated`, outside the timeline: a player reading only `timeline` misses an event at the inn. The pack now says so up front (`complete: false`, `undated_count: 1`); before, `complete` was true.
 - **Turn 5.** "before 0811" leaves The Long Watch (0810/.., no end) out of the timeline: it began before 811 but is not WHOLLY before it, exactly as `query` reads it. The pack names it under `window.straddling`; `query` alone answers one event and says nothing of the other.

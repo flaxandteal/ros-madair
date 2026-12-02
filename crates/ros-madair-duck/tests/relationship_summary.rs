@@ -730,7 +730,10 @@ fn a_tiered_head_summarises_only_what_it_carries() {
     assert_eq!(model_of(&models, G_PERSON).resource_counts, [(0, 3)]);
     assert_eq!(model_of(&models, G_SURVEY).resource_counts, [(0, 2)]);
 
-    // A model excluded wholesale is not declared, and links to it are external.
+    // A model excluded wholesale is not declared, and the links INTO it are cut
+    // (their targets are records of the input, so their model is known): no
+    // row reaches it, named or as "not in this head". A target that really is
+    // outside the head keeps its external row.
     let tier = ros_madair_emit::TierFilter {
         name: "no-orgs".into(),
         exclude_nodegroups: Default::default(),
@@ -745,7 +748,11 @@ fn a_tiered_head_summarises_only_what_it_carries() {
     let rows = known(duck.relationships(None, None, None));
     assert_eq!(counts_of(&rows), head_counts(&head));
     assert!(rows.iter().all(|r| r.tgt_graph.as_deref() != Some(G_ORG)));
-    assert!(row(&rows, &nid(G_PERSON, 1), None).is_external());
+    assert!(rows.iter().all(|r| r.src_node != nid(G_PERSON, 1)), "member_of -> Org only: {rows:?}");
+    let untiered = known(open_layers(&[base().as_path()]).relationships(None, None, None));
+    let outside = row(&rows, &nid(G_EVENT, 1), None);
+    assert!(outside.is_external());
+    assert_eq!(outside.edge_count, row(&untiered, &nid(G_EVENT, 1), None).edge_count);
 }
 
 // ---- reader calls vs the full query ---------------------------------------------

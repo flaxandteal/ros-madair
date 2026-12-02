@@ -72,6 +72,11 @@
 //!   dropped for every resource of the model — from the entry table, the tile
 //!   rows, the grid, the text index, and wherever it would be another record's
 //!   link title. Dropped, not re-rendered. See the `tiercut` module;
+//! - **links into an excluded model**: a kept link field holds no value whose
+//!   target is known to be a record of a model in `exclude_models` — not in the
+//!   tile `data`, the edge stores, the title cache or the relationship summary;
+//!   a tile left with no value is dropped; `manifest.tier.links_cut` says so.
+//!   See the `tiercut` module;
 //! - **the nodegroup-interval sidecar** and `ng_order`: they list and number
 //!   the remaining nodegroups only;
 //! - **the model file**: the emitter writes none, and a publisher copies one
@@ -89,9 +94,13 @@
 //!   nodegroup ids to refuse a query on an excluded field when it is given the
 //!   full graph, or when the head is stacked with a full one; it does not read
 //!   the model ids (a consumer may, to say what is withheld);
-//! - the id of a dropped record where a KEPT link field points at it (in that
-//!   tile's `data` and as `target_resource` in the edge stores): it is the kept
-//!   field's value;
+//! - the id of a record dropped by `include_resources` where a KEPT link field
+//!   points at it (in that tile's `data` and as `target_resource` in the edge
+//!   stores): it is the kept field's value. NOT the id of a record of an
+//!   excluded MODEL: a kept link field's values whose target is known to be one
+//!   are cut (see the `tiercut` module, "Links into an excluded model", for the
+//!   rule and for the one case it leaves: a target that is not a record of the
+//!   input, under a field that declares no target models or a kept one);
 //! - a descriptor the graph has no template for (hand-written in the business
 //!   data), and a resource's `metadata`: kept as given, since nothing says
 //!   which fields they came from.

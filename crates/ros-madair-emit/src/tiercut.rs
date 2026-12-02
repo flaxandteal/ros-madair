@@ -43,8 +43,61 @@
 //! given. So is a resource's `metadata` map. A publisher whose business data
 //! carries hand-written descriptors drawing on an excluded field must blank
 //! them before emit.
+//!
+//! # Links into an excluded model
+//!
+//! A tier that excludes a model does not publish its records; a KEPT field of
+//! another model that links to one of them would still publish that record's
+//! id, and that the link exists. The link cut ([`LinkCut`]) removes such link
+//! VALUES — where the target's model is known at cut time:
+//!
+//! - **the target record is in the input being cut** and its model is one the
+//!   tier excludes (the emitter reads every record's id and model before it
+//!   writes anything); or
+//! - **the field's declared targets are all excluded models**: every entry of
+//!   the node's `config.graphs` names an excluded model (a non-empty list).
+//!   Such a field is *closed*: every value of it is removed, whatever it names.
+//!
+//! A link whose target's model CANNOT be established is **kept**: the target is
+//! not a record of this input, and the node declares no target models or at
+//! least one that is not excluded. Nothing is guessed. A publisher who needs
+//! such a field withheld excludes its nodegroup. The cut follows
+//! `exclude_models` only: a link to a record the tier drops by
+//! `include_resources` (a record of a KEPT model) stays, as the kept field's
+//! value.
+//!
+//! What a cut value takes with it, in the same record:
+//!
+//! - a list-valued field keeps its permitted values, in order; a field left
+//!   with no value is written as JSON `null` (an unfilled node);
+//! - a tile the cut leaves with no value at all is **dropped**, as a tile of an
+//!   excluded nodegroup is — unless a remaining tile is its child, in which
+//!   case it stays, empty, so the child keeps its parent;
+//! - the edge rows, the relationship-summary rows and the facet counts are
+//!   derived from the cut tiles, so they have no such target;
+//! - the target's entry in the related-resource cache (`__cache`, and from it
+//!   `render_summary`), also when the input carried a cache of its own;
+//! - a nodegroup whose only value-bearing fields are closed (nothing but
+//!   grouping nodes is left, and no remaining nodegroup hangs below it) has no
+//!   tile in the head, and the head does not list or number it either (the
+//!   interval sidecar, `ng_order`, `manifest.compose`). Its id is NOT added to
+//!   `manifest.tier.exclude_nodegroups`, which stays the publisher's field cut:
+//!   a query on a closed field is answered (with nothing), not refused;
+//! - a descriptor (name, description, map popup, slug) whose template names
+//!   the field by a `<Node Name>` placeholder: dropped for that record when a
+//!   value of the field was cut from it, and for EVERY record of the model
+//!   when the field is closed. Dropped, not re-rendered, as above.
+//!
+//! A link datatype whose value is not a bare id, an object carrying
+//! `resourceId`, or a list of those (an extension datatype with its own shape)
+//! cannot be edited value by value: when any of its targets is cut the whole
+//! value of the node goes.
+//!
+//! `manifest.tier.links_cut` records that a head was cut this way.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use ros_madair_handlers::linkcut::{self, LinkValueCut};
 
 use alizarin_core::datatype_index::datatype_index_spec;
 use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
@@ -158,6 +211,257 @@ impl DescriptorCut {
             d.point = None;
         }
     }
+}
+
+/// Which descriptor kinds a list of kind names covers.
+fn descriptor_cut_of<'a>(kinds: impl IntoIterator<Item = &'a String>) -> DescriptorCut {
+    let mut cut = DescriptorCut::default();
+    for kind in kinds {
+        match kind.as_str() {
+            "name" => cut.name = true,
+            "description" => cut.description = true,
+            "map_popup" => cut.map_popup = true,
+            "slug" => cut.slug = true,
+            _ => {}
+        }
+    }
+    cut
+}
+
+/// Whether a node's declared link targets (`config.graphs`, each entry a graph
+/// id or an object carrying `graphid`) are a non-empty list of models that are
+/// ALL in `excluded_models`. See the module docs ("closed").
+pub(crate) fn targets_all_excluded(
+    config: Option<&serde_json::Value>,
+    excluded_models: &HashSet<String>,
+) -> bool {
+    let Some(graphs) = config.and_then(|c| c.get("graphs")).and_then(|g| g.as_array()) else {
+        return false;
+    };
+    !graphs.is_empty()
+        && graphs.iter().all(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry.get("graphid").and_then(|g| g.as_str()))
+                .is_some_and(|id| excluded_models.contains(id))
+        })
+}
+
+/// The tier's link cut over one emit: the records of excluded models found in
+/// the input. See the module docs.
+#[derive(Debug, Default)]
+pub(crate) struct LinkCut {
+    /// Ids of the input's records whose model the tier excludes.
+    targets: HashSet<String>,
+}
+
+/// One link field of a model under the link cut.
+#[derive(Debug)]
+struct LinkField {
+    /// Every declared target model is excluded: all values go.
+    closed: bool,
+    /// Indexed as a link (its values are edge targets).
+    link: bool,
+    /// The descriptor kinds whose template names this node.
+    kinds: Vec<String>,
+}
+
+/// What the link cut needs to know of one model.
+#[derive(Debug, Default)]
+pub(crate) struct ModelLinkCut {
+    fields: HashMap<String, LinkField>,
+    /// Nodegroups the closed fields leave with nothing but grouping nodes (and
+    /// no remaining nodegroup below): every tile of one is emptied and dropped
+    /// by the cut, so the head neither lists nor numbers it (the interval
+    /// sidecar, `ng_order`, `manifest.compose`) — as `tier_graph` removes it
+    /// from the model file. NOT part of `manifest.tier.exclude_nodegroups`.
+    pub(crate) emptied_nodegroups: HashSet<String>,
+    /// The descriptors every record of the model loses: a template names a
+    /// closed field.
+    closed_descriptors: DescriptorCut,
+}
+
+impl ModelLinkCut {
+    /// The link fields of `graph` outside the (applied) field cut.
+    pub(crate) fn of(graph: &StaticGraph, tier: &TierFilter, registry: &ExtensionTypeRegistry) -> Self {
+        let mut out = Self::default();
+        if tier.exclude_models.is_empty() {
+            return out;
+        }
+        let mut closed_kinds: Vec<String> = Vec::new();
+        for n in graph.nodes_slice() {
+            if n.nodegroup_id.as_deref().is_some_and(|ng| tier.exclude_nodegroups.contains(ng)) {
+                continue;
+            }
+            let config = serde_json::to_value(&n.config).ok();
+            let link = matches!(
+                datatype_index_spec(&n.datatype, &serde_json::Value::Null, config.as_ref(), Some(registry))
+                    .class,
+                IndexClass::Link
+            );
+            let closed = targets_all_excluded(config.as_ref(), &tier.exclude_models);
+            if !link && !closed {
+                continue;
+            }
+            let kinds = descriptor_kinds_naming(graph, &|name| name == n.name);
+            if closed {
+                for k in &kinds {
+                    if !closed_kinds.contains(k) {
+                        closed_kinds.push(k.clone());
+                    }
+                }
+            }
+            out.fields.insert(n.nodeid.clone(), LinkField { closed, link, kinds });
+        }
+        out.closed_descriptors = descriptor_cut_of(&closed_kinds);
+        // To a fixpoint, for a parent emptied once its child is.
+        loop {
+            let next: Vec<String> = graph
+                .nodegroups_slice()
+                .iter()
+                .map(|ng| ng.nodegroupid.as_str())
+                .filter(|id| !tier.exclude_nodegroups.contains(*id) && !out.emptied_nodegroups.contains(*id))
+                .filter(|id| {
+                    let mut any_closed = false;
+                    let only_grouping = graph
+                        .nodes_slice()
+                        .iter()
+                        .filter(|n| n.nodegroup_id.as_deref() == Some(*id))
+                        .all(|n| {
+                            let closed = out.fields.get(&n.nodeid).is_some_and(|f| f.closed);
+                            any_closed |= closed;
+                            closed || n.datatype == "semantic"
+                        });
+                    let has_child = graph.nodegroups_slice().iter().any(|c| {
+                        c.parentnodegroup_id.as_deref() == Some(*id)
+                            && !tier.exclude_nodegroups.contains(c.nodegroupid.as_str())
+                            && !out.emptied_nodegroups.contains(c.nodegroupid.as_str())
+                    });
+                    only_grouping && any_closed && !has_child
+                })
+                .map(str::to_string)
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            out.emptied_nodegroups.extend(next);
+        }
+        out
+    }
+}
+
+impl LinkCut {
+    /// Note one record of the input: its id is a cut target when the tier
+    /// excludes its model.
+    pub(crate) fn observe(&mut self, tier: &TierFilter, graph_id: &str, resource_id: &str) {
+        if tier.exclude_models.contains(graph_id) {
+            self.targets.insert(resource_id.to_string());
+        }
+    }
+
+    fn is_cut(&self, id: &str) -> bool {
+        self.targets.contains(id)
+    }
+
+    /// Apply the cut to `r`, a record of the model `model` describes: its link
+    /// values, the tiles the cut empties, its cache and its descriptors.
+    pub(crate) fn apply(
+        &self,
+        model: &ModelLinkCut,
+        r: &mut StaticResource,
+        graph: &StaticGraph,
+        tier: &TierFilter,
+        registry: &ExtensionTypeRegistry,
+    ) {
+        if tier.exclude_models.is_empty() {
+            return;
+        }
+        let is_cut = |id: &str| self.is_cut(id);
+        model.closed_descriptors.apply(r);
+        let mut kinds: Vec<&String> = Vec::new();
+        if let Some(tiles) = r.tiles.as_mut() {
+            // Indices of the tiles the cut changed.
+            let mut changed: Vec<usize> = Vec::new();
+            for (i, tile) in tiles.iter_mut().enumerate() {
+                if tier.exclude_nodegroups.contains(tile.nodegroup_id.as_str()) {
+                    continue;
+                }
+                for (node_id, value) in tile.data.iter_mut() {
+                    let Some(field) = model.fields.get(node_id) else {
+                        continue;
+                    };
+                    if value.is_null() {
+                        continue;
+                    }
+                    let outcome = if field.closed {
+                        LinkValueCut::Emptied
+                    } else if field.link {
+                        let Some(node) = graph.get_node_by_id(node_id) else {
+                            continue;
+                        };
+                        let spec = datatype_index_spec(
+                            &node.datatype,
+                            value,
+                            serde_json::to_value(&node.config).ok().as_ref(),
+                            Some(registry),
+                        );
+                        if !spec.keys.iter().any(|k| is_cut(k)) {
+                            continue;
+                        }
+                        match linkcut::cut_link_value(value, &is_cut) {
+                            // A shape that cannot be edited value by value.
+                            LinkValueCut::Unchanged => LinkValueCut::Emptied,
+                            edited => edited,
+                        }
+                    } else {
+                        continue;
+                    };
+                    match outcome {
+                        LinkValueCut::Kept(v) => *value = v,
+                        _ => *value = serde_json::Value::Null,
+                    }
+                    kinds.extend(&field.kinds);
+                    if !changed.contains(&i) {
+                        changed.push(i);
+                    }
+                }
+            }
+            // A tile the cut left with no value is dropped, unless a remaining
+            // tile (one the field cut does not drop) is its child.
+            linkcut::drop_emptied_tiles(tiles, &changed, &|t| {
+                !tier.exclude_nodegroups.contains(t.nodegroup_id.as_str())
+            });
+        }
+        // The cache the input may carry: no entry for a cut target, none under
+        // a closed field.
+        if let Some(serde_json::Value::Object(slices)) = r.cache.as_mut() {
+            for slice in slices.values_mut() {
+                linkcut::cut_cache_slice(slice, &is_cut);
+                if let serde_json::Value::Object(nodes) = slice {
+                    nodes.retain(|node_id, _| !model.fields.get(node_id).is_some_and(|f| f.closed));
+                }
+            }
+        }
+        descriptor_cut_of(kinds).apply(r);
+    }
+}
+
+/// The descriptor kinds whose template, in any function of `graph` carrying
+/// `descriptor_types`, has a `<Node Name>` placeholder for which `named` holds.
+pub(crate) fn descriptor_kinds_naming(graph: &StaticGraph, named: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let none = HashSet::new();
+    let mut out = Vec::new();
+    for f in graph.functions_x_graphs.iter().flatten() {
+        let Some(types) = f.config.get("descriptor_types").and_then(|t| t.as_object()) else {
+            continue;
+        };
+        for (kind, cfg) in types {
+            if descriptor_type_draws_on(cfg, &none, named) && !out.contains(kind) {
+                out.push(kind.clone());
+            }
+        }
+    }
+    out
 }
 
 /// The descriptor kinds (`name`, `description`, …) whose template, in ANY

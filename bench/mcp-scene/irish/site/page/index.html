@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="ga">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Athbhreithniú Gaeilge · Irish review · Rós Madair</title>
+<script>try { const t = localStorage.getItem('rm-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* default theme */ }</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="banner" role="note">
+  <span lang="ga">Dréacht meaisín gan seiceáil atá sa Ghaeilge anseo; tá sí ag fanacht le hathbhreithniú ó chainteoir dúchais.</span>
+  <span lang="en">The Irish here is an unchecked machine draft, awaiting review by a native speaker.</span>
+</div>
+<header>
+  <div class="bar">
+    <strong class="brand">Rós Madair</strong>
+    <div id="langs" class="seg" role="group" aria-label="Language / Teanga"></div>
+    <div id="views" class="seg" role="group" aria-label="Head / Ceann"></div>
+    <button id="theme" class="icon" aria-label="Light / dark" title="Light / dark">◐</button>
+  </div>
+  <nav id="nav" aria-label="Pages"></nav>
+  <p id="trustline" class="small"></p>
+</header>
+<main id="main"></main>
+<p id="loading" class="small">Ag lódáil… · Loading…</p>
+<script type="module" src="app.js"></script>
+</body>
+</html>

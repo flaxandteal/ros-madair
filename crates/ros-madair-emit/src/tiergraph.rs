@@ -30,8 +30,26 @@
 //! - any other **function** whose configuration still names a removed node,
 //!   nodegroup or card, or an excluded model: removed whole (an arbitrary
 //!   function's config cannot be edited safely);
+//! - a **closed link field**: a node, in a kept nodegroup, whose
+//!   `config.graphs` is a non-empty list of excluded models only. The emitter
+//!   removes every value of such a field (`crate::tiercut`, "Links into an
+//!   excluded model"), and here it is handled as a node of an excluded
+//!   nodegroup is: the node goes, with its edges, widgets, constraint entries
+//!   and the descriptor templates that name it; a nodegroup left with nothing
+//!   but grouping (`semantic`) nodes, and no remaining nodegroup below it, goes
+//!   too, with those nodes and its card. Left in place the field would read
+//!   `graphs: []`, which Arches takes to mean "any model". The reader's refusal
+//!   by name works by nodegroup (`manifest.tier.exclude_nodegroups`), and the
+//!   emitter does NOT add such a nodegroup to that list: with the cut graph the
+//!   field is simply not a field; with the full graph a query on it is
+//!   answered, with nothing, since the head holds no value of it. A node that hangs below a closed field
+//!   is refused as below;
 //! - on a remaining link node, the entries of `config.graphs` that name an
-//!   excluded model; and an excluded model in `relatable_resource_model_ids` /
+//!   excluded model (the field keeps its other targets; a value of it that
+//!   pointed at a record of an excluded model is absent from the head where
+//!   the emitter knew the target's model, and kept where it did not — a target
+//!   outside the emitter's input under a field that also declares a kept model
+//!   or none); and an excluded model in `relatable_resource_model_ids` /
 //!   `resource_2_resource_constraints`.
 //!
 //! Everything else is passed through as it came, unknown keys included.
@@ -126,10 +144,60 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
         }),
     );
     let in_cut = |v: &Value, key: &str| str_of(v, key).is_some_and(|id| excluded.contains(id));
-    let removed_nodes: HashSet<String> = array("nodes")
-        .filter(|n| in_cut(n, "nodegroup_id"))
+    // A CLOSED link field — every model its `config.graphs` declares is
+    // excluded — is removed like a node of an excluded nodegroup: the emitter
+    // removes every value of it (`crate::tiercut`), so the tiered head has no
+    // such field.
+    let closed = |n: &Value| {
+        !in_cut(n, "nodegroup_id")
+            && crate::tiercut::targets_all_excluded(n.get("config"), &tier.exclude_models)
+    };
+    let mut removed_nodes: HashSet<String> = array("nodes")
+        .filter(|n| in_cut(n, "nodegroup_id") || closed(n))
         .filter_map(|n| str_of(n, "nodeid").map(str::to_string))
         .collect();
+    // A nodegroup the closed fields leave with nothing but grouping (`semantic`)
+    // nodes, and with no remaining nodegroup below it, goes with them — its
+    // grouping nodes and its card too. It is not added to the head's
+    // `exclude_nodegroups`: its tiles are dropped by the link cut, having no
+    // value left (`crate::tiercut::emptied_nodegroups` is the same rule over a
+    // loaded graph). To a fixpoint, for a parent emptied once its child is.
+    let mut emptied: HashSet<String> = HashSet::new();
+    loop {
+        let next: Vec<String> = array("nodegroups")
+            .filter_map(|ng| str_of(ng, "nodegroupid"))
+            .filter(|id| !excluded.contains(*id) && !emptied.contains(*id))
+            .filter(|id| {
+                let mut any_closed = false;
+                let only_grouping = array("nodes")
+                    .filter(|n| str_of(n, "nodegroup_id") == Some(*id))
+                    .all(|n| {
+                        let gone = str_of(n, "nodeid").is_some_and(|nid| removed_nodes.contains(nid));
+                        any_closed |= gone;
+                        gone || str_of(n, "datatype") == Some("semantic")
+                    });
+                let has_child = array("nodegroups").any(|c| {
+                    str_of(c, "parentnodegroup_id") == Some(*id)
+                        && str_of(c, "nodegroupid")
+                            .is_some_and(|cid| !excluded.contains(cid) && !emptied.contains(cid))
+                });
+                only_grouping && any_closed && !has_child
+            })
+            .map(str::to_string)
+            .collect();
+        if next.is_empty() {
+            break;
+        }
+        for n in array("nodes") {
+            if str_of(n, "nodegroup_id").is_some_and(|ng| next.iter().any(|x| x == ng)) {
+                removed_nodes.extend(str_of(n, "nodeid").map(str::to_string));
+            }
+        }
+        emptied.extend(next);
+    }
+    let in_cut = |v: &Value, key: &str| {
+        str_of(v, key).is_some_and(|id| excluded.contains(id) || emptied.contains(id))
+    };
     let removed_cards: HashSet<String> = array("cards")
         .filter(|c| in_cut(c, "nodegroup_id"))
         .filter_map(|c| str_of(c, "cardid").map(str::to_string))
@@ -137,7 +205,7 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
     let removed_nodegroups: HashSet<String> = array("nodegroups")
         .filter_map(|ng| str_of(ng, "nodegroupid"))
         .chain(array("nodes").filter_map(|n| str_of(n, "nodegroup_id")))
-        .filter(|id| excluded.contains(*id))
+        .filter(|id| excluded.contains(*id) || emptied.contains(*id))
         .map(str::to_string)
         .collect();
     // Node name -> whether a node of that name is removed (descriptor templates
@@ -145,7 +213,8 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
     let mut removed_by_name: HashMap<&str, bool> = HashMap::new();
     for n in array("nodes") {
         if let Some(name) = str_of(n, "name") {
-            *removed_by_name.entry(name).or_default() |= in_cut(n, "nodegroup_id");
+            *removed_by_name.entry(name).or_default() |=
+                str_of(n, "nodeid").is_some_and(|id| removed_nodes.contains(id));
         }
     }
     let gone = |id: &str| removed_nodes.contains(id);

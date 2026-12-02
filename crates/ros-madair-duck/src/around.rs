@@ -225,6 +225,11 @@ impl DuckReader {
                 sortorder,
             });
         }
+        // The stack's link cut, record by record (`crate::layers`).
+        for tiles in out.values_mut() {
+            self.cut_tile_links(tiles)?;
+        }
+        out.retain(|_, tiles| !tiles.is_empty());
         Ok(out)
     }
 

@@ -152,7 +152,7 @@ refusal naming the fact and the reason; nothing partial is written.
 | string / number | wrong JSON type for the datatype |
 | date | `ros_madair_handlers::date_bounds` cannot read it. An unreadable date would be stored and then match no date condition and sit under `undated` in every `scene`; it is refused with the reason `unreadable_dates_why` gives |
 | concept | not in the field's vocabulary scope. Where the model declares a collection the head lists, only its members; otherwise declared ∪ observed, and the answer says which |
-| link | the target is not in the stack, is of an excluded model, or (where the field's config lists target models) is of another model. A bare id seen as `"unreadable": true` in a `scene` is not a valid target |
+| link | the target is not in the stack, is of an excluded model, or (where the field's config lists target models) is of another model. A bare id seen as `"unreadable": true` in a `scene` is not a valid target (a link into an excluded model is no longer shown at all: the tier cuts it) |
 | nodegroup shape | the nodegroup is nested (it needs a parent tile): not in the first version. `set` names fields of different nodegroups |
 | cardinality | the nodegroup is cardinality 1 and the player's view already has a tile for it, unless `"replace": true` (see composition) |
 

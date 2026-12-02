@@ -1165,6 +1165,7 @@ mod tests {
                 name: "insurer".to_string(),
                 exclude_nodegroups: vec!["ng-contact".to_string()],
                 exclude_models: vec![],
+                links_cut: false,
             }),
             provenance: None,
             layer: None,

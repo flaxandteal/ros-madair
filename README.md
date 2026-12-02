@@ -291,7 +291,23 @@ excluded record or model is not emitted. The cut also reaches
   collection on the field to close that;
 - the **per-resource columns** — `render_fields`, `render_summary`, the
   representative point and grid cells take nothing from an excluded nodegroup,
-  and a kept link to a dropped record carries its id but not its title.
+  and a kept link to a record dropped by `--include-resources` carries its id
+  but not its title;
+- **links into an excluded model** — a KEPT link field loses every value whose
+  target is known, at emit, to be a record of a model the tier excludes: the
+  target is a record of the emitter's input, or every target model the field
+  declares (`config.graphs`) is excluded (then the whole field is emptied). The
+  value is gone from the tile `data`, both edge stores, the title cache, the
+  relationship summary and the link facets, so the excluded record's id is
+  nowhere in the head. A list keeps its other values; a tile left with no
+  value is dropped, as a tile of an excluded nodegroup is, unless another tile
+  is its child; a descriptor whose template names the field is dropped for the
+  record that lost a value (for every record when the whole field is emptied).
+  `manifest.tier.links_cut` says a head was cut this way. **Not cut:** a link
+  whose target's model cannot be established — the target is not a record of
+  the input and the field declares no target models, or at least one that is
+  kept. Nothing is guessed; exclude the nodegroup if such a field must go.
+  A head emitted before this rule still holds those ids: re-emit it;
 
 - the **descriptors** — a name, description, map popup or slug whose template
   draws on an excluded nodegroup is dropped (not re-rendered) wherever it would
@@ -305,12 +321,20 @@ excluded record or model is not emitted. The cut also reaches
 A reader refuses what is addressed to an excluded model as it does an excluded
 field (`denied: model '<graph id>' is out of scope for this tier (excluded
 model)`), taking the union of the exclusions over the stack, so a full head
-under a tiered one does not answer for it. In a tiered emit a linked record
-whose model has no graph in the input contributes no title.
+under a tiered one does not answer for it. The same stack does not give back the
+links the tier cut: the layered reader leaves out every edge, tile value, cached
+title and summary row whose target is a record of an excluded model that some
+layer holds (`ros-madair-duck`, module `layers`, "Links into an excluded
+model", which also lists what this does not reach: SQL a caller runs itself over
+the views, the browser runtime — which enforces no tier at all — and a slice cut
+from a full head that does not carry the target's entry row). In a tiered emit
+a linked record whose model has no graph in the input contributes no title.
 
 What a tiered head still says: `manifest.tier` names the excluded nodegroup and
-model ids (ids only); a kept link field holds the id of a record the tier
-dropped; and a descriptor the graph has no template for is kept as supplied.
+model ids (ids only); a kept link field holds the id of a record dropped by
+`--include-resources`, and of a target whose model the emitter could not
+establish (above); and a descriptor the graph has no template for is kept as
+supplied.
 Layering a tiered head with a full one exposes the full head's vocabulary. See
 `docs/design/llm-query-resolution.md` ("Tier") and
 `crates/ros-madair-duck/tests/tier_absence.rs`, which searches every byte of a

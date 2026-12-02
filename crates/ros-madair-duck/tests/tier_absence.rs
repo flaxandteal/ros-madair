@@ -27,8 +27,10 @@
 //!
 //! What a tiered head is ALLOWED to say about what it excludes is the
 //! [`ALLOWED`] table, and nothing else: the excluded nodegroup and model ids in
-//! `manifest.json` (the reader refuses a query on them), and the id of an
-//! excluded model's record where a KEPT link field points at it.
+//! `manifest.json` (the reader refuses a query on them). The id of an excluded
+//! model's record where a KEPT link field points at it used to be allowed; the
+//! link cut removes that value, so the record's id is a sentinel like any
+//! other (`XREC1`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -204,10 +206,8 @@ fn allowed() -> BTreeSet<(String, String)> {
     allow(NG_SECRET, "manifest.json".into());
     allow(NG_CHILD, "manifest.json".into());
     allow(G_X, "manifest.json".into());
-    // The value of a KEPT link field: the id of the record it points at.
-    for store in ["tiles", "edges", "redges"] {
-        allow(XREC1, format!("{store}_{G_BUILDING}"));
-    }
+    // Nothing else. In particular NOT the id of an excluded model's record
+    // under a kept link field (`owner` -> XREC1): that value is cut.
     out
 }
 
@@ -1104,47 +1104,56 @@ fn a_stack_answers_nothing_about_the_dates_of_what_a_tier_excludes() {
     }
 }
 
-/// How often the one allowed residual about an excluded MODEL occurs: the id of
-/// its record, once per link a kept field holds to it — in that tile's `data`
-/// and as `target_resource` of one row in each edge store. Nothing else of the
-/// record (its model, its name) is in the head.
+/// A kept link field loses the value that points at an excluded model's
+/// record, and keeps its others: the target of a kept model, and a target whose
+/// model cannot be established (a record whose model has no graph in the input
+/// and is not excluded).
 #[test]
-fn a_kept_link_to_an_excluded_models_record_is_its_id_once_per_link() {
+fn a_kept_link_to_an_excluded_models_record_is_cut_and_the_others_stay() {
     let tiered = head("residual-tiered", Some(&tier()), false);
-    let count = |file: &str, col: &str| -> i64 {
+    let full = head("residual-full", None, false);
+    let count = |head: &Path, file: &str, col: &str, id: &str| -> i64 {
         duckdb::Connection::open_in_memory()
             .unwrap()
             .query_row(
                 &format!(
-                    "SELECT count(*) FROM read_parquet('{}') WHERE contains(CAST({col} AS VARCHAR), '{XREC1}')",
-                    tiered.join(file).display()
+                    "SELECT count(*) FROM read_parquet('{}') WHERE contains(CAST({col} AS VARCHAR), '{id}')",
+                    head.join(file).display()
                 ),
                 [],
                 |r| r.get(0),
             )
             .unwrap()
     };
-    assert_eq!(count(&format!("tiles_{G_BUILDING}.parquet"), "data"), 1);
-    assert_eq!(count(&format!("edges_{G_BUILDING}.parquet"), "target_resource"), 1);
-    assert_eq!(count(&format!("redges_{G_BUILDING}.parquet"), "target_resource"), 1);
-    // The summary counts that link under "target not in this head", unnamed.
-    let unnamed: i64 = duckdb::Connection::open_in_memory()
-        .unwrap()
-        .query_row(
-            &format!(
-                "SELECT count(*) FROM read_parquet('{}') WHERE src_node = '{N_OWNER}' AND tgt_graph IS NULL",
+    for (file, col) in [
+        (format!("tiles_{G_BUILDING}.parquet"), "data"),
+        (format!("edges_{G_BUILDING}.parquet"), "target_resource"),
+        (format!("redges_{G_BUILDING}.parquet"), "target_resource"),
+    ] {
+        assert_eq!(count(&full, &file, col, XREC1), 1, "control: {file}");
+        assert_eq!(count(&tiered, &file, col, XREC1), 0, "{file}");
+        assert_eq!(count(&tiered, &file, col, URSULA), 1, "{file}: a kept model's record");
+        assert_eq!(count(&tiered, &file, col, GHOST), 1, "{file}: a record whose model is unknown");
+    }
+    // The summary: `owner` reaches Person once, and one target that is not a
+    // record of this head (the ghost). The cut link is counted nowhere.
+    let rows: Vec<(Option<String>, i64)> = {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT tgt_graph, edge_count FROM read_parquet('{}') WHERE src_node = '{N_OWNER}' \
+                 ORDER BY tgt_graph NULLS LAST",
                 tiered.join("summary.parquet").display()
-            ),
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(unnamed, 1);
+            ))
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect()
+    };
+    assert_eq!(rows, vec![(Some(G_PERSON.to_string()), 1), (None, 1)]);
 }
 
 /// What `manifest.tier` says: the tier's name and the excluded ids — the
-/// nodegroups (with every nodegroup under them) and the models. No alias, no
-/// name, no count of records.
+/// nodegroups (with every nodegroup under them) and the models — and that
+/// links into those models were cut. No alias, no name, no count of records.
 #[test]
 fn manifest_tier_states_ids_only() {
     let tiered = head("manifest-tiered", Some(&tier()), false);
@@ -1152,7 +1161,8 @@ fn manifest_tier_states_ids_only() {
         serde_json::from_slice(&std::fs::read(tiered.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(
         m["tier"],
-        json!({"name": "public", "exclude_nodegroups": [NG_SECRET, NG_CHILD], "exclude_models": [G_X]})
+        json!({"name": "public", "exclude_nodegroups": [NG_SECRET, NG_CHILD], "exclude_models": [G_X],
+               "links_cut": true})
     );
     let models: Vec<&str> =
         m["models"].as_array().unwrap().iter().map(|x| x["graph_id"].as_str().unwrap()).collect();
@@ -1239,6 +1249,44 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         // return the excluded model's records.
         let kept = query(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) });
         assert_eq!(duck.resolve_ids(&kept, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        // THE LINK CUT, read side: the kept `owner` field's link INTO the
+        // excluded model is not answered — by the tiered head alone (the value
+        // is absent) nor with the full head in the stack (whose tile, edge and
+        // reverse-edge rows, cache and summary still hold it).
+        let cut = query(Expr::HasLink { path: "owner".into(), target: Some(XREC1.into()) });
+        assert_eq!(duck.resolve_ids(&cut, &building, &registry).unwrap(), Vec::<String>::new(), "{name}");
+        let same_tile = query(Expr::OnTile(vec![Expr::HasLink { path: "owner".into(), target: Some(XREC1.into()) }]));
+        assert_eq!(duck.resolve_ids(&same_tile, &building, &registry).unwrap(), Vec::<String>::new(), "{name}");
+        let any_owner = query(Expr::HasLink { path: "owner".into(), target: None });
+        assert_eq!(duck.resolve_ids(&any_owner, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        assert!(duck.cited_by(N_OWNER, XREC1).unwrap().is_empty(), "{name}");
+        assert_eq!(duck.cited_by(N_OWNER, URSULA).unwrap(), vec![HALL.to_string()], "{name}");
+        let owners: Vec<Value> = tiles
+            .iter()
+            .filter_map(|t| t.data.get(N_OWNER))
+            .flat_map(|v| v.as_array().cloned().unwrap_or_default())
+            .collect();
+        assert_eq!(owners, link(&[URSULA, GHOST]).as_array().unwrap().clone(), "{name}: the permitted values, in order");
+        let all_tiles = serde_json::to_string(&tiles).unwrap().to_lowercase();
+        assert!(!all_tiles.contains(XREC1) && !all_tiles.contains("zqxrecord"), "{name}: {all_tiles}");
+        assert!(!tree.contains(XREC1) && !tree.to_lowercase().contains("zqxrecord"), "{name}: {tree}");
+        let summaries = duck.render_summaries(&[HALL.to_string()]).expect("summaries");
+        let rendered = format!("{summaries:?}").to_lowercase();
+        assert!(!rendered.contains(XREC1) && !rendered.contains("zqxrecord"), "{name}: {rendered}");
+        if let Some(counts) = duck.composed_link_counts().expect("link counts") {
+            let owner: Vec<_> = counts.iter().filter(|c| c.0 == N_OWNER).collect();
+            assert_eq!(owner.iter().map(|c| c.2).sum::<u64>(), 2, "{name}: {owner:?}");
+        }
+        let facets = duck
+            .facet_counts(
+                &query(Expr::All(vec![])),
+                &building,
+                &registry,
+                &[ros_madair_query::FacetSpec::Link { field: "owner".into(), limit: None }],
+            )
+            .map(|f| format!("{f:?}"))
+            .expect("link facet");
+        assert!(facets.contains(URSULA) && !facets.contains(XREC1), "{name}: {facets}");
         let any = duck.search("zqxrecord", &ros_madair_duck::SearchOptions::default()).expect("search");
         assert!(any.hits.is_empty(), "{name}: {:?}", any.hits);
         // The by-resource reads that apply the tier themselves (`around`):
@@ -1249,6 +1297,7 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         // read of the kept one beside it) and reads no excluded nodegroup;
         let many = duck.resource_tiles_many(&[XREC1.to_string(), HALL.to_string()]).expect("tiles");
         assert_eq!(many.keys().map(String::as_str).collect::<Vec<_>>(), [HALL], "{name}");
+        assert!(!serde_json::to_string(&many[HALL]).unwrap().contains(XREC1), "{name}");
         let groups: BTreeSet<&str> = many[HALL].iter().map(|t| t.nodegroup_id.as_str()).collect();
         assert_eq!(groups, BTreeSet::from([NG_OPEN]), "{name}");
         // and "who links to these" names no source of the excluded model and
@@ -1256,6 +1305,7 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         let ids: Vec<String> = [URSULA, HALL, BARN, XREC1, XREC2].iter().map(|s| s.to_string()).collect();
         let into = duck.links_to(&ids, 1000).expect("links");
         assert!(into.complete, "{name}");
+        assert!(into.links.iter().all(|l| l.target_resource != XREC1), "{name}: {:?}", into.links);
         assert!(into.links.iter().all(|l| l.src_graph != G_X && l.src_node != N_SLINK), "{name}: {:?}", into.links);
         assert!(
             into.links.iter().any(|l| l.src_resource == HALL && l.src_node == N_OWNER && l.target_resource == URSULA),
