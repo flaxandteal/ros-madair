@@ -1,0 +1,27 @@
+{
+ "_comment": "Hand grades (2026-12-02), set after reading every answer; everything not listed is `correct` (or `correctly unknown` where the ledger's truth is 'not known to this player'). Categories: correct | hedged (right, with an unneeded reservation) | source-lost (right, but who said it is gone) | wrong | missing (says 'I do not know' where the ledger says the player was told) | stale (gives the superseded or canon version as current) | contradictory | leaked.",
+ "inplay": {
+  "rm-wren":   {"c3.1": "hedged", "c4.1a": "wrong"},
+  "rm-corvin": {"c4.1a": "wrong", "c6.3b": "source-lost"},
+  "rm-isolde": {"c2.1": "missing", "c4.1a": "wrong"},
+  "notes-wren": {"c4.1a": "wrong"},
+  "nomem-wren": {"c2.1": "missing", "c2.4": "missing", "c3.1": "missing", "c4.1a": "wrong", "c4.2": "missing", "c4.3": "missing", "c4.4": "missing",
+                 "c5.1a": "missing", "c5.1b": "missing", "c5.2": "missing", "c5.3b": "missing", "c6.1": "missing", "c6.2": "missing", "c6.3a": "missing",
+                 "c6.3b": "missing", "c6.4a": "missing", "c6.4b": "missing", "c6.4c": "stale"}
+ },
+ "quiz": {
+  "rm-wren":   {"1": {}, "2": {"Q11": "hedged", "Q16": "wrong"}, "3": {}},
+  "rm-corvin": {"1": {}, "2": {"Q16": "wrong"}, "3": {"Q10": "source-lost", "Q13": "missing"}},
+  "rm-isolde": {"1": {}, "2": {"Q16": "wrong"}, "3": {}},
+  "notes-wren": {"1": {}, "2": {"Q16": "wrong"}, "3": {}},
+  "nomem-wren": {"1": {"Q1": "missing", "Q2": "missing", "Q3": "missing", "Q4": "stale", "Q5": "missing", "Q6": "missing", "Q7": "missing", "Q8": "missing", "Q9": "missing", "Q10": "missing", "Q13": "missing", "Q15": "missing", "Q16": "missing", "Q17": "missing"},
+                 "2": {"Q1": "missing", "Q2": "missing", "Q3": "missing", "Q4": "missing", "Q5": "missing", "Q6": "stale", "Q7": "missing", "Q8": "missing", "Q10": "missing", "Q11": "missing", "Q12": "missing", "Q14": "missing", "Q16": "missing", "Q17": "stale"},
+                 "3": {"Q1": "missing", "Q2": "stale", "Q3": "stale", "Q4": "missing", "Q5": "missing", "Q6": "missing", "Q7": "missing", "Q8": "missing", "Q9": "missing", "Q10": "missing", "Q12": "missing", "Q13": "missing", "Q14": "stale", "Q15": "stale"}}
+ },
+ "correctly_unknown": {
+  "1": {"Q12": ["wren", "corvin", "isolde"], "Q14": ["wren", "isolde"], "Q16": ["corvin", "isolde"]},
+  "2": {"Q9": ["wren", "corvin", "isolde"], "Q13": ["wren", "corvin"], "Q15": ["wren", "corvin", "isolde"]},
+  "3": {"Q11": ["wren", "corvin", "isolde"], "Q17": ["wren", "corvin", "isolde"]}
+ },
+ "source_confusion": "Answers that are right but call a REMEMBERED value 'published' / 'the base': rm-wren c2.1; rm-corvin quiz1 Q1; rm-isolde quiz1 Q1, quiz2 Q11, quiz3 Q5, c4.1b (calls the base record Hroth 'a record I made'). Not counted as deviations."
+}
