@@ -18,7 +18,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI] \
                      [--partition-by-nodegroup] [--no-render-cache] [--zstd] [--no-concept-labels] \
-                     [--memory-limit SIZE] \
+                     [--memory-limit SIZE] [--threads N] [--temp-dir DIR] [--max-temp-size SIZE] \
                      [--vectors-model MODEL_DIR [--vectors-threads N]] \
                      [--text-index] [--text-fields ALIAS,ALIAS...] [--text-all-strings] \
                      [--compose edit|contribute] \
@@ -34,6 +34,54 @@ const USAGE: &str = "usage: ros-madair-emit <data_dir> <out_dir> [--base-uri URI
                      [--closed-friction-reason] [--closed-friction-hold]]\n\
                      \x20      ros-madair-emit tier-graph <graph.json> <out.json> \
                      [--exclude-nodegroup NG]... [--exclude-model GRAPHID]...";
+
+/// The part of `--help` that the one-line usage cannot carry: what the memory
+/// flags do, with the defaults in force on this machine.
+fn help_text() -> String {
+    use ros_madair_emit::memory as m;
+    let s = m::StageSettings::from_env();
+    let threads = match s.threads {
+        Some(t) => t.to_string(),
+        None => "DuckDB's default".to_string(),
+    };
+    format!(
+        "Subcommands:\n\
+         \x20 sign <dir> <key_path> [--role derived|endorsed --actor URI [--actor-name NAME]]\n\
+         \x20                       seal and sign a head (creates the key file if absent)\n\
+         \x20 verify <dir>          check a head against its attestations (exit 0 only if verified)\n\
+         \x20 pubkey <key_path>     print the public key of a signing key (creates it if absent)\n\
+         \x20 vectors <head_dir> --model MODEL_DIR [--data DATA_DIR] [--threads N]\n\
+         \x20 tier-graph <graph.json> <out.json> [--exclude-nodegroup NG]... [--exclude-model ID]...\n\n\
+         Memory (the emit stages rows in a DuckDB database and sorts them to Parquet;\n\
+         DuckDB spills to disk under its memory limit):\n\
+         \x20 --memory-limit SIZE   DuckDB memory limit, e.g. 512MB, 2GB (env {mem}).\n\
+         \x20                       Default: 1/{div} of this machine's memory, at least {floor} MB,\n\
+         \x20                       at most {cap} MB; 512MB where it cannot be read. Here: {limit}.\n\
+         \x20                       Resident memory is higher: the limit does not cover Parquet\n\
+         \x20                       write buffers or the emitter's own tables.\n\
+         \x20 --threads N           DuckDB worker threads, at least 2 (env {thr}).\n\
+         \x20                       Default: one per {per} MB of limit, up to the cores. Here: {threads}.\n\
+         \x20                       Fewer threads need less memory; the head's bytes do not change.\n\
+         \x20 --temp-dir DIR        Where the stage database and spill files go (env {tmp}).\n\
+         \x20                       Default: <out_dir>/.rmstage. Set it when <out_dir> is on tmpfs\n\
+         \x20                       (files there are held in RAM) or its disk is short of space:\n\
+         \x20                       the stage is about the size of the input, plus the spill.\n\
+         \x20 --max-temp-size SIZE  Cap on DuckDB's spill files (env {max}).\n\
+         \x20                       Default: 90% of the free space in the temp dir.\n\
+         \x20 --partition-by-nodegroup, --no-render-cache   make each sort smaller.\n\
+         An emit that still runs out of memory exits non-zero, names the stage and these\n\
+         flags, and leaves no manifest.json: the output directory is not a head.",
+        mem = m::MEMORY_LIMIT_ENV,
+        thr = m::THREADS_ENV,
+        tmp = m::TEMP_DIR_ENV,
+        max = m::MAX_TEMP_SIZE_ENV,
+        div = m::MEMORY_LIMIT_DIVISOR,
+        floor = m::MEMORY_LIMIT_FLOOR / 1_000_000,
+        cap = m::MEMORY_LIMIT_CAP / 1_000_000,
+        per = m::BYTES_PER_THREAD / 1_000_000,
+        limit = s.memory_limit,
+    )
+}
 
 fn usage() -> ExitCode {
     eprintln!("{USAGE}");
@@ -329,6 +377,13 @@ fn vectors_command(args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    // Help first, for the emit and every subcommand: a `--help` taken as a
+    // positional has been an output directory, and — as `pubkey --help` — a
+    // freshly minted private key in a file named `--help`.
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}\n\n{}", help_text());
+        return ExitCode::SUCCESS;
+    }
     match args.get(1).map(String::as_str) {
         Some("sign") => return sign_command(&args),
         Some("verify") => return verify_command(&args),
@@ -564,11 +619,32 @@ fn main() -> ExitCode {
                     }
                 };
             }
-            "--memory-limit" => {
+            // The stage's memory settings (see `ros_madair_emit::memory`), via env
+            // like the scale levers above.
+            "--memory-limit" | "--threads" | "--temp-dir" | "--max-temp-size" => {
+                let flag = args[i].as_str();
+                let env = match flag {
+                    "--memory-limit" => ros_madair_emit::memory::MEMORY_LIMIT_ENV,
+                    "--threads" => ros_madair_emit::memory::THREADS_ENV,
+                    "--temp-dir" => ros_madair_emit::memory::TEMP_DIR_ENV,
+                    _ => ros_madair_emit::memory::MAX_TEMP_SIZE_ENV,
+                };
                 i += 1;
-                if let Some(v) = args.get(i) {
-                    std::env::set_var("ROS_MADAIR_EMIT_MEMORY_LIMIT", v);
+                let Some(v) = args.get(i) else {
+                    eprintln!("{flag} needs a value");
+                    return ExitCode::FAILURE;
+                };
+                if flag == "--threads" && v.parse::<usize>().is_err() {
+                    eprintln!("--threads needs a whole number, got {v:?}");
+                    return ExitCode::FAILURE;
                 }
+                std::env::set_var(env, v);
+            }
+            // An unknown flag is an error, not a positional (it used to become the
+            // output directory).
+            flag if flag.starts_with("--") => {
+                eprintln!("unknown flag {flag:?}");
+                return usage();
             }
             _ => positional.push(args[i].clone()),
         }
@@ -708,7 +784,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("emit failed: {e}");
+            eprintln!(
+                "emit failed: {e}\n{} holds no manifest.json and is not a usable head.",
+                positional[1]
+            );
             ExitCode::FAILURE
         }
     }

@@ -117,6 +117,7 @@ mod geo;
 mod input;
 mod labels;
 mod manifest;
+pub mod memory;
 mod parquet;
 mod text;
 mod tiercut;
@@ -175,6 +176,7 @@ pub use crate::parquet::{
     write_model_parquet, ClusterConfig, ClusterDim,
     ParquetModelSummary, TierFilter,
 };
+pub use crate::memory::{EmitOutOfMemory, StageSettings};
 pub use crate::text::TextIndexConfig;
 pub use crate::tiergraph::tier_graph;
 pub use ros_madair_format::TERM_VECTORS_FILE;

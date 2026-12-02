@@ -657,34 +657,38 @@ pub fn write_model_parquet(
     value_to_concept: &HashMap<String, String>,
     path: &Path,
 ) -> Result<ParquetModelSummary, EmitError> {
-    let ng_intervals = nodegroup_dfs_intervals(graph.nodegroups_slice());
-    let scratch = stage_scratch(path, slug);
-    let stage = TileStage::new(&scratch)?;
-    // This batch helper emits a full (untiered) model; no nodegroup exclusions.
-    let no_exclusions = std::collections::HashSet::new();
-    let mut appenders = StageAppenders::new(&stage)?;
-    for r in resources {
-        append_resource(
-            &mut appenders,
-            slug,
-            r,
-            graph,
-            cfg,
-            registry,
-            value_to_concept,
-            &ng_intervals,
-            &no_exclusions,
-        )?;
-    }
-    appenders.finish()?;
-    write_ng_sidecar(&ng_intervals, cfg, path)?;
-    if let Some(text_cfg) = &cfg.text {
-        crate::text::stage_indexed_fields(&stage.conn, slug, graph, text_cfg, &no_exclusions)?;
-    }
-    let summary = stage.write_model(slug, &graph.graphid, cfg, path)?;
-    drop(stage);
+    let scratch =
+        crate::memory::StageSettings::from_env().scratch(&stage_scratch(path, slug));
+    let result = (|| {
+        let ng_intervals = nodegroup_dfs_intervals(graph.nodegroups_slice());
+        let stage = TileStage::new(&scratch)?;
+        // This batch helper emits a full (untiered) model; no nodegroup exclusions.
+        let no_exclusions = std::collections::HashSet::new();
+        let mut appenders = StageAppenders::new(&stage)?;
+        for r in resources {
+            append_resource(
+                &mut appenders,
+                slug,
+                r,
+                graph,
+                cfg,
+                registry,
+                value_to_concept,
+                &ng_intervals,
+                &no_exclusions,
+            )?;
+        }
+        appenders.finish()?;
+        write_ng_sidecar(&ng_intervals, cfg, path)?;
+        if let Some(text_cfg) = &cfg.text {
+            crate::text::stage_indexed_fields(&stage.conn, slug, graph, text_cfg, &no_exclusions)?;
+        }
+        stage.write_model(slug, &graph.graphid, cfg, path)
+    })();
+    // The stage is closed (a local of the closure); its directory is scratch
+    // whether the write succeeded or not.
     let _ = fs::remove_dir_all(&scratch);
-    Ok(summary)
+    result.map_err(|e| crate::memory::explain(e, "stage (ingest)", &scratch))
 }
 
 /// Escape a single-quoted SQL string literal (double the quotes). Used for the
@@ -1465,30 +1469,25 @@ impl TileStage {
         let db = scratch.join("stage.duckdb");
         let _ = fs::remove_file(&db);
         let conn = Connection::open(&db).map_err(|e| format!("duckdb open: {e}"))?;
-        // The DuckDB memory cap for the staging ingest + the external `COPY … ORDER
-        // BY` sort. Default 512MB keeps an on-device emit memory-bounded; a large
-        // server-side emit (e.g. the 763k demo corpus, whose 6.8M-tile sort over the
-        // fat `data` column exceeds 512MB even with disk spill) raises it via
-        // `ROS_MADAIR_EMIT_MEMORY_LIMIT` (any DuckDB size literal, e.g. `8GB`).
-        // `ROS_MADAIR_EMIT_THREADS` optionally caps sort threads (lower = less peak
-        // memory), but is CLAMPED to >= 2 (see the clamp below — at 1 thread DuckDB
-        // writes different Parquet row groups, so the head's bytes and snapshot id would
-        // depend on the setting). Partitioning by nodegroup (CLI `--partition-by-nodegroup`)
-        // is the orthogonal lever: it shrinks each sort so a modest cap suffices.
-        let mem_limit = std::env::var("ROS_MADAIR_EMIT_MEMORY_LIMIT")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "512MB".to_string());
-        let threads_pragma = match std::env::var("ROS_MADAIR_EMIT_THREADS") {
-            Ok(t) if !t.trim().is_empty() => {
-                format!("SET threads={};\n", t.trim().replace('\'', ""))
-            }
-            _ => String::new(),
-        };
+        // The stage's memory settings — limit, worker threads, spill directory —
+        // are `crate::memory`'s: see its module docs for what each is for and how
+        // the defaults were chosen. Partitioning by nodegroup (CLI
+        // `--partition-by-nodegroup`) is the orthogonal lever: it shrinks each
+        // sort so a modest cap suffices.
+        let settings = crate::memory::StageSettings::from_env();
+        if settings.temp_dir.is_none() && crate::memory::is_ram_backed(scratch) {
+            eprintln!(
+                "ros-madair-emit: the output directory is on tmpfs, so the stage database and \
+                 its spill files ({}) are held in RAM, outside the {} memory limit; pass \
+                 --temp-dir DIR (or {}) to put them on a real disk",
+                scratch.display(),
+                settings.memory_limit,
+                crate::memory::TEMP_DIR_ENV
+            );
+        }
+        let pragmas = settings.pragmas(scratch);
         conn.execute_batch(&format!(
-            "SET temp_directory='{}';
-             SET memory_limit='{mem_limit}';
-             {threads_pragma}CREATE TABLE stage (
+            "{pragmas}CREATE TABLE stage (
                model_slug VARCHAR, resource_id VARCHAR, descriptor_name VARCHAR,
                nodegroup_id VARCHAR, tileid VARCHAR, parenttile_id VARCHAR,
                sortorder INTEGER, cluster_key UBIGINT, ng_order BIGINT,
@@ -1514,10 +1513,9 @@ impl TileStage {
                descriptor VARCHAR, geo_descriptor VARCHAR, render_summary VARCHAR,
                render_fields VARCHAR, seq UBIGINT);
              {}",
-            sql_lit(&scratch.display().to_string()),
             crate::text::STAGE_DDL
         ))
-        .map_err(|e| format!("duckdb stage schema: {e}"))?;
+        .map_err(|e| format!("duckdb stage settings/schema: {e}"))?;
         // Clamp to >= 2 threads (whether 1 came from ROS_MADAIR_EMIT_THREADS or from a
         // single-core default). DuckDB plans `COPY … TO parquet` differently at exactly
         // one thread: `PhysicalPlanGenerator::UseBatchIndex` returns false when
@@ -1590,20 +1588,40 @@ impl TileStage {
         let resources =
             count("SELECT count(DISTINCT resource_id) FROM stage WHERE model_slug = ?")? as usize;
 
+        // The tile row is the emitter's widest (`data`, with the render cache in
+        // it): its sorted write is given as many workers as that width allows
+        // (`memory::threads_for_rows`). One extra read of the column to know.
+        let tile_row_bytes = crate::memory::mean_row_bytes(
+            &self.conn,
+            &format!(
+                "SELECT avg(strlen(data) + coalesce(strlen(descriptor_name), 0)) \
+                 FROM stage WHERE model_slug = '{slug_lit}'"
+            ),
+            // five ids as strings, the fixed columns, and the row format's overhead
+            320,
+        );
         let (out_path, glob, partitions) = if cfg.partition_by_nodegroup {
             let dir = path.with_extension(""); // drop `.parquet` → partition root
             let _ = fs::remove_dir_all(&dir);
             // WRITE_PARTITION_COLUMNS keeps `nodegroup_id` inside each file (a
             // plain `read_parquet(glob)` then still has the column), matching the
             // prior layout; the path also carries it (Hive) for partition prune.
-            self.conn
-                .execute_batch(&format!(
+            // A failed attempt leaves partition files behind, and DuckDB refuses to
+            // write a partitioned COPY into a non-empty directory: clear it before
+            // the 2-thread retry.
+            crate::memory::run_with(
+                &self.conn,
+                "tiles (partitioned)",
+                &format!(
                     "COPY (SELECT {cols} FROM stage WHERE model_slug = '{slug_lit}' ORDER BY {order}) \
                      TO '{}' (FORMAT PARQUET, PARTITION_BY (nodegroup_id), \
                               WRITE_PARTITION_COLUMNS true, ROW_GROUP_SIZE {rgs}{codec});",
                     dir.display()
-                ))
-                .map_err(|e| format!("duckdb COPY (partitioned): {e}"))?;
+                ),
+                &|| {
+                    let _ = fs::remove_dir_all(&dir);
+                },
+            )?;
             let parts =
                 count("SELECT count(DISTINCT nodegroup_id) FROM stage WHERE model_slug = ?")?
                     as usize;
@@ -1616,13 +1634,16 @@ impl TileStage {
             if let Some(p) = path.parent() {
                 fs::create_dir_all(p)?;
             }
-            self.conn
-                .execute_batch(&format!(
+            crate::memory::run_wide(
+                &self.conn,
+                "tiles",
+                &format!(
                     "COPY (SELECT {cols} FROM stage WHERE model_slug = '{slug_lit}' ORDER BY {order}) \
                      TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                     path.display()
-                ))
-                .map_err(|e| format!("duckdb COPY: {e}"))?;
+                ),
+                tile_row_bytes,
+            )?;
             (path.display().to_string(), path.display().to_string(), 0)
         };
 
@@ -1647,14 +1668,16 @@ impl TileStage {
         if let Some(p) = edge_path.parent() {
             fs::create_dir_all(p)?;
         }
-        self.conn
-            .execute_batch(&format!(
+        crate::memory::run(
+            &self.conn,
+            "edge table",
+            &format!(
                 "COPY (SELECT src_resource, src_node, src_nodegroup, src_tile, target_resource \
                  FROM edges WHERE model_slug = '{slug_lit}' ORDER BY src_node, target_resource, src_resource, src_tile, src_nodegroup, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                 edge_path.display()
-            ))
-            .map_err(|e| format!("duckdb COPY (edges): {e}"))?;
+                ),
+            )?;
         let edges = count("SELECT count(*) FROM edges WHERE model_slug = ?")? as usize;
 
         // Reverse edge index: the SAME edge rows sorted (target_resource, src_node),
@@ -1670,27 +1693,31 @@ impl TileStage {
         // emits no Bloom filters (WRITE_BLOOM_FILTER parses but is a no-op, verified),
         // so a scattered id-probe can't prune by hash — only by this target ordering.
         let edge_rev_path = sibling("redges");
-        self.conn
-            .execute_batch(&format!(
+        crate::memory::run(
+            &self.conn,
+            "reverse edge table",
+            &format!(
                 "COPY (SELECT src_resource, src_node, src_nodegroup, src_tile, target_resource \
                  FROM edges WHERE model_slug = '{slug_lit}' ORDER BY target_resource, src_node, src_resource, src_tile, src_nodegroup, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                 edge_rev_path.display()
-            ))
-            .map_err(|e| format!("duckdb COPY (redges): {e}"))?;
+            ),
+        )?;
 
         // Melted concept store: one row per (tile, concept-node, concept value), sorted
         // (node_id, concept_id) so a node-scoped Concept semijoin zone-map-prunes and the
         // DFS-interval catalog range-joins it for ⊑. Its own axis, joined by resource/tile.
         let concept_path = sibling("concepts");
-        self.conn
-            .execute_batch(&format!(
+        crate::memory::run(
+            &self.conn,
+            "concept store",
+            &format!(
                 "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, concept_id \
                  FROM concepts_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, concept_id, resource_id, tile_id, nodegroup_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                 concept_path.display()
-            ))
-            .map_err(|e| format!("duckdb COPY (concepts): {e}"))?;
+            ),
+        )?;
         let concepts = count("SELECT count(*) FROM concepts_stage WHERE model_slug = ?")? as usize;
 
         // Melted ordered store (FORMAT_VERSION 8): one row per (tile, ordered node, value)
@@ -1708,15 +1735,17 @@ impl TileStage {
         // field a read of all its `q_lo`. An integer, not a boolean: DuckDB prunes row
         // groups on an integer's min/max but (measured) reads a boolean column to filter.
         let ordered_path = sibling("ordered");
-        self.conn
-            .execute_batch(&format!(
+        crate::memory::run(
+            &self.conn,
+            "ordered store",
+            &format!(
                 "COPY (SELECT resource_id, tile_id, nodegroup_id, node_id, q_lo, q_hi, approximate, uncertain, \
                  CAST((q_lo IS NULL)::INTEGER + 2 * (q_hi IS NULL)::INTEGER AS TINYINT) AS open_ends \
                  FROM ordered_stage WHERE model_slug = '{slug_lit}' ORDER BY node_id, open_ends, q_lo, q_hi, resource_id, tile_id, nodegroup_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                 ordered_path.display()
-            ))
-            .map_err(|e| format!("duckdb COPY (ordered): {e}"))?;
+            ),
+        )?;
         let ordered = count("SELECT count(*) FROM ordered_stage WHERE model_slug = ?")? as usize;
 
         // Entry table: one row per resource (slug/model/display-name spine),
@@ -1724,15 +1753,30 @@ impl TileStage {
         // the ids hit (the only prune available — no Bloom filters). Carries no
         // hydration `data`, so it is small; a consumer lists/counts/backlinks on it.
         let resources_path = sibling("resources");
-        self.conn
-            .execute_batch(&format!(
+        // The entry table and the grid carry the render columns: wide rows too.
+        let render_width = |table: &str| {
+            crate::memory::mean_row_bytes(
+                &self.conn,
+                &format!(
+                    "SELECT avg(coalesce(strlen(descriptor), 0) + coalesce(strlen(geo_descriptor), 0) \
+                     + coalesce(strlen(render_summary), 0) + coalesce(strlen(render_fields), 0)) \
+                     FROM {table} WHERE model_slug = '{slug_lit}'"
+                ),
+                240,
+            )
+        };
+        crate::memory::run_wide(
+            &self.conn,
+            "entry table",
+            &format!(
                 "COPY (SELECT resource_id, graph_id, legacyid, descriptor, cluster_key, \
                  geo_descriptor, render_summary, render_fields, descriptor_description \
                  FROM resources_stage WHERE model_slug = '{slug_lit}' ORDER BY resource_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                 resources_path.display()
-            ))
-            .map_err(|e| format!("duckdb COPY (resources): {e}"))?;
+            ),
+            render_width("resources_stage"),
+        )?;
 
         // Grid edge: one row per geo-bearing resource, sorted by the Z-order cell
         // so a `GridBox`'s `cell IN (…)` reads only the overlapping cells' row
@@ -1740,14 +1784,17 @@ impl TileStage {
         // ride that prune, so a spatial result renders its cards AND pins without a
         // scattered second fetch (geo_descriptor is the representative point).
         let grid_path = sibling("grid");
-        self.conn
-            .execute_batch(&format!(
+        crate::memory::run_wide(
+            &self.conn,
+            "grid",
+            &format!(
                 "COPY (SELECT cell, resource_id, descriptor, geo_descriptor, render_summary, render_fields \
                  FROM grid_stage WHERE model_slug = '{slug_lit}' ORDER BY cell, resource_id, seq) \
                  TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE {rgs}{codec});",
                 grid_path.display()
-            ))
-            .map_err(|e| format!("duckdb COPY (grid): {e}"))?;
+            ),
+            render_width("grid_stage"),
+        )?;
         let grid = count("SELECT count(*) FROM grid_stage WHERE model_slug = ?")? as usize;
 
         // The opt-in text index: postings sorted by term (see `crate::text`). Written
@@ -1921,12 +1968,19 @@ impl TileStage {
         self.conn
             .execute_batch(&inserts)
             .map_err(|e| format!("duckdb summary annotations: {e}"))?;
-        self.conn
-            .execute_batch(&format!(
+        // One blocking operator per statement (see `SUMMARY_STEPS`), then the
+        // final statement over the small results.
+        for (what, sql) in SUMMARY_STEPS {
+            crate::memory::run(&self.conn, &format!("relationship summary ({what})"), sql)?;
+        }
+        crate::memory::run(
+            &self.conn,
+            "relationship summary",
+            &format!(
                 "COPY ({SUMMARY_SELECT}) TO '{}' (FORMAT PARQUET);",
                 sql_lit(&path.display().to_string())
-            ))
-            .map_err(|e| format!("duckdb COPY (summary): {e}"))?;
+            ),
+        )?;
         let rows: i64 = self.conn.query_row(
             &format!(
                 "SELECT count(*) FROM read_parquet('{}')",
@@ -1939,41 +1993,101 @@ impl TileStage {
     }
 }
 
-/// The statement behind `summary.parquet` (see [`TileStage::write_summary`]), over
-/// the stage's `edges` / `resources_stage` and the two small annotation tables.
+/// The staged steps behind `summary.parquet` (see [`TileStage::write_summary`]),
+/// run in order before [`SUMMARY_SELECT`]. Each is a table in the stage database
+/// (so its rows are on disk, not in the buffer pool) and each has ONE large
+/// blocking operator — a hash join or a hash aggregation — so that operator has
+/// the whole memory limit to itself and spills when it needs to.
 ///
-/// Cost shape: two hash aggregations over the edge stage — per (field, target
-/// model, SOURCE) and per (field, target model, TARGET) — each fed by one hash
-/// join of the edges against the per-resource model lookup (`tgt`, one row per
-/// staged resource). The outer level then folds those to one row per (field,
-/// target model): `edge_count = sum(n)`, `src_count` / `tgt_count` = the number of
-/// per-endpoint groups, `max_out` / `max_in` = the largest group. The model rows
-/// add one small aggregation over the staged resources. `e` is NOT
-/// materialized, so neither pass holds the joined edge list; both aggregations
-/// spill under the stage's memory limit like the edge-file sorts do.
+/// That is the point of the staging. Written as one statement, the summary held
+/// two hash-join builds (the per-resource model lookup, once per aggregation), a
+/// materialised CTE and two hash aggregations of one group per (field, target
+/// model, endpoint) AT THE SAME TIME, keyed on four 36-character strings. DuckDB
+/// sizes each operator against the limit without regard to the others, so
+/// together they overran it: at 1M edges the single statement needed more than
+/// 400 MB at 20 threads (and more than 200 MB at 2), which is what failed —
+/// intermittently, being that close — under the 512 MB default. Staged, with the
+/// field and the target model reduced to small integers, the same summary fits
+/// in 100 MB at any thread count.
+///
+/// * `sum_graph` — a number per model (graph id), in graph-id order, so `min`
+///   over the number is `min` over the id.
+/// * `sum_tgt` — the model of each staged resource (the first, by id, if a
+///   resource id is staged under two).
+/// * `sum_field` — a number per link field `(model_slug, src_node, src_nodegroup)`.
+/// * `sum_e` — the edge list reduced to `(field, target model, source, target)`:
+///   the one join.
+/// * `sum_o` / `sum_i` — per (field, target model): the edges, the distinct
+///   sources / targets, and the largest fan-out / fan-in. One aggregation over the
+///   endpoints each; the fold above it has a handful of groups.
+/// * `sum_rc` — resources per model.
+const SUMMARY_STEPS: &[(&str, &str)] = &[
+    (
+        "models",
+        "CREATE OR REPLACE TABLE sum_graph AS
+         SELECT (row_number() OVER (ORDER BY graph_id))::INTEGER AS gid, graph_id
+         FROM (SELECT DISTINCT graph_id FROM resources_stage WHERE graph_id IS NOT NULL);",
+    ),
+    (
+        "resource models",
+        "CREATE OR REPLACE TABLE sum_tgt AS
+         SELECT r.resource_id, min(g.gid) AS gid
+         FROM resources_stage r JOIN sum_graph g ON g.graph_id = r.graph_id
+         GROUP BY r.resource_id;",
+    ),
+    (
+        "fields",
+        "CREATE OR REPLACE TABLE sum_field AS
+         SELECT (row_number() OVER (ORDER BY model_slug, src_node, src_nodegroup))::INTEGER AS fid,
+                model_slug, src_node, src_nodegroup
+         FROM (SELECT DISTINCT model_slug, src_node, src_nodegroup FROM edges);",
+    ),
+    (
+        "edge models",
+        "CREATE OR REPLACE TABLE sum_e AS
+         SELECT f.fid, t.gid, e.src_resource, e.target_resource
+         FROM edges e
+         JOIN sum_field f ON f.model_slug IS NOT DISTINCT FROM e.model_slug
+                         AND f.src_node IS NOT DISTINCT FROM e.src_node
+                         AND f.src_nodegroup IS NOT DISTINCT FROM e.src_nodegroup
+         LEFT JOIN sum_tgt t ON t.resource_id = e.target_resource;",
+    ),
+    (
+        "sources",
+        "CREATE OR REPLACE TABLE sum_o AS
+         SELECT fid, gid, sum(n)::BIGINT AS edge_count, count(*)::BIGINT AS src_count,
+                max(n)::BIGINT AS max_out
+         FROM (SELECT fid, gid, src_resource, count(*) AS n FROM sum_e GROUP BY ALL)
+         GROUP BY ALL;",
+    ),
+    (
+        "targets",
+        "CREATE OR REPLACE TABLE sum_i AS
+         SELECT fid, gid, count(*)::BIGINT AS tgt_count, max(n)::BIGINT AS max_in
+         FROM (SELECT fid, gid, target_resource, count(*) AS n FROM sum_e GROUP BY ALL)
+         GROUP BY ALL;",
+    ),
+    (
+        "resource counts",
+        "CREATE OR REPLACE TABLE sum_rc AS
+         SELECT graph_id, count(*)::BIGINT AS n
+         FROM (SELECT DISTINCT graph_id, resource_id FROM resources_stage
+               WHERE resource_id IS NOT NULL)
+         GROUP BY graph_id;",
+    ),
+];
+
+/// The statement behind `summary.parquet`, over the small tables
+/// [`SUMMARY_STEPS`] leave and the two annotation tables: one row per (field,
+/// target model) with `edge_count`, `src_count` / `tgt_count` and `max_out` /
+/// `max_in`, and one row per declared model with its resource count.
 const SUMMARY_SELECT: &str = "
-WITH tgt AS (
-  SELECT resource_id, min(graph_id) AS graph_id
-  FROM resources_stage GROUP BY resource_id
-), e AS NOT MATERIALIZED (
-  SELECT e.model_slug, e.src_node, e.src_nodegroup, e.src_resource,
-         e.target_resource, t.graph_id AS tgt_graph
-  FROM edges e LEFT JOIN tgt t ON t.resource_id = e.target_resource
-), by_src AS (
-  SELECT model_slug, src_node, src_nodegroup, tgt_graph, src_resource, count(*) AS n
-  FROM e GROUP BY ALL
-), by_tgt AS (
-  SELECT model_slug, src_node, src_nodegroup, tgt_graph, target_resource, count(*) AS n
-  FROM e GROUP BY ALL
-), o AS (
-  SELECT model_slug, src_node, src_nodegroup, tgt_graph,
-         sum(n)::BIGINT AS edge_count, count(*)::BIGINT AS src_count,
-         max(n)::BIGINT AS max_out
-  FROM by_src GROUP BY ALL
-), i AS (
-  SELECT model_slug, src_node, src_nodegroup, tgt_graph,
-         count(*)::BIGINT AS tgt_count, max(n)::BIGINT AS max_in
-  FROM by_tgt GROUP BY ALL
+WITH o AS (
+  SELECT f.model_slug, f.src_node, f.src_nodegroup, g.graph_id AS tgt_graph,
+         o.edge_count, o.src_count, o.max_out, o.fid, o.gid
+  FROM sum_o o JOIN sum_field f ON f.fid = o.fid
+  LEFT JOIN sum_graph g ON g.gid = o.gid
+  WHERE f.model_slug IS NOT NULL AND f.src_node IS NOT NULL
 )
 SELECT * FROM (
 SELECT
@@ -1995,9 +2109,7 @@ SELECT
   i.max_in AS max_in,
   NULL::BIGINT AS resource_count
 FROM o
-JOIN i ON i.model_slug = o.model_slug AND i.src_node = o.src_node
-      AND i.src_nodegroup IS NOT DISTINCT FROM o.src_nodegroup
-      AND i.tgt_graph IS NOT DISTINCT FROM o.tgt_graph
+JOIN sum_i i ON i.fid = o.fid AND i.gid IS NOT DISTINCT FROM o.gid
 LEFT JOIN summary_models sm ON sm.model_slug = o.model_slug AND sm.slug_owner
 LEFT JOIN summary_fields f ON f.model_slug = o.model_slug AND f.node_id = o.src_node
 LEFT JOIN summary_models tm ON tm.graph_id = o.tgt_graph
@@ -2009,8 +2121,7 @@ SELECT
   NULL::BIGINT, NULL::BIGINT, NULL::BIGINT, NULL::BIGINT, NULL::BIGINT,
   coalesce(rc.n, 0)::BIGINT
 FROM summary_models m
-LEFT JOIN (SELECT graph_id, count(DISTINCT resource_id) AS n
-           FROM resources_stage GROUP BY graph_id) rc ON rc.graph_id = m.graph_id
+LEFT JOIN sum_rc rc ON rc.graph_id = m.graph_id
 )
 ORDER BY src_graph, src_node NULLS FIRST, src_nodegroup, tgt_graph NULLS LAST";
 
@@ -2181,10 +2292,62 @@ pub fn emit_parquet_composing(
     compose: ros_madair_format::ComposeMode,
     on_progress: &mut dyn FnMut(crate::EmitProgress) -> std::ops::ControlFlow<()>,
 ) -> Result<Vec<ParquetModelSummary>, EmitError> {
-    let empty_ngs = std::collections::HashSet::new();
-    let data_dir = Path::new(data_dir);
     let out = Path::new(out_dir);
     fs::create_dir_all(out)?;
+    // The manifest is what makes a directory a head, and it is written LAST. A
+    // manifest left by an earlier emit into the same directory is removed FIRST,
+    // so an emit that fails (or is killed) part-way never leaves a directory whose
+    // manifest describes — and, with an `attestations.json` still beside it, could
+    // verify — files this run has started to replace. No manifest: not a head.
+    for stale in ["manifest.json", MANIFEST_TMP] {
+        match fs::remove_file(out.join(stale)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot remove the previous {stale}: {e}").into()),
+        }
+    }
+    let scratch = crate::memory::StageSettings::from_env().scratch(&out.join(".rmstage"));
+    let result = emit_parquet_staged(
+        data_dir,
+        out,
+        &scratch,
+        base_uri,
+        registry,
+        config_by_graph,
+        tier,
+        provenance,
+        layer,
+        compose,
+        on_progress,
+    );
+    // The stage (closed by now: it is a local of the call above) is scratch
+    // whether the emit succeeded or not — a failed emit must not leave a
+    // corpus-sized `stage.duckdb` in the output directory.
+    let _ = fs::remove_dir_all(&scratch);
+    result.map_err(|e| crate::memory::explain(e, "stage (ingest)", &scratch))
+}
+
+/// The manifest is written here and renamed into place, so a reader never sees
+/// a partly written `manifest.json`.
+const MANIFEST_TMP: &str = "manifest.json.tmp";
+
+/// [`emit_parquet_composing`] proper, staging in `scratch`.
+#[allow(clippy::too_many_arguments)]
+fn emit_parquet_staged(
+    data_dir: &str,
+    out: &Path,
+    scratch: &Path,
+    base_uri: &str,
+    registry: &ExtensionTypeRegistry,
+    config_by_graph: &HashMap<String, ClusterConfig>,
+    tier: Option<&TierFilter>,
+    provenance: Option<&ros_madair_format::ProvenanceManifest>,
+    layer: Option<&ros_madair_format::LayerPairing>,
+    compose: ros_madair_format::ComposeMode,
+    on_progress: &mut dyn FnMut(crate::EmitProgress) -> std::ops::ControlFlow<()>,
+) -> Result<Vec<ParquetModelSummary>, EmitError> {
+    let empty_ngs = std::collections::HashSet::new();
+    let data_dir = Path::new(data_dir);
 
     // Build the canonical RDM cache from the collections emit already loads, and
     // project it into (a) the value→concept resolution used for the tile
@@ -2302,8 +2465,7 @@ pub fn emit_parquet_composing(
     // STREAM: one shared file-backed stage; parse each business-data file and
     // append its resources' tiles, never accumulating resources or rows. `emit`'s
     // model routing tags each row with `model_slug`.
-    let scratch = out.join(".rmstage");
-    let stage = TileStage::new(&scratch)?;
+    let stage = TileStage::new(scratch)?;
     let mut appenders = StageAppenders::new(&stage)?;
     let mut nonempty = vec![false; models.len()];
     // Progress: tick every PROGRESS_STEP resources through the (long) ingest. total
@@ -2529,8 +2691,9 @@ pub fn emit_parquet_composing(
             summary_started.elapsed().as_secs_f64()
         );
     }
+    // Close the stage before the caller removes its directory.
     drop(stage);
-    let _ = fs::remove_dir_all(&scratch);
+    let _ = fs::remove_dir_all(scratch);
 
     // The optional term vectors (`terms_vectors.parquet`): one per string this
     // head carries, derived from the vocabulary files written above and the
@@ -2604,10 +2767,9 @@ pub fn emit_parquet_composing(
         &manifest.artifacts,
         &ros_madair_format::manifest_digest_bytes(&manifest)?,
     );
-    fs::write(
-        out.join("manifest.json"),
-        serde_json::to_vec_pretty(&manifest)?,
-    )?;
+    let tmp = out.join(MANIFEST_TMP);
+    fs::write(&tmp, serde_json::to_vec_pretty(&manifest)?)?;
+    fs::rename(&tmp, out.join("manifest.json"))?;
 
     Ok(summaries)
 }

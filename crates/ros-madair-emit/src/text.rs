@@ -446,33 +446,12 @@ pub(crate) fn write_text_store(
         path = lit(&path.display().to_string()),
         kv = kv_metadata(&stats, fields)?,
     );
-    if let Err(first) = conn.execute_batch(&copy) {
-        // The postings are the emitter's LARGEST sort by row count (one row per
-        // distinct term per field per resource). Under the default 512MB cap and
-        // DuckDB's default thread count (one sort run per core) it runs out of
-        // memory at around 10M postings, where 2 threads fit — measured, see
-        // docs/design/text-index.md. So an out-of-memory COPY is retried ONCE at 2
-        // threads (the emitter's floor: a 1-thread COPY cuts row groups
-        // differently). The bytes written do not depend on the thread count
-        // (`TileStage::write_model`'s determinism note), so the retry cannot change
-        // the head; it only trades speed for fitting.
-        if !first.to_string().contains("Out of Memory") {
-            return Err(format!("duckdb COPY (text): {first}").into());
-        }
-        let threads: i64 =
-            conn.query_row("SELECT current_setting('threads')::BIGINT", [], |r| r.get(0))?;
-        if threads <= 2 {
-            return Err(format!("duckdb COPY (text): {first}").into());
-        }
-        eprintln!(
-            "ros-madair-emit: text index sort ran out of memory at {threads} threads; \
-             retrying at 2 (raise --memory-limit to keep it parallel)"
-        );
-        conn.execute_batch("SET threads=2;")?;
-        let retried = conn.execute_batch(&copy);
-        conn.execute_batch(&format!("SET threads={threads};"))?;
-        retried.map_err(|e| format!("duckdb COPY (text), retried at 2 threads: {e}"))?;
-    }
+    // The postings are the emitter's LARGEST sort by row count (one row per
+    // distinct term per field per resource). `memory::run` retries an
+    // out-of-memory sort once at 2 threads; the bytes written do not depend on
+    // the thread count (`TileStage::write_model`'s determinism note), so the
+    // retry cannot change the head. Measured in docs/design/text-index.md.
+    crate::memory::run(conn, "text index", &copy)?;
     let n: i64 = conn.query_row(
         "SELECT count(*) FROM text_stage WHERE model_slug = ?",
         params![slug],
