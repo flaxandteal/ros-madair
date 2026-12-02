@@ -158,6 +158,16 @@ Why it is provisional, and what to weigh when returning to it:
 - Layered reads were made faster under the current rule; the tile-keyed rule is unmeasured.
 - Consumers that compose before emit (cairn-world) are unaffected either way.
 
+### What already leans on this (2026-12-02)
+
+When returning to the decision: the MCP `remember` tool
+(`docs/design/mcp-remember.md`, "What leans on the PROVISIONAL composition mode") relies on a
+contributing layer for more than adding to lists. It changes ONE entry of a base list by writing
+a tile under the base tile's id (the same-tile-id rule, across layers, in every derived store);
+it writes cardinality-1 groups nested under a base parent tile (`single_nested_nodegroups`, the
+probe at open); and it restates the base's entry row because the topmost row wins whole. A
+change to any of those three rules changes what a player's memory layer shows.
+
 ### The owner's main reservation (2026-12-01)
 
 Of the doubts above, the one that matters most: **the need may be per nodegroup, not per

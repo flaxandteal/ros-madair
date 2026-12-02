@@ -1,18 +1,21 @@
 # `remember`: a write tool for the MCP server
 
-*2026-12-01. Written as a design before the per-layer composition mode existed; **built the same
-day** once it had (`docs/design/layer-composition.md`, "As built"). The first section says what
-was built and where it differs from the design below it; the design sections are kept as
-written, with the differences marked.*
+*2026-12-01, extended 2026-12-02. Written as a design before the per-layer composition mode
+existed; **built the same day** once it had (`docs/design/layer-composition.md`, "As built"),
+and extended the next day with concepts, entries, nested field groups and geometry. The first
+section describes the tool AS BUILT; the design sections after it are kept as written, with the
+differences marked.*
 
 ## As built
 
-Code: `crates/ros-madair-mcp/src/memory.rs`; tests: `tests/memory.rs` and turns 13 to 20 of the
-scripted scene (`tests/scene.rs`); measurements: `bench/mcp-scene/results/scene.md`.
+Code: `crates/ros-madair-mcp/src/memory.rs`; tests: `tests/memory.rs`, `tests/structured.rs`
+(fixture `tests/support/structured_world.rs`) and turns 13 to 20 of the scripted scene
+(`tests/scene.rs`); measurements: `bench/mcp-scene/results/scene.md`.
 
 **Starting it.** `ros-madair-mcp … --memory <dir> [--memory-key <file>]` (or `RM_MCP_MEMORY`,
 `RM_MCP_MEMORY_KEY`). Without `--memory` the server is as before: `remember` is not in the tool
-list, the instructions do not mention it, and a call to it is an unknown tool.
+list, the instructions do not mention it, nothing says which fields are writable, and a call to
+it is an unknown tool.
 
 **The call.**
 
@@ -20,25 +23,229 @@ list, the instructions do not mention it, and a call to it is an unknown tool.
 {"facts": [
    {"about": "63000000-…-01", "set": {"participants": "Maera Tolland"}, "note": "Ysolde said so"},
    {"about": {"new": {"model": "event", "name": "The Night Crossing"}},
-    "set": {"when": "0812-04", "took_place_at": "Marrow Ford", "account": "Three boats, no lamps."}},
+    "set": {"when": "0812-04", "took_place_at": "Marrow Ford", "kind": "Meeting"}},
+   {"about": "Old Marta", "entry": {"tie_with": "Brother Alder"}, "set": {"tie_kind": "Enemy"}},
+   {"about": "Old Marta", "entry": {"tie_with": "Brother Alder"}, "set": {"tie_since": "0812"}},
+   {"about": "The Sunken Chapel", "set": {"geometry": {"type": "Point", "coordinates": [-7.31, 54.99]}}},
    {"about": "61000000-…-05", "set": {"epithet": "Dun the Deep"}, "replaces": "<tile id>"}],
  "forget": ["<tile id>"], "dry_run": false}
 ```
 
-`set` is always a map (one field is a map of one); fields of several field groups in one fact
-become one tile per group. The answer lists, per fact, the record and each tile's id and fields,
-then `memory: {facts, ms: {validate, emit, sign?, reload}, unsigned?}`.
+`set` is always a map (one field is a map of one); fields of one field group become ONE tile
+(one entry), fields of several groups one tile per group. The answer lists, per fact, the record
+and each tile's id and fields (with `under`, `carried_over`, `replace`, `stands_in_for`,
+`under_new_entry` where they apply), then `memory: {facts, ms: {validate, emit, sign?, reload},
+unsigned?}`.
+
+### What is written, and in what form
+
+`memory::unwritable(datatype)` is the one statement of what is writable; `memory::stored_value`
+turns a caller's value into the tile form and is where every check on a value is made.
+
+| datatype | the caller gives | the tile holds | checked |
+|---|---|---|---|
+| `string` | a string | `{lang: {"value", "direction"}}`, `lang` the server's first language | non-empty |
+| `number`, `boolean` | the JSON value | the same | its JSON type |
+| `date`, `edtf` | a string (or a bare year) | the string | `ros_madair_handlers::date_bounds` reads it |
+| `reference` | a term or a list (id, label, `{"guess"}`) | a list of list-item ids | each is in the field's vocabulary |
+| `concept` | ONE term | the id of that concept's preferred-label VALUE, a bare string | in the field's vocabulary |
+| `concept-list` | a term or a list | a list of such value ids | each in the field's vocabulary |
+| `resource-instance(-list)` | a record id or exact name (or a list) | `[{"resourceId"}]` | readable through this stack, of a model the field allows |
+| `geojson-feature-collection` | a GeoJSON Geometry, Feature or FeatureCollection (an object, or its JSON as text) | a FeatureCollection | see "Geometry" |
+
+**Concepts.** A concept tile stores the id of the concept's preferred-label *value*, not of the
+concept: that is what Arches stores and what alizarin-core 2.0.0-alpha.153 reads and writes
+(`type_coercion::coerce_concept_value`: "UUID is the value ID in the collection - tile stores
+this"; a concept id handed to it is turned into the value id; an id of another collection is
+refused). The writer takes the value id of the label in the first of the server's languages the
+concept has one in, then English, then its lowest language tag
+(`Session::value_id_of`, from `DuckReader::concept_value_ids`); a concept the vocabulary gives no
+value id is stored under its own id, which the emitter and the label map both also accept.
+
+The emitter keys the concept store by CONCEPT id and resolves a tile's value id through the
+vocabulary files of its data directory. The overlay has none (and must have none: a second
+catalogue renumbers the hierarchy, see `register_layered_concepts`), so the write hands the
+emitter the mapping for exactly the value ids its tiles store, in `src/restate.json`
+(`value_concepts`; `crates/ros-madair-emit/src/restate.rs`). Without it the value id would be
+indexed as if it were a concept and no filter would find the tile. Verified
+(`a_concept_is_stored_as_its_label_value_id_and_reads_like_a_base_value`): the stored form is
+what alizarin's coercion returns unchanged for the collection, and the remembered concept is
+found by `is`, by the default (term or narrower), under a broader term, in own-value and roll-up
+facets, in `browse`'s counts, by `find`, and shown by `get` and `scene`.
+
+The vocabulary check is the one `reference` had (`memory::terms`), with one tightening that
+applies to `reference` too: **an id is no longer a pass**. The resolver takes a known id as
+given (a read may name a term no record uses); a write now also requires the id to be in the
+field's vocabulary scope (declared collection where the head lists it, else declared ∪
+observed).
+
+### Entries: adding one, changing one
+
+Fields that share a field group make one entry (tile). A list-valued group (an NPC's ties: who,
+and what kind) holds several.
+
+- **Add:** `"set"` alone. The new tile's id is `uuid5(layer namespace, resource | group | data)`,
+  so it sits beside the base's entries and a repeated call is a no-op.
+- **Change one, keep the rest:** name the entry, by what it says (`"entry": {field: value}`, the
+  value given as for `set`; a link or term matches when the entry holds it, a string when it is
+  one of the entry's texts) or by tile id (`"replaces"`). It must be exactly one entry; if none
+  or several match, the refusal lists the group's entries with their tile ids. `set` gives only
+  what changes: the entry's other fields are carried over (`carried_over`).
+  - If the entry is the layer's own, it is forgotten and the new tile written (`replaced`);
+    facts remembered under it move to the new tile.
+  - If the entry is the BASE's, the new tile is written **under the base tile's own id**. A
+    contributing layer's tile replaces the tile of the same `(resource, tile id)` below it, in the
+    tiles and in every derived store, so the base's entry is no longer seen and the group's other
+    entries are untouched. The fact is marked `supersedes` in the journal and `stands_in_for` in
+    answers; it keeps the base tile's sort order; forgetting it brings the base's entry back.
+    **No tombstone and no format change is involved**: this is alizarin's own rule (tiles of one
+    id collapse to the topmost) as the contributing mode already implements it.
+- **Single-valued groups** are as before: `"replace": true`, one tile per group (per parent
+  entry when nested), the other fields carried over.
+- **`"replace": true` on a list-valued group** replaces the layer's own plain entries of it (not
+  the ones standing in for base entries, and never the base's), and says so.
+
+What this does NOT do: remove a base entry, or blank one field of one. See "Refusals".
+
+### Nested field groups
+
+A tile of a nested field group needs a parent tile (`parenttile_id`). The parent is, in this
+order: the entry of the parent group that the same fact writes; the entry `"entry"` names (when
+it is of the parent group: "in the tie with Marta, set `tie_since`"); the entry `"under":
+TILE_ID` names; the record's only entry of the parent group; or, when the record has none or
+`"under": "new"` is given, a new EMPTY parent tile (`Fact::scaffold`, said as `under_new_entry`).
+Several candidates and nothing said: a refusal listing them with their tile ids.
+
+A scaffold is not a fact: it is not listed or counted, and it is dropped when nothing sits under
+it any more. Forgetting an entry forgets what was remembered under it (`forgotten_beneath`),
+except under an entry that stood in for a base entry (the base's comes back under the same id).
+A single-valued nested group is single **per parent entry**: its tile id is
+`uuid5(namespace, resource | group | ^parent)`. A top-level tile's id is computed as before, so
+existing journals keep their ids.
+
+### Geometry
+
+`remember` takes a GeoJSON Geometry, Feature or FeatureCollection and stores a FeatureCollection
+(what the emitter's bounding box and the reader's exact `ST_Intersects` step read). Validation is
+ONE function outside the MCP crate, for any writer:
+
+> **`ros_madair_handlers::geojson::feature_collection(&serde_json::Value) -> Result<(Value, Extent), String>`**
+
+It is in the crate every other crate depends on and that builds for the browser (`serde_json`
+only). An application whose user draws on a map calls it and stores the returned value; to write
+through the same journal and layer as the MCP tool it calls
+`ros_madair_mcp::memory::remember(&mut Session, &RememberRequest)`, which is the tool without the
+protocol. Refused, saying where: no or unknown `type`; a position that is not `[lng, lat(, alt)]`
+of finite numbers within ±180 / ±90; a line of fewer than 2 positions; a ring of fewer than 4 or
+not closed; an empty collection; a Feature without geometry; GeometryCollections nested more than
+4 deep; more than 20,000 positions, 500 features or 1,000,000 bytes. NOT checked: winding order,
+self-intersection, holes inside shells.
+
+A remembered geometry is shown by `get` (whole) and by `scene` (in a few words: kind, features,
+positions, bounding box; `scene` now says this for base geometry too, where it said nothing),
+answers `bbox` (tiles) and `grid_box` (the grid), and gives the record its map pin.
+
+### Entry rows: what the overlay restates (the lost-geometry fix)
+
+In a stack the topmost entry row (`resources_*.parquet`) of a record wins WHOLE. The overlay's
+row for a base record was computed from the overlay's own tiles, so a base record that gained any
+remembered fact lost, in the caller's view, its **map pin** (`geo_descriptor`), its **render
+columns** (`render_summary`, `render_fields`) and its **legacy id**. (Its geometry tile, and so
+`get`, `bbox` and `grid_box`, were not lost: tiles compose by tile and the base's grid rows are
+hidden only by a layer that has grid rows of its own for the record.)
+
+Fixed by restating, not by changing the composition rule. When a layer first touches a base
+record it captures the row as the stack shows it (`Session::entry_header`: through the tier, so
+nothing withheld is restated), keeps it in the journal header beside the name and description,
+re-reads it from the base alone at every start, and hands it to the emitter in
+`src/restate.json` (`entries`): the legacy id through the resource itself, the pin used where the
+overlay has none of its own, the two render columns written as given. An overlay that holds a
+geometry for the record gets pin and grid rows computed from that geometry, as any head does.
+
+Consequences, stated plainly:
+- The restated render columns are the BASE's. A remembered link or render field on a base record
+  shows in tiles, queries, `get` and `scene`, but not in `render_summary` / `render_fields`.
+- Like the names, they follow a base change at the next start, not before.
+- `restate.json` is a new optional INPUT of the emitter. No output file, column or
+  `FORMAT_VERSION` changed; a data directory without it emits byte-for-byte as before.
+
+### What the read tools say about writing
+
+Only with a memory directory: `browse {"model"}` marks each field `remember` would refuse with
+`"writable": false` and `"not_writable_because"` (nothing on a writable field) and adds one line
+saying so and that `GROUP.FIELD` paths are fields of one entry; `browse … "describe"` marks the
+same on its field candidates; `overview`'s `memory` block has `"writable"`: either `"every field
+of every model"` or `{"every_field_except": ["Model.field (datatype)", …]}`.
+
+### Refusals that remain, and why
+
+Every refusal leaves nothing written (a call is all or nothing) and names the fact.
+
+| Refused | Why |
+|---|---|
+| a field of datatype `file-list` | files are not kept in a memory layer |
+| `domain-value`, `domain-value-list`, `url`, `non-localized-string`, and any other datatype not in the table above (extension types included) | no head the writer was checked against stores one, so the tile form is unverified. This is the rule that kept concepts out until a fixture stored them |
+| a grouping (`semantic`) node | it holds no value; set the fields beneath it |
+| a term outside the field's vocabulary, by label, guess or id | a write must stay inside the vocabulary; the nearest terms are named |
+| more than one term on a `concept` field | it holds one |
+| a date `date_bounds` cannot read | it would match no date condition and sit outside every timeline |
+| a link to a record this stack does not let the caller read, or of a model the field does not allow; more than one on `resource-instance` | absent and excluded are worded alike, so a refusal is no oracle |
+| a malformed or oversized geometry | see "Geometry" |
+| a second geometry in a LIST-valued geometry group that already has one | the grid holds one footprint per record per layer (the emitter takes the first geometry it meets), so a second would leave one of them out of `grid_box`. Change the one there with `"replaces"` |
+| a single-valued group that already has a value, without `"replace": true` | the caller must say that the base's value is to be stood in for |
+| `"entry"` matching no entry, or several | nothing is changed on a guess; the entries are listed |
+| `"entry"` naming a geometry field, or fields of two groups | an entry is one group's, and is not picked by a shape |
+| `"replaces"` / `"under"` naming a tile that is not an entry of this record (or, for `under`, not of the parent group) | |
+| `"entry"` or `"replaces"` together with `"under"`; `"entry"` together with `"replaces"` | one way of naming the entry |
+| a nested field when the record has several parent entries and none is named | the entries are listed with their tile ids |
+| `"under": "new"` for a single-valued parent group that has its entry | |
+| `"forget"` of a tile id that is not the layer's own | **a base entry cannot be removed**: a contributing layer removes nothing below it. It can be CHANGED (above) |
+| a record or field the tier excludes | a caller must not write what it cannot read |
+| a new record whose name an existing record of that model has | unless `"allow_duplicate": true` |
+| any write when the stack would not open with the new layer under the server's policy | no policy is relaxed |
+
+Not expressible at all, by design or for want of a format change:
+
+- **Removing a base entry**, and **blanking one field of a base entry** (a carried-over field is
+  always copied; there is no "unset"). A tile under the base tile's id with NO data would hide the
+  base tile and contribute nothing, which is a removal without a tombstone; it is not built
+  because nobody has decided that a memory layer should be able to make canon disappear, and
+  because an empty tile's behaviour in `hydrate` is only exercised here for parent scaffolds.
+- **One footprint per record in the grid** (see the geometry row above).
+- Writes over HTTP-opened stacks; one layer with several writers; term vectors for remembered
+  strings.
+
+### What leans on the PROVISIONAL composition mode
+
+`layer-composition.md`'s per-layer mode is provisional. `remember` leans on these parts of it:
+
+1. The layer is **contributing** (adds by tile). Unchanged from the first version.
+2. **A tile of the same id replaces the lower tile, in every store**, now used ACROSS layers
+   (the tie flip), where the first version used it only within the layer. This is alizarin's own
+   rule and the one a restate-mark scheme would keep; but the text postings of a base emitted
+   before postings carried a tile id are hidden by `(resource, nodegroup)` instead, so on such a
+   base a text filter can disagree with the tiles of a changed entry. The session's heads carry
+   the column.
+3. **Cardinality-1 groups nested under a parent** (`single_nested_nodegroups`, the probe at
+   open) are now exercised: a nested single-valued tile under a base parent hides the base's
+   tile under that parent only. Its cost at open is still unmeasured.
+4. **The topmost entry row wins whole**, which is why the row is restated. If composition came to
+   take a contributing layer's row only where no lower layer has one, the restatement would be
+   unnecessary but harmless.
+5. Re-parenting of a base tile's children when a single-valued parent is replaced under another
+   id (case a″) is relied on, not tested here: no fixture has a single-valued group with nested
+   children.
 
 **The open questions, answered from the code.**
 
 | Question | Built answer | Consequence here |
 |---|---|---|
-| Entry rows | the topmost entry row wins, whatever the modes | every fact carries the record's name and description as the stack shows them when it is written, and the overlay restates them; at every start they are re-read from the BASE (the reader is the base alone before the layer is attached). A base rename is picked up at the next start, not before. The entry row's geometry descriptor and render fields are NOT restated, so a base record with remembered facts loses them in this player's view |
+| Entry rows | the topmost entry row wins, whatever the modes | every fact carries the record's name, description, legacy id, map pin and render columns as the stack showed them when the layer first touched the record, and the overlay restates them (see "Entry rows"); at every start they are re-read from the BASE (the reader is the base alone before the layer is attached). A base change to them is picked up at the next start, not before |
 | Cardinality 1 under `contribute` | the overlay's tile wins (`compose.single_nodegroups`, from the graph the layer was emitted with) | `"replace": true` exists. A single-valued group is ONE tile, so the group's other fields are copied into the remembered tile as they read at that moment (`carried_over` in the answer); a later base change to those is hidden until the fact is forgotten |
-| Same tile id in two layers | the upper replaces | used within the layer only: a tile id is `uuid5(layer namespace, resource + nodegroup [+ data])`, so a repeated fact is a no-op and a single-valued group has one tile however often it is set |
+| Same tile id in two layers | the upper replaces | within the layer: a tile id is `uuid5(layer namespace, resource + nodegroup [+ data] [+ parent])`, so a repeated fact is a no-op and a single-valued group has one tile however often it is set. Across layers: how ONE base entry of a list is changed (`supersedes`) |
 | Derived stores | composed per tile (edges, reverse edges, concept and ordered indexes, text postings by their `tile_id`) | filters, facets, `find` and `scene` agree with `get` on a remembered fact (asserted) |
 | Where the mode is declared | `manifest.compose`, written by `emit_parquet_composing(…, ComposeMode::Contribute, …)`; no version bump | the overlay is emitted with it; an untouched base is opened below |
-| Nested cardinality-1 groups | composed by a probe at open | not used: `remember` refuses nested field groups |
+| Nested cardinality-1 groups | composed by a probe at open | used: a nested single-valued group is one tile per parent entry |
 
 **Differences from the design below.**
 
@@ -53,13 +260,12 @@ then `memory: {facts, ms: {validate, emit, sign?, reload}, unsigned?}`.
   refused at start.
 - *Ids.* The layer's namespace is made once and kept in `layer.json`, not derived from the
   player's key (a key is optional).
-- *Datatypes written:* `string`, `number`, `boolean`, `date`, `edtf`, `reference` (a term of
-  the field's vocabulary scope, by id, label or guess), `resource-instance(-list)`. Anything
-  else, `concept` / `concept-list` and geometry included, is refused by name: nothing in the
-  fixtures stores those, and the tile form was not verified.
-- *Base refresh.* Only the names are refreshed, at start; a record that is gone from the base
-  keeps its facts under the name last seen, with a warning on stderr. Facts are NOT re-validated
-  against a new base (no quarantine).
+- *Datatypes written:* see "What is written". Anything else is refused by name, with the reason.
+- *Base refresh.* Only what the overlay restates of a base record's entry row is refreshed, at
+  start; a record that is gone from the base keeps its facts under the name last seen, with a
+  warning on stderr. Facts are NOT re-validated against a new base (no quarantine). A fact that
+  stands in for a base tile whose id the new base no longer has would become a plain added entry
+  (it has nothing to replace); that case is not tested.
 - *Signer per layer.* Not built. The server opens the stack under the one policy it was given.
   If the player's key is pinned so that the memory layer opens under a strict policy, that key
   is thereby also accepted on a base layer; a deployment that cares must keep the two apart
@@ -68,24 +274,29 @@ then `memory: {facts, ms: {validate, emit, sign?, reload}, unsigned?}`.
 
 **Rumour and canon.** Built as the design asked, from the journal (the layer knows its own
 tiles): `get` and each `scene` record carry `remembered: {record?: true, facts: [{tile, fields,
-note?}]}`; a `scene` link target or source carries `"remembered": "link"` (the link was
-remembered) or `"record"` (the record at the other end exists only in memory); a timeline entry
-`true` (the date was remembered) or `"record"`; `query` rows and `find` candidates
-`"remembered": "record" | "facts"`. Absent key = the base's. `"facts"` on a `query` row or a
-`find` candidate says the record carries remembered facts, not that the match rests on one.
+note?, stands_in_for?}]}`; a `scene` link target or source carries `"remembered": "link"` (the
+link was remembered) or `"record"` (the record at the other end exists only in memory); a
+timeline entry `true` (THAT date was remembered: a base date of the same field on the same record
+is not marked) or `"record"`; `query` rows and `find` candidates `"remembered": "record" |
+"facts"`. Absent key = the base's. `"facts"` on a `query` row or a `find` candidate says the
+record carries remembered facts, not that the match rests on one. One imprecision: a tile that
+stands in for a base entry carries the entry's unchanged fields too, so a link the base also
+states reads as `"remembered": "link"` once another field of its entry has been changed.
 
-**Forgetting.** `forget` and `replaces` take tile ids of the layer's own facts; the journal
-gets a `forget` line and the overlay is re-emitted without the tile, which is how a contributing
-layer "removes". A tile id that is not the layer's own is refused with the words "a fact of the
-base cannot be retracted".
+**Forgetting.** `forget` and `replaces` take tile ids; `forget` only of the layer's own facts.
+The journal gets a `forget` line and the overlay is re-emitted without the tile, which is how a
+contributing layer "removes" its own. A tile id that is not the layer's own is refused with the
+words "a fact of the base cannot be retracted".
 
-**Cost** (fixture world, one run; `bench/mcp-scene/results/scene.md` has the table). One more
-fact costs about 130 ms with an empty layer and about 230 ms with 2,000 facts in it: the
-re-emit grows from about 40 to about 125 ms, and reopening the three-layer stack is a flat 75
-to 85 ms. The whole-overlay re-emit is therefore not the bottleneck at these sizes; the reopen
-and, for facts given by name, the lookups in validation (up to 200 ms for a five-field new
-record with three names) are. Reads through a stack with a contributing layer on it are slower
-than without (the pack of a place with a remembered event: about 165 ms against 55).
+**Cost** (fixture world, one run; `bench/mcp-scene/results/scene.md` has the table; NOT
+re-measured for the structured writes). One more fact costs about 130 ms with an empty layer and
+about 230 ms with 2,000 facts in it: the re-emit grows from about 40 to about 125 ms, and
+reopening the three-layer stack is a flat 75 to 85 ms. The whole-overlay re-emit is therefore not
+the bottleneck at these sizes; the reopen and, for facts given by name, the lookups in validation
+(up to 200 ms for a five-field new record with three names) are. Reads through a stack with a
+contributing layer on it are slower than without (the pack of a place with a remembered event:
+about 165 ms against 55). New per-write reads: the record's composed tiles (as before), and, the
+first time a record is touched, two by-id reads of its entry row.
 
 ## What exists to build on
 
@@ -153,7 +364,7 @@ refusal naming the fact and the reason; nothing partial is written.
 | date | `ros_madair_handlers::date_bounds` cannot read it. An unreadable date would be stored and then match no date condition and sit under `undated` in every `scene`; it is refused with the reason `unreadable_dates_why` gives |
 | concept | not in the field's vocabulary scope. Where the model declares a collection the head lists, only its members; otherwise declared ∪ observed, and the answer says which |
 | link | the target is not in the stack, is of an excluded model, or (where the field's config lists target models) is of another model. A bare id seen as `"unreadable": true` in a `scene` is not a valid target (a link into an excluded model is no longer shown at all: the tier cuts it) |
-| nodegroup shape | the nodegroup is nested (it needs a parent tile): not in the first version. `set` names fields of different nodegroups |
+| nodegroup shape | *(as designed; now built, see "Nested field groups")* the nodegroup is nested (it needs a parent tile): not in the first version. `set` names fields of different nodegroups |
 | cardinality | the nodegroup is cardinality 1 and the player's view already has a tile for it, unless `"replace": true` (see composition) |
 
 ## Identity: resource ids and tile ids
@@ -328,6 +539,9 @@ memory layer (a remembered link to a record the tier excludes must be refused, a
 value must not surface an excluded field).
 
 ## Not in the first version
+
+*(As designed. Nested nodegroups and geometry are now built; see "As built" for what remains
+refused.)*
 
 Nested nodegroups; geometry; deleting or hiding a base fact; one layer with several writers;
 writes over HTTP-opened stacks (the layer must be a local directory); term vectors for
