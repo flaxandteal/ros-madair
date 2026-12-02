@@ -1,0 +1,370 @@
+{
+ "banner.draft": {
+  "en": "The Irish here is an unchecked machine draft, awaiting review by a native speaker.",
+  "ga": "Dréacht meaisín gan seiceáil atá sa Ghaeilge anseo; tá sí ag fanacht le hathbhreithniú ó chainteoir dúchais."
+ },
+ "loading": {
+  "en": "Loading the head and the engines (about 45 MB the first time)…",
+  "ga": "Tá an ceann agus na hinnill á lódáil (thart ar 45 MB an chéad uair)…",
+  "doubt": "'ceann' for an RM head; 'inneall' for engine"
+ },
+ "nav.about": {
+  "en": "About",
+  "ga": "Maidir leis"
+ },
+ "nav.browse": {
+  "en": "Browse",
+  "ga": "Brabhsáil"
+ },
+ "nav.search": {
+  "en": "Search",
+  "ga": "Cuardach"
+ },
+ "nav.review": {
+  "en": "Review",
+  "ga": "Athbhreithniú"
+ },
+ "nav.samples": {
+  "en": "Players' Irish",
+  "ga": "Gaeilge na n-imreoirí"
+ },
+ "view.player": {
+  "en": "Player tier",
+  "ga": "Sraith an imreora",
+  "doubt": "'sraith' for a tier; 'leibhéal' is the other candidate"
+ },
+ "view.keeper": {
+  "en": "Full head (keeper)",
+  "ga": "An ceann iomlán (an coimeádaí)",
+  "doubt": "'coimeádaí' for the keeper / game master"
+ },
+ "trust.line.player": {
+  "en": "Unsigned head, player tier (withheld content is not in these files)",
+  "ga": "Ceann gan síniú, sraith an imreora (níl an t-ábhar coinnithe siar sna comhaid seo)"
+ },
+ "trust.line.keeper": {
+  "en": "Unsigned head, FULL: includes what the player tier leaves out",
+  "ga": "Ceann gan síniú, IOMLÁN: an rud a fhágann sraith an imreora ar lár san áireamh"
+ },
+ "about.title": {
+  "en": "What you are looking at",
+  "ga": "Cad é atá tú a amharc air",
+  "doubt": "Ulster 'cad é' and 'amharc ar'"
+ },
+ "about.draft": {
+  "en": "Every Irish string here is an unverified machine draft, written by a language model with no native speaker involved. A doubt mark shows what the translator was least sure of; the absence of a mark does not mean a string is right. The Review page is where you correct it.",
+  "ga": "Dréacht meaisín gan fíorú atá i ngach teaghrán Gaeilge anseo, scríofa ag samhail teanga gan cainteoir dúchais ar bith páirteach ann. Léiríonn marc amhrais an rud is lú a raibh an t-aistritheoir cinnte de; ní hionann easpa marca agus teaghrán a bheith ceart. Is ar an leathanach Athbhreithnithe a cheartaíonn tú é."
+ },
+ "about.tier": {
+  "en": "The player view reads a separate head, built with one model and some fields left out. This page is not hiding those records: they are not in the files it reads. The full head is a different set of files, loaded only when you choose it.",
+  "ga": "Léann amharc an imreora ceann ar leith, a tógadh agus samhail amháin agus roinnt réimsí fágtha ar lár. Chan é an leathanach seo atá ag cur na dtaifead sin i bhfolach: níl siad sna comhaid a léann sé. Is tacar eile comhad é an ceann iomlán, nach lódáiltear ach nuair a roghnaíonn tú é.",
+  "doubt": "Ulster 'chan é'"
+ },
+ "about.engine": {
+  "en": "Everything runs in your browser. DuckDB reads the head's Parquet files from this site a piece at a time; the Rós Madair compiler writes the queries; alizarin renders each record in the language asked. There is no server, and nothing you type leaves this device: your review stays in this browser until you export it.",
+  "ga": "Ritheann gach rud i do bhrabhsálaí féin. Léann DuckDB comhaid Parquet an chinn ón tsuíomh seo píosa ar phíosa; scríobhann tiomsaitheoir Rós Madair na ceisteanna; léiríonn alizarin gach taifead sa teanga a iarrtar. Níl freastalaí ar bith ann, agus ní fhágann rud ar bith a chlóscríobhann tú an gléas seo: fanann d'athbhreithniú sa bhrabhsálaí seo go dtí go n-easpórtálann tú é.",
+  "doubt": "'ón tsuíomh' (Ulster t-prefix after preposition + article)"
+ },
+ "about.single": {
+  "en": "One language switch (lang in the address) is handed to alizarin and to Rós Madair. Some things in a head have room for one language only, and the page then picks for itself and says so: such items carry a small 'page' mark, and each page ends with a note of how it was rendered.",
+  "ga": "Tugtar an t-aon lasc teanga amháin (lang sa seoladh) do alizarin agus do Rós Madair. Tá rudaí áirithe i gceann nach bhfuil áit iontu ach do theanga amháin, agus ansin roghnaíonn an leathanach é féin agus deir sé sin: bíonn marc beag 'page' ar a leithéid, agus críochnaíonn gach leathanach le nóta ar an dóigh ar léiríodh é.",
+  "doubt": "Ulster 'ar an dóigh'"
+ },
+ "about.size": {
+  "en": "This site: {0} files, {1} MB, nothing loaded from anywhere else.",
+  "ga": "An suíomh seo: {0} comhad, {1} MB, gan rud ar bith á lódáil ó áit ar bith eile."
+ },
+ "trust.title": {
+  "en": "Trust",
+  "ga": "Iontaoibh"
+ },
+ "trust.unsigned": {
+  "en": "This head is unsigned.",
+  "ga": "Níl an ceann seo sínithe."
+ },
+ "trust.unsigned.more": {
+  "en": "Nobody has signed it and this page verifies no signature. The check below only compares each file with the hash written in the head's own manifest.",
+  "ga": "Níor shínigh duine ar bith é agus ní fhíoraíonn an leathanach seo síniú ar bith. Ní dhéanann an tseiceáil thíos ach gach comhad a chur i gcomparáid leis an haiseáil atá scríofa i liosta an chinn féin.",
+  "doubt": "'haiseáil' for hash; 'liosta' for manifest"
+ },
+ "trust.head": {
+  "en": "Head",
+  "ga": "Ceann"
+ },
+ "trust.tier": {
+  "en": "Tier",
+  "ga": "Sraith"
+ },
+ "trust.notier": {
+  "en": "none (everything)",
+  "ga": "ceann ar bith (gach rud)"
+ },
+ "trust.engines": {
+  "en": "Engines",
+  "ga": "Innill"
+ },
+ "trust.build": {
+  "en": "Built from",
+  "ga": "Tógtha ó"
+ },
+ "trust.check": {
+  "en": "Check the files against the manifest's hashes",
+  "ga": "Seiceáil na comhaid in éadan haiseálacha an liosta",
+  "doubt": "Ulster 'in éadan'"
+ },
+ "trust.checked": {
+  "en": "{0} of {1} files match the SHA-256 in manifest.json. That shows the files are the ones this manifest lists. It is not a signature: it does not show who made them, and the snapshot id is not recomputed.",
+  "ga": "Tá {0} as {1} comhad ag teacht leis an SHA-256 in manifest.json. Léiríonn sin gurb iad na comhaid atá liostaithe ansin iad. Ní síniú é: ní léiríonn sé cé a rinne iad, agus ní ríomhtar an snapshot id arís."
+ },
+ "browse.models": {
+  "en": "Models",
+  "ga": "Samhlacha"
+ },
+ "browse.vocab": {
+  "en": "Vocabularies",
+  "ga": "Stórtha focal",
+  "doubt": "'stór focal' for a vocabulary; 'foclóir' is the other candidate"
+ },
+ "browse.records": {
+  "en": "Records",
+  "ga": "Taifid"
+ },
+ "rec.fields": {
+  "en": "Fields",
+  "ga": "Réimsí"
+ },
+ "rec.linkedfrom": {
+  "en": "What points at it",
+  "ga": "Cad é atá ag tagairt dó"
+ },
+ "rec.timeline": {
+  "en": "Timeline",
+  "ga": "Líne ama"
+ },
+ "rec.this": {
+  "en": "this",
+  "ga": "é seo"
+ },
+ "rec.undated": {
+  "en": "not readable as a date",
+  "ga": "ní féidir é a léamh mar dháta"
+ },
+ "rec.absent": {
+  "en": "a record that is not in this head",
+  "ga": "taifead nach bhfuil sa cheann seo"
+ },
+ "rec.absent.more": {
+  "en": "This head does not hold that record.",
+  "ga": "Níl an taifead sin sa cheann seo."
+ },
+ "rec.rmname": {
+  "en": "the one display name the head holds:",
+  "ga": "an t-aon ainm taispeána atá sa cheann:"
+ },
+ "search.title": {
+  "en": "Search the text index",
+  "ga": "Cuardaigh an t-innéacs téacs"
+ },
+ "search.what": {
+  "en": "This is Rós Madair's ranked text search (Compiler.compileSearch in the browser): every word must occur, exactly as spelt once capitals and accents are folded. It is NOT the server's find tool, which also weighs near spellings and vocabulary terms and does not run in a browser. Type a mutated or inflected form to see what matches and what does not.",
+  "ga": "Seo cuardach téacs rangaithe Rós Madair (Compiler.compileSearch sa bhrabhsálaí): caithfidh gach focal a bheith ann, litrithe go beacht ach amháin ceannlitreacha agus sínte fada. CHAN é uirlis find an fhreastalaí é; meánn sise litrithe atá cóngarach agus téarmaí stór focal fosta, agus ní ritheann sí i mbrabhsálaí. Clóscríobh foirm shéimhithe, uraithe nó infhillte le feiceáil cad é a aimsítear agus cad é nach n-aimsítear.",
+  "doubt": "'rangaithe' for ranked; Ulster 'chan é', 'fosta', 'le feiceáil'"
+ },
+ "search.prefix": {
+  "en": "match word beginnings",
+  "ga": "aimsigh tús focal"
+ },
+ "search.namesonly": {
+  "en": "record names only",
+  "ga": "ainmneacha taifead amháin"
+ },
+ "search.try": {
+  "en": "Try:",
+  "ga": "Bain triail as:"
+ },
+ "search.tokens": {
+  "en": "Words looked up:",
+  "ga": "Na focail a chuardaítear:"
+ },
+ "search.and": {
+  "en": "all of them must occur in one record",
+  "ga": "caithfidh siad uilig a bheith in aon taifead amháin",
+  "doubt": "Ulster 'uilig'"
+ },
+ "search.word": {
+  "en": "word",
+  "ga": "focal"
+ },
+ "search.inindex": {
+  "en": "in the index as written",
+  "ga": "san innéacs mar atá sé scríofa"
+ },
+ "search.near": {
+  "en": "near forms in the index (the page's guess, not Rós Madair's)",
+  "ga": "foirmeacha cóngaracha san innéacs (tuairim an leathanaigh, chan tuairim Rós Madair)"
+ },
+ "search.records": {
+  "en": "{0} records",
+  "ga": "{0} taifead"
+ },
+ "search.notthere": {
+  "en": "not there",
+  "ga": "níl sé ann"
+ },
+ "search.nearnote": {
+  "en": "The near forms are found by this page (an initial mutation undone, or one or two letters apart) to show what a matcher that knew Irish could reach. Rós Madair does none of that today.",
+  "ga": "Is é an leathanach seo a aimsíonn na foirmeacha cóngaracha (athrú tosaigh bainte, nó litir nó dhó de dhifear) le taispeáint cad é a d'fhéadfadh meaitseálaí a mbeadh Gaeilge aige a bhaint amach. Ní dhéanann Rós Madair a dhath de sin inniu.",
+  "doubt": "Ulster 'a dhath'; 'athrú tosaigh' for initial mutation"
+ },
+ "search.hits": {
+  "en": "{0} records found",
+  "ga": "{0} taifead aimsithe"
+ },
+ "search.inname": {
+  "en": "in the record's name",
+  "ga": "in ainm an taifid"
+ },
+ "search.indesc": {
+  "en": "in the record's description",
+  "ga": "i gcur síos an taifid"
+ },
+ "review.title": {
+  "en": "Review the Irish",
+  "ga": "Athbhreithnigh an Ghaeilge"
+ },
+ "review.what": {
+  "en": "Every translated string, the English beside the Irish draft. Mark each one right or in need of change, type the Irish you would use, add a note if you like. It is saved in this browser as you go; export it when you are done, or to carry on on another device.",
+  "ga": "Gach teaghrán aistrithe, an Béarla taobh leis an dréacht Gaeilge. Marcáil gach ceann mar cheart nó mar cheann a bhfuil athrú de dhíth air, clóscríobh an Ghaeilge a d'úsáidfeá féin, agus cuir nóta leis más mian leat. Sábháiltear sa bhrabhsálaí seo é de réir mar a théann tú; easpórtáil é nuair a bheas tú réidh, nó le leanstan ar aghaidh ar ghléas eile.",
+  "doubt": "Ulster 'de dhíth', 'a bheas', 'leanstan'"
+ },
+ "review.more": {
+  "en": "{0} more strings belong to content withheld from the player tier; to review them, switch to:",
+  "ga": "Baineann {0} teaghrán eile le hábhar atá coinnithe siar ó shraith an imreora; lena n-athbhreithniú, athraigh go:"
+ },
+ "review.f.all": {
+  "en": "All",
+  "ga": "Uilig"
+ },
+ "review.f.flagged": {
+  "en": "Flagged only",
+  "ga": "Le hamhras amháin"
+ },
+ "review.f.todo": {
+  "en": "Not yet marked",
+  "ga": "Gan marcáil go fóill"
+ },
+ "review.f.change": {
+  "en": "Needs change",
+  "ga": "Athrú de dhíth"
+ },
+ "review.progress": {
+  "en": "{0} of {1} marked · {2} need a change",
+  "ga": "{0} as {1} marcáilte · tá athrú de dhíth ar {2}"
+ },
+ "review.nosave": {
+  "en": "This browser is not letting the page save (private window?). Export before you close it.",
+  "ga": "Níl an brabhsálaí seo ag ligean don leathanach sábháil (fuinneog phríobháideach?). Easpórtáil sula ndruideann tú é.",
+  "doubt": "Ulster 'druid' for close"
+ },
+ "review.reviewer": {
+  "en": "Your name (optional)",
+  "ga": "D'ainm (más mian leat)"
+ },
+ "review.export.json": {
+  "en": "Export review (JSON)",
+  "ga": "Easpórtáil an t-athbhreithniú (JSON)"
+ },
+ "review.export.md": {
+  "en": "Export as readable text (Markdown)",
+  "ga": "Easpórtáil mar théacs inléite (Markdown)"
+ },
+ "review.import": {
+  "en": "Import review",
+  "ga": "Iompórtáil athbhreithniú"
+ },
+ "review.ok": {
+  "en": "Right",
+  "ga": "Ceart"
+ },
+ "review.change": {
+  "en": "Needs change",
+  "ga": "Athrú de dhíth"
+ },
+ "review.copy": {
+  "en": "start from the draft",
+  "ga": "tosaigh ón dréacht"
+ },
+ "review.corrected": {
+  "en": "Corrected Irish",
+  "ga": "Gaeilge cheartaithe"
+ },
+ "review.note": {
+  "en": "Note",
+  "ga": "Nóta"
+ },
+ "review.doubt": {
+  "en": "Translator's doubt:",
+  "ga": "Amhras an aistritheora:"
+ },
+ "review.new": {
+  "en": "No English original in the fixture: this Irish was written for the test, and the English is the translator's own gloss.",
+  "ga": "Níl bunleagan Béarla sa tástáil: scríobhadh an Ghaeilge seo don tástáil, agus is é gluais an aistritheora féin an Béarla."
+ },
+ "review.withheld": {
+  "en": "withheld from the player tier",
+  "ga": "coinnithe siar ó shraith an imreora"
+ },
+ "review.stale": {
+  "en": "The draft has changed since you marked this. It was:",
+  "ga": "D'athraigh an dréacht ó mharcáil tú é seo. Seo mar a bhí:"
+ },
+ "review.g.schema": {
+  "en": "Model and field names",
+  "ga": "Ainmneacha samhlacha agus réimsí"
+ },
+ "review.g.vocab": {
+  "en": "Vocabulary",
+  "ga": "Stór focal"
+ },
+ "review.g.records": {
+  "en": "Records: names, descriptions, text",
+  "ga": "Taifid: ainmneacha, cur síos, téacs"
+ },
+ "review.g.rules": {
+  "en": "Rule text",
+  "ga": "Téacs na rialacha"
+ },
+ "review.g.questions": {
+  "en": "The questions put to the players",
+  "ga": "Na ceisteanna a cuireadh ar na himreoirí"
+ },
+ "review.g.ui": {
+  "en": "This site's own text",
+  "ga": "Téacs an tsuímh seo féin"
+ },
+ "samples.title": {
+  "en": "The players' Irish",
+  "ga": "Gaeilge na n-imreoirí"
+ },
+ "samples.what": {
+  "en": "Samples of what the language-model players (Claude Sonnet and Haiku) wrote back when asked to answer as a player at an Ulster-Irish table would. Mark them as you would the world's strings.",
+  "ga": "Samplaí den rud a scríobh na himreoirí samhail teanga (Claude Sonnet agus Haiku) nuair a iarradh orthu freagra a thabhairt mar a thabharfadh imreoir ag tábla Gaeilge Uladh. Marcáil iad mar a mharcálfá teaghráin an domhain."
+ },
+ "samples.impression": {
+  "en": "The translator's own impression of them (unverified, English)",
+  "ga": "Barúil an aistritheora féin orthu (gan fíorú, i mBéarla)",
+  "doubt": "Ulster 'barúil'"
+ },
+ "how.title": {
+  "en": "How this page was rendered",
+  "ga": "An dóigh ar léiríodh an leathanach seo"
+ },
+ "how.lang": {
+  "en": "The language argument:",
+  "ga": "An argóint teanga:"
+ },
+ "how.sql": {
+  "en": "The last statements run ({0} so far)",
+  "ga": "Na ráitis is deireanaí a ritheadh ({0} go dtí seo)"
+ }
+}
