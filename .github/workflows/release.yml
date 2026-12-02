@@ -1,7 +1,7 @@
 name: Release Package
 
 # Tag-triggered release for the DuckDB + Parquet substrate. Publishes:
-#   - the Rust crates (handlers, query, format, emit, duck) to crates.io;
+#   - the Rust crates (handlers, format, query, resolve, compile, embed, emit, duck) to crates.io;
 #   - the ros-madair-python wheel to PyPI (manylinux);
 #   - a GitHub Release carrying the emit CLI binary.
 # alizarin is a published crates.io dependency now, so there is NO sibling vendoring and
@@ -69,7 +69,14 @@ jobs:
         # not for the (now-skipped) verify build but for crates.io's SERVER-SIDE dependency
         # check — each crate pins `=` deps, so the one before it must be queryable first.
         run: |
-          for crate in ros-madair-handlers ros-madair-query ros-madair-format ros-madair-compile ros-madair-emit ros-madair-duck; do
+          # Dependency order. ros-madair-resolve is a plain dependency of ros-madair-emit
+          # and ros-madair-embed an optional one: crates.io resolves BOTH when emit is
+          # uploaded, so both must be there first (without them emit fails, and duck,
+          # which dev-depends on emit, after it). ros-madair-mcp is not in the list: it
+          # would publish (after duck) but putting the server on crates.io is a decision
+          # nobody has taken yet. ros-madair-wasm goes to npm and ros-madair-python to
+          # PyPI (jobs below), not here.
+          for crate in ros-madair-handlers ros-madair-format ros-madair-query ros-madair-resolve ros-madair-compile ros-madair-embed ros-madair-emit ros-madair-duck; do
             echo "::group::cargo publish $crate"
             cargo publish -p "$crate" --no-verify \
               || echo "::warning::publish $crate failed (already at this version, or crate name not yet owned) — continuing"
@@ -233,7 +240,7 @@ jobs:
           body: |
             Rós Madair ${{ steps.v.outputs.version }} — DuckDB + Parquet static-file query substrate.
 
-            - **Rust** — `ros-madair-{handlers,query,format,emit,duck}` on crates.io.
+            - **Rust** — `ros-madair-{handlers,format,query,resolve,compile,embed,emit,duck}` on crates.io.
             - **Python** — the `ros-madair-python` wheel on PyPI.
             - **CLI** — `ros-madair-emit-linux-amd64` compiles a data_dir into the substrate
               (`tiles/edges/concepts/ordered` Parquet + manifest).
