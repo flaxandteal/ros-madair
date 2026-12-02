@@ -65,7 +65,7 @@ fn help_text() -> String {
          \x20 --temp-dir DIR        Where the stage database and spill files go (env {tmp}).\n\
          \x20                       Default: <out_dir>/.rmstage. Set it when <out_dir> is on tmpfs\n\
          \x20                       (files there are held in RAM) or its disk is short of space:\n\
-         \x20                       the stage is about the size of the input, plus the spill.\n\
+         \x20                       the stage can be several times the size of the input.\n\
          \x20 --max-temp-size SIZE  Cap on DuckDB's spill files (env {max}).\n\
          \x20                       Default: 90% of the free space in the temp dir.\n\
          \x20 --partition-by-nodegroup, --no-render-cache   make each sort smaller.\n\

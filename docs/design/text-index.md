@@ -74,7 +74,8 @@ Three layout choices differ from the other stores, each for a measured reason:
   which min/max never decides, so a reader's first query over HTTP made one
   47-byte request per row group (297 requests, 1.6 s on localhost). `term` is
   the sort key, so its min/max already prune exactly; the filters are off.
-- **An out-of-memory sort is retried at 2 threads.** See "Cost".
+- **An out-of-memory sort is retried at 2 threads** (now any stage statement, not
+  the postings sort alone). See "Cost".
 
 ## Statistics and the tokeniser id: in the footer
 
@@ -297,6 +298,22 @@ off. A store several times larger will need `--memory-limit` raised.
 Separately, and with or without the index: 512 MB emits of these corpora
 failed intermittently in the tiles and summary writes when the machine was
 busy, including with the emitter built before this work.
+
+*Update, 2 December 2026 (`fix/emit-memory`).* Those failures, and the text
+sort's, had three causes, none of them the index. (1) The emitter left DuckDB at
+one worker per core, and every worker pins buffers that cannot spill: 512 MB over
+20 workers. The thread count now follows the limit (4 at 512 MB), and the
+postings sort above fits at 512 MB without the retry. (2) `summary.parquet` was
+one statement holding two join builds and two aggregations at once (more than
+400 MB at 1M edges and 20 threads, so it failed when anything else was
+resident); it is staged, and fits in 100 MB. (3) A sorted `COPY` of wide rows
+pins about two 122,880-row batches per worker; the tile write is now given
+only as many workers as its row width allows. The retry at 2 threads described
+above is general (any stage statement), and what remains is reported as one
+message. Zipf corpus with `--text-index --text-all-strings` after the change,
+same snapshot id each time: 69 s and 3.0 GB resident at the machine's default
+(2 GB, 16 threads), 70 s and 1.1 GB at 512 MB (4 threads), 80 s and 0.67 GB at
+256 MB (2 threads). The rest is in `README.md`, "Emit memory".
 
 **Query, local.** `DuckReader::open_layers`, reader defaults, p50 of 20 warm
 runs. Zipf corpus (250k resources, 9.71M postings):

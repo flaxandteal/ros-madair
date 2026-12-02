@@ -41,6 +41,12 @@ named by graph id): `tiles_<graphid>.parquet`, `edges_<graphid>.parquet`,
 snapshot with `ros-madair-emit sign <dir> <key>` (attests the manifest
 `snapshot_id`); `verify`/`pubkey` round it out.
 
+Memory: the emit stages rows in a DuckDB database beside the output and spills
+under `--memory-limit` (default: an eighth of the machine's memory, 512 MB to
+2 GB; threads follow the limit). `--temp-dir` moves the stage off a tmpfs
+output; a failed emit names the stage and the flag and leaves no
+`manifest.json`. See README, "Emit memory", and `crates/ros-madair-emit/src/memory.rs`.
+
 ### Python bindings
 
 ```bash
