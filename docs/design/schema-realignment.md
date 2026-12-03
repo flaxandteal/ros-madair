@@ -31,6 +31,14 @@ The owner's, on the questions this note left open. Stages 2 onward are still not
      change; this note says a contributing layer cannot remove them;
    - what the entry row's model is when layers disagree about it;
    - how provenance shows "kind X in this layer, published as kind Y".
+
+   **The spike is done: `reclassify-kept-id.md`** (`tests/reclassify_kept_id.rs`). In short: a
+   kept id works today for a record of the layer's own; for a published record it needs one
+   rule in the readers (prototyped in test SQL, no change to the data files) and a decision on
+   where the kind is decided. Both statements hold: an empty tile hides the base tile's values
+   in every derived store, and still leaves the record a member of the old model, in the map
+   grid, and as empty shells. The entry row's model is the topmost layer's, so it follows the
+   order of the layers; provenance says nothing of it today.
 3. **Declaring a field, a field group or a model: an ontology class and property are HARD
    requirements**, validated with alizarin against the EXISTING ontology of the base models. No
    declaration without them, and no ontology beyond the one the base uses. To design for: the
@@ -332,6 +340,10 @@ setting a field of the old model on it is refused; re-pointing the link at it is
 "no record with id …", the link still shows `{"id": "<old id>"}` with no name and no remark, and
 no journal line names both ids.
 
+**What a kept id does in a stack today, and what it needs, is in `reclassify-kept-id.md`**
+(run 2026-12-03). It recommends splitting stage 2: `reclassify` for the layer's own records
+first (no reader or format change), published and shared records with stage 5.
+
 Proposed, one operation. **The first point is SUPERSEDED by decision 2 (2026-12-03): the record
 keeps its id.** It and the points that follow from a new id (the old-to-new row for inbound
 links, `superseded_in_memory_by`) are left as written, as the objection a kept id must answer
@@ -441,7 +453,7 @@ Sizes are for one person who knows `memory.rs`.
 | Stage | What | Size | Owner decides first |
 |---|---|---|---|
 | 1 | Reasons: `because` on `forget` and `replaces`, kept in the journal; time on every `remembered` fact; retracted facts readable on request; the cross-model duplicate-name refusal | 2 to 3 days | **BUILT 2026-12-03** ("Stage 1 as built"). Decided: on request |
-| 2 | `reclassify` for records of the layer's own, then the superseded mark on base records; `get <old id>` from the journal | about a week, **after a spike** | **Decided: the record keeps its id** (decision 2). First a spike on how a kept id works: lower layers' tiles under the old model's groups, the entry row's model, provenance. Still open: what happens to a link its field no longer allows |
+| 2 | `reclassify` for records of the layer's own, then the superseded mark on base records; `get <old id>` from the journal | about a week, **after a spike** | **Decided: the record keeps its id** (decision 2). The spike is done (`reclassify-kept-id.md`): it recommends 2a, the layer's own records, 4 to 5 days, and 2b, published and shared records, about 2 weeks with stage 5. Still open: the owner's six decisions listed there, among them what happens to a link its field no longer allows |
 | 3 | Declaring a field, a field group, a model: journal line, replay at start, model rebuild, pruned graph, the refusals' offers, the field list's marks | 1 to 1.5 weeks | **Decided: a class and a property are required**, validated against the base's ontology; the refusal names the valid choices (decision 3). Still open: the allow-list above; whether declaring is allowed at all in a layer other agents read |
 | 4 | One-to-many: stand-in conversion, grid restatement, every geometry in the grid | about a week | **Decided: stack-wide**, many if any layer widened (decision 1). Unbuilt and untested |
 | 5 | The schema log in the signed head; `ros-madair-duck` and the browser package derive the stack's graph from it; conflicts in `overview` | 1 to 2 weeks | **Decided: the simplest carrier in the signed head** (a manifest key is acceptable; older readers need not open such a layer), and a reader that cannot apply a layer's schema changes refuses it by name, saying why (decision 5). Owner's call when this is built: a key inside format 8, or a `FORMAT_VERSION` bump. A head with no log serialises as today |
@@ -474,7 +486,7 @@ session's harness, three players, scored as `RESULTS-2.md` was.
 3. **How a kept id works for a reclassified record.** Decided against a new id (decision 2).
    The argument for a new id rested on reading how entry rows and lower tiles compose, not on a
    run; whether a layer can hide a lower layer's tiles of the old model's groups is stated two
-   ways in these notes, and nothing was run. This is now the least certain thing here.
+   ways in these notes, and nothing was run. **Since run: `reclassify-kept-id.md`.**
 4. **That an older reader ignores a listed Parquet file it does not know.** Run with this
    reader, which does not know the file; not with an older build.
 5. **The tier** section is reasoning from one run (`s8`) and the code; and **the conversion of
