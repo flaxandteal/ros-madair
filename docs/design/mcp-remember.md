@@ -1,7 +1,7 @@
 # `remember`: a write tool for the MCP server
 
 *2026-12-01, extended 2026-12-02 and 2026-12-03 (labels, notes and times in a stack: "Reading a
-stack of memories").*
+stack of memories"; reasons on retractions: "Retracting, and why").*
 
 *Originally: Written as a design before the per-layer composition mode
 existed; **built the same day** once it had (`docs/design/layer-composition.md`, "As built"),
@@ -31,14 +31,16 @@ it is an unknown tool.
    {"about": "Old Marta", "entry": {"tie_with": "Brother Alder"}, "set": {"tie_kind": "Enemy"}},
    {"about": "Old Marta", "entry": {"tie_with": "Brother Alder"}, "set": {"tie_since": "0812"}},
    {"about": "The Sunken Chapel", "set": {"geometry": {"type": "Point", "coordinates": [-7.31, 54.99]}}},
-   {"about": "61000000-…-05", "set": {"epithet": "Dun the Deep"}, "replaces": "<tile id>"}],
- "forget": ["<tile id>"], "dry_run": false}
+   {"about": "61000000-…-05", "set": {"epithet": "Dun the Deep"}, "replaces": "<tile id>",
+    "because": "Ysolde says I misheard"}],
+ "forget": ["<tile id>"], "because": "he was not there that night", "dry_run": false}
 ```
 
 `set` is always a map (one field is a map of one); fields of one field group become ONE tile
 (one entry), fields of several groups one tile per group. The answer lists, per fact, the record
 and each tile's id and fields (with `under`, `carried_over`, `replace`, `stands_in_for`,
-`under_new_entry` where they apply), then `memory: {facts, ms: {validate, emit, sign?, reload},
+`under_new_entry`, `because` where they apply), `no_reason` when something was retracted or
+replaced without a `because`, then `memory: {facts, ms: {validate, emit, sign?, reload},
 unsigned?}`.
 
 ### What is written, and in what form
@@ -269,6 +271,8 @@ Every refusal leaves nothing written (a call is all or nothing) and names the fa
 | `"forget"` of a tile id that is not the layer's own | **a base entry cannot be removed**: a contributing layer removes nothing below it. It can be CHANGED (above) |
 | a record or field the tier excludes | a caller must not write what it cannot read |
 | a new record whose name an existing record of that model has | unless `"allow_duplicate": true` |
+| a new record whose name a record of ANOTHER model has | the thing may already be on file as another kind; the refusal shows that record. Unless `"separate": true` (see "Retracting, and why") |
+| a `"because"` longer than 200 characters; a call-level `"because"` with no `"forget"` | a reason is a sentence, and it must have something to be the reason for |
 | any write when the stack would not open with the new layer under the server's policy | no policy is relaxed |
 
 Not expressible at all, by design or for want of a format change:
@@ -361,10 +365,10 @@ path was, and `kind`.
   one's own facts can be forgotten). Facts of one call on different fields are one entry. For a
   record one layer made, facts that add no note and no time are not listed: the record-level
   `"layer"` covers them.
-- **`at`** (when it was remembered, UTC) is shown only where it helps choose: on every listed
+- **`at`** (when it was remembered, UTC) was shown only where it helps choose: on every listed
   fact of a record that has parallel records (`also_new_in`), and on a fact that shares a field
-  with another remembered fact of the same record. This also applies to one's own facts, the
-  one change to a single-memory answer.
+  with another remembered fact of the same record. **Since "Retracting, and why" it is on every
+  listed fact**, one's own included.
 - **`not_shown`**: where a higher layer's value hides another layer's (a single-valued field
   several layers set), the hidden fact is listed as `{"layer", "fields", "at"}`: that it
   exists, whose it is and when, NOT its value. Showing the value is an option not taken here
@@ -413,6 +417,150 @@ values read as published, which is what they are, but not attributed to that lay
 linking parallel records; `unique` for a name three layers made (`find` still returns three
 candidates); notes without a fact; the store in slices and over HTTP; any change to how
 single-valued fields compose.
+
+### Retracting, and why (2026-12-03)
+
+Stage 1 of `docs/design/schema-realignment.md`. Code: `memory.rs` (`Retired`, `apply`, `reason`),
+`stack.rs` (`history_of`, `HISTORY_BY_DEFAULT`), the two `facts.rs`; tests:
+`crates/ros-madair-mcp/tests/reasons.rs`, `crates/ros-madair-emit/tests/memory_facts.rs`. Why: an
+agent that learns it filed something wrongly ("a man with a horse's head" was the inn's sign)
+should be able to retract or replace the earlier fact and say why, and the agent itself in a
+later conversation, another agent reading the layer and a later consolidation pass should all
+be able to read what was believed, what replaced it and the reason. Before this, `forget` and
+`replaces` kept no reason and the old version was in no read.
+
+**`because`.** A short reason, in the writer's words:
+
+- beside `"forget"`: one for every tile of the call; or per tile, `"forget": [{"tile": ID,
+  "because": "…"}, ID]` (a tile's own reason wins over the call's);
+- inside a fact that replaces: with `"replaces"`, `"entry"` or `"replace": true`. It is kept on
+  the retracted fact AND on the fact that took its place. It is also kept on a fact that
+  stands in for a value of the BASE (nothing of the layer's own is retracted there).
+
+It is **optional**. When a retraction or a replacement comes without one, the answer carries
+`no_reason` (how many, and how to give it); the tool description asks for it. Refused: more
+than 200 characters (`memory::BECAUSE_CHARS`; whitespace is collapsed to one line; the
+experimental text cap does not apply to it); a call-level `because` with no `forget`. A
+`because` in a fact that replaces nothing is not kept, and the answer says so. A tile that
+goes because the entry it sat under was forgotten takes that entry's reason.
+
+**The journal.** A `forget` line is now `{"op": "forget", "tile_id", "at", "because"?,
+"replaced_by"?}` (`replaced_by`: the tile that took its place); a `fact` line may carry
+`because`. Both are optional, so an older journal reads as before and an older server reads a
+newer journal (it ignores the keys). The journal always kept the retracted fact itself (the
+`fact` line is never removed); what is new is that replay keeps it too, as history, instead of
+dropping it. A single-valued field keeps its tile id when its value is replaced, so there the
+earlier value is the earlier `fact` line of the same tile id with other data.
+
+**What a retracted fact is.** History. It has no tile in the emitted layer, so it is in no
+index, and no `query`, facet, `find`, `browse` count or `scene` meets it (tested, for the owner
+and for a reader of a stack). It is shown only:
+
+- **on request**: `"history": true` on `get` and `scene` adds `remembered.history`, oldest
+  retraction first: `{"was": {field: value}, "note"?, "at", "retracted", "how": "replaced" |
+  "forgotten", "because"?}`, with `"tile"` and `"replaced_by"` (tile ids) for one's own and
+  `"layer"` in a stack of several memories. A record with nothing live remembered on it then
+  has `remembered: {"history": […]}` and nothing else. `remember {"list": true, "history":
+  true}` pages through the owner's retracted facts (with the record each was about), including
+  those of a record that is wholly gone; the plain list says how many there are (`retracted`);
+- **by one marker on a live value**: a remembered fact that took the place of earlier ones says
+  `"replaces_earlier": N` and its `"because"` when one was given, in `get`, `scene` and `list`,
+  so a reader knows there is history to ask for. A record one layer made lists such a fact
+  (it would otherwise be covered by the record-level mark).
+
+**On request or by default** is one constant, `stack::HISTORY_BY_DEFAULT` (`false`): set it to
+`true` and `get` and `scene` list the history unless a call says `"history": false`. The owner
+decided on request (2026-12-03).
+
+**`at` on every fact.** Every fact listed in `get` and `scene` now says when it was remembered
+(before: only where facts competed for a field, or on parallel records). A record one layer
+made, whose facts are not listed one by one, says `at` once on the record. This changes a
+single-memory answer too (one more key per listed fact).
+
+**In the layer, for a reader of a stack.** The retracted facts are rows of the same optional
+store, `memory_facts.parquet`, which gained six columns (the store was unreleased):
+
+| column | type | |
+|---|---|---|
+| `because` | VARCHAR, NULL | a live row: why it replaced what it replaced; a retracted row: why it went |
+| `retracted_at` | BIGINT, NULL | NULL = a live row; else when it was retracted (seconds, UTC) |
+| `replaced_by` | VARCHAR, NULL | retracted rows: the tile that took its place; NULL = forgotten outright |
+| `graph_id` | VARCHAR, NULL | retracted rows: the record's model (the head may no longer hold the record) |
+| `was` | VARCHAR, NULL | retracted rows: the tile's data as it was (node id → value), JSON text |
+| `seq` | BIGINT, NULL | retracted rows: the order of retraction (times are whole seconds) |
+
+No new file, **no manifest key, `FORMAT_VERSION` still 8**; every other file of the head is byte
+for byte what it is without the history (pinned in the emitter's test). The store is listed and
+hashed in the manifest as before, so a reason or an old value altered after signing refuses the
+open (tested by rewriting a reason in place). The old VALUE is carried whole, so nothing of a
+retraction is lost to a reader: what it said, when it was remembered and retracted, why, what
+took its place, and the layer.
+
+- A store written before these columns (every layer emitted between the store's arrival and
+  this change) is read as one with no reasons and no history; a layer with no store reads as
+  before. The owner's server re-emits its layer at the next start when its journal holds
+  retractions (the head is derived from the journal), so the history of retractions made
+  BEFORE this change appears too, without reasons.
+- A reader built before the store existed ignores the file (it is only re-hashed). A reader
+  built between the store and this change reads the live rows by column name and is not
+  affected by the new columns, but it does not tell a retracted row from a live one: see "Not
+  built, and gaps".
+
+**The tier.** Tested (`a_reason_on_what_a_tier_withholds_does_not_surface`), with a layer written
+by someone who reads everything and read under a player's tier: a reason on a fact of a
+withheld field, on a fact of a withheld model's record, on a forgotten link into a withheld
+model, and on a READABLE fact that replaced a withheld one, is shown on no tool, with or
+without `"history"`. The cut is made where the notes' is: the reader drops retracted rows of
+excluded field groups and models (a retracted row whose model cannot be told is dropped), and
+the server keeps only fields and link targets the caller reads; and a live fact loses its
+`because` and its count when the fact it replaced is withheld (either place). A reason's own
+words are free text, like a note's: nothing checks what was written in one on a readable field.
+Reasons are **not searchable**, for the reasons notes are not. An emit that applies a tier
+writes no retracted rows at all.
+
+**A new record under a name another model has.** `{"new": {"model": "place", "name": "The
+Horse-Headed Man"}}` when a Person of that name exists (the name folded as `find` folds it; in
+the stack, or made earlier in the same call) is refused with the candidates, saying: use the
+existing record by its id, or pass `"separate": true` in `"new"` if this is a different thing
+of the same name. This is the guard against quietly filing one thing twice under two kinds. It
+is a flag of its own: `"allow_duplicate"` (the same model) does not lift it. The candidates
+come from the lookup `find` uses, so a record the tier withholds is neither a reason to refuse
+nor named (tested: the same call succeeds through the tier and is refused, naming the record,
+without it).
+
+**Cost in bytes** (one run by hand, 2026-12-03, on a copy of the probe's first-run Wren layer
+stacked with Corvin's and Isolde's: the NPC "Sister Alda", three remembered facts, of which one
+was then replaced with a reason and one forgotten with a reason; characters of the answer
+without `source`):
+
+| call | before the two retractions | after | after, `"history": true` |
+|---|--:|--:|--:|
+| owner: `get` | 1,373 | 1,139 | 2,332 |
+| owner: `scene` | 1,653 | 1,317 | 2,510 |
+| reader of the stack of three: `get` | 1,002 | 982 | 1,820 |
+| reader of the stack of three: `scene` | 1,330 | 1,184 | 2,022 |
+| the same stack, server built from `88b6a78`: `get` / `scene` | 567 / 806 | 484 / 641 | (no such option) |
+
+The default answer got SMALLER here because a fact went; what the change itself adds by default
+is `"at"` on every listed fact (29 characters each), `"replaces_earlier"` (21) and the reason
+(its length plus 13). The history costs about 280 characters a retracted fact in this layer,
+most of it the old value, the note and the reason. The layer on disk: 108,684 bytes before,
+115,689 after, of which the store went from 6,094 to 13,356 (26 retracted rows, 24 of them
+rebuilt from the journal as it was).
+
+**Not built, and gaps.**
+
+- A layer with history and NO live fact emits no head (no facts, no overlay, as before): its
+  history is then in the journal only.
+- A record no layer holds any more (all its facts forgotten) has its history in the journal and
+  the store, readable by its owner with `list`; a reader of a stack has no record to ask about.
+  `get` of the old id is still "no record" (stage 2 of the realignment note).
+- A reader built between the store's arrival and this change (unreleased) would list a
+  retracted row of a single-valued field as a second, older fact on the live tile, since such a
+  row shares the live tile's id. Not run; read from that reader's SQL.
+- `because` is not asked for when a fact is merely added, and a write does not return the
+  record's earlier remembered facts.
+- Not in an offline slice, not over HTTP (as for the rest of the store).
 
 ### What leans on the PROVISIONAL composition mode
 
@@ -484,8 +632,9 @@ stands in for a base entry carries the entry's unchanged fields too, so a link t
 states reads as `"remembered": "link"` once another field of its entry has been changed.
 
 **Forgetting.** `forget` and `replaces` take tile ids; `forget` only of the layer's own facts.
-The journal gets a `forget` line and the overlay is re-emitted without the tile, which is how a
-contributing layer "removes" its own. A tile id that is not the layer's own is refused with the
+The journal gets a `forget` line (with the reason, see "Retracting, and why") and the overlay
+is re-emitted without the tile, which is how a contributing layer "removes" its own; the fact
+stays readable as history. A tile id that is not the layer's own is refused with the
 words "a fact of the base cannot be retracted".
 
 **Cost** (fixture world, one run; `bench/mcp-scene/results/scene.md` has the table; NOT

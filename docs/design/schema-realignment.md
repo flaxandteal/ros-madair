@@ -1,6 +1,8 @@
 # Schema realignment: letting a memory layer change how things are filed
 
-*2026-12-03. A design note with a spike behind it. **Nothing here is built.** What was RUN is in
+*2026-12-03. A design note with a spike behind it. **Stage 1 (reasons) is built**, see "Stage 1
+as built"; **nothing else here is built.** The owner's decisions of the same day are in "Decisions
+(2026-12-03)" and override the text below where they differ. What was RUN is in
 "What the spike showed" (`crates/ros-madair-mcp/tests/schema_realignment.rs`, 8 tests, on
 `feat/multihop` `88b6a78`, alizarin-core `=2.0.0-alpha.153`). Everything else was read in the
 code or is inferred, and is marked so.*
@@ -9,6 +11,119 @@ The idea: an agent that keeps a memory layer (`remember`, `docs/design/mcp-remem
 something that contradicts how it has filed things, and should be able to change the structure,
 not only the values. The owner's two examples: "two geometries are needed" (a single-valued
 field must hold several), and "a man with a horse's head is a sign, not an animal part".
+
+## Decisions (2026-12-03)
+
+The owner's, on the questions this note left open. Stages 2 onward are still not started.
+
+1. **Cardinality across layers: agreed as recommended.** Stack-wide: a field group is many-valued
+   if any layer of the stack widened it ("How schemas compose"). Still unbuilt and untested: only
+   today's per-layer rule was run.
+2. **A reclassified record KEEPS its resource id.** The "new id plus a log row" proposal under
+   "Reclassifying a record" is **superseded**. The owner's concern: a new id breaks composition
+   and addressing. Other layers' facts and the base's links are keyed to the old id, and every
+   reader would have to follow an old-to-new row. The note's reasoning for a new id is kept
+   below as the objection a kept id must answer. **Before stage 2, a spike must show how a kept
+   id works:**
+   - what happens to lower layers' tiles under the OLD model's field groups. Two statements
+     conflict and must be reconciled by a run: `mcp-remember.md` ("Not expressible at all") says
+     a tile with no data written under a base tile's id would hide that tile with no format
+     change; this note says a contributing layer cannot remove them;
+   - what the entry row's model is when layers disagree about it;
+   - how provenance shows "kind X in this layer, published as kind Y".
+3. **Declaring a field, a field group or a model: an ontology class and property are HARD
+   requirements**, validated with alizarin against the EXISTING ontology of the base models. No
+   declaration without them, and no ontology beyond the one the base uses. To design for: the
+   typing probe found about a third of newly declared fields broke a domain or range (59 of
+   169), so the refusal must name the valid choices; and facts such as claims must be typed
+   within the base ontology unless the base itself adopts an extension.
+4. **Retracted facts are shown on request**, as stage 1 builds it (one switch:
+   `crates/ros-madair-mcp/src/stack.rs`, `HISTORY_BY_DEFAULT`).
+5. **The carrier of the schema log: the simple route, not the compatible one.** The owner
+   accepts that a layer which changes the schema may fail verification in a reader that does
+   not understand it: "breaking head verification is working as intended as long as the reader
+   knows why - if the data has changed, the verification no longer holds. More nuanced
+   approaches can wait." So the log is carried in the signed head in whatever way is simplest
+   (a manifest key is acceptable), and compatibility with readers that predate it is NOT a
+   goal. The condition is that the refusal states the reason. Design consequences, **not yet
+   built** (stage 5 is not started):
+   - A reader that cannot apply a layer's schema changes must REFUSE that layer by name, with
+     a reason such as "this layer changes the schema and this reader cannot apply schema
+     changes". It must never open the layer and silently show a partial record; the spike
+     showed that failure (one geometry of two; a new field left out without a word).
+   - A reader built before the change cannot give that reason itself: it will report the head
+     as altered. The owner accepts this for now; no format-8 reader has been released.
+   - A head with NO schema log must serialise exactly as today, so existing heads and their
+     snapshot ids are unaffected.
+   - Whether this is a manifest key inside format 8 or a `FORMAT_VERSION` bump remains the
+     owner's call when stage 5 is built.
+
+   This supersedes the recommendation of an additive `realign.parquet` under "Where the
+   mutations live" and the "not additive, so not proposed" caution there, which are left as
+   written for the record of what was run.
+
+## Stage 1 as built (2026-12-03)
+
+Code: `crates/ros-madair-mcp/src/memory.rs` (journal, history, refusal), `stack.rs` (what a reader
+of a stack sees), `crates/ros-madair-emit/src/facts.rs` and `crates/ros-madair-duck/src/facts.rs`
+(the store); tests: `crates/ros-madair-mcp/tests/reasons.rs`,
+`crates/ros-madair-emit/tests/memory_facts.rs`. The tool as an agent meets it is described in
+`mcp-remember.md`, "Retracting, and why".
+
+- **`because`** on `forget` (one for the call, or per tile as `{"tile", "because"}`) and inside a
+  fact that replaces (`replaces`, `replace`, `entry`). Optional; when a retraction comes without
+  one the answer says so (`no_reason`) and asks for it next time. At most 200 characters, one
+  line, exempt from the experimental text cap. Journalled with the time: on the `forget` line
+  (with `replaced_by`, the tile that took its place) and on the replacing `fact` line.
+- **Retracted facts are kept and readable.** The journal already kept them; replay now rebuilds
+  them as history, also from a journal written before reasons existed. They are emitted as rows
+  of the optional `memory_facts.parquet` (six columns added: `because`, `retracted_at`,
+  `replaced_by`, `graph_id`, `was`, `seq`), so the manifest lists and hashes them and the
+  layer's signature covers them. **No manifest key, `FORMAT_VERSION` still 8.** A retracted fact
+  has no tile, so it is in no index and no query, facet, `find` or `scene` meets it.
+- **On request, with one marker.** `"history": true` on `get`, `scene` and `remember … "list"`.
+  By default a live fact that took the place of earlier ones says `"replaces_earlier": N` and
+  its `"because"`.
+- **Time on every remembered fact**: every fact listed in `get` and `scene` now says `at` (it
+  did only where facts competed); a record one layer made, whose facts are not listed one by
+  one, says it once for the record.
+- **Cross-model duplicate name**: a new record whose name (folded as `find` folds it) a record of
+  another model has is refused with the candidates; `"separate": true` makes it anyway. Only
+  records the tier lets the caller read are a reason or are named.
+
+**Run end to end by hand** on a copy of a real layer (the probe's first-run Wren layer, 86
+journal lines written before this change, signed, read under `--strict` with pinned signers):
+the first start rebuilt 24 retracted facts from the old journal and re-emitted the layer; a
+value was replaced with a reason and another forgotten with a reason; after a restart the owner
+and a reader of the stack of three read the same history with the reasons; the server built
+from `88b6a78` (before the store) opened the new layer, all four layers `verified`, and
+answered as it always did. Sizes are in `mcp-remember.md`, "Retracting, and why".
+
+**Where it differs from this note.**
+
+- The note offered `reclassify` in the cross-model refusal. That is stage 2, so the refusal
+  offers the existing record or `"separate": true`. A flag of its own, not `allow_duplicate`:
+  that one answers "another record of the SAME model", and an agent that passes it by habit
+  should still be shown the record of the other kind.
+- The note asked that "a write to a record that already has remembered facts should return
+  them". Not built: not in the stage 1 row of the plan.
+- The note made `because` required for a mutation or a reclassification. For `forget` and
+  `replaces` it is optional (an agent refused for want of a reason writes a filler one).
+- A reason is also kept on a fact that stands in for a BASE value (nothing of the layer's own
+  is retracted there, but it is the correction a reader most needs explained).
+
+**Gaps, stated plainly.**
+
+- **A layer with history and no live fact emits no head** (as before: no facts, no overlay), so
+  its history is then in the journal alone and a reader of a stack sees none of it.
+- **A record that no layer holds any more** (every fact of a remembered record forgotten: the
+  "moved by forget plus a new record" case of `s6`) keeps its retracted facts in the journal and
+  in the store, and its owner reads them with `list` + `history`; a reader of a stack has no
+  record to ask about, and `get <old id>` is still "no record". Answering that from the log is
+  stage 2.
+- No retracted row is written by an emit that applies a tier (nothing staged can vouch for a
+  retracted value). A memory layer is never emitted with one.
+- Not in an offline slice or over HTTP, like the rest of the store.
 
 ## Short answer
 
@@ -217,9 +332,12 @@ setting a field of the old model on it is refused; re-pointing the link at it is
 "no record with id …", the link still shows `{"id": "<old id>"}` with no name and no remark, and
 no journal line names both ids.
 
-Proposed, one operation:
+Proposed, one operation. **The first point is SUPERSEDED by decision 2 (2026-12-03): the record
+keeps its id.** It and the points that follow from a new id (the old-to-new row for inbound
+links, `superseded_in_memory_by`) are left as written, as the objection a kept id must answer
+in the spike that comes before stage 2.
 
-- **Id.** The new record gets the id its model and name give, as any new record. Keeping the old
+- **Id.** *(superseded)* The new record gets the id its model and name give, as any new record. Keeping the old
   id was weighed and rejected: the entry row of a record wins whole from the top layer, and a
   lower layer's tiles for that id stay keyed to the old model's field groups, which a
   contributing layer cannot remove.
@@ -278,7 +396,9 @@ A mutation or a reclassification must not write to, or reveal, what the tier exc
   from RDFS files, and its refusal lists the expected domains or ranges; it checks nothing when
   the node has no class (read, not run). So: where the base model is typed and the server is
   given the ontology, a declaration must carry a class and a property and pass; elsewhere it is
-  accepted and marked untyped.
+  accepted and marked untyped. **Decision 3 (2026-12-03) is stricter: a class and a property
+  are always required and validated against the base's ontology; there is no untyped
+  declaration**, and the refusal must name the valid domains or ranges.
 - **Cost.** A schema change is one more whole re-emit and a rebuild of the session's models:
   40 to 125 ms up to 2,000 facts plus about 80 ms to reopen (`mcp-remember.md`; about 80 and 50
   ms in the spike's fixture). Rebuilding the models is not measured. Not the obstacle here.
@@ -306,7 +426,7 @@ and the compiler's layered views and SQL on a bare DuckDB connection, as the bro
 | Ids | Same graph and alias: same id, whatever the datatype or order; other case, alias or model: another id; `CreateGraph` by name. `AddNode toll`, `RenameNode toll→fee`, `AddNode toll`: accepted, two nodes with one id | `s4_…` |
 | `RenameNode`, `ChangeNodeType`, `ChangeCardinality` many to one, `DeleteNode` over existing data | Graph changed, data untouched; see the variant table | `s5_…` |
 | A tile of a field the emit graph no longer has | Emitted without complaint; found by `has_value` under a graph that has the field | `s5_…` |
-| Move a remembered record to another model with today's `remember` | See "Reclassifying a record" | `s6_…` |
+| Move a remembered record to another model with today's `remember` | See "Reclassifying a record". **Changed by stage 1** (the test's expectations were updated): the second record under the other model is first refused, naming the first, and is made with `"separate": true`; the forget carries a reason, and the owner's `list` + `history` shows the old record's facts with it. Unchanged: `get <old id>` is "no record", the link is left dangling, no journal line names both ids | `s6_…` |
 | An extra Parquet file in a signed head | Unlisted: refused. Listed and re-signed: opens, reads. Altered: refused | `s7_…` |
 | Mutator on a field the caller might not see | Names it | `s8_…` |
 
@@ -320,11 +440,11 @@ Sizes are for one person who knows `memory.rs`.
 
 | Stage | What | Size | Owner decides first |
 |---|---|---|---|
-| 1 | Reasons: `because` on `forget` and `replaces`, kept in the journal; time on every `remembered` fact; retracted facts readable on request; the cross-model duplicate-name refusal | 2 to 3 days | Whether retracted facts are shown by default or on request |
-| 2 | `reclassify` for records of the layer's own, then the superseded mark on base records; `get <old id>` from the journal | about a week | New id plus a log row (recommended) or keep the id; what happens to a link its field no longer allows |
-| 3 | Declaring a field, a field group, a model: journal line, replay at start, model rebuild, pruned graph, the refusals' offers, the field list's marks | 1 to 1.5 weeks | The allow-list above; whether a declaration needs a class and property; whether declaring is allowed at all in a layer other agents read |
-| 4 | One-to-many: stand-in conversion, grid restatement, every geometry in the grid | about a week | Stack-wide "many if any layer widened" against today's per-layer rule (tied to the provisional compose mode) |
-| 5 | `realign.parquet` in the head; `ros-madair-duck` and the browser package derive the stack's graph from it; conflicts in `overview` | 1 to 2 weeks | A Parquet file (additive) or a manifest block (a `FORMAT_VERSION` matter); the file's name and columns |
+| 1 | Reasons: `because` on `forget` and `replaces`, kept in the journal; time on every `remembered` fact; retracted facts readable on request; the cross-model duplicate-name refusal | 2 to 3 days | **BUILT 2026-12-03** ("Stage 1 as built"). Decided: on request |
+| 2 | `reclassify` for records of the layer's own, then the superseded mark on base records; `get <old id>` from the journal | about a week, **after a spike** | **Decided: the record keeps its id** (decision 2). First a spike on how a kept id works: lower layers' tiles under the old model's groups, the entry row's model, provenance. Still open: what happens to a link its field no longer allows |
+| 3 | Declaring a field, a field group, a model: journal line, replay at start, model rebuild, pruned graph, the refusals' offers, the field list's marks | 1 to 1.5 weeks | **Decided: a class and a property are required**, validated against the base's ontology; the refusal names the valid choices (decision 3). Still open: the allow-list above; whether declaring is allowed at all in a layer other agents read |
+| 4 | One-to-many: stand-in conversion, grid restatement, every geometry in the grid | about a week | **Decided: stack-wide**, many if any layer widened (decision 1). Unbuilt and untested |
+| 5 | The schema log in the signed head; `ros-madair-duck` and the browser package derive the stack's graph from it; conflicts in `overview` | 1 to 2 weeks | **Decided: the simplest carrier in the signed head** (a manifest key is acceptable; older readers need not open such a layer), and a reader that cannot apply a layer's schema changes refuses it by name, saying why (decision 5). Owner's call when this is built: a key inside format 8, or a `FORMAT_VERSION` bump. A head with no log serialises as today |
 | 6 | Consolidation by a single writer: accept, merge, drop; rename, retype, delete with rewrite rules | its own design | Who runs it and against which layers |
 
 **How to know it works: a play test with one planted contradiction of each kind**, on the Cairn
@@ -348,10 +468,13 @@ session's harness, three players, scored as `RESULTS-2.md` was.
 1. **Whether widening in play is worth its sprawl.** A third of independently declared fields
    agree. Stage 1 and 2 may carry most of the benefit (a correction recorded as one is what
    readers used), with declaring kept for a stack that shows earlier declarations.
-2. **The stack-wide cardinality rule.** It is order-independent and shows more, never less; it
-   also overrides a layer that meant "single". I did not test it, only the present rule.
-3. **New id against kept id for a reclassified record.** The argument for a new id rests on
-   reading how entry rows and lower tiles compose, not on a run.
+2. **The stack-wide cardinality rule.** Now agreed (decision 1). It is order-independent and
+   shows more, never less; it also overrides a layer that meant "single". I did not test it,
+   only the present rule.
+3. **How a kept id works for a reclassified record.** Decided against a new id (decision 2).
+   The argument for a new id rested on reading how entry rows and lower tiles compose, not on a
+   run; whether a layer can hide a lower layer's tiles of the old model's groups is stated two
+   ways in these notes, and nothing was run. This is now the least certain thing here.
 4. **That an older reader ignores a listed Parquet file it does not know.** Run with this
    reader, which does not know the file; not with an older build.
 5. **The tier** section is reasoning from one run (`s8`) and the code; and **the conversion of
