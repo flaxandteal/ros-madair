@@ -33,6 +33,7 @@ items below are what stops it.
 | 8 | The JSON mutation entry points cannot take a validator | enhancement | n/a for RM (Rust caller) |
 | 9 | `alias_suffix` salts ids and does not touch aliases | naming / docs | yes |
 | 10 | Composing one resource id under two models is silent | enhancement | yes |
+| 11 | The validator does not know the CRM primitive value classes (`E62_String` and five others) | enhancement | yes, with an extension file |
 
 Items 1, 2 and 6 matter most. With 1 and 2 fixed RM can drop its own guards; without 6 a branch
 library can never change a published branch safely.
@@ -175,6 +176,33 @@ reports nothing.
 **Ask.** Return a warning or a typed outcome for this case, so a caller can refuse or record
 it. RM no longer plans to rely on it (branches replace changing a record's model), so this is
 low priority.
+
+## 11. The validator does not know the CRM primitive value classes (enhancement)
+
+*Added 3 Dec 2026, after RM built its graft guard on `OntologyValidator`.*
+
+CIDOC CRM defines six primitive value classes: `E59_Primitive_Value`, `E60_Number`,
+`E61_Time_Primitive`, `E62_String`, `E94_Space_Primitive`, `E95_Spacetime_Primitive`. The
+published CRM 7.1.3 RDFS does not declare them as classes; a property whose range is one of
+them (`P3_has_note`, for one) has range `rdfs:Literal` there.
+
+**[run, RM `tests/graft.rs`, the Cairn test]** A validator loaded from that RDFS refuses a node
+classed `E62_String` reached by `P3_has_note`: "the ontology has no class …E62_String". That is
+how Arches models conventionally type a text field, and how 77 fields of the Cairn and BRACE
+models are typed (64 `E62_String`, 8 `E60_Number`, 5 `E94_Space_Primitive`).
+
+**[read]** `ontology.rs` has no handling of `rdfs:Literal` or of the primitives.
+
+The consumer of those models already has the rule RM wants (cairn-world,
+`packages/engine/src/ontology.mjs`): the six are known classes marked literal; a literal class
+is valid exactly where the property's range is `rdfs:Literal`; a non-literal class there is
+refused ("P3_has_note takes a literal, not X"); a literal class under a property with an
+entity range is refused.
+
+**Ask.** The same rule in `OntologyValidator`, either built in for the CRM namespace or as a
+documented way to declare literal classes (for example `rdfs:subClassOf rdfs:Literal` in a
+loaded file). Until then RM loads a small extension RDFS that declares the six and applies the
+literal rule itself.
 
 ---
 
