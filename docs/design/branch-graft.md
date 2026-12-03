@@ -5,8 +5,13 @@
 decisions of 2026-12-03 in `schema-realignment.md`. Code: `crates/ros-madair-mcp/src/branch.rs`
 (the library, the checks, the tool, replay, what a reader lacks), `memory.rs` (the journal line),
 `stack.rs` (values under unknown field groups), `config.rs` and `main.rs` (the options). Tests:
-`crates/ros-madair-mcp/tests/graft.rs` (7 tests, and one against the real Cairn models that is
+`crates/ros-madair-mcp/tests/graft.rs` (11 tests, and one against the real Cairn models that is
 run on request).*
+
+*Changed on `feat/ontology-primitives` (from `feat/multihop` `01e2995`), same pin, same format:
+literal classes (the CIDOC CRM primitive value classes among them) and the check of the base's
+own models against the ontology when the server starts. See "Literal classes", "The base's own
+models, checked at start" and "The real Cairn models".*
 
 *Each claim is **[run]** (a test asserts it), **[by hand]** (run once, not in a test) or
 **[read]**. Choices that are really the owner's are marked **PROVISIONAL** and listed at the end.*
@@ -27,12 +32,14 @@ field of its own, or tell other readers about the new fields (see "What another 
 ```text
 ros-madair-mcp --layer <base> --graphs <dir> --memory <dir>
                --branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …]
+               [--crm-primitives on|off]
 ```
 
 | flag | environment | |
 |---|---|---|
 | `--branches <dir>` | `RM_MCP_BRANCHES` | the branch library: a directory of branch graph files |
-| `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML |
+| `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML: ALL of it, the base's own additions to a standard ontology included |
+| `--crm-primitives on\|off` (default `on`) | `RM_MCP_CRM_PRIMITIVES` | whether the six CIDOC CRM primitive value classes are added, as literal classes, to an ontology that defines the CRM namespace ("Literal classes") |
 
 - `--branches` without `--ontology` is an error at start (exit 2): nothing is offered that has
   not been checked. So is `--ontology` without `--branches`, and `--branches` without `--memory`
@@ -44,6 +51,25 @@ ros-madair-mcp --layer <base> --graphs <dir> --memory <dir>
 - Without `--branches` the server is exactly as before: no `graft` in the tool list, nothing
   about branches in `overview` or the instructions, and a call to `graft` is an unknown tool.
   **[run]**
+- With them, the base's own models are checked against the ontology before anything is offered.
+  Where they disagree the server starts and **nothing is grafted** ("The base's own models,
+  checked at start"). **[run]**
+
+### What "the base's ontology" means
+
+The head does not name an ontology and does not sign one: no manifest key, no file, no hash
+(and none is added here; `FORMAT_VERSION` is 8). So "the base's ontology" is **whatever RDFS
+the operator hands the server**. The only tie between that RDFS and the base is the start-up
+check: the base's own models must agree with it, node by node and edge by edge, by the same rule
+a graft is held to. That shows the RDFS is *an* ontology the base's models satisfy. It does not
+show it is *the* one they were built against: a superset of it passes, and so does any ontology
+when the models carry no classes or properties at all. A reader of a layer cannot tell which
+ontology the layer's grafts were checked against; that would need the head to name one, which
+is the carrier's business (stage 5), not this change's.
+
+The ontology is all of it. A base that adds terms of its own to a standard ontology (cairn-world
+does, in a CSV) was built against the standard RDFS *and* those terms, and the server must be
+given both as RDFS (`--ontology crm.rdfs --ontology own-terms.rdfs`).
 
 ## The library
 
@@ -67,6 +93,9 @@ fails is **not offered**, and the reason is printed to stderr and listed in `ove
 | a node's class is not in the ontology | `node 'x': the ontology has no class '…'` |
 | an edge has no property | `edge 'a' -> 'b': no ontology property` |
 | an edge's property is not valid for its two ends | `edge 'a' -> 'b': Property 'p' is not valid for domain class 'A' (declared domain: B)` (alizarin's words) |
+| a value class under a property that takes an entity | `edge 'a' -> 'b': E62_String is a literal class (a value), and P2_has_type does not take a literal (declared range: E55_Type)` |
+| an entity class under a property that takes a literal | `edge 'a' -> 'b': P3_has_note takes a literal (E59_Primitive_Value, E60_Number, E61_Time_Primitive, E62_String, E94_Space_Primitive, E95_Spacetime_Primitive, Literal), not E21_Person` |
+| a node below a value | `edge 'a' -> 'b': E62_String is a literal class (a value): it cannot be the domain of P3_has_note, or of any property` |
 | a node has no edge into it, or several; or is in no field group | `node 'x' has N edges into it (a branch is a tree: exactly one)` |
 | its graph id is a model's | `its graph id is the id of the model 'NPC' (alizarin derives a graph id from the name alone: …)` |
 | another entry has the same graph id, or the same name | `another library entry has the same graph id …`. **Neither** is offered, so which one a graft means never depends on file order |
@@ -77,13 +106,147 @@ here both are refusals. alizarin reports a property the ontology does not have a
 for domain class … (declared domain: none)"; here it is said plainly: `the ontology has no
 property '…'`.
 
+## Literal classes
+
+CIDOC CRM has six primitive value classes: `E59_Primitive_Value`, `E60_Number`,
+`E61_Time_Primitive`, `E62_String`, `E94_Space_Primitive`, `E95_Spacetime_Primitive`. The
+published CRM 7.1.3 RDFS does not declare them; a property that ranges over one (`P3_has_note`)
+has range `rdfs:Literal` there. Models type their value fields with them all the same (a note
+is an `E62_String` by `P3_has_note`), and by CRM that is right. alizarin's validator has no
+notion of a literal (`docs/alizarin-handoff-branch-graft.md`, item 11).
+
+**How a class is marked literal: it is a subclass of `rdfs:Literal`**, directly or through other
+classes, in any RDFS file the server is given. `rdfs:Literal` itself is literal. Nothing else
+marks one. **[run]**
+
+**The CRM primitives** are declared that way in a file shipped in the crate and embedded in the
+binary (`crates/ros-madair-mcp/ontology/crm-primitives.rdfs`, `branch::CRM_PRIMITIVES`):
+`E59_Primitive_Value` under `rdfs:Literal`, the other five under `E59_Primitive_Value`. It is
+added to the files given **when, and only when, one of them defines a term in the namespace
+`http://www.cidoc-crm.org/cidoc-crm/`** (a triple whose subject is in it). For any other
+ontology nothing is added. `--crm-primitives off` adds nothing to a CRM ontology either; to use
+other declarations, turn it off and give your own file as one more `--ontology`. **[run:
+added to a CRM ontology; not added to the toy `urn:o/` ontology, which keeps its 7 classes;
+off, the old rejection returns]**
+
+**The rule**, in `Ontology::check` (`literal_rule`), put in front of alizarin's validator and
+applied to branches, to the attaching edge of a graft, and to the base's own models alike:
+
+| | |
+|---|---|
+| a property whose declared range is `rdfs:Literal` or a literal class | takes literal classes only: `P3_has_note takes a literal (…the ontology's literal classes…), not E21_Person` |
+| any other property | takes no literal class: `E62_String is a literal class (a value), and P2_has_type does not take a literal (declared range: E55_Type)` |
+| a literal class as the domain of an edge | refused: `E62_String is a literal class (a value): it cannot be the domain of P3_has_note, or of any property` |
+
+Everything else is still alizarin's decision, with the embedded file among the files it is
+loaded from: that the class and property exist, the domain, and WHICH literal class a literal
+range takes (a range of `rdfs:Literal` takes any; a range of a literal class takes that class
+and those below it: `Class 'Count' is not a valid range for property 'spells' … (declared
+range: Text)`). **[run]** The rule looks only at classes the ontology has, so an unknown class
+is still reported as unknown. A node with several classes is held to the rule on each: one
+entity class among literal ones under `P3_has_note` is refused, and so is one literal class
+among entity ones elsewhere.
+
+A non-CRM ontology that declares literal classes of its own the same way works with no flag
+**[run, `an_ontology_that_is_not_crm_gets_no_primitives_and_may_declare_its_own_literals`]**.
+
+**What is honest to say about the rule's weight. [read, alizarin's `ontology.rs`; not run
+without the rule]** Once the classes are declared as subclasses of `rdfs:Literal`, alizarin's
+subclass reasoning already refuses the three cases above on the CRM RDFS (an entity is no
+subclass of `rdfs:Literal`; a literal is no subclass of an entity range; no property has a
+literal domain). The rule in RM adds the guarantee that this does not depend on how an ontology
+happens to be written (one that states, as RDFS itself does, that `rdfs:Literal` is a subclass
+of `rdfs:Resource` would otherwise let a literal class stand wherever a domain or range is
+`rdfs:Resource`) and the message that says what the property takes. It is about 25 lines and is
+meant to be deleted when alizarin has it.
+
+**A node classed `rdfs:Literal` itself** is accepted where the range is `rdfs:Literal`, as it was
+before this change (alizarin knows `rdfs:Literal` as a class because it is a range). cairn-world's
+own rule would refuse it. **PROVISIONAL (11).**
+
+**Not checked:** a link field's target models against the property's range (cairn-world checks
+`targetClasses`; here the link node's own class is what is checked). A field's datatype against
+its class (a `number` typed `E62_String` passes).
+
+## The base's own models, checked at start
+
+When a library is attached (so whenever `--ontology` is given), `check_base` runs over every
+model graph the server was handed, before any graft is replayed:
+
+- every class a node carries must be in the ontology (literal classes counted);
+- every property an edge carries must be in the ontology, and valid for the classes at its two
+  ends by `Ontology::check`, the same call a branch's edges and a graft's attaching edge go
+  through.
+
+**If anything disagrees, grafting is not offered. [run,
+`the_base_is_checked_against_the_ontology_when_the_server_starts`]** The server starts and
+reads as before; `remember` works. But:
+
+- `graft` is not in `tools/list`, and the instructions do not mention it;
+- a call to `graft` (a dry run too) is refused: `graft: grafting is NOT OFFERED: the models
+  this server reads disagree with the ontology it was given (--ontology) in 3 places (3 kinds),
+  so that ontology is not taken to be the one the base was built against, and nothing is
+  grafted on the strength of it. … Nothing was written`;
+- `overview` says so under `memory.branches`, lists no branch as on offer, and gives the count
+  and the first five kinds of disagreement, most frequent first, each with where it was first
+  met:
+
+```json
+{"grafting": "NOT OFFERED: the models this server reads disagree with the ontology it was given (--ontology), so … The operator must supply the ontology the base was built against. …",
+ "base_ontology": {"checked": "29 nodes and 27 edges of 2 models", "disagree": 3, "kinds": 3,
+   "first": [{"why": "Class 'Being' is not a valid range for property 'has_sign' on domain 'Being' (declared range: Sign)", "count": 1, "first": "NPC: 'npc' -> 'ties'"},
+             {"why": "the ontology has no class 'urn:o/Place'", "count": 1, "first": "Place: 'place'"},
+             {"why": "the ontology has no property 'urn:o/has_portent'", "count": 1, "first": "NPC: 'ties' -> 'tie_kind'"}],
+   "not_checked": {"nodes_without_class": 25, "edges_without_property": 25}}}
+```
+
+- stderr, at start, has every kind with its count and first place (`ros-madair-mcp: ontology: …`).
+
+**Why not offered, and not a refusal to start.** The owner's intent is that the ontology
+supplied is the one the base was built against. A base that fails it shows it is not, and then
+a graft "checked against the base's ontology" would be checked against something else. Refusing
+to start would take the reads and the memory away over an operator's wrong file; a warning
+alone would let grafts through. **PROVISIONAL (12).**
+
+**A memory whose journal already holds grafts is still attached** over a base that fails the
+check: each graft is replayed, checked as it was when made (its branch against the ontology,
+its attaching edge), and its values are read. Nothing NEW is grafted. **[run]** Refusing to
+attach would hide a layer's values because of nodes the layer never touched.
+**PROVISIONAL (13).**
+
+**Nodes with no class and edges with no property** are counted apart (`without_class`,
+`without_property`) and reported, on stderr and in `overview`. **They do not block.** There is
+nothing to check them against, a base may predate the rule, and the test fixture's own models
+are mostly unclassed. A graft still cannot be attached at a node with no class. A base with no
+classes at all therefore passes any ontology. **PROVISIONAL (14).** **[run]**
+
+When the base agrees, `overview` carries one line, `memory.branches.base_ontology`:
+`"225 nodes and 204 edges of 21 models agree with the ontology this server was given"` (and
+`"; 26 nodes have no class and 27 edges no property (not checked, and not counted against
+it)"` when there are any).
+
+**The tier.** The check covers every model the server holds, a withheld one included, and
+stderr names everything. `overview` lists only disagreements met in models and field groups the
+caller's tier shows, and counts the rest: `"withheld": "2 more are in models or field groups
+this tier does not show"`. **[run, `the_base_check_names_nothing_a_tier_withholds`]** A class
+or property URI that is used ONLY in withheld parts is not listed; one used in both is listed
+with the count of the shown uses.
+
+**Cost. [run on request]** On the 21 Cairn models (225 nodes, 204 edges): 0.2 ms, release
+build. It is one pass over nodes and edges with set lookups.
+
+**Not checked at start:** the graphs of the layers stacked above the base (the check is of the
+graphs the server was handed, before the journal is replayed; a grafted branch was checked on
+its own when the library was read).
+
 **`overview` lists the branches** under `memory.branches`:
 
 ```json
 {"how_to_read": "…",
  "offered": [{"name": "Sign", "root_class": ["urn:o/Sign"], "holds": "one per record",
               "fields": "sign_kind term [Kind via has_kind]; sign_meaning text [Meaning via has_meaning]; sign_seen_at link [Place via seen_at]; sign_sightings+{sighting_note text [Meaning via has_note]} [Sighting via has_sighting]"}],
- "not_offered": [{"file": "odd.json", "name": "Odd", "why": "…"}]}
+ "not_offered": [{"file": "odd.json", "name": "Odd", "why": "…"}],
+ "base_ontology": "29 nodes and 27 edges of 2 models agree with the ontology this server was given; 26 nodes have no class and 27 edges no property (not checked, and not counted against it)"}
 ```
 
 Classes and properties inside a branch are shown by their last segment; the root class is
@@ -92,15 +255,15 @@ as the field list: with `--memory-fields off`, `offered` is a list of names. Wha
 offered is always listed. **[run]**
 
 **Size, measured.** The fixture branch above (5 fields): 286 bytes; the legend, once: 376
-bytes. **[run, printed as `SIZE|`]** On the real Cairn head (21 models) with one branch of two
-fields offered and one rejected: the `branches` block is 923 bytes of an `overview` of 21,446
-(the field list is 7,566). The `graft` tool's entry in `tools/list` is 2,101 bytes (`remember`'s
+bytes. **[run, printed as `SIZE|`]** On the real Cairn head (21 models) with two branches
+offered (three fields) and two rejected: the `branches` block is 1,357 bytes of an `overview` of
+20,593, of which the `base_ontology` line is 84. **[run on request]** The `graft` tool's entry in `tools/list` is 2,101 bytes (`remember`'s
 is 6,993); the instructions gain one sentence, about 300 bytes. **[by hand]**
 
 ## The tool
 
 `graft` is a tool of its own, present only on a server with both a memory directory and a
-library. **PROVISIONAL (2):** it could have been an action of `remember`. It is separate
+library, whose base agrees with the ontology. **PROVISIONAL (2):** it could have been an action of `remember`. It is separate
 because (a) `remember` is one all-or-nothing call over facts, and a call that both changed a
 model and set fields of the changed model would need an order of its own; (b) a server without
 a library keeps a tool list and a `remember` description that are byte for byte what they were;
@@ -348,26 +511,47 @@ layer is never emitted with a tier.
 ## The real Cairn models
 
 **[run on request, `a_graft_into_the_real_cairn_models`; `#[ignore]`d because it needs
-`RM_CAIRN_WORLD` and `RM_CAIRN_HEAD`]** Read only; nothing of cairn-world is in the repo. With
-the CIDOC CRM 7.1.3 RDFS that cairn-world ships (77 classes, 309 properties) and a head emitted
-from cairn-world (21 models):
+`RM_CAIRN_WORLD` and `RM_CAIRN_HEAD`]** Read only; nothing of cairn-world is in the repo. The
+models are the 21 graphs of a head emitted from cairn-world earlier
+(`rm-bench-data/blind-rerun/cairn/input/graphs`), not a fresh build of it; the BRACE world was
+not run.
+
+**The start-up check, three ways:**
+
+| Ontology given | Result |
+|---|---|
+| the CIDOC CRM 7.1.3 RDFS cairn-world ships, alone | **11 disagreements, 11 kinds**: grafting not offered. Each is a property of the world's own that the RDFS does not have, used once: `http://cairn-world.example/ns/` `allied_with` (Group), `hostile_to` (Group), `carries` (PC), `played_by` (PC), `connects` (Route), `holds_spell` (Item Type), `period_of` (Era), `played_out` (Session), `set_in` (Campaign), `starts_with` (Background), `wields` (Monster Type) |
+| that RDFS and the world's own terms, with `--crm-primitives off` | **58 disagreements, 3 kinds**: `E62_String` 50 nodes, `E60_Number` 7, `E94_Space_Primitive` 1. (77 classes, 321 properties.) This is the finding the previous version of this note reported |
+| that RDFS, the world's own terms, and the primitives (the default) | **all 225 nodes and 204 edges of the 21 models agree**; no node without a class, no edge without a property; 0.2 ms. (83 classes, 321 properties, 6 literal.) |
+
+**No node or edge of the Cairn models fails the rule** once the ontology is the whole of what
+they were built against. The models are right, as the owner said.
+
+**A finding the owner should see: the CRM RDFS alone is not the Cairn base's ontology.**
+cairn-world declares 12 properties of its own in `worlds/cairn/ontology/extensions.csv` (term,
+kind, label, parent, domain, range), and its models use 11 of them. That file is a CSV; RM takes
+RDFS. The test writes the CSV out as RDFS/XML (domain, range, `rdfs:subPropertyOf` for the
+parent) under `rm-bench-data/ontology-primitives/` and gives it as a second `--ontology`. An
+operator of a Cairn head must do the same, or cairn-world must publish its terms as RDFS. One
+of them, `cairn:played_by`, has range `rdfs:Literal`, and the PC model's `player` field
+(`E62_String`) passes by the literal rule.
+
+**Grafts**, with the full ontology:
 
 - a branch rooted at `E73_Information_Object`, with a text field (`E33_Linguistic_Object` via
   `P67i_is_referred_to_by`) and a link to a Place (`E53_Place` via `P129_is_about`), is offered;
-- grafting it into **Place** by `P128_carries` is refused: `Property 'P128_carries' is not
-  valid for domain class 'E53_Place' (declared domain: E18_Physical_Thing) … Valid from
+- **a branch typed the way the Cairn models type a text field (`E62_String` via `P3_has_note`)
+  is offered**, is grafted into NPC by `P129i_is_subject_of`, and its text is written, read
+  back (`browse` shows class `E62_String`, property `P3_has_note`) and replayed at the next
+  start;
+- a branch with an `E21_Person` under `P3_has_note` is not offered (`P3_has_note takes a literal
+  (…), not E21_Person`), nor one with an `E62_String` under `P2_has_type` (`… does not take a
+  literal (declared range: E55_Type)`);
+- grafting the first into **Place** by `P128_carries` is refused: `Property 'P128_carries' is
+  not valid for domain class 'E53_Place' (declared domain: E18_Physical_Thing) … Valid from
   E53_Place to E73_Information_Object: …P129i_is_subject_of, …P67i_is_referred_to_by`;
 - grafting it into **NPC** (`E21_Person`) by `P128_carries` works; a value and a link are
   written to a real NPC and read back; the graft replays at the next start.
-
-**A finding the owner should see.** cairn-world's own models type a text field as class
-`E62_String` by `P3_has_note`. Against the published RDFS that does not pass: the RDFS has no
-class `E62_String` (primitive values are `rdfs:Literal` there) and `P3_has_note`'s range is
-`rdfs:Literal`. A branch typed that way is not offered (`the ontology has no class
-'…E62_String'`). So the strict rule built here ("every node a class the ontology has, every
-edge valid for its ends") is stricter than the base's own models are. Either branches type
-their text fields with classes the RDFS has, or the rule gets an exception for literal-valued
-fields. **PROVISIONAL (7).**
 
 ## Not built
 
@@ -407,9 +591,24 @@ fields. **PROVISIONAL (7).**
 6. **Another layer's journal is read where it lies beside the layer**, as unsigned evidence, to
    refuse a conflicting graft and to report; it is never replayed. Replaying it would be a
    schema carrier by the back door.
-7. **Every node of a branch needs a class the ontology has**, value fields included. See the
-   Cairn finding.
+7. **Every node of a branch needs a class the ontology has**, value fields included. This
+   stands (the owner confirmed it on 2026-12-03); a value field's class is a literal class.
 8. **Two library entries of one graph id or name: neither is offered** (the server still
    starts). The stricter reading is to refuse to start.
 9. **An attach point is the model's root or a field group with a class**, never a value node.
 10. **The branch list is under `--memory-fields`**; off gives names only.
+11. **A node classed `rdfs:Literal` itself is accepted** under a property that takes a literal,
+    as before this change. The stricter reading (cairn-world's) wants a declared literal class.
+12. **A base that disagrees with the ontology: grafting is not offered, and the server starts.**
+    The stricter reading is to refuse to start.
+13. **A journal's grafts are replayed over a base that disagrees**, each checked as it was when
+    made. The stricter reading is not to attach the memory.
+14. **A node with no class and an edge with no property do not block.** So a base that carries
+    no classes passes any ontology, and the check ties nothing in that case. The stricter
+    reading (every node classed, every edge with a property) would refuse grafting on the test
+    fixture and on any head built before the rule.
+15. **The CRM primitives are added by namespace**: when any file given defines a term under
+    `http://www.cidoc-crm.org/cidoc-crm/`. An ontology that only mentions CRM terms as a domain
+    or range does not count.
+16. **`overview` carries the `base_ontology` line on every call** (84 bytes on Cairn) when the
+    base agrees. It could be stderr only.
