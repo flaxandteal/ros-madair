@@ -233,7 +233,7 @@ fn a_single_valued_field_set_by_three_layers_says_whose_is_shown_and_who_else_ho
 /// What did NOT change: a base-only read has no mark anywhere, and a server
 /// with its own memory layer alone marks as it did. What did: `source` names
 /// a layer by label and kind, the directory only under `--full-source`; and
-/// two of one's own facts on one field say when each was remembered.
+/// every listed fact says when it was remembered.
 #[test]
 fn a_base_only_read_and_a_single_memory_read_are_as_they_were() {
     let (full, graphs) = full().clone();
@@ -274,7 +274,10 @@ fn a_base_only_read_and_a_single_memory_read_are_as_they_were() {
     let v = remember(&mut s, json!({"facts": [{"about": event(1), "set": {"participants": person(3)}, "note": "Ysolde said so"}]}));
     let tile = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
     let g = ok(&s, "get", json!({"id": event(1)}));
-    assert_eq!(g["remembered"], json!({"facts": [{"tile": tile, "fields": {"participants": {"id": person(3), "name": "Maera Tolland"}}, "note": "Ysolde said so"}]}), "{g}");
+    // (Since stage 1 of the schema realignment every listed fact says when.)
+    let mut marked = g["remembered"].clone();
+    assert!(marked["facts"][0].as_object_mut().unwrap().remove("at").is_some_and(|at| is_time(&at)), "{g}");
+    assert_eq!(marked, json!({"facts": [{"tile": tile, "fields": {"participants": {"id": person(3), "name": "Maera Tolland"}}, "note": "Ysolde said so"}]}), "{g}");
     let q = ok(&s, "query", json!({"model": "event"}));
     let row = q["results"].as_array().unwrap().iter().find(|r| r["id"] == event(1)).unwrap();
     assert_eq!(row, &json!({"id": event(1), "name": "The Burning of Cael Tower", "remembered": "facts"}), "{q}");
@@ -365,7 +368,7 @@ fn labels_notes_and_times_show_nothing_of_what_a_tier_withholds() {
     let facts = g["remembered"]["facts"].as_array().unwrap();
     assert_eq!(facts.len(), 1, "{g}");
     assert_eq!((&facts[0]["fields"], &facts[0]["note"]), (&json!({"epithet": "the Tall"}), &json!("seen at the quillon")), "{g}");
-    assert!(facts[0].get("at").is_none(), "one readable fact on the field: no time, and none betraying a second: {g}");
+    assert!(is_time(&facts[0]["at"]), "every listed fact says when, so a time betrays no second, withheld fact: {g}");
     assert!(g["remembered"].get("not_shown").is_none(), "{g}");
     // A record whose only remembered fact is withheld carries no mark at all.
     let g4 = ok(&s, "get", json!({"id": person(4)}));

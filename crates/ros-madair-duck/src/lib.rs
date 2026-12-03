@@ -58,7 +58,7 @@ mod vocab;
 pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
 
 mod facts;
-pub use facts::LayerFact;
+pub use facts::{LayerFact, RetractedFact};
 mod term_vectors;
 pub use term_vectors::{LayerVectorStatus, LayerVectors, TermVectorLoad, TermVectors};
 

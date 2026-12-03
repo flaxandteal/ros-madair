@@ -48,10 +48,32 @@
 //! under it any more.
 //!
 //! It can **correct or forget its own facts** (`"replaces"`, `"forget"`: the
-//! journal drops them and the overlay is re-emitted without them; what was
-//! remembered under a forgotten entry goes with it). It **cannot remove a
-//! base entry**: a contributing layer removes nothing below it, and `forget`
-//! refuses a tile id that is not its own, saying so.
+//! overlay is re-emitted without them; what was remembered under a forgotten
+//! entry goes with it). It **cannot remove a base entry**: a contributing
+//! layer removes nothing below it, and `forget` refuses a tile id that is not
+//! its own, saying so.
+//!
+//! # Retracting, and why (2026-12-03)
+//!
+//! A fact that is forgotten or replaced is RETRACTED, not erased: it leaves
+//! the live facts (so it is in no tile, no index, and no query, facet, `find`
+//! or `scene` meets it) and stays as history ([`Retired`]): what it said,
+//! when it was remembered, when it was retracted, what took its place, and
+//! the writer's reason. The reason is `"because"`: beside `"forget"` (for
+//! every tile of the call, or per tile as `{"tile", "because"}`), and in a
+//! fact that replaces (`"replaces"`, `"replace"`, `"entry"`). It is optional;
+//! the answer says so when a retraction came without one. At most
+//! [`BECAUSE_CHARS`] characters; like a note it is free text, in no index.
+//!
+//! The journal keeps all of it (a `forget` line carries `because` and
+//! `replaced_by`; a fact line carries the `because` it replaced with), so the
+//! history is rebuilt at every start, also from a journal written before
+//! reasons existed. It is emitted with the layer (`memory_facts.parquet`,
+//! the retracted rows), so a reader of the layer in a stack has it too.
+//! Reads show it on request (`"history": true` on `get`, `scene` and
+//! `remember … "list"`); by default a live fact that replaced something
+//! carries one short marker, `"replaces_earlier": N`, and its `"because"`
+//! (see [`crate::stack::HISTORY_BY_DEFAULT`]).
 //!
 //! # What is written, and in what form
 //!
@@ -89,7 +111,8 @@
 //! name goes into the manifest (`provenance.owner_display_name`).
 //!
 //! `"list": true` writes nothing: it pages through the layer's own facts
-//! (tile id, record, fields, note, when), oldest first.
+//! (tile id, record, fields, note, when), oldest first; with `"history":
+//! true`, through the facts it has retracted instead.
 //!
 //! # The tier
 //!
@@ -125,6 +148,11 @@ use crate::slots::Pick;
 pub const MAX_FACTS: usize = 50;
 /// The longest display name a layer may declare (`--memory-name`).
 pub const LAYER_NAME_CHARS: usize = 40;
+/// The longest reason (`"because"`) a retraction or a replacement may carry.
+/// A reason is a short sentence, not a place for prose; the limit holds
+/// whether or not the experimental text cap is on, and the cap does not
+/// apply to it.
+pub const BECAUSE_CHARS: usize = 200;
 /// The base URI the overlay is emitted under when no base layer states one.
 const BASE_URI: &str = "https://example.org/";
 
@@ -191,6 +219,79 @@ pub struct Fact {
     /// entry stays where it was in the list).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub sortorder: i32,
+    /// Why this fact replaced what it replaced (an earlier fact of the
+    /// layer's own, or the value of a lower layer it stands in for), in the
+    /// writer's words. `None`: it replaced nothing, or no reason was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
+}
+
+/// A fact the layer no longer holds: forgotten, or replaced by another. It is
+/// history. Nothing emits it as a tile, so nothing that answers a query can
+/// meet it; it is listed only where history is asked for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Retired {
+    pub fact: Fact,
+    /// Seconds since 1970 when it was retracted.
+    pub retracted_at: u64,
+    /// The writer's reason, if one was given.
+    pub because: Option<String>,
+    /// The tile id of the fact that took its place (its own id when a
+    /// single-valued field's value was replaced: the tile id of such a field
+    /// does not depend on the value). `None`: forgotten outright.
+    pub replaced_by: Option<String>,
+}
+
+impl Retired {
+    /// The retracted fact as its OWNER reads it in a history: what it said
+    /// (`was`), when it was remembered (`at`) and retracted, how (`replaced`
+    /// by the fact `replaced_by`, or `forgotten`), and why.
+    pub fn to_json(&self) -> Value {
+        let mut o = Map::new();
+        o.insert("tile".into(), json!(self.fact.tile_id));
+        o.insert("was".into(), Value::Object(self.fact.shown.clone()));
+        if let Some(n) = &self.fact.note {
+            o.insert("note".into(), json!(n));
+        }
+        o.insert("at".into(), json!(iso_utc(self.fact.at)));
+        o.insert("retracted".into(), json!(iso_utc(self.retracted_at)));
+        match &self.replaced_by {
+            Some(by) => {
+                o.insert("how".into(), json!("replaced"));
+                o.insert("replaced_by".into(), json!(by));
+            }
+            None => {
+                o.insert("how".into(), json!("forgotten"));
+            }
+        }
+        if let Some(b) = &self.because {
+            o.insert("because".into(), json!(b));
+        }
+        Value::Object(o)
+    }
+}
+
+/// A reason as it is kept: one line, trimmed; `None` when empty. Refused
+/// when longer than [`BECAUSE_CHARS`].
+fn reason(path: &str, text: Option<&String>) -> Result<Option<String>, String> {
+    let Some(text) = text.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let n = text.chars().count();
+    if n > BECAUSE_CHARS {
+        return Err(format!(
+            "{path}: the reason is {n} characters long and a \"because\" may be at most {BECAUSE_CHARS}: say in a sentence why the earlier fact was wrong (where you learnt the new one belongs in \"note\"). Nothing was written"
+        ));
+    }
+    Ok(Some(text))
+}
+
+/// One tile to retract, as a write plans it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Forgotten {
+    pub tile_id: String,
+    pub because: Option<String>,
+    pub replaced_by: Option<String>,
 }
 
 fn is_zero(n: &i32) -> bool {
@@ -209,11 +310,50 @@ fn prune_scaffolds(facts: &mut Vec<Fact>) {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Line {
     Fact(Fact),
-    Forget { tile_id: String, at: u64 },
+    Forget {
+        tile_id: String,
+        at: u64,
+        /// Why, in the writer's words (absent in a journal written before
+        /// reasons were kept, or when none was given).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        because: Option<String>,
+        /// The tile id of the fact that took its place, when one did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaced_by: Option<String>,
+    },
+}
+
+/// Apply one journal line to the live facts, moving what it retracts to the
+/// history. The one statement of what a line does: replay at start and a
+/// write both go through it.
+fn apply(facts: &mut Vec<Fact>, retired: &mut Vec<Retired>, line: Line) {
+    match line {
+        Line::Fact(f) => {
+            if let Some(at) = facts.iter().position(|x| x.tile_id == f.tile_id) {
+                let old = facts.remove(at);
+                // The same tile id with other data: the value was replaced
+                // (a single-valued field, or an entry standing in for a
+                // base entry, set again). The same data is the same fact
+                // restated (moved under another parent, or simply repeated).
+                if !old.scaffold && old.data != f.data {
+                    retired.push(Retired { retracted_at: f.at, because: f.because.clone(), replaced_by: Some(f.tile_id.clone()), fact: old });
+                }
+            }
+            facts.push(f);
+        }
+        Line::Forget { tile_id, at, because, replaced_by } => {
+            if let Some(i) = facts.iter().position(|x| x.tile_id == tile_id) {
+                let old = facts.remove(i);
+                if !old.scaffold {
+                    retired.push(Retired { fact: old, retracted_at: at, because, replaced_by });
+                }
+            }
+        }
+    }
 }
 
 /// What the last write cost.
@@ -232,6 +372,9 @@ pub struct Memory {
     name: Option<String>,
     /// The live facts (remembered and not forgotten), in journal order.
     facts: Vec<Fact>,
+    /// The retracted facts, oldest retraction first: history, never emitted
+    /// as tiles.
+    retired: Vec<Retired>,
     generation: u64,
     _lock: fs::File,
 }
@@ -305,18 +448,13 @@ impl Memory {
             fs::write(&layer_path, layer.to_string()).map_err(|e| io("cannot write", &layer_path, e))?;
         }
         let mut facts: Vec<Fact> = Vec::new();
+        let mut retired: Vec<Retired> = Vec::new();
         let journal = dir.join("journal.jsonl");
         if let Ok(text) = fs::read_to_string(&journal) {
             for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
                 let line: Line = serde_json::from_str(line)
                     .map_err(|e| format!("memory: {} line {}: {e}", journal.display(), n + 1))?;
-                match line {
-                    Line::Fact(f) => {
-                        facts.retain(|x| x.tile_id != f.tile_id);
-                        facts.push(f);
-                    }
-                    Line::Forget { tile_id, .. } => facts.retain(|x| x.tile_id != tile_id),
-                }
+                apply(&mut facts, &mut retired, line);
             }
         }
         prune_scaffolds(&mut facts);
@@ -324,7 +462,7 @@ impl Memory {
             .ok()
             .and_then(|g| g.trim().strip_prefix("gen-").and_then(|n| n.parse().ok()))
             .unwrap_or(0);
-        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, generation, _lock: lock })
+        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, retired, generation, _lock: lock })
     }
 
     pub fn dir(&self) -> &Path {
@@ -348,6 +486,18 @@ impl Memory {
     /// The facts as a caller counts them: no scaffold entries.
     pub fn told(&self) -> impl Iterator<Item = &Fact> {
         self.facts.iter().filter(|f| !f.scaffold)
+    }
+
+    /// The facts the layer has retracted (forgotten or replaced), oldest
+    /// retraction first.
+    pub fn retired(&self) -> &[Retired] {
+        &self.retired
+    }
+
+    /// How many earlier facts the live fact `tile_id` of record `id` took the
+    /// place of, directly.
+    pub fn replaced_by(&self, id: &str, tile_id: &str) -> usize {
+        self.retired.iter().filter(|r| r.fact.resource_id == id && r.replaced_by.as_deref() == Some(tile_id)).count()
     }
 
     /// The overlay head to stack on the base: `None` while nothing is remembered.
@@ -375,6 +525,11 @@ impl Memory {
         if let Some(n) = &self.name {
             text.push_str("|name=");
             text.push_str(n);
+        }
+        // So is the history (nothing added while there is none).
+        if !self.retired.is_empty() {
+            text.push_str("|retired=");
+            text.push_str(&serde_json::to_string(&self.retired).unwrap_or_default());
         }
         uuid::Uuid::new_v5(&self.namespace, text.as_bytes()).to_string()
     }
@@ -408,9 +563,29 @@ impl Memory {
                 if let Some(n) = &f.note {
                     o.insert("note".into(), json!(n));
                 }
+                self.replaced_into(&mut o, f);
                 Value::Object(o)
             })
             .collect()
+    }
+
+    /// The marker on a live fact that replaced something: how many earlier
+    /// facts of the layer it took the place of (`"replaces_earlier"`: there
+    /// is history to ask for), and the reason it was given (`"because"`).
+    fn replaced_into(&self, o: &mut Map<String, Value>, f: &Fact) {
+        let n = self.replaced_by(&f.resource_id, &f.tile_id);
+        if n > 0 {
+            o.insert("replaces_earlier".into(), json!(n));
+        }
+        if let Some(b) = &f.because {
+            o.insert("because".into(), json!(b));
+        }
+    }
+
+    /// The retracted facts on record `id`, as a read that asks for history
+    /// lists them, oldest retraction first.
+    pub fn history_json(&self, id: &str) -> Vec<(u64, Value)> {
+        self.retired.iter().filter(|r| r.fact.resource_id == id).map(|r| (r.retracted_at, r.to_json())).collect()
     }
 
     /// Whether a value of field `node_id` on record `id` was remembered.
@@ -481,15 +656,25 @@ impl Memory {
         uuid::Uuid::new_v5(&self.namespace, format!("{graph_id}/{folded}").as_bytes()).to_string()
     }
 
-    /// The live facts as they would be after `add` and `forget`.
-    fn after(&self, add: &[Fact], forget: &[String]) -> Vec<Fact> {
-        let mut facts: Vec<Fact> = self.facts.iter().filter(|x| !forget.contains(&x.tile_id)).cloned().collect();
-        for f in add {
-            facts.retain(|x| x.tile_id != f.tile_id);
-            facts.push(f.clone());
+    /// The journal lines a write of `add` and `forget` makes: the
+    /// retractions first, then the facts.
+    fn lines(add: &[Fact], forget: &[Forgotten]) -> Vec<Line> {
+        let at = now();
+        forget
+            .iter()
+            .map(|f| Line::Forget { tile_id: f.tile_id.clone(), at, because: f.because.clone(), replaced_by: f.replaced_by.clone() })
+            .chain(add.iter().cloned().map(Line::Fact))
+            .collect()
+    }
+
+    /// The live facts and the history as they would be after `lines`.
+    fn after(&self, lines: &[Line]) -> (Vec<Fact>, Vec<Retired>) {
+        let (mut facts, mut retired) = (self.facts.clone(), self.retired.clone());
+        for line in lines {
+            apply(&mut facts, &mut retired, line.clone());
         }
         prune_scaffolds(&mut facts);
-        facts
+        (facts, retired)
     }
 
     /// Emit (and sign) the overlay `facts` make, as the NEXT generation,
@@ -498,7 +683,11 @@ impl Memory {
     /// `value_concepts`: label value id → concept id for the concept values
     /// the facts store (the overlay carries no vocabulary of its own; see
     /// `ros_madair_emit`'s `restate.json`).
-    fn stage(&self, facts: &[Fact], graphs: &HashMap<String, Value>, languages: &[String], base_uri: &str, value_concepts: &BTreeMap<String, String>) -> Result<(Option<PathBuf>, WriteCost), String> {
+    ///
+    /// `retired`: the history, emitted beside the facts as rows of the fact
+    /// store and as nothing else. A layer with history and NO live fact has
+    /// no overlay, so its history then lives in the journal alone.
+    fn stage(&self, facts: &[Fact], retired: &[Retired], graphs: &HashMap<String, Value>, languages: &[String], base_uri: &str, value_concepts: &BTreeMap<String, String>) -> Result<(Option<PathBuf>, WriteCost), String> {
         let mut cost = WriteCost::default();
         if facts.is_empty() {
             return Ok((None, cost));
@@ -545,11 +734,20 @@ impl Memory {
             .filter(|f| !f.scaffold)
             .map(|f| {
                 json!({"tile": f.tile_id, "resource": f.resource_id, "at": f.at, "note": f.note,
-                       "new_record": f.header.created, "stands_in": f.supersedes})
+                       "new_record": f.header.created, "stands_in": f.supersedes, "because": f.because})
+            })
+            .collect();
+        // What was retracted: what it said, when, why, and what took its place.
+        let gone: Vec<Value> = retired
+            .iter()
+            .map(|r| {
+                json!({"tile": r.fact.tile_id, "resource": r.fact.resource_id, "graph": r.fact.graph_id, "nodegroup": r.fact.nodegroup_id,
+                       "at": r.fact.at, "note": r.fact.note, "new_record": r.fact.header.created, "stands_in": r.fact.supersedes,
+                       "retracted_at": r.retracted_at, "because": r.because, "replaced_by": r.replaced_by, "data": r.fact.data})
             })
             .collect();
         let path = src.join(ros_madair_emit::MEMORY_FACTS_INPUT);
-        fs::write(&path, json!({"facts": told}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+        fs::write(&path, json!({"facts": told, "retracted": gone}).to_string()).map_err(|e| io("cannot write", &path, e))?;
         let provenance = self.name.as_ref().map(|n| ros_madair_format::ProvenanceManifest { owner_display_name: Some(n.clone()), ..Default::default() });
         let mut text_by_graph: HashMap<String, ClusterConfig> = HashMap::new();
         for (graph_id, records) in &by_graph {
@@ -612,22 +810,19 @@ impl Memory {
     /// Make a staged generation the one in use: journal the change durably
     /// FIRST (the journal is the truth; the head is derived from it), then
     /// switch `current` and drop the generation it replaces.
-    fn commit(&mut self, facts: Vec<Fact>, add: &[Fact], forget: &[String], staged: Option<&Path>) -> Result<(), String> {
-        if !add.is_empty() || !forget.is_empty() {
+    fn commit(&mut self, facts: Vec<Fact>, retired: Vec<Retired>, lines: &[Line], staged: Option<&Path>) -> Result<(), String> {
+        if !lines.is_empty() {
             let path = self.dir.join("journal.jsonl");
             let mut file = fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| io("cannot open", &path, e))?;
             let mut text = String::new();
-            for id in forget {
-                text.push_str(&serde_json::to_string(&Line::Forget { tile_id: id.clone(), at: now() }).unwrap());
-                text.push('\n');
-            }
-            for f in add {
-                text.push_str(&serde_json::to_string(&Line::Fact(f.clone())).unwrap());
+            for line in lines {
+                text.push_str(&serde_json::to_string(line).unwrap());
                 text.push('\n');
             }
             file.write_all(text.as_bytes()).and_then(|_| file.sync_all()).map_err(|e| io("cannot write", &path, e))?;
         }
         self.facts = facts;
+        self.retired = retired;
         let old = self.generation;
         match staged {
             Some(_) => {
@@ -659,6 +854,10 @@ pub struct NewRecord {
     pub description: Option<String>,
     #[serde(default)]
     pub allow_duplicate: bool,
+    /// Make the record although a record of ANOTHER model has its name: the
+    /// caller says they are different things.
+    #[serde(default)]
+    pub separate: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -693,6 +892,26 @@ pub struct FactIn {
     /// record has one parent entry or none.
     #[serde(default)]
     pub under: Option<String>,
+    /// Why this fact replaces what it replaces (`replaces`, `replace`,
+    /// `entry`): kept with the retracted fact and shown with this one.
+    #[serde(default)]
+    pub because: Option<String>,
+}
+
+/// A remembered tile to forget: its id, or its id with the reason.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ForgetIn {
+    Tile(String),
+    Why(ForgetWhy),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetWhy {
+    pub tile: String,
+    #[serde(default)]
+    pub because: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -702,7 +921,14 @@ pub struct RememberRequest {
     pub facts: Vec<FactIn>,
     /// Remembered tiles to forget.
     #[serde(default)]
-    pub forget: Vec<String>,
+    pub forget: Vec<ForgetIn>,
+    /// Why the tiles in `forget` are retracted (one reason for all of them;
+    /// a tile given as `{"tile", "because"}` has its own).
+    #[serde(default)]
+    pub because: Option<String>,
+    /// `list`: page through the RETRACTED facts instead of the live ones.
+    #[serde(default)]
+    pub history: bool,
     #[serde(default)]
     pub dry_run: bool,
     /// Read back what the layer holds instead of writing: one page of facts.
@@ -744,29 +970,69 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
     if !req.facts.is_empty() || !req.forget.is_empty() || req.dry_run {
         return Err("remember: \"list\" reads what is remembered and writes nothing: give it without \"facts\", \"forget\" or \"dry_run\"".into());
     }
+    if req.because.is_some() {
+        return Err("remember: \"because\" gives the reason for a \"forget\"; a \"list\" writes nothing".into());
+    }
     let limit = req.limit.map(|l| l as usize).unwrap_or(LIST_PAGE).clamp(1, MAX_FACTS);
     let offset = req.offset.unwrap_or(0) as usize;
+    let about_of = |f: &Fact| {
+        let mut about = Map::new();
+        about.insert("id".into(), json!(f.resource_id));
+        if let Some(n) = &f.header.name {
+            about.insert("name".into(), json!(n));
+        }
+        about.insert(
+            "model".into(),
+            json!(s.model_index(&f.graph_id).map(|m| s.models[m].name.clone()).unwrap_or_else(|| f.graph_id.clone())),
+        );
+        if f.header.created {
+            about.insert("new_record".into(), json!(true));
+        }
+        Value::Object(about)
+    };
+    if req.history {
+        // The retracted facts, oldest retraction first: what was believed,
+        // what took its place and why. Read from the journal's replay, so a
+        // record that is wholly gone is listed too.
+        let total = mem.retired().len();
+        let page: Vec<Value> = mem
+            .retired()
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|r| {
+                let mut o = r.to_json();
+                o["about"] = about_of(&r.fact);
+                o
+            })
+            .collect();
+        let shown = offset.min(total) + page.len();
+        let mut out = Map::new();
+        out.insert("retracted".into(), Value::Array(page));
+        out.insert("total".into(), json!(total));
+        if total > shown {
+            out.insert("more".into(), json!(total - shown));
+            out.insert("next_offset".into(), json!(shown));
+        }
+        out.insert(
+            "note".into(),
+            json!("facts you remembered and later forgot or replaced, oldest retraction first: history, in no query. \"was\" is what the fact said, \"at\" when it was remembered, \"retracted\" when it was retracted (UTC), \"how\" whether it was replaced (by the fact \"replaced_by\") or forgotten, \"because\" the reason given. Without \"history\" the list is of your live facts."),
+        );
+        if let Some(own) = s.stack.own.filter(|_| s.labelled() || mem.name().is_some()) {
+            out.insert("layer".into(), json!(s.layer_label(own)));
+        }
+        out.insert("source".into(), s.source(false));
+        return Ok(Value::Object(out));
+    }
     let total = mem.told().count();
     let page: Vec<Value> = mem
         .told()
         .skip(offset)
         .take(limit)
         .map(|f| {
-            let mut about = Map::new();
-            about.insert("id".into(), json!(f.resource_id));
-            if let Some(n) = &f.header.name {
-                about.insert("name".into(), json!(n));
-            }
-            about.insert(
-                "model".into(),
-                json!(s.model_index(&f.graph_id).map(|m| s.models[m].name.clone()).unwrap_or_else(|| f.graph_id.clone())),
-            );
-            if f.header.created {
-                about.insert("new_record".into(), json!(true));
-            }
             let mut o = Map::new();
             o.insert("tile".into(), json!(f.tile_id));
-            o.insert("about".into(), Value::Object(about));
+            o.insert("about".into(), about_of(f));
             o.insert("fields".into(), Value::Object(f.shown.clone()));
             if let Some(p) = &f.parent_tile {
                 o.insert("under".into(), json!(p));
@@ -778,6 +1044,7 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
                 o.insert("note".into(), json!(n));
             }
             o.insert("at".into(), json!(iso_utc(f.at)));
+            mem.replaced_into(&mut o, f);
             Value::Object(o)
         })
         .collect();
@@ -785,13 +1052,16 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
     let mut out = Map::new();
     out.insert("facts".into(), Value::Array(page));
     out.insert("total".into(), json!(total));
+    if !mem.retired().is_empty() {
+        out.insert("retracted".into(), json!(mem.retired().len()));
+    }
     if total > shown {
         out.insert("more".into(), json!(total - shown));
         out.insert("next_offset".into(), json!(shown));
     }
     out.insert(
         "note".into(),
-        json!("your own remembered facts only, oldest first (none of the base's). \"tile\" is what \"forget\" and \"replaces\" take; \"at\" is when it was remembered (UTC)."),
+        json!("your own remembered facts only, oldest first (none of the base's). \"tile\" is what \"forget\" and \"replaces\" take; \"at\" is when it was remembered (UTC). \"replaces_earlier\": the fact took the place of that many earlier ones (\"because\": why); \"retracted\": how many facts you have forgotten or replaced in all. \"list\": true with \"history\": true lists those, with what each said and why it went."),
     );
     // Whose facts these are, as every other layer's reader sees them named.
     if let Some(own) = s.stack.own.filter(|_| s.labelled() || mem.name().is_some()) {
@@ -1016,13 +1286,14 @@ pub fn field_list(s: &Session) -> Value {
 
 /// One fact, planned: its tiles, the remembered tiles it replaces, and what
 /// the answer says of it.
-type Planned = (Vec<Fact>, Vec<String>, Value);
+/// The last: whether it replaced something and gave no reason.
+type Planned = (Vec<Fact>, Vec<Forgotten>, Value, bool);
 /// One field group of a fact: `(nodegroup, node id → value, alias → shown)`.
 type Group = (String, Map<String, Value>, Map<String, Value>);
 
 struct Plan {
     facts: Vec<Fact>,
-    forget: Vec<String>,
+    forget: Vec<Forgotten>,
     /// What the answer says of each fact.
     said: Vec<Value>,
 }
@@ -1459,6 +1730,7 @@ impl Target<'_> {
             supersedes: false,
             scaffold: false,
             sortorder: 0,
+            because: None,
         }
     }
 
@@ -1532,6 +1804,8 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     if let (Some(cap), Some(note)) = (cap, &fact.note) {
         cap.check(&format!("{at}.note"), "the note", note, false)?;
     }
+    // Why it replaces what it replaces, if it says.
+    let why = reason(&format!("{at}.because"), fact.because.as_ref())?;
     // The record.
     let (id, m, header, is_new) = match &fact.about {
         About::Record(about) => match crate::scene::subject_of(s, about)? {
@@ -1583,6 +1857,35 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                         "{at}: a {} named '{name}' already exists: {}. Remember facts about it by its id, or pass \"allow_duplicate\": true for another record of that name",
                         s.models[m].name,
                         Value::Array(same)
+                    ));
+                }
+            }
+            // The same name under ANOTHER model: the thing may already be on
+            // file as another kind of thing, and a second record of it there
+            // would be made without a word. `lookup` names only records the
+            // tier lets the caller read, so the refusal reveals nothing more
+            // than `find` would.
+            if !mine && !new.separate {
+                let folded = ros_madair_handlers::text::tokenize(name).join(" ");
+                let mut other: Vec<Value> = lookup(s, &[name.to_string()], None, 5)?
+                    .candidates
+                    .iter()
+                    .filter(|c| c.model != m && c.exact && c.how <= crate::entity::How::Alias)
+                    .map(|c| c.to_json(s))
+                    .collect();
+                // And one made earlier in this same call.
+                let mut seen: HashSet<&str> = HashSet::new();
+                for f in so_far.iter().filter(|f| f.header.created && f.graph_id != s.models[m].graph_id && seen.insert(f.resource_id.as_str())) {
+                    if ros_madair_handlers::text::tokenize(f.header.name.as_deref().unwrap_or_default()).join(" ") == folded {
+                        let model = s.model_index(&f.graph_id).map(|i| s.models[i].name.clone()).unwrap_or_default();
+                        other.push(json!({"id": f.resource_id, "name": f.header.name, "model": model, "in_this_call": true}));
+                    }
+                }
+                if !other.is_empty() {
+                    return Err(format!(
+                        "{at}: '{name}' is already the name of a record of ANOTHER model: {}. If that is the thing you mean, do not make a second record of it: remember facts about the existing one by its id (it stays the kind of record it is; if it was filed as the wrong kind, say so in a fact or a note on it). If this {} is a DIFFERENT thing that shares the name, pass \"separate\": true beside \"model\" and \"name\". Nothing was written",
+                        Value::Array(other),
+                        s.models[m].name
                     ));
                 }
             }
@@ -1735,10 +2038,13 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     };
     groups.sort_by_key(|g| depth(&g.0));
     // Tiles, and what each does to what is already there.
-    let mut forget: Vec<String> = Vec::new();
+    let mut forget: Vec<Forgotten> = Vec::new();
     let mut made: Vec<Fact> = Vec::new();
     let mut tiles = Vec::new();
     let mut change_applied = false;
+    // Whether any tile of this fact took the place of something: an earlier
+    // fact of the layer's own, or a value of a lower layer.
+    let mut replaced_any = false;
     for (ng, data, shown) in groups {
         let (single, parent_ng) = target.shape(&ng);
         let seen = seen_now(&made);
@@ -1778,6 +2084,7 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         let mut stands_in: Option<String> = None;
         let mut supersedes = false;
         let mut sortorder = 0;
+        let mut replaces_here = false;
         let tile_id = match hit.filter(|_| !single) {
             // An entry of a list-valued group is CHANGED: the fields not set
             // here are kept as the entry has them.
@@ -1787,7 +2094,8 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     // One of the layer's own: forgotten in favour of this.
                     let new_id = mem.tile_id(&id, &ng, parent.as_deref(), Some(&data));
                     if new_id != old.id {
-                        forget.push(old.id.clone());
+                        replaces_here = true;
+                        forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: Some(new_id.clone()) });
                         // What was remembered under it moves with it.
                         for child in mem.facts.iter().chain(so_far.iter()).filter(|f| f.parent_tile.as_deref() == Some(old.id.as_str())) {
                             made.push(Fact { parent_tile: Some(new_id.clone()), ..child.clone() });
@@ -1800,6 +2108,7 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     // tile of that id below it), and the group's other
                     // entries are untouched.
                     supersedes = true;
+                    replaces_here = true;
                     sortorder = old.sortorder;
                     stands_in = Some(format!(
                         "the base's entry {}: yours is seen in its place, in your view only; forget this tile and the base's is back",
@@ -1825,8 +2134,9 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                         (o, b) => format!("'{names}' holds a list: your {o} earlier entr{} here {} replaced (see \"replaced\"); the base's {b} cannot be retracted and still stand{} beside yours", if o == 1 { "y" } else { "ies" }, if o == 1 { "was" } else { "were" }, if b == 1 { "s" } else { "" }),
                     });
                     for t in own {
-                        if !forget.contains(&t) {
-                            forget.push(t);
+                        if !forget.iter().any(|f| f.tile_id == t) {
+                            replaces_here = true;
+                            forget.push(Forgotten { tile_id: t, because: why.clone(), replaced_by: Some(tile_id.clone()) });
                         }
                     }
                 }
@@ -1844,12 +2154,14 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                         // now, so that correcting one does not blank the rest.
                         Some(old) => {
                             carry(&old.data, &mut data, None, &mut carried);
+                            // Said again exactly as it stands, it replaces nothing.
+                            replaces_here = old.data != data;
                             // One of the layer's own under ANOTHER id (it was
                             // moved here with a parent entry that changed):
                             // nothing merges two tiles of one layer, so the
                             // old one is forgotten.
-                            if old.own && !old.supersedes && old.id != tile_id && !forget.contains(&old.id) {
-                                forget.push(old.id.clone());
+                            if old.own && !old.supersedes && old.id != tile_id && !forget.iter().any(|f| f.tile_id == old.id) {
+                                forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: Some(tile_id.clone()) });
                             }
                         }
                         None if fact.replace => replace_said = Some(format!("nothing to replace: '{names}' had no value on this record")),
@@ -1864,7 +2176,7 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         // out of it, so a record's geometry is replaced, not added to.
         let geometry = model.fields.iter().find(|f| f.nodegroup.as_deref() == Some(ng.as_str()) && f.datatype == "geojson-feature-collection" && data.contains_key(&f.node_id));
         if let (Some(field), false) = (geometry, single) {
-            let others: Vec<&Seen> = seen.iter().filter(|t| t.nodegroup == ng && t.id != tile_id && !forget.contains(&t.id)).collect();
+            let others: Vec<&Seen> = seen.iter().filter(|t| t.nodegroup == ng && t.id != tile_id && !forget.iter().any(|f| f.tile_id == t.id)).collect();
             if !others.is_empty() {
                 return Err(format!(
                     "{at}: '{}' holds a list and this record already has {} entr{} of it; a second geometry cannot be added beside the first (only one footprint per record is indexed for the map grid). Change the one there: give \"replaces\": TILE_ID. {} there: {}. Nothing was written",
@@ -1896,13 +2208,22 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         let mut planned = target.fact(tile_id, &ng, parent, data, shown);
         planned.supersedes = supersedes;
         planned.sortorder = sortorder;
+        if replaces_here {
+            replaced_any = true;
+            planned.because = why.clone();
+        }
         made.push(planned);
     }
     if let (Some(old), false) = (&changed, change_applied) {
         if fact.replaces.is_some() && old.own && !old.supersedes {
             // As it always was: a remembered fact of another field group is
             // forgotten in favour of this one.
-            forget.push(old.id.clone());
+            let stated: Vec<String> = tiles.iter().filter_map(|t| t["tile"].as_str().map(String::from)).collect();
+            forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: stated.first().cloned() });
+            replaced_any = true;
+            for f in made.iter_mut().filter(|f| !f.scaffold && stated.contains(&f.tile_id)) {
+                f.because = why.clone();
+            }
         } else {
             return Err(format!(
                 "{at}: the entry to change is one of '{}', and \"set\" names no field of that group. Nothing was written",
@@ -1929,9 +2250,19 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     }
     said.insert("tiles".into(), Value::Array(tiles));
     if !forget.is_empty() {
-        said.insert("replaced".into(), json!(forget));
+        said.insert("replaced".into(), json!(forget.iter().map(|f| f.tile_id.as_str()).collect::<Vec<_>>()));
     }
-    Ok(Some((made, forget, Value::Object(said))))
+    match (&why, replaced_any) {
+        (Some(w), true) => {
+            said.insert("because".into(), json!(w));
+        }
+        // An instruction is honoured or flagged, never dropped.
+        (Some(_), false) => {
+            said.insert("because".into(), json!("NOT kept: this fact replaces nothing, so there is nothing to give a reason for (where you learnt it goes in \"note\")"));
+        }
+        (None, _) => {}
+    }
+    Ok(Some((made, forget, Value::Object(said), replaced_any && why.is_none())))
 }
 
 /// The `remember` tool.
@@ -1958,21 +2289,34 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         let mem = s.memory.as_ref().unwrap();
         let mut resolver = Resolver::new(s);
         let mut plan = Plan { facts: Vec::new(), forget: Vec::new(), said: Vec::new() };
-        for id in &req.forget {
+        // Why the tiles in "forget" go: one reason for the call, or one per tile.
+        let call_why = reason("because", req.because.as_ref())?;
+        if call_why.is_some() && req.forget.is_empty() {
+            return Err("remember: \"because\" beside \"forget\" says why those facts are retracted, and this call forgets nothing. The reason for a fact that REPLACES another goes in that fact (facts[n].because). Nothing was written".into());
+        }
+        // Retractions that came without a reason: said in the answer.
+        let mut unreasoned = 0usize;
+        for (n, item) in req.forget.iter().enumerate() {
+            let (id, because) = match item {
+                ForgetIn::Tile(id) => (id, call_why.clone()),
+                ForgetIn::Why(w) => (&w.tile, reason(&format!("forget[{n}].because"), w.because.as_ref())?.or_else(|| call_why.clone())),
+            };
             if !mem.facts.iter().any(|f| f.tile_id == *id) {
                 return Err(format!(
                     "forget: {id} is not a remembered fact. Only what was remembered here can be forgotten; a fact of the base cannot be retracted (remember a correcting note instead). Nothing was written"
                 ));
             }
-            plan.forget.push(id.clone());
+            unreasoned += because.is_none() as usize;
+            plan.forget.push(Forgotten { tile_id: id.clone(), because, replaced_by: None });
         }
         let mut pending = false;
         for (i, fact) in req.facts.iter().enumerate() {
             match plan_fact(s, mem, i, fact, &mut resolver, &plan.facts)? {
-                Some((facts, forget, said)) => {
+                Some((facts, forget, said, no_reason)) => {
                     plan.facts.extend(facts);
                     plan.forget.extend(forget);
                     plan.said.push(said);
+                    unreasoned += no_reason as usize;
                 }
                 None => pending = true,
             }
@@ -1984,19 +2328,42 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         }
         // Forgetting an entry forgets what was remembered beneath it.
         let kept: HashSet<&str> = plan.facts.iter().map(|f| f.tile_id.as_str()).collect();
-        let all = mem.with_children(&plan.forget, &kept);
-        let beneath: Vec<String> = all.iter().filter(|id| !plan.forget.contains(id)).cloned().collect();
+        let named: Vec<String> = plan.forget.iter().map(|f| f.tile_id.clone()).collect();
+        let all = mem.with_children(&named, &kept);
+        let beneath: Vec<String> = all.iter().filter(|id| !named.contains(id)).cloned().collect();
         drop(kept);
-        plan.forget = all;
-        (plan, resolver.log, beneath)
+        let mut full: Vec<Forgotten> = Vec::new();
+        for id in &all {
+            let mut asked = plan.forget.iter().filter(|f| f.tile_id == *id);
+            // Named twice (forgotten and replaced in one call): the replacement is the fuller word.
+            let picked = asked.clone().find(|f| f.replaced_by.is_some()).or_else(|| asked.next()).cloned();
+            full.push(picked.unwrap_or_else(|| {
+                // It sat under an entry that goes: it goes for that entry's reason.
+                let parent = mem.facts.iter().find(|f| f.tile_id == *id).and_then(|f| f.parent_tile.clone());
+                let because = parent.and_then(|p| full.iter().find(|f| f.tile_id == p)).and_then(|f| f.because.clone());
+                Forgotten { tile_id: id.clone(), because, replaced_by: None }
+            }));
+        }
+        plan.forget = full;
+        (plan, resolver.log, beneath, unreasoned)
     };
-    let (plan, log, beneath) = plan;
+    let (plan, log, beneath, unreasoned) = plan;
     let mut out = Map::new();
     if !plan.said.is_empty() {
         out.insert("remembered".into(), Value::Array(plan.said));
     }
     if !plan.forget.is_empty() {
-        out.insert("forgotten".into(), json!(plan.forget));
+        out.insert("forgotten".into(), json!(plan.forget.iter().map(|f| f.tile_id.as_str()).collect::<Vec<_>>()));
+    }
+    if unreasoned > 0 {
+        out.insert(
+            "no_reason".into(),
+            json!(format!(
+                "{unreasoned} fact{} here {} retracted or replaced without a \"because\". What was believed before is kept as history (`remember` {{\"list\": true, \"history\": true}}), but not WHY it changed. Next time say why in a sentence: \"because\" beside \"forget\", or inside the fact that replaces.",
+                if unreasoned == 1 { "" } else { "s" },
+                if unreasoned == 1 { "was" } else { "were" }
+            )),
+        );
     }
     if !beneath.is_empty() {
         out.insert("forgotten_beneath".into(), json!(format!("{} of those sat under an entry that was forgotten and went with it", beneath.len())));
@@ -2025,7 +2392,7 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
     out.insert("memory".into(), m);
     out.insert(
         "note".into(),
-        json!("remembered facts are yours, not the base's: reads mark them \"remembered\". `forget` takes the tile ids above; a fact of the base cannot be retracted."),
+        json!("remembered facts are yours, not the base's: reads mark them \"remembered\". `forget` takes the tile ids above (say why with \"because\"); a fact of the base cannot be retracted."),
     );
     out.insert("source".into(), s.source(false));
     Ok(Value::Object(out))
@@ -2106,7 +2473,7 @@ impl Session {
     /// unsigned overlay under a strict policy, a key that is not among the
     /// pinned signers) nothing is written and the session is as it was.
     /// Returns the cost and the milliseconds the reopen took.
-    pub(crate) fn write_memory(&mut self, add: Vec<Fact>, forget: &[String]) -> Result<(WriteCost, f64), String> {
+    pub(crate) fn write_memory(&mut self, add: Vec<Fact>, forget: &[Forgotten]) -> Result<(WriteCost, f64), String> {
         let graphs: HashMap<String, Value> = self
             .models
             .iter()
@@ -2116,7 +2483,8 @@ impl Session {
             .collect();
         let base_uri = self.base_uri().unwrap_or_else(|| BASE_URI.to_string());
         let mem = self.memory.as_ref().ok_or("no memory directory")?;
-        let facts = mem.after(&add, forget);
+        let lines = Memory::lines(&add, forget);
+        let (facts, retired) = mem.after(&lines);
         // The concept each stored label value id stands for: the overlay
         // carries no vocabulary, so the emitter is told (see `stage`).
         let mut value_concepts: BTreeMap<String, String> = BTreeMap::new();
@@ -2138,7 +2506,7 @@ impl Session {
                 }
             }
         }
-        let (staged, cost) = mem.stage(&facts, &graphs, &self.languages, &base_uri, &value_concepts)?;
+        let (staged, cost) = mem.stage(&facts, &retired, &graphs, &self.languages, &base_uri, &value_concepts)?;
         let started = Instant::now();
         let reader = match self.open_with(staged.as_deref()) {
             Ok(r) => r,
@@ -2147,7 +2515,7 @@ impl Session {
                 return Err(format!("{e}. NOTHING WAS WRITTEN"));
             }
         };
-        self.memory.as_mut().unwrap().commit(facts, &add, forget, staged.as_deref())?;
+        self.memory.as_mut().unwrap().commit(facts, retired, &lines, staged.as_deref())?;
         self.install(reader, staged.as_deref());
         Ok((cost, started.elapsed().as_secs_f64() * 1e3))
     }

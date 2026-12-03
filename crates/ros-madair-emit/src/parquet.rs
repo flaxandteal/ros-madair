@@ -2769,8 +2769,9 @@ fn emit_parquet_staged(
     }
     // What a remembered layer says of its own facts (`memory_facts.parquet`):
     // written only when the data directory carries the input, from the tiles
-    // still staged. A `*.parquet` in `out`, so the manifest below lists it.
-    crate::facts::emit_step(&stage.conn, data_dir, out)?;
+    // still staged (and, with no tier, the retracted facts it lists as
+    // history). A `*.parquet` in `out`, so the manifest below lists it.
+    crate::facts::emit_step(&stage.conn, data_dir, out, tier.is_some())?;
     // Close the stage before the caller removes its directory.
     drop(stage);
     let _ = fs::remove_dir_all(scratch);

@@ -115,7 +115,9 @@ const MEMORY_INSTRUCTIONS: &str = "\n\
 This server also REMEMBERS: `remember` records a fact you have learnt (a value of a field of an existing \
 record, or a new record) in your own layer over the knowledge base. What you remember is yours, not the \
 base's: every answer marks it \"remembered\", so tell what you were told from what is established. You can \
-forget or replace your own facts; you cannot retract a fact of the base. It writes text, numbers, true/false, \
+forget or replace your own facts; you cannot retract a fact of the base. When you find you filed something \
+wrongly, replace or forget the earlier fact and say WHY in a sentence (\"because\"): it is kept as history with \
+your reason, for you in a later conversation and for whoever reads your layer. It writes text, numbers, true/false, \
 dates, vocabulary terms (a field's kind, status or type: store those as the TERM, not as prose in a description), \
 links to records, and geometry (GeoJSON). Where a record holds several entries of one group of fields (an NPC's \
 ties, each with a person and a kind), you can add an entry or CHANGE one: name the entry by what it says \
@@ -134,10 +136,16 @@ there mean that layer's owner). Whatever carries no mark is published. A result,
 entry a memory layer supplies is marked \"remembered\" with the \"layer\" it is from (\"layers\" when several). \
 \"also_new_in\" on a candidate or record: other layers separately made a record of the same name, probably the same \
 thing recorded in parallel, so read them together and do not count them twice. In `get` and `scene`, \
-\"remembered\".\"facts\" gives a remembered value's \"note\" (often where its writer learnt it) and, where values \
-compete, \"at\" (when it was remembered, UTC): of several copies of one thing, the newest is usually the current one. \
+\"remembered\".\"facts\" gives a remembered value's \"note\" (often where its writer learnt it) and \"at\" (when it \
+was remembered, UTC): of several copies of one thing, the newest is usually the current one. \"replaces_earlier\" on \
+a fact: its writer retracted that many earlier facts in its favour (\"because\": the reason given); pass \
+\"history\": true to `get` or `scene` to read what was believed before (\"remembered\".\"history\"). \
 \"not_shown\" names layers that hold a value for a field which is not shown, because a single-valued field shows \
 one value (the topmost layer's): the value shown may then not be the newest.";
+
+/// What `get` and `scene` add to their descriptions where a memory layer is
+/// read (the server's own, or one given with `--layer`).
+const HISTORY_NOTE: &str = " A remembered fact that took the place of earlier ones says \"replaces_earlier\" (how many) and \"because\" (the reason its writer gave). \"history\": true adds \"remembered\".\"history\": the facts that were forgotten or replaced, oldest first, each with what it said (\"was\"), when it was remembered (\"at\") and \"retracted\", \"how\" (replaced or forgotten) and \"because\". They are history: no query, facet or `find` matches them.";
 
 /// And when `overview` carries the field list (`--memory-fields`, on unless
 /// turned off).
@@ -197,7 +205,7 @@ pub fn tool_list_for(session: &Session) -> Value {
         // Said where the answers are read, as well as once in the instructions.
         for tool in list["tools"].as_array_mut().unwrap() {
             let note = match tool["name"].as_str() {
-                Some("get") | Some("scene") => " In a stack with memory layers, \"remembered\" says what a memory layer supplied and from which \"layer\", with the writer's \"note\" and, where values compete, \"at\" (when it was remembered); \"not_shown\" names layers whose value for a field a higher layer's value hides.",
+                Some("get") | Some("scene") => " In a stack with memory layers, \"remembered\" says what a memory layer supplied and from which \"layer\", with the writer's \"note\" and \"at\" (when it was remembered); \"not_shown\" names layers whose value for a field a higher layer's value hides.",
                 Some("find") => " A candidate from a memory layer is marked \"remembered\" with its \"layer\"; \"also_new_in\" names other layers that made a record of the same name.",
                 Some("query") => " A result from a memory layer is marked \"remembered\" with its \"layer\"; an unmarked result is published.",
                 Some("overview") => " Lists the layers with label, signer, trust and kind (published or remembered).",
@@ -207,22 +215,36 @@ pub fn tool_list_for(session: &Session) -> Value {
             tool["description"] = json!(text);
         }
     }
+    if session.memory.is_some() || session.labelled() {
+        // Where a memory layer is read, its retracted facts can be asked for.
+        for tool in list["tools"].as_array_mut().unwrap() {
+            if !matches!(tool["name"].as_str(), Some("get") | Some("scene")) {
+                continue;
+            }
+            let text = format!("{}{HISTORY_NOTE}", tool["description"].as_str().unwrap_or_default());
+            tool["description"] = json!(text);
+            tool["inputSchema"]["properties"]["history"] = json!({"type": "boolean", "description": "Also list the remembered facts that were later forgotten or replaced, with when and why."});
+        }
+    }
     if session.memory.is_some() {
         let tools = list["tools"].as_array_mut().unwrap();
         tools.push(json!({
             "name": "remember",
-            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}; a list of them where the field holds several), for a link field a record id or exact name (or a list), or for a geometry field a GeoJSON Geometry, Feature or FeatureCollection (positions are [longitude, latitude]; polygon rings must be closed). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted (a term that is not in the field's vocabulary is refused, naming the nearest terms it has; a malformed geometry is refused, saying where); if a name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A field that holds a list gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. On a field that holds a list, \"replace\": true replaces your OWN earlier entries of it on that record, never the base's; the answer says under \"replace\" what it did. ENTRIES: fields that `browse` shows under one group (GROUP.FIELD) make one entry when set together, and a record may hold several entries. To CHANGE one entry and leave the others, name it: \"entry\": {{FIELD: the value it has now}} (it must match exactly one entry; a refusal lists the entries with their tile ids) or \"replaces\": TILE_ID; \"set\" then gives only what changes and the entry's other fields are kept. Changing an entry of the base puts yours in its place in your view (\"stands_in_for\"); forgetting yours brings the base's back. A field of a group NESTED under another group is written under one entry of that group: the only one the record has, the one \"entry\" names, the one \"under\": TILE_ID names, or a new one (\"under\": \"new\", or automatically when the record has none). \"note\" keeps where you learnt it: it is stored in your layer with the fact and the time, and whoever reads your layer sees both (it is not searchable). To drop facts give \"forget\": [TILE_ID, …] (what was remembered under a forgotten entry goes with it). Only your own facts can be forgotten: an entry of the base can be changed in your view but not removed. \"dry_run\": true checks without writing. \"list\": true writes nothing and lists what you have remembered, oldest first (tile id, record, fields, note, when), \"limit\" / \"offset\" paging it. At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Every read marks what came from here \"remembered\": a record or result as \"record\" (it exists only because you remembered it) or \"facts\" (a base record carrying facts of yours; `get` and `scene` list them with their tile ids, and with \"at\", when each was remembered, where two of your facts give the same field), a link target as \"link\" or \"record\", a timeline entry as true.", MAX = crate::memory::MAX_FACTS),
+            "description": format!("Record facts you have learnt, in YOUR memory layer over the knowledge base (the base itself is never changed). Each fact: \"about\" (a record id; or a name, taken only if `find` calls it unique; or {{\"new\": {{\"model\": MODEL, \"name\": \"…\", \"description\"?: \"…\"}}}} for a record that does not exist yet) and \"set\": {{FIELD: VALUE, …}} (field aliases as `browse` lists them). A value is a string, a number, true/false, a date (YYYY, YYYY-MM, YYYY-MM-DD) as a string, a vocabulary term (id, label or {{\"guess\": …}}; a list of them where the field holds several), for a link field a record id or exact name (or a list), or for a geometry field a GeoJSON Geometry, Feature or FeatureCollection (positions are [longitude, latitude]; polygon rings must be closed). Everything is checked first against the models and vocabularies and anything wrong is REFUSED with the reason, never adjusted (a term that is not in the field's vocabulary is refused, naming the nearest terms it has; a malformed geometry is refused, saying where); if a name is ambiguous the answer is \"needs_choice\" and nothing at all is written. A field that holds a list gains the value beside what is there. A single-valued field that already has a value needs \"replace\": true, and your value then stands in for the base's in your view only. On a field that holds a list, \"replace\": true replaces your OWN earlier entries of it on that record, never the base's; the answer says under \"replace\" what it did. ENTRIES: fields that `browse` shows under one group (GROUP.FIELD) make one entry when set together, and a record may hold several entries. To CHANGE one entry and leave the others, name it: \"entry\": {{FIELD: the value it has now}} (it must match exactly one entry; a refusal lists the entries with their tile ids) or \"replaces\": TILE_ID; \"set\" then gives only what changes and the entry's other fields are kept. Changing an entry of the base puts yours in its place in your view (\"stands_in_for\"); forgetting yours brings the base's back. A field of a group NESTED under another group is written under one entry of that group: the only one the record has, the one \"entry\" names, the one \"under\": TILE_ID names, or a new one (\"under\": \"new\", or automatically when the record has none). \"note\" keeps where you learnt it: it is stored in your layer with the fact and the time, and whoever reads your layer sees both (it is not searchable). To drop facts give \"forget\": [TILE_ID, …] (what was remembered under a forgotten entry goes with it). Only your own facts can be forgotten: an entry of the base can be changed in your view but not removed. SAY WHY: when you forget a fact or replace one (\"replaces\", \"replace\", \"entry\"), give \"because\": one sentence on why the earlier fact was wrong (at most {BECAUSE} characters), beside \"forget\" for the facts forgotten, or inside the fact that replaces. The retracted fact is not erased: it leaves every query, `find` and `scene`, and is kept as history with your reason, for you later and for whoever reads your layer; a fact that replaced another is marked \"replaces_earlier\" with its \"because\". The answer says \"no_reason\" when you gave none. A NEW record whose name a record of ANOTHER model already has is refused, showing that record: use it if it is the same thing, or pass \"separate\": true in \"new\" if yours is a different thing of the same name. \"dry_run\": true checks without writing. \"list\": true writes nothing and lists what you have remembered, oldest first (tile id, record, fields, note, when), \"limit\" / \"offset\" paging it; with \"history\": true it lists instead what you have forgotten or replaced (what each said, when, why). At most {MAX} facts per call; each call rewrites your layer, so send related facts together. Every read marks what came from here \"remembered\": a record or result as \"record\" (it exists only because you remembered it) or \"facts\" (a base record carrying facts of yours; `get` and `scene` list them with their tile ids and \"at\", when each was remembered), a link target as \"link\" or \"record\", a timeline entry as true.", MAX = crate::memory::MAX_FACTS, BECAUSE = crate::memory::BECAUSE_CHARS),
             "inputSchema": {"type": "object", "properties": {
                 "facts": {"type": "array", "items": {"type": "object", "properties": {
-                    "about": {"description": "A record id or unique name, or {\"new\": {\"model\", \"name\", \"description\"?, \"allow_duplicate\"?}}."},
+                    "about": {"description": "A record id or unique name, or {\"new\": {\"model\", \"name\", \"description\"?, \"allow_duplicate\"?, \"separate\"?}}. \"allow_duplicate\": another record of that model has the name; \"separate\": a record of ANOTHER model has it and yours is a different thing."},
                     "set": {"type": "object", "description": "Field alias → value: a string, number, boolean, date string, vocabulary term (or a list), record id or name (or a list), or a GeoJSON object for a geometry field."},
                     "note": {"type": "string", "description": "Where or from whom you learnt it."},
                     "replace": {"type": "boolean", "description": "Override a single-valued field's value in your view; on a list field, replace your own earlier entries."},
                     "replaces": {"type": "string", "description": "The tile id of the entry this fact changes: an earlier remembered fact (it is forgotten) or an entry of the base (yours stands in for it). The entry's other fields are kept."},
                     "entry": {"type": "object", "description": "The entry this fact changes, named by what it says now: field alias → value, matching exactly one entry of that field group on the record. With a field nested under that group in \"set\", the entry to write under."},
-                    "under": {"type": "string", "description": "For a nested field: the tile id of the parent entry to write under, or \"new\" for a new one. Not needed when the record has one such entry or none."}
+                    "under": {"type": "string", "description": "For a nested field: the tile id of the parent entry to write under, or \"new\" for a new one. Not needed when the record has one such entry or none."},
+                    "because": {"type": "string", "description": "When this fact replaces another (\"replaces\", \"replace\", \"entry\"): why the earlier one was wrong, in a sentence. Kept with the retracted fact and shown with this one."}
                 }, "required": ["about", "set"], "additionalProperties": false}},
-                "forget": {"type": "array", "items": {"type": "string"}, "description": "Tile ids of remembered facts to drop."},
+                "forget": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"tile": {"type": "string"}, "because": {"type": "string"}}, "required": ["tile"], "additionalProperties": false}]}, "description": "Tile ids of remembered facts to retract; or {\"tile\", \"because\"} to give one of them its own reason."},
+                "because": {"type": "string", "description": "Why the facts in \"forget\" are retracted, in a sentence. Kept with them as history."},
+                "history": {"type": "boolean", "description": "\"list\": list the facts you have forgotten or replaced instead of the live ones."},
                 "dry_run": {"type": "boolean"},
                 "list": {"type": "boolean", "description": "List what is remembered instead of writing."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": crate::memory::MAX_FACTS, "description": format!("\"list\": facts per page (default {}).", crate::memory::LIST_PAGE)},
@@ -1478,7 +1500,7 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     let Some((graph_id, _, name, description)) = entries.get(&id) else {
         return Err(format!("no record with id '{given}' in these layers"));
     };
-    let req = &GetRequest { id, fields: req.fields.clone() };
+    let req = &GetRequest { id, fields: req.fields.clone(), history: req.history };
     let Some(m) = s.model_index(graph_id) else {
         return Err(format!(
             "record '{}' belongs to model {graph_id}, whose graph the server was not given",
@@ -1569,7 +1591,7 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     if !wanted.is_empty() {
         out.insert("fields".into(), json!(wanted));
     }
-    if let Some(r) = s.remembered_json(&req.id, model, &visible) {
+    if let Some(r) = s.remembered_json(&req.id, model, &visible, req.history) {
         out.insert("remembered".into(), r);
     }
     log_json(&resolver.log, &mut out);

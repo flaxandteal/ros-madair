@@ -148,7 +148,11 @@ fn a_remembered_link_sits_beside_the_base_links_and_is_marked_everywhere() {
     for p in [person(2), person(4), person(3)] {
         assert!(people.contains(&p), "{g}");
     }
-    assert_eq!(g["remembered"], json!({"facts": [{"tile": tile, "fields": {"participants": {"id": person(3), "name": "Maera Tolland"}}, "note": "Ysolde said so"}]}), "{g}");
+    // Every remembered fact says when it was remembered (UTC).
+    let mut marked = g["remembered"].clone();
+    let at = marked["facts"][0].as_object_mut().unwrap().remove("at").unwrap_or_default();
+    assert!(at.as_str().is_some_and(|t| t.len() == 20 && t.ends_with('Z')), "{g}");
+    assert_eq!(marked, json!({"facts": [{"tile": tile, "fields": {"participants": {"id": person(3), "name": "Maera Tolland"}}, "note": "Ysolde said so"}]}), "{g}");
     // `scene`, from both ends: the link is marked on the event and on Maera.
     let sc = ok(&s, "scene", json!({"about": [event(1)]}));
     let to = group(&sc["entities"][0], "links", "participants")["to"].as_array().unwrap();

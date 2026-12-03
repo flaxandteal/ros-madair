@@ -334,6 +334,10 @@ pub struct GetRequest {
     pub id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<FieldSlot>,
+    /// Also list what the remembered layers RETRACTED on the record
+    /// (`remembered.history`). Absent: [`crate::stack::HISTORY_BY_DEFAULT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<bool>,
 }
 
 #[cfg(test)]

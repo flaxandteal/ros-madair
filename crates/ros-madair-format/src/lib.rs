@@ -185,29 +185,47 @@ pub const CONCEPT_LABELS_FILE: &str = "concept_labels.parquet";
 
 /// `memory_facts.parquet`: what a REMEMBERED layer says about its own facts
 /// besides their values: one row per remembered tile, with the time it was
-/// remembered and the note its writer gave (where they learnt it).
+/// remembered and the note its writer gave (where they learnt it); and one
+/// row per RETRACTED fact (a fact the layer once held and has since forgotten
+/// or replaced), with what it said, when it was retracted and why.
 ///
 /// | column | type | |
 /// |---|---|---|
 /// | `resource_id` | VARCHAR | the record the fact is about |
-/// | `tile_id` | VARCHAR | the tile, as `tiles_*.parquet` has it |
-/// | `nodegroup_id` | VARCHAR | the tile's field group, copied from the tile |
+/// | `tile_id` | VARCHAR | the tile, as `tiles_*.parquet` has it (a retracted row: the id it had) |
+/// | `nodegroup_id` | VARCHAR | the tile's field group (a live row: copied from the tile) |
 /// | `remembered_at` | BIGINT | seconds since 1970 (UTC) when it was remembered |
 /// | `note` | VARCHAR, NULL | the writer's note; free text |
 /// | `new_record` | BOOLEAN | the record exists only because this layer made it |
 /// | `stands_in` | BOOLEAN | the tile carries the id of a lower layer's tile and stands in for it |
+/// | `because` | VARCHAR, NULL | a live row: why it replaced what it replaced; a retracted row: why it was retracted. Free text |
+/// | `retracted_at` | BIGINT, NULL | NULL = a live row. Else seconds since 1970 (UTC) when the fact was retracted |
+/// | `replaced_by` | VARCHAR, NULL | retracted rows: the tile id of the fact that took its place; NULL = forgotten outright |
+/// | `graph_id` | VARCHAR, NULL | retracted rows: the record's model (the head may no longer hold the record) |
+/// | `was` | VARCHAR, NULL | retracted rows: the tile's data when it was retracted (node id → value), JSON text |
+/// | `seq` | BIGINT, NULL | retracted rows: its place in the layer's order of retraction, from 0 (times are whole seconds and can tie) |
 ///
-/// Sorted by `(resource_id, tile_id)`. OPTIONAL and additive: written only
+/// Sorted by `(resource_id, tile_id, seq NULLS FIRST)`. A retracted
+/// row has NO tile in the head: it is history, in no index, and no query,
+/// facet or text search meets it. A `(resource_id, tile_id)` may have one live
+/// row and several retracted ones (a single-valued field keeps its tile id
+/// when its value is replaced). The last six columns were added on
+/// 2026-12-03 (the store was unreleased); a store without them reads as one
+/// with no reasons and no history.
+///
+/// OPTIONAL and additive: written only
 /// when the emit's data directory carries a `memory_facts.json` (the MCP
-/// `remember` tool writes one), holding rows only for tiles the head itself
-/// holds; a head without the file reads exactly as before, and a base head
+/// `remember` tool writes one), holding live rows only for tiles the head
+/// itself holds, and retracted rows only when the emit applies no tier; a head
+/// without the file reads exactly as before, and a base head
 /// never has one. It is a `*.parquet` in the head directory, so the manifest
 /// lists and hashes it and the signed `snapshot_id` covers it like every other
 /// store. No reader opens it by a glob (`tiles_*`, `text_*`, …), so a reader
 /// built before it existed ignores it. Its presence is also what marks a
 /// layer as REMEMBERED rather than published. No `FORMAT_VERSION` bump.
 ///
-/// Not indexed: a note is not in the text index and no query matches on it.
+/// Not indexed: a note or a reason is not in the text index and no query
+/// matches on it.
 pub const MEMORY_FACTS_FILE: &str = "memory_facts.parquet";
 
 /// The `kind` values of [`CONCEPT_LABELS_FILE`], in sort order: the collection's

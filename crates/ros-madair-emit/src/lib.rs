@@ -112,7 +112,8 @@
 //!
 //! Remembered-layer input: an optional `memory_facts.json` in the data
 //! directory becomes `memory_facts.parquet` in the head (when each remembered
-//! tile was remembered, and its writer's note); see the `facts` module and
+//! tile was remembered, its writer's note, and the facts the layer has
+//! retracted, with why); see the `facts` module and
 //! [`ros_madair_format::MEMORY_FACTS_FILE`]. Additive: no FORMAT_VERSION bump,
 //! and a data directory without the input emits byte-for-byte as before.
 //!

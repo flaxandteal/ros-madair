@@ -8,7 +8,10 @@
 //!   head's `FORMAT_VERSION` is what it was;
 //! - a row is written only for a tile the head holds: not for a tile the input
 //!   does not have, and not for one a tier cut;
-//! - an input of another shape fails the emit.
+//! - an input of another shape fails the emit;
+//! - retracted facts are written as history rows (what each said, when and
+//!   why it went), beside the live rows and in no other file of the head, and
+//!   not at all when the emit applies a tier.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -193,4 +196,75 @@ fn a_tier_cuts_the_note_with_the_tile_and_a_wrong_shape_fails() {
     write_input(&bad, Some(json!({"fact": []})));
     let e = emit(&bad, &scratch("bad-out"), None).unwrap_err();
     assert!(e.contains("memory_facts.json") && e.contains("fact"), "{e}");
+}
+
+/// `(tile, was, retracted_at, because, replaced_by, graph, seq)` of the retracted rows, in order of retraction.
+type Gone = (String, Option<String>, i64, Option<String>, Option<String>, Option<String>, i64);
+
+fn retracted(out: &Path) -> Vec<Gone> {
+    let conn = Connection::open_in_memory().unwrap();
+    let sql = format!(
+        "SELECT tile_id, was, retracted_at, because, replaced_by, graph_id, seq FROM read_parquet('{}') WHERE retracted_at IS NOT NULL ORDER BY seq",
+        out.join(ros_madair_emit::MEMORY_FACTS_FILE).display()
+    );
+    let mut stmt = conn.prepare(&sql).unwrap();
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap();
+    rows.map(|r| r.unwrap()).collect()
+}
+
+#[test]
+fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_drops_them() {
+    let gone = "d6900000-0000-4000-8000-000000000001";
+    let mut input = facts();
+    input["facts"][2]["because"] = json!("recounted");
+    input["retracted"] = json!([
+        // A fact no tile of the head holds any more, forgotten outright.
+        {"tile": gone, "resource": R2, "graph": GRAPH, "nodegroup": NG_B, "at": 50, "note": "a rumour",
+         "retracted_at": 60, "because": "it was the inn's sign", "data": {N_B: 4242}},
+        // An earlier value of a tile that is still live, replaced in the same second.
+        {"tile": tile_id(R1, 1), "resource": R1, "graph": GRAPH, "nodegroup": NG_A, "at": 90,
+         "retracted_at": 60, "replaced_by": tile_id(R1, 1), "data": {N_A: 3}},
+    ]);
+    let dir = scratch("gone-in");
+    write_input(&dir, Some(input.clone()));
+    let out = scratch("gone-out");
+    emit(&dir, &out, None).unwrap();
+    // The live rows are what they were, with the reason of the one that has one.
+    let live = store(&out);
+    assert_eq!(live.len(), 5, "three live rows and two retracted: {live:?}");
+    assert_eq!(
+        retracted(&out),
+        [
+            (gone.to_string(), Some(json!({N_B: 4242}).to_string()), 60, Some("it was the inn's sign".to_string()), None, Some(GRAPH.to_string()), 0),
+            (tile_id(R1, 1), Some(json!({N_A: 3}).to_string()), 60, None, Some(tile_id(R1, 1)), Some(GRAPH.to_string()), 1),
+        ]
+    );
+    let conn = Connection::open_in_memory().unwrap();
+    let because: Option<String> = conn
+        .query_row(
+            &format!("SELECT because FROM read_parquet('{}') WHERE retracted_at IS NULL AND tile_id = '{}'", out.join(ros_madair_emit::MEMORY_FACTS_FILE).display(), tile_id(R1, 1)),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(because.as_deref(), Some("recounted"));
+    // History is in the store and in no other file: every other artifact is
+    // byte for byte what it is without the retracted rows.
+    let plain_in = scratch("gone-plain-in");
+    write_input(&plain_in, Some(facts()));
+    let plain = scratch("gone-plain-out");
+    emit(&plain_in, &plain, None).unwrap();
+    for a in manifest(&plain)["artifacts"].as_array().unwrap().iter().filter(|a| a["path"] != ros_madair_emit::MEMORY_FACTS_FILE) {
+        let same = manifest(&out)["artifacts"].as_array().unwrap().iter().find(|b| b["path"] == a["path"]).cloned().unwrap_or_else(|| panic!("{} is gone", a["path"]));
+        assert_eq!(same["sha256"], a["sha256"], "{}", a["path"]);
+    }
+    assert_eq!(manifest(&out)["format_version"], manifest(&plain)["format_version"]);
+    // With a tier, no retracted row is written at all (nothing staged can
+    // vouch that a retracted value is one the tier lets through).
+    let tiered = scratch("gone-tier-out");
+    let tier = ros_madair_emit::TierFilter { name: "public".into(), exclude_nodegroups: HashSet::from([NG_B.to_string()]), ..Default::default() };
+    emit(&dir, &tiered, Some(&tier)).unwrap();
+    assert!(retracted(&tiered).is_empty());
+    let bytes = std::fs::read(tiered.join(ros_madair_emit::MEMORY_FACTS_FILE)).unwrap();
+    assert!(!bytes.windows(21).any(|w| w == b"it was the inn's sign") && !bytes.windows(4).any(|w| w == b"4242"), "a retracted value or its reason under a tier");
 }

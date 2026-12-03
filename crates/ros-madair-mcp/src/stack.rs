@@ -35,13 +35,37 @@
 //! before it existed is named in `overview`, which says its values are not
 //! marked.
 //!
+//! # History: what a layer retracted
+//!
+//! A fact its layer forgot or replaced is in no tile, so no read meets it as
+//! a value. It is kept as history (the layer's journal; for a layer read in a
+//! stack, the retracted rows of its fact store) and shown only:
+//!
+//! - **on request**: `"history": true` on `get` and `scene` adds
+//!   `remembered.history`, oldest retraction first: what each retracted fact
+//!   said (`was`), when it was remembered (`at`) and retracted, whether it was
+//!   `replaced` or `forgotten`, the writer's reason (`because`) and its layer;
+//! - **by one marker on a live value**: a remembered fact that took the place
+//!   of earlier ones says `"replaces_earlier": N`, and its `"because"` when
+//!   its writer gave one, so a reader knows there is history to ask for.
+//!
+//! [`HISTORY_BY_DEFAULT`] is the one switch between "on request" and "shown
+//! by default".
+//!
+//! A record that no layer of the stack holds any more (every fact of a
+//! remembered record was forgotten) has nowhere to show its history in a
+//! stack: its owner reads it with `remember {"list": true, "history": true}`.
+//!
 //! # The tier
 //!
 //! A fact of a field group or a model a tier of the stack excludes is dropped
 //! when the facts are loaded (in the reader, and again here against the
-//! models the server was given), so no mark, label, note or time is shown for
-//! a value the caller cannot read; a link target the caller cannot read is
-//! left out of a fact's fields.
+//! models the server was given), so no mark, label, note, time or reason is
+//! shown for a value the caller cannot read; a link target the caller cannot
+//! read is left out of a fact's fields. The same cut is made on retracted
+//! facts, and a live fact's reason is dropped when the fact it replaced is
+//! one the caller cannot read. A reason's own words, like a note's, are free
+//! text: nothing checks what an agent wrote in one on a readable field.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -55,6 +79,14 @@ const NAME_CHARS: usize = 40;
 /// Characters of a text value shown in another layer's fact (the whole value
 /// is in the record itself).
 const FACT_TEXT_CHARS: usize = 80;
+
+/// Whether `get` and `scene` list a record's retracted facts
+/// (`remembered.history`) when the call does not say. `false`: on request
+/// (`"history": true`), with the short marker on a live value that replaced
+/// something. Set it to `true` to show the history by default (`"history":
+/// false` then turns it off for a call). The owner's open decision
+/// (`docs/design/schema-realignment.md`, stage 1).
+pub const HISTORY_BY_DEFAULT: bool = false;
 
 /// One layer of the stack.
 #[derive(Debug, Clone)]
@@ -80,6 +112,23 @@ pub struct Held {
     pub note: Option<String>,
     pub created: bool,
     pub stands_in: bool,
+    /// Why it replaced what it replaced, in its writer's words.
+    pub because: Option<String>,
+}
+
+/// A fact a layer other than this server's own has RETRACTED.
+#[derive(Debug, Clone)]
+pub struct Gone {
+    pub layer: usize,
+    pub tile_id: String,
+    /// Node id → the value it held, readable fields only.
+    pub data: Map<String, Value>,
+    pub at: u64,
+    pub retracted_at: u64,
+    pub note: Option<String>,
+    pub because: Option<String>,
+    /// The tile that took its place; `None`: forgotten outright.
+    pub replaced_by: Option<String>,
 }
 
 /// What the session knows of its stack's layers and their remembered facts.
@@ -90,6 +139,9 @@ pub struct Stack {
     pub own: Option<usize>,
     /// Record id → the other layers' facts on it, lower layers first.
     held: HashMap<String, Vec<Held>>,
+    /// Record id → the facts the other layers retracted on it, oldest
+    /// retraction first.
+    gone: HashMap<String, Vec<Gone>>,
     /// Record id → the layers in which ANOTHER record of the same model and
     /// name was made (parallel records).
     parallel: HashMap<String, Vec<usize>>,
@@ -162,62 +214,105 @@ impl Session {
                 layer.label = format!("{}#{i}", layer.label);
             }
         }
-        let held = if previous.loaded { previous.held } else { self.load_held(&has, own) };
-        let mut stack = Stack { layers, own, held, parallel: HashMap::new(), loaded: true };
+        let (held, gone) = if previous.loaded { (previous.held, previous.gone) } else { self.load_held(&has, own) };
+        let mut stack = Stack { layers, own, held, gone, parallel: HashMap::new(), loaded: true };
         stack.parallel = self.parallels(&stack);
         self.stack = stack;
     }
 
-    /// The remembered facts of every layer but this server's own, less what
-    /// the caller may not read.
-    fn load_held(&self, has: &[bool], own: Option<usize>) -> HashMap<String, Vec<Held>> {
+    /// The remembered facts of every layer but this server's own, and the
+    /// facts those layers retracted, less what the caller may not read.
+    fn load_held(&self, has: &[bool], own: Option<usize>) -> (HashMap<String, Vec<Held>>, HashMap<String, Vec<Gone>>) {
         let mut rows = Vec::new();
+        let mut retracted = Vec::new();
         for (i, _) in has.iter().enumerate().filter(|(i, h)| **h && own != Some(*i)) {
             match self.reader.layer_facts(i) {
                 Ok(facts) => rows.extend(facts.into_iter().map(|f| (i, f))),
                 Err(e) => eprintln!("ros-madair-mcp: layer {i}: its remembered facts cannot be read ({e}); its values are not marked"),
             }
+            match self.reader.layer_retracted(i) {
+                Ok(facts) => retracted.extend(facts.into_iter().map(|f| (i, f))),
+                Err(e) => eprintln!("ros-madair-mcp: layer {i}: its retracted facts cannot be read ({e}); its history is not shown"),
+            }
         }
-        let ids: Vec<String> = rows.iter().map(|(_, f)| f.resource_id.clone()).collect();
+        let ids: Vec<String> = rows.iter().map(|(_, f)| f.resource_id.clone()).chain(retracted.iter().map(|(_, f)| f.resource_id.clone())).collect();
         let entries = self.entries(&ids).unwrap_or_default();
-        // First pass: the facts on records the caller reads, their fields cut
-        // to the ones the caller reads.
-        let mut kept: Vec<(usize, usize, ros_madair_duck::LayerFact, Map<String, Value>)> = Vec::new();
+        let is_link = |m: usize, node: &str| self.models[m].fields.iter().any(|x| x.node_id == node && x.datatype.starts_with("resource-instance"));
+        // A fact's data cut to what the caller reads: the record must be one
+        // the caller reads, of a model the server has; its fields the ones
+        // the caller reads. Link targets are collected for the second pass.
         let mut targets: Vec<String> = Vec::new();
-        for (layer, f) in rows {
-            // The record must be one the caller reads, of a model the server has.
-            let Some(m) = entries.get(&f.resource_id).and_then(|e| e.model).filter(|m| self.denied_model(*m).is_none()) else { continue };
+        let mut cut = |resource: &str, data: Option<&str>| -> Option<(usize, Map<String, Value>)> {
+            let m = entries.get(resource).and_then(|e| e.model).filter(|m| self.denied_model(*m).is_none())?;
             let model = &self.models[m];
-            let Some(Value::Object(all)) = f.data.as_deref().and_then(|d| serde_json::from_str::<Value>(d).ok()) else { continue };
+            let Some(Value::Object(all)) = data.and_then(|d| serde_json::from_str::<Value>(d).ok()) else { return None };
             let data: Map<String, Value> = all
                 .into_iter()
                 .filter(|(node, v)| !v.is_null() && model.fields.iter().any(|x| x.node_id == *node && self.denied(x).is_none()))
                 .collect();
             for (node, v) in &data {
-                if model.fields.iter().any(|x| x.node_id == *node && x.datatype.starts_with("resource-instance")) {
+                if is_link(m, node) {
                     crate::memory::link_ids(v, &mut targets);
                 }
             }
-            kept.push((layer, m, f, data));
+            Some((m, data))
+        };
+        // The retracted facts whose every word is withheld here: the reason
+        // of the live fact that replaced one is withheld with it.
+        let mut hushed: HashSet<(usize, String, String)> = HashSet::new();
+        let mut hush = |layer: usize, f: &ros_madair_duck::RetractedFact| {
+            if let Some(by) = &f.replaced_by {
+                hushed.insert((layer, f.resource_id.clone(), by.clone()));
+            }
+        };
+        let kept: Vec<(usize, usize, ros_madair_duck::LayerFact, Map<String, Value>)> =
+            rows.into_iter().filter_map(|(layer, f)| cut(&f.resource_id, f.data.as_deref()).map(|(m, data)| (layer, m, f, data))).collect();
+        let mut kept_gone: Vec<(usize, usize, ros_madair_duck::RetractedFact, Map<String, Value>)> = Vec::new();
+        for (layer, f) in retracted {
+            match cut(&f.resource_id, f.data.as_deref()) {
+                Some((m, data)) => kept_gone.push((layer, m, f, data)),
+                None => hush(layer, &f),
+            }
         }
         // Second pass: a link is kept only to records the caller reads (a
         // link into a withheld model says nothing here, not even that it is
         // there); a fact left with no field is no fact.
         let readable = self.entries(&targets).unwrap_or_default();
-        let mut held: HashMap<String, Vec<Held>> = HashMap::new();
-        for (layer, m, f, mut data) in kept {
-            let model = &self.models[m];
+        let links_cut = |m: usize, data: &mut Map<String, Value>| {
             data.retain(|node, v| {
-                if !model.fields.iter().any(|x| x.node_id == *node && x.datatype.starts_with("resource-instance")) {
+                if !is_link(m, node) {
                     return true;
                 }
                 let mut ids = Vec::new();
                 crate::memory::link_ids(v, &mut ids);
                 ids.iter().any(|id| readable.get(id).is_some_and(|e| e.model.is_some_and(|tm| self.denied_model(tm).is_none())))
             });
+        };
+        let mut gone: HashMap<String, Vec<Gone>> = HashMap::new();
+        for (layer, m, f, mut data) in kept_gone {
+            links_cut(m, &mut data);
+            if data.is_empty() {
+                hush(layer, &f);
+                continue;
+            }
+            gone.entry(f.resource_id).or_default().push(Gone {
+                layer,
+                tile_id: f.tile_id,
+                data,
+                at: f.at.max(0) as u64,
+                retracted_at: f.retracted_at.max(0) as u64,
+                note: f.note.filter(|n| !n.trim().is_empty()),
+                because: f.because.filter(|n| !n.trim().is_empty()),
+                replaced_by: f.replaced_by,
+            });
+        }
+        let mut held: HashMap<String, Vec<Held>> = HashMap::new();
+        for (layer, m, f, mut data) in kept {
+            links_cut(m, &mut data);
             if data.is_empty() {
                 continue;
             }
+            let because = f.because.filter(|b| !b.trim().is_empty() && !hushed.contains(&(layer, f.resource_id.clone(), f.tile_id.clone())));
             held.entry(f.resource_id).or_default().push(Held {
                 layer,
                 tile_id: f.tile_id,
@@ -227,12 +322,18 @@ impl Session {
                 note: f.note.filter(|n| !n.trim().is_empty()),
                 created: f.new_record,
                 stands_in: f.stands_in,
+                because,
             });
         }
         for facts in held.values_mut() {
             facts.sort_by(|a, b| (a.layer, a.at, &a.tile_id).cmp(&(b.layer, b.at, &b.tile_id)));
         }
-        held
+        // Oldest retraction first; within one second, a layer's own order
+        // (the reader gives each layer's in the order it retracted them).
+        for facts in gone.values_mut() {
+            facts.sort_by_key(|f| f.retracted_at);
+        }
+        (held, gone)
     }
 
     /// Records made separately in several layers under one model and name.
@@ -367,9 +468,9 @@ impl Session {
     /// A fact of another layer as a read lists it: its readable fields by
     /// alias, long text cut short and a link by its target's name (the record
     /// shows both whole). `names`: the link targets the caller reads.
-    fn held_fields(&self, model: &crate::session::Model, f: &Held, names: &HashMap<String, crate::session::Entry>) -> Map<String, Value> {
+    fn held_fields(&self, model: &crate::session::Model, data: &Map<String, Value>, names: &HashMap<String, crate::session::Entry>) -> Map<String, Value> {
         let mut out = Map::new();
-        for (node, v) in &f.data {
+        for (node, v) in data {
             let Some(field) = model.fields.iter().find(|x| x.node_id == *node && self.denied(x).is_none()) else { continue };
             let shown = match field.datatype.as_str() {
                 "resource-instance" | "resource-instance-list" => {
@@ -401,29 +502,85 @@ impl Session {
         out
     }
 
+    /// What the remembered layers RETRACTED on record `id`, oldest retraction
+    /// first: this server's own layer from its journal (with the tile ids),
+    /// the other layers from their fact stores (cut to what the caller reads
+    /// when they were loaded).
+    fn history_of(&self, id: &str, model: &crate::session::Model) -> Vec<Value> {
+        let labelled = self.labelled();
+        let mut all: Vec<(u64, Value)> = self.memory.as_ref().map(|m| m.history_json(id)).unwrap_or_default();
+        if labelled {
+            let own = self.stack.own.map(|l| self.layer_label(l)).unwrap_or("?");
+            for (_, entry) in all.iter_mut() {
+                entry["layer"] = json!(own);
+            }
+        }
+        let gone = self.stack.gone.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let mut targets = Vec::new();
+        for f in gone {
+            for (node, v) in &f.data {
+                if model.fields.iter().any(|x| x.node_id == *node && x.datatype.starts_with("resource-instance")) {
+                    crate::memory::link_ids(v, &mut targets);
+                }
+            }
+        }
+        let names = if targets.is_empty() { HashMap::new() } else { self.entries(&targets).unwrap_or_default() };
+        for f in gone {
+            let was = self.held_fields(model, &f.data, &names);
+            if was.is_empty() {
+                continue;
+            }
+            let mut o = Map::new();
+            o.insert("was".into(), Value::Object(was));
+            if let Some(n) = &f.note {
+                o.insert("note".into(), json!(n));
+            }
+            o.insert("at".into(), json!(crate::memory::iso_utc(f.at)));
+            o.insert("retracted".into(), json!(crate::memory::iso_utc(f.retracted_at)));
+            o.insert("how".into(), json!(if f.replaced_by.is_some() { "replaced" } else { "forgotten" }));
+            if let Some(b) = &f.because {
+                o.insert("because".into(), json!(b));
+            }
+            o.insert("layer".into(), json!(self.layer_label(f.layer)));
+            all.push((f.retracted_at, Value::Object(o)));
+        }
+        all.sort_by_key(|(at, _)| *at);
+        all.into_iter().map(|(_, v)| v).collect()
+    }
+
     /// What of record `id` is remembered, for `get` and `scene`. `visible`:
-    /// the tile ids of the record as the stack composes it.
+    /// the tile ids of the record as the stack composes it. `history`:
+    /// whether the call asked for the retracted facts (`None`:
+    /// [`HISTORY_BY_DEFAULT`]).
     ///
-    /// `{"record"?: true, "layer"|"layers"?, "also_new_in"?, "facts": […],
-    /// "not_shown"?: […]}`. `facts`: this server's own facts as before (tile
-    /// id, fields, note); another layer's fact with its fields, `layer`, and
-    /// `note` where it has one. `at` (when it was remembered) is given where
-    /// it helps choose: on every fact of a record other layers also made, and
-    /// on a fact that shares a field with another remembered fact of the
-    /// record. `not_shown`: facts another layer holds for the record that the
-    /// stack does not show, because a higher layer's value stands in their
-    /// place: the layer, the fields and the time, never the value.
-    pub fn remembered_json(&self, id: &str, model: &crate::session::Model, visible: &HashSet<String>) -> Option<Value> {
-        let (kind, layers) = self.mark_of(id)?;
+    /// `{"record"?: true, "layer"|"layers"?, "also_new_in"?, "at"?, "facts":
+    /// […], "not_shown"?: […], "history"?: […]}`. `facts`: this server's own
+    /// facts (tile id, fields, note); another layer's fact with its fields,
+    /// `layer`, and `note` where it has one. Every listed fact says `at`, when
+    /// it was remembered; a record one layer made, whose facts are not listed
+    /// one by one, says it once for the record. A fact that took the place
+    /// of earlier ones says `replaces_earlier` (how many) and `because` (the
+    /// reason given). `not_shown`: facts another layer holds for the record
+    /// that the stack does not show, because a higher layer's value stands in
+    /// their place: the layer, the fields and the time, never the value.
+    /// `history`, only when asked for: [`history_of`](Self::history_of).
+    pub fn remembered_json(&self, id: &str, model: &crate::session::Model, visible: &HashSet<String>, history: Option<bool>) -> Option<Value> {
+        let history = if history.unwrap_or(HISTORY_BY_DEFAULT) { self.history_of(id, model) } else { Vec::new() };
+        let Some((kind, layers)) = self.mark_of(id) else {
+            // Nothing live is remembered of the record: only its history, if asked.
+            return (!history.is_empty()).then(|| json!({"history": history}));
+        };
         let labelled = self.labelled();
         let held = self.held(id);
+        let gone = self.stack.gone.get(id).map(Vec::as_slice).unwrap_or(&[]);
         let own: Vec<&crate::memory::Fact> = self.memory.iter().flat_map(|m| m.told()).filter(|f| f.resource_id == id).collect();
         let mut o = Map::new();
         if kind == "record" {
             o.insert("record".into(), json!(true));
         }
         self.layers_into(&mut o, id, &layers, true);
-        // How many remembered facts hold each field: a field held twice is dated.
+        // How many remembered facts hold each field: where a field is held
+        // twice the facts are told apart by their times.
         let mut holders: HashMap<&str, usize> = HashMap::new();
         for node in own.iter().flat_map(|f| f.data.keys()).chain(held.iter().flat_map(|f| f.data.keys())) {
             *holders.entry(node.as_str()).or_default() += 1;
@@ -437,9 +594,7 @@ impl Session {
             if several {
                 fact["layer"] = json!(self.stack.own.map(|l| self.layer_label(l)).unwrap_or("?"));
             }
-            if dated(&f.data) {
-                fact["at"] = json!(crate::memory::iso_utc(f.at));
-            }
+            fact["at"] = json!(crate::memory::iso_utc(f.at));
         }
         let own_tiles: HashSet<&str> = own.iter().map(|f| f.tile_id.as_str()).collect();
         let mut targets = Vec::new();
@@ -455,10 +610,12 @@ impl Session {
         // Where the other layers' facts start in `facts` (one's own are never merged).
         let merge_from = facts.len();
         // A record made in memory by one layer says so once; its facts are
-        // then listed only where they add a note, a time or a stand-in.
+        // then listed only where they add a note, a competing time, a
+        // stand-in or a replacement, and the record says when it was made.
         let brief = kind == "record" && layers.len() == 1;
+        let mut unlisted: Option<u64> = None;
         for (i, f) in held.iter().enumerate() {
-            let fields = self.held_fields(model, f, &names);
+            let fields = self.held_fields(model, &f.data, &names);
             if fields.is_empty() {
                 continue;
             }
@@ -470,23 +627,29 @@ impl Session {
                 not_shown.push(json!({"layer": self.layer_label(f.layer), "fields": fields.keys().collect::<Vec<_>>(), "at": at}));
                 continue;
             }
-            let is_dated = dated(&f.data);
-            if brief && f.note.is_none() && !is_dated && !f.stands_in {
+            // What it took the place of in its own layer, and why.
+            let replaced = gone.iter().filter(|g| g.layer == f.layer && g.replaced_by.as_deref() == Some(f.tile_id.as_str())).count();
+            let marked = replaced > 0 || f.because.is_some();
+            if brief && f.note.is_none() && !dated(&f.data) && !f.stands_in && !marked {
+                unlisted = Some(unlisted.map_or(f.at, |t| t.min(f.at)));
                 continue;
             }
             // Facts of one call (one layer, one note, one time) on different
             // fields are said once.
             let same = |x: &Value| {
                 x.get("tile").is_none()
+                    && x.get("replaces_earlier").is_none()
+                    && x.get("because").is_none()
                     && x.get("stands_in_for").is_some() == f.stands_in
                     && x.get("note").and_then(Value::as_str) == f.note.as_deref()
                     && x.get("layer").and_then(Value::as_str) == several.then(|| self.layer_label(f.layer))
-                    && x.get("at").and_then(Value::as_str) == is_dated.then_some(at.as_str())
                     && x["fields"].as_object().is_some_and(|have| fields.keys().all(|k| !have.contains_key(k)))
             };
-            if let Some(Value::Object(have)) = facts[merge_from..].iter_mut().rev().find(|x| x.get("held_at") == Some(&json!(f.at)) && same(x)).map(|x| &mut x["fields"]) {
-                have.extend(fields);
-                continue;
+            if !marked {
+                if let Some(Value::Object(have)) = facts[merge_from..].iter_mut().rev().find(|x| x.get("held_at") == Some(&json!(f.at)) && same(x)).map(|x| &mut x["fields"]) {
+                    have.extend(fields);
+                    continue;
+                }
             }
             let mut fact = Map::new();
             fact.insert("held_at".into(), json!(f.at));
@@ -497,12 +660,16 @@ impl Session {
             if let Some(n) = &f.note {
                 fact.insert("note".into(), json!(n));
             }
+            if replaced > 0 {
+                fact.insert("replaces_earlier".into(), json!(replaced));
+            }
+            if let Some(b) = &f.because {
+                fact.insert("because".into(), json!(b));
+            }
             if several {
                 fact.insert("layer".into(), json!(self.layer_label(f.layer)));
             }
-            if is_dated {
-                fact.insert("at".into(), json!(at));
-            }
+            fact.insert("at".into(), json!(at));
             facts.push(Value::Object(fact));
         }
         // The time a fact was held at served only to merge facts of one call.
@@ -511,12 +678,18 @@ impl Session {
                 o.remove("held_at");
             }
         }
+        if let Some(at) = unlisted {
+            o.insert("at".into(), json!(crate::memory::iso_utc(at)));
+        }
         // With the server's own layer alone the list is always there, as it was.
         if !labelled || !facts.is_empty() {
             o.insert("facts".into(), Value::Array(facts));
         }
         if !not_shown.is_empty() {
             o.insert("not_shown".into(), Value::Array(not_shown));
+        }
+        if !history.is_empty() {
+            o.insert("history".into(), Value::Array(history));
         }
         Some(Value::Object(o))
     }

@@ -1224,7 +1224,9 @@ fn play_memory(m: &mut Meter, findings: &mut Findings) {
     let e = &v["entities"][0];
     assert_eq!(group(e, "links", "member_of")["to"][0]["remembered"], "link");
     assert!(group(e, "links", "lives_in")["to"][0].get("remembered").is_none());
-    assert_eq!(e["remembered"], json!({"facts": [{"tile": membership, "fields": {"member_of": {"id": world::group(1), "name": "The Ferrymen"}}, "note": "Ysolde, at the Eel"}]}));
+    let mut marked = e["remembered"].clone();
+    assert!(marked["facts"][0].as_object_mut().unwrap().remove("at").is_some_and(|at| at.is_string()), "every remembered fact says when: {v}");
+    assert_eq!(marked, json!({"facts": [{"tile": membership, "fields": {"member_of": {"id": world::group(1), "name": "The Ferrymen"}}, "note": "Ysolde, at the Eel"}]}));
 
     // 19. The server is restarted. "What was that night crossing?"
     m.turn = 19;

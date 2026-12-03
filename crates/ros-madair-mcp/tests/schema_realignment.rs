@@ -721,8 +721,13 @@ fn s6_moving_a_remembered_record_to_another_model() {
 
     // It was a pub sign: it belongs with the places. Today that is three
     // separate things the caller must do and get right.
-    // (1) a new record of the right model. Its id is another id: the model is part of it.
-    let new = remember(&mut s, json!({"facts": [{"about": {"new": {"model": "place", "name": "The Horse-Headed Man"}}, "set": {"status": "A painted pub sign, not a man"}, "note": "it was the inn's sign"}]})).expect("new place");
+    // (1) a new record of the right model. Since stage 1 this is REFUSED
+    // first: the name is a record of another model, and the refusal shows it.
+    let quietly = remember(&mut s, json!({"facts": [{"about": {"new": {"model": "place", "name": "The Horse-Headed Man"}}, "set": {"status": "A painted pub sign, not a man"}, "note": "it was the inn's sign"}]}));
+    note(t, "a second record of the name under another model, nothing said", quietly.as_ref().map(|v| short(v, 120)).unwrap_or_else(|e| format!("REFUSED {}", e.chars().take(260).collect::<String>())));
+    assert!(quietly.as_ref().is_err_and(|e| e.contains(&old_id) && e.contains("\"separate\": true")), "{quietly:?}");
+    // Said to be separate, it is made. Its id is another id: the model is part of it.
+    let new = remember(&mut s, json!({"facts": [{"about": {"new": {"model": "place", "name": "The Horse-Headed Man", "separate": true}}, "set": {"status": "A painted pub sign, not a man"}, "note": "it was the inn's sign"}]})).expect("new place");
     let new_id = new["remembered"][0]["record"]["id"].as_str().or_else(|| new["remembered"][0]["id"].as_str()).unwrap().to_string();
     note(t, "the same name in another model: same id?", old_id == new_id);
     assert_ne!(old_id, new_id);
@@ -732,12 +737,18 @@ fn s6_moving_a_remembered_record_to_another_model() {
     // (2) the link that pointed at the old record. `tie_with` allows only NPCs.
     let relink = remember(&mut s, json!({"facts": [{"about": "Ysolde", "set": {"tie_with": new_id}, "replaces": tie_tile}]}));
     note(t, "re-pointing a link at the moved record, where the field allows only the old model", relink.map(|v| short(&v, 120)).unwrap_or_else(|e| format!("REFUSED {}", e.chars().take(220).collect::<String>())));
-    // (3) forget the old record's tiles.
-    let forgot = remember(&mut s, json!({"forget": old_tiles}));
+    // (3) forget the old record's tiles. Since stage 1, with the reason.
+    let forgot = remember(&mut s, json!({"forget": old_tiles, "because": "the landlord says it is the inn's sign"}));
     note(t, "forget every tile of the old record", forgot.as_ref().map(|v| short(v, 160)).unwrap_or_else(|e| format!("REFUSED {e}")));
     let old_get = call(&s, "get", json!({"id": old_id}));
     note(t, "get the old id afterwards", old_get.as_ref().map(|v| short(v, 200)).unwrap_or_else(|e| format!("REFUSED {e}")));
-    assert!(old_get.is_err(), "the old record is simply gone: no retracted version is readable");
+    assert!(old_get.is_err(), "the old record is still gone from `get` (answering for an old id is stage 2)");
+    // Since stage 1 the retracted version IS readable by its owner, with the reason.
+    let history = call_mut(&mut s, "remember", json!({"list": true, "history": true})).expect("history");
+    note(t, "the owner's history afterwards", short(&history["retracted"], 420));
+    let gone = history["retracted"].as_array().unwrap();
+    assert_eq!(gone.len(), old_tiles.len());
+    assert!(gone.iter().all(|g| g["about"]["id"] == old_id.as_str() && g["how"] == "forgotten" && g["because"] == "the landlord says it is the inn's sign"), "{history}");
     let ysolde = call(&s, "get", json!({"id": npc(4), "fields": ["tie_with"]})).expect("get ysolde");
     note(t, "the link that pointed at it, afterwards", short(&ysolde["record"], 260));
     // The link is left pointing at an id no record has, and nothing says so.

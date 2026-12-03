@@ -8,9 +8,18 @@
 //! holds them, whether or not a higher layer hides the tile. A caller that
 //! shows them must itself decide what the composed view still shows.
 //!
+//! **Retracted facts.** The store also carries the facts a layer has
+//! retracted (rows whose `retracted_at` is not NULL): what each said, when it
+//! was retracted and why. They are history: they have no tile, so nothing
+//! that answers a query reads them; [`DuckReader::layer_retracted`] returns
+//! them and [`DuckReader::layer_facts`] never does. A store written before
+//! those columns existed reads as one with no reasons and no history.
+//!
 //! **The tier.** A row of a field group a tier of the stack excludes, or of a
-//! record of a model one excludes, is not returned: a note or a time on a
-//! withheld value is withheld with it.
+//! record of a model one excludes, is not returned: a note, a time or a reason
+//! on a withheld value is withheld with it. That holds for retracted rows
+//! too (a retracted row whose model cannot be told is not returned), and a
+//! live fact's reason is withheld when what it replaced is.
 //!
 //! The file is read only when the layer's judged manifest lists it, after the
 //! open's verify gate like every other store: a store altered after the head
@@ -60,7 +69,36 @@ pub struct LayerFact {
     pub new_record: bool,
     /// The tile carries the id of a lower layer's tile and stands in for it.
     pub stands_in: bool,
+    /// Why it replaced what it replaced, in its writer's words.
+    pub because: Option<String>,
 }
+
+/// One fact a layer has retracted (forgotten, or replaced by another): no
+/// tile of the layer holds it any more.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RetractedFact {
+    pub resource_id: String,
+    /// The record's model, as the row states it.
+    pub graph_id: String,
+    /// The tile id the fact had.
+    pub tile_id: String,
+    pub nodegroup_id: String,
+    /// The data the tile held (node id → value); a JSON object as text.
+    pub data: Option<String>,
+    /// Seconds since 1970 (UTC) when it was remembered, and when retracted.
+    pub at: i64,
+    pub retracted_at: i64,
+    pub note: Option<String>,
+    pub new_record: bool,
+    pub stands_in: bool,
+    /// Why it was retracted, in its writer's words.
+    pub because: Option<String>,
+    /// The tile id of the fact that took its place; `None`: forgotten outright.
+    pub replaced_by: Option<String>,
+}
+
+/// The columns of the store added with retraction (2026-12-03).
+const ADDED: [&str; 6] = ["because", "retracted_at", "replaced_by", "graph_id", "was", "seq"];
 
 impl DuckReader {
     /// Per layer of the stack (base = 0), whether it carries a
@@ -70,12 +108,23 @@ impl DuckReader {
         self.fact_files.iter().map(Option::is_some).collect()
     }
 
-    /// The remembered facts of layer `layer`, in `(resource, tile)` order,
-    /// less what a tier of the stack excludes (module docs). Empty for a layer
-    /// without the store.
+    /// The remembered (live) facts of layer `layer`, in `(resource, tile)`
+    /// order, less what a tier of the stack excludes (module docs). Empty for
+    /// a layer without the store.
     pub fn layer_facts(&self, layer: usize) -> Result<Vec<LayerFact>, DuckError> {
+        Ok(self.layer_fact_rows(layer)?.0)
+    }
+
+    /// The facts layer `layer` has retracted, in the order it retracted them, less
+    /// what a tier of the stack excludes (module docs). Empty for a layer
+    /// without the store, or with a store written before it carried them.
+    pub fn layer_retracted(&self, layer: usize) -> Result<Vec<RetractedFact>, DuckError> {
+        Ok(self.layer_fact_rows(layer)?.1)
+    }
+
+    fn layer_fact_rows(&self, layer: usize) -> Result<(Vec<LayerFact>, Vec<RetractedFact>), DuckError> {
         let Some(files) = self.fact_files.get(layer).and_then(Option::as_ref) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
         let has = |pattern: &str| -> bool {
             self.conn
@@ -103,37 +152,99 @@ impl DuckReader {
         } else {
             "SELECT NULL::VARCHAR AS resource_id, NULL::VARCHAR AS graph_id WHERE false".to_string()
         };
+        // A store written before retraction lacks the added columns: read as NULL.
+        let columns: Vec<String> = {
+            let mut stmt = self.conn.prepare(&format!("SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('{}'))", sql_lit(&files.store)))?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let added: Vec<String> = ADDED
+            .iter()
+            .map(|c| {
+                let kind = if matches!(*c, "retracted_at" | "seq") { "BIGINT" } else { "VARCHAR" };
+                if columns.iter().any(|have| have == c) { format!("f.{c}") } else { format!("NULL::{kind}") }
+            })
+            .collect();
         let sql = format!(
-            "SELECT f.resource_id, e.graph_id, f.tile_id, f.nodegroup_id, t.data, f.remembered_at, f.note, f.new_record, f.stands_in \
+            "SELECT f.resource_id, e.graph_id, f.tile_id, f.nodegroup_id, t.data, f.remembered_at, f.note, f.new_record, f.stands_in, \
+                    {} AS because, {} AS retracted_at, {} AS replaced_by, {} AS row_graph, {} AS was, {} AS seq \
              FROM read_parquet('{}') f \
              LEFT JOIN ({tiles}) t ON t.resource_id = f.resource_id AND t.tileid = f.tile_id \
              LEFT JOIN ({entries}) e ON e.resource_id = f.resource_id \
-             ORDER BY f.resource_id, f.tile_id",
+             ORDER BY seq NULLS FIRST, retracted_at, f.resource_id, f.tile_id",
+            added[0],
+            added[1],
+            added[2],
+            added[3],
+            added[4],
+            added[5],
             sql_lit(&files.store)
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], |r| {
-            Ok(LayerFact {
-                resource_id: r.get(0)?,
-                graph_id: r.get(1)?,
-                tile_id: r.get(2)?,
-                nodegroup_id: r.get(3)?,
-                data: r.get(4)?,
-                at: r.get(5)?,
-                note: r.get(6)?,
-                new_record: r.get::<_, Option<bool>>(7)?.unwrap_or(false),
-                stands_in: r.get::<_, Option<bool>>(8)?.unwrap_or(false),
-            })
+            Ok((
+                LayerFact {
+                    resource_id: r.get(0)?,
+                    graph_id: r.get(1)?,
+                    tile_id: r.get(2)?,
+                    nodegroup_id: r.get(3)?,
+                    data: r.get(4)?,
+                    at: r.get(5)?,
+                    note: r.get(6)?,
+                    new_record: r.get::<_, Option<bool>>(7)?.unwrap_or(false),
+                    stands_in: r.get::<_, Option<bool>>(8)?.unwrap_or(false),
+                    because: r.get(9)?,
+                },
+                r.get::<_, Option<i64>>(10)?,
+                r.get::<_, Option<String>>(11)?,
+                r.get::<_, Option<String>>(12)?,
+                r.get::<_, Option<String>>(13)?,
+            ))
         })?;
         let excluded_models = self.excluded_models();
-        let mut out = Vec::new();
+        let (mut live, mut retracted) = (Vec::new(), Vec::new());
+        // The tiles whose reason is withheld: what they replaced is.
+        let mut hushed: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
         for row in rows {
-            let row = row?;
-            if self.excluded_nodegroups.contains(&row.nodegroup_id) || row.graph_id.as_ref().is_some_and(|g| excluded_models.contains(g)) {
+            let (fact, retracted_at, replaced_by, row_graph, was) = row?;
+            let Some(retracted_at) = retracted_at else {
+                if self.excluded_nodegroups.contains(&fact.nodegroup_id) || fact.graph_id.as_ref().is_some_and(|g| excluded_models.contains(g)) {
+                    continue;
+                }
+                live.push(fact);
+                continue;
+            };
+            // The record's model: the row's own word, else the layer's entry
+            // table; a retracted row whose model cannot be told is withheld.
+            let graph = row_graph.or(fact.graph_id);
+            let withheld = self.excluded_nodegroups.contains(&fact.nodegroup_id) || graph.as_ref().is_none_or(|g| excluded_models.contains(g));
+            if withheld {
+                if let Some(by) = replaced_by {
+                    hushed.insert((fact.resource_id, by));
+                }
                 continue;
             }
-            out.push(row);
+            retracted.push(RetractedFact {
+                resource_id: fact.resource_id,
+                graph_id: graph.unwrap_or_default(),
+                tile_id: fact.tile_id,
+                nodegroup_id: fact.nodegroup_id,
+                data: was,
+                at: fact.at,
+                retracted_at,
+                note: fact.note,
+                new_record: fact.new_record,
+                stands_in: fact.stands_in,
+                because: fact.because,
+                replaced_by,
+            });
         }
-        Ok(out)
+        for f in live.iter_mut().filter(|f| f.because.is_some()) {
+            if hushed.contains(&(f.resource_id.clone(), f.tile_id.clone())) {
+                f.because = None;
+            }
+        }
+        live.sort_by(|a, b| (&a.resource_id, &a.tile_id).cmp(&(&b.resource_id, &b.tile_id)));
+        Ok((live, retracted))
     }
 }

@@ -92,6 +92,10 @@ pub struct SceneRequest {
     pub after: Option<Scalar>,
     #[serde(default, rename = "in")]
     pub within: Option<Scalar>,
+    /// Also list what the remembered layers RETRACTED on each record
+    /// (`remembered.history`). Absent: [`crate::stack::HISTORY_BY_DEFAULT`].
+    #[serde(default)]
+    pub history: Option<bool>,
 }
 
 fn chars(v: &Value) -> usize {
@@ -967,7 +971,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             o.insert("found_by".into(), by.clone());
         }
         let visible: HashSet<String> = x.tiles.iter().filter_map(|t| t.tileid.clone()).collect();
-        if let Some(r) = s.remembered_json(&x.id, model, &visible) {
+        if let Some(r) = s.remembered_json(&x.id, model, &visible, req.history) {
             o.insert("remembered".into(), r);
         }
         if let Some(d) = &entry.description {
