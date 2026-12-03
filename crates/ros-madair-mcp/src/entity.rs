@@ -158,9 +158,7 @@ impl Found {
         if !self.also.is_empty() {
             o.insert("also".into(), json!(self.also));
         }
-        if let Some(mark) = s.memory.as_ref().and_then(|m| m.mark(&self.id)) {
-            o.insert("remembered".into(), json!(mark));
-        }
+        s.mark_candidate(&mut o, &self.id);
         Value::Object(o)
     }
 }

@@ -26,6 +26,7 @@ pub mod explain;
 pub mod fields;
 pub mod lang;
 pub mod memory;
+pub mod stack;
 pub mod protocol;
 pub mod request;
 pub mod resolve;

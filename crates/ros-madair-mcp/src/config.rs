@@ -37,7 +37,7 @@ use crate::session::Config;
 pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …] --graphs <dir> [--graphs <dir> …]\n\
        [--strict] [--signer <z6Mk…> …] [--lang en,ga] [--expansion <file.json>]\n\
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
-       [--memory <dir> [--memory-key <file>] [--memory-fields on|off]\n\
+       [--memory <dir> [--memory-key <file>] [--memory-name <name>] [--memory-fields on|off]\n\
         [--memory-text-cap <chars> [--memory-name-cap <chars>]]]\n\
        [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
@@ -51,6 +51,10 @@ layer is verified, it is sent in full once (initialize, overview, and again when
 as its id; while any layer is not verified it is always sent in full.\n\
 --memory makes the server writable: it gains the `remember` tool, which keeps a per-player layer\n\
 in that directory (signed with --memory-key when given). Without it the server is read-only.\n\
+--memory-name <name> (RM_MCP_MEMORY_NAME) declares the layer's display name: it is kept in the directory and\n\
+signed into the layer, and is how the layer is named to anyone who reads it stacked with others (NAME@KEY).\n\
+A layer given with --layer is read only; where it is an agent's memory layer, answers mark what comes from it\n\
+\"remembered\" with its label, its notes and, where values compete, their times.\n\
 --memory-fields on|off (default on): `overview` lists every readable model's fields, with type, whether\n\
 one or several, and whether writable, so a caller can choose a field without asking. Turn it off for a\n\
 head with very many models.\n\
@@ -143,6 +147,10 @@ pub struct MemoryConfig {
     /// `--memory-name-cap` (EXPERIMENTAL): the limit for a record's name
     /// while the text cap is on. `None` = the session's default.
     pub name_cap: Option<usize>,
+    /// `--memory-name`: the display name the memory layer declares (it goes
+    /// into the layer's label wherever the layer is read). `None` = the name
+    /// the directory already declares, if any.
+    pub name: Option<String>,
 }
 
 /// Read `--memory` / `--memory-key` / `--memory-fields` / `--memory-text-cap`
@@ -150,12 +158,14 @@ pub struct MemoryConfig {
 /// arguments [`parse`] takes.
 pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<MemoryConfig, String> {
     let (mut dir, mut key): (Option<String>, Option<String>) = (None, None);
+    let mut name: Option<String> = None;
     let (mut fields, mut text_cap, mut name_cap): (Option<String>, Option<String>, Option<String>) = (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--memory" => dir = Some(it.next().cloned().ok_or("--memory needs a directory")?),
             "--memory-key" => key = Some(it.next().cloned().ok_or("--memory-key needs a key file")?),
+            "--memory-name" => name = Some(it.next().cloned().ok_or("--memory-name needs a name")?),
             "--memory-fields" => fields = Some(it.next().cloned().ok_or("--memory-fields needs on or off")?),
             "--memory-text-cap" => text_cap = Some(it.next().cloned().ok_or("--memory-text-cap needs a number of characters")?),
             "--memory-name-cap" => name_cap = Some(it.next().cloned().ok_or("--memory-name-cap needs a number of characters")?),
@@ -165,6 +175,7 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
     let said = |flag: Option<String>, var: &str| flag.or_else(|| env(var)).filter(|d| !d.trim().is_empty());
     let dir = said(dir, "RM_MCP_MEMORY");
     let key = said(key, "RM_MCP_MEMORY_KEY");
+    let name = said(name, "RM_MCP_MEMORY_NAME");
     let fields = match said(fields, "RM_MCP_MEMORY_FIELDS").map(|v| v.trim().to_ascii_lowercase()) {
         None => None,
         Some(v) if ["on", "1", "true"].contains(&v.as_str()) => Some(true),
@@ -183,7 +194,7 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
     let text_cap = chars("--memory-text-cap", said(text_cap, "RM_MCP_MEMORY_TEXT_CAP"))?;
     let name_cap = chars("--memory-name-cap", said(name_cap, "RM_MCP_MEMORY_NAME_CAP"))?;
     if dir.is_none() {
-        for (given, flag) in [(key.is_some(), "--memory-key"), (fields.is_some(), "--memory-fields"), (text_cap.is_some(), "--memory-text-cap")] {
+        for (given, flag) in [(key.is_some(), "--memory-key"), (name.is_some(), "--memory-name"), (fields.is_some(), "--memory-fields"), (text_cap.is_some(), "--memory-text-cap")] {
             if given {
                 return Err(format!("{flag} was given without --memory"));
             }
@@ -192,7 +203,7 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
     if name_cap.is_some() && text_cap.is_none() {
         return Err("--memory-name-cap was given without --memory-text-cap".into());
     }
-    Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from), fields, text_cap, name_cap })
+    Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from), fields, text_cap, name_cap, name })
 }
 
 /// `--full-source` / `RM_MCP_FULL_SOURCE=1`: every answer carries the whole
@@ -235,7 +246,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--expansion" => expansion = Some(value("--expansion")?),
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
-            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
+            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-name" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
             | "--base-form-hint" => {
                 value(a)?;
             }

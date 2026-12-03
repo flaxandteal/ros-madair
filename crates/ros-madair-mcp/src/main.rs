@@ -72,7 +72,7 @@ fn main() {
     };
     if let Some(dir) = &memory.dir {
         // Asked for and impossible is an error, not a silently read-only server.
-        if let Err(message) = session.attach_memory(dir, memory.key.as_deref()) {
+        if let Err(message) = session.attach_memory_named(dir, memory.key.as_deref(), memory.name.as_deref()) {
             eprintln!("ros-madair-mcp: cannot attach the memory directory: {message}");
             std::process::exit(1);
         }

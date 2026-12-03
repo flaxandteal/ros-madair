@@ -183,6 +183,33 @@ pub const SUMMARY_FILE: &str = "summary.parquet";
 /// appears that the catalogue does not carry.
 pub const CONCEPT_LABELS_FILE: &str = "concept_labels.parquet";
 
+/// `memory_facts.parquet`: what a REMEMBERED layer says about its own facts
+/// besides their values: one row per remembered tile, with the time it was
+/// remembered and the note its writer gave (where they learnt it).
+///
+/// | column | type | |
+/// |---|---|---|
+/// | `resource_id` | VARCHAR | the record the fact is about |
+/// | `tile_id` | VARCHAR | the tile, as `tiles_*.parquet` has it |
+/// | `nodegroup_id` | VARCHAR | the tile's field group, copied from the tile |
+/// | `remembered_at` | BIGINT | seconds since 1970 (UTC) when it was remembered |
+/// | `note` | VARCHAR, NULL | the writer's note; free text |
+/// | `new_record` | BOOLEAN | the record exists only because this layer made it |
+/// | `stands_in` | BOOLEAN | the tile carries the id of a lower layer's tile and stands in for it |
+///
+/// Sorted by `(resource_id, tile_id)`. OPTIONAL and additive: written only
+/// when the emit's data directory carries a `memory_facts.json` (the MCP
+/// `remember` tool writes one), holding rows only for tiles the head itself
+/// holds; a head without the file reads exactly as before, and a base head
+/// never has one. It is a `*.parquet` in the head directory, so the manifest
+/// lists and hashes it and the signed `snapshot_id` covers it like every other
+/// store. No reader opens it by a glob (`tiles_*`, `text_*`, …), so a reader
+/// built before it existed ignores it. Its presence is also what marks a
+/// layer as REMEMBERED rather than published. No `FORMAT_VERSION` bump.
+///
+/// Not indexed: a note is not in the text index and no query matches on it.
+pub const MEMORY_FACTS_FILE: &str = "memory_facts.parquet";
+
 /// The `kind` values of [`CONCEPT_LABELS_FILE`], in sort order: the collection's
 /// own label (one row per language), then a concept's preferred, alternative and
 /// hidden labels and its scope note.

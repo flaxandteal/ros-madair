@@ -246,6 +246,12 @@ pub struct Session {
     /// The memory directory, when the server was started with one
     /// ([`attach_memory`](Self::attach_memory)). `None` = read-only.
     pub memory: Option<crate::memory::Memory>,
+    /// The stack's layers by label, and what the remembered ones hold
+    /// ([`crate::stack`]). Rebuilt whenever the reader is replaced.
+    pub stack: crate::stack::Stack,
+    /// Whether the memory overlay is on the stack being read (it is not while
+    /// nothing is remembered).
+    pub(crate) overlay_on: bool,
     /// `--memory-fields`: with a memory directory, `overview` lists every
     /// readable model's fields ([`crate::memory::field_list`]). On unless
     /// turned off.
@@ -456,7 +462,7 @@ impl Session {
                 field.text = field.text && reader.text_indexes_field(&model.graph_id, &field.node_id);
             }
         }
-        Ok(Session {
+        let mut session = Session {
             reader,
             registry,
             models,
@@ -472,6 +478,8 @@ impl Session {
             base_layers: config.layers.clone(),
             policy: config.policy.clone(),
             memory: None,
+            stack: Default::default(),
+            overlay_on: false,
             memory_fields: true,
             memory_text_cap: None,
             memory_name_cap: crate::memory::NAME_CAP,
@@ -479,7 +487,9 @@ impl Session {
             hint_mode: Default::default(),
             lang_profile: OnceCell::new(),
             concept_values: OnceCell::new(),
-        })
+        };
+        session.restack();
+        Ok(session)
     }
 
     /// The languages the BASE layers' labels and strings are tagged with,
@@ -580,6 +590,8 @@ impl Session {
         self.reader = reader;
         self.layer_names = self.base_layers.iter().chain(overlay.map(Path::to_path_buf).iter()).map(|p| p.display().to_string()).collect();
         self.scopes.borrow_mut().clear();
+        self.overlay_on = overlay.is_some();
+        self.restack();
     }
 
     /// The base URI the first base layer's manifest states, if it has one.
@@ -1086,11 +1098,22 @@ impl Session {
                     (_, HeadTrust::Slice { .. }) => "offline slice (device-signed)".to_string(),
                     (_, HeadTrust::Failed { reason }) => format!("failed: {reason}"),
                 };
+                // A layer is named by its label (`crate::stack`): its declared
+                // name and its signer, never where it lies on disk. The
+                // directory is given only under `--full-source`.
+                let info = self.stack.layers.get(i);
                 let mut o = json!({
-                    "layer": self.layer_names.get(i).cloned().unwrap_or_else(|| t.source.clone()),
+                    "layer": info.map(|l| l.label.clone()).unwrap_or_else(|| format!("layer-{i}")),
+                    "kind": if info.is_some_and(|l| l.remembered) { "remembered" } else { "published" },
                     "trust": state,
                 });
-                if t.source != o["layer"].as_str().unwrap_or("") {
+                if let Some(n) = info.and_then(|l| l.name.as_ref()) {
+                    o["name"] = json!(n);
+                }
+                if info.is_some_and(|l| l.remembered && !l.per_fact) {
+                    o["facts_not_marked"] = json!("emitted before a layer carried its facts' notes and times: its values are not marked one by one");
+                }
+                if self.wire.full.get() {
                     o["dir"] = json!(t.source);
                 }
                 let signers = t.signer_key_ids();

@@ -57,6 +57,8 @@ pub use text::{
 mod vocab;
 pub use vocab::{ConceptInterval, LabelSource, VocabLabel, Vocabulary};
 
+mod facts;
+pub use facts::LayerFact;
 mod term_vectors;
 pub use term_vectors::{LayerVectorStatus, LayerVectors, TermVectorLoad, TermVectors};
 
@@ -739,6 +741,10 @@ pub struct DuckReader {
     /// Per layer of the stack, its `terms_vectors.parquet` if it has one (local
     /// layers only). Read on demand by [`term_vectors`](Self::term_vectors).
     term_vector_files: Vec<Option<String>>,
+    /// Per layer of the stack, its `memory_facts.parquet` when its manifest
+    /// lists one (local layers only). Read on demand by
+    /// [`layer_facts`](Self::layer_facts).
+    fact_files: Vec<Option<facts::LayerFactFiles>>,
     /// Whether an `edges` view is registered (sibling `edges_*.parquet` next to
     /// the tiles glob) — drives `Expr::OnLink` path predicates. Absent for a head
     /// with no links; an OnLink then errors rather than mis-compiling.
@@ -955,6 +961,7 @@ impl DuckReader {
             // Registered with the catalogue it sits beside (`with_catalog`).
             has_concept_labels: false,
             term_vector_files: Vec::new(),
+            fact_files: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1060,6 +1067,7 @@ impl DuckReader {
             has_catalog,
             has_concept_labels,
             term_vector_files: Vec::new(),
+            fact_files: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1246,6 +1254,7 @@ impl DuckReader {
             has_catalog,
             has_concept_labels,
             term_vector_files: Vec::new(),
+            fact_files: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -2089,6 +2098,11 @@ impl DuckReader {
             has_catalog,
             has_concept_labels,
             term_vector_files: dirs.iter().map(|d| term_vectors::in_dir(d)).collect(),
+            fact_files: dirs
+                .iter()
+                .zip(&layer_trust)
+                .map(|(d, t)| if t.slice_root.is_some() { None } else { facts::in_dir(d, t.manifest_bytes()) })
+                .collect(),
             has_edges,
             has_concept_index,
             has_ordered,

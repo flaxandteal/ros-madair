@@ -7,7 +7,8 @@
 //! # The directory
 //!
 //! ```text
-//! <dir>/layer.json       the layer's id namespace (made once)
+//! <dir>/layer.json       the layer's id namespace (made once) and, when one was
+//!                        given (`--memory-name`), its display name
 //! <dir>/journal.jsonl    one line per remembered or forgotten fact: THE source of truth
 //! <dir>/src/             the emit input, rebuilt from the journal on every write
 //! <dir>/gen-<n>/         the emitted overlay head (one generation kept)
@@ -76,6 +77,17 @@
 //! `ros_madair_emit`). The same file restates the base record's map pin and
 //! render columns, which the overlay's entry row would otherwise blank.
 //!
+//! # Notes and times travel with the layer
+//!
+//! A fact's `note` and the time it was remembered are journalled, and since
+//! 2026-12-03 also emitted: the write hands the emitter a `memory_facts.json`
+//! beside the tiles, which becomes the head's `memory_facts.parquet`
+//! ([`ros_madair_format::MEMORY_FACTS_FILE`]: listed and hashed in the
+//! manifest, so signed with the rest). Anyone who reads the layer in a stack
+//! therefore gets the note and the time with the value ([`crate::stack`]).
+//! Notes are NOT searchable: they are in no text index. The layer's display
+//! name goes into the manifest (`provenance.owner_display_name`).
+//!
 //! `"list": true` writes nothing: it pages through the layer's own facts
 //! (tile id, record, fields, note, when), oldest first.
 //!
@@ -111,6 +123,8 @@ use crate::slots::Pick;
 
 /// Facts one call may carry.
 pub const MAX_FACTS: usize = 50;
+/// The longest display name a layer may declare (`--memory-name`).
+pub const LAYER_NAME_CHARS: usize = 40;
 /// The base URI the overlay is emitted under when no base layer states one.
 const BASE_URI: &str = "https://example.org/";
 
@@ -214,6 +228,8 @@ pub struct Memory {
     dir: PathBuf,
     key: Option<PathBuf>,
     namespace: uuid::Uuid,
+    /// The display name the layer declares (`layer.json`, `--memory-name`).
+    name: Option<String>,
     /// The live facts (remembered and not forgotten), in journal order.
     facts: Vec<Fact>,
     generation: u64,
@@ -231,6 +247,15 @@ fn io(what: &str, path: &Path, e: std::io::Error) -> String {
 impl Memory {
     /// Attach `dir` (made if absent), take its lock and replay its journal.
     pub fn open(dir: &Path, key: Option<&Path>) -> Result<Memory, String> {
+        Memory::open_named(dir, key, None)
+    }
+
+    /// [`open`](Self::open), declaring the layer's display name: `name` is
+    /// written to `layer.json` and goes into every head emitted from now on
+    /// (`manifest.provenance.owner_display_name`), which is what a reader of
+    /// a stack sees in the layer's label. `None` keeps the name the directory
+    /// already declares, if any.
+    pub fn open_named(dir: &Path, key: Option<&Path>, name: Option<&str>) -> Result<Memory, String> {
         fs::create_dir_all(dir).map_err(|e| io("cannot create", dir, e))?;
         let lock_path = dir.join("lock");
         let lock = fs::OpenOptions::new()
@@ -246,11 +271,21 @@ impl Memory {
             ));
         }
         let layer_path = dir.join("layer.json");
-        let namespace = match fs::read_to_string(&layer_path) {
-            Ok(text) => serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v["namespace"].as_str().and_then(|n| uuid::Uuid::parse_str(n).ok()))
-                .ok_or_else(|| format!("memory: {} is not a layer file", layer_path.display()))?,
+        let given = match name.map(str::trim) {
+            Some(n) if n.is_empty() || n.chars().count() > LAYER_NAME_CHARS || n.chars().any(char::is_control) => {
+                return Err(format!("memory: a layer name is 1 to {LAYER_NAME_CHARS} characters on one line"));
+            }
+            other => other.map(String::from),
+        };
+        let (namespace, declared) = match fs::read_to_string(&layer_path) {
+            Ok(text) => {
+                let v = serde_json::from_str::<Value>(&text).ok();
+                let ns = v
+                    .as_ref()
+                    .and_then(|v| v["namespace"].as_str().and_then(|n| uuid::Uuid::parse_str(n).ok()))
+                    .ok_or_else(|| format!("memory: {} is not a layer file", layer_path.display()))?;
+                (ns, v.and_then(|v| v["name"].as_str().map(String::from)))
+            }
             Err(_) => {
                 let seed = format!(
                     "{}|{}|{}",
@@ -258,12 +293,17 @@ impl Memory {
                     std::process::id(),
                     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
                 );
-                let ns = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes());
-                fs::write(&layer_path, json!({"namespace": ns.to_string(), "what": "a Rós Madair MCP memory layer"}).to_string())
-                    .map_err(|e| io("cannot write", &layer_path, e))?;
-                ns
+                (uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes()), None)
             }
         };
+        let name = given.or(declared.clone());
+        if !layer_path.is_file() || name != declared {
+            let mut layer = json!({"namespace": namespace.to_string(), "what": "a Rós Madair MCP memory layer"});
+            if let Some(n) = &name {
+                layer["name"] = json!(n);
+            }
+            fs::write(&layer_path, layer.to_string()).map_err(|e| io("cannot write", &layer_path, e))?;
+        }
         let mut facts: Vec<Fact> = Vec::new();
         let journal = dir.join("journal.jsonl");
         if let Ok(text) = fs::read_to_string(&journal) {
@@ -284,11 +324,16 @@ impl Memory {
             .ok()
             .and_then(|g| g.trim().strip_prefix("gen-").and_then(|n| n.parse().ok()))
             .unwrap_or(0);
-        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, facts, generation, _lock: lock })
+        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, generation, _lock: lock })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The display name the layer declares, if any.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     pub fn signed(&self) -> bool {
@@ -316,13 +361,21 @@ impl Memory {
     /// two, or a first start on a copied journal).
     fn stale(&self) -> bool {
         self.facts.is_empty() != self.layer().is_none()
+            // A head emitted before notes and times were carried in it.
+            || self.layer().is_some_and(|l| !l.join(ros_madair_format::MEMORY_FACTS_FILE).is_file())
             || fs::read_to_string(self.dir.join("emitted")).ok().map(|s| s.trim().to_string())
                 != Some(self.fingerprint())
     }
 
     /// What the emitted overlay was built from.
     fn fingerprint(&self) -> String {
-        let text = serde_json::to_string(&self.facts).unwrap_or_default();
+        let mut text = serde_json::to_string(&self.facts).unwrap_or_default();
+        // The declared name is in the head too (nothing added without one, so
+        // an unnamed layer's fingerprint is what it was).
+        if let Some(n) = &self.name {
+            text.push_str("|name=");
+            text.push_str(n);
+        }
         uuid::Uuid::new_v5(&self.namespace, text.as_bytes()).to_string()
     }
 
@@ -485,6 +538,19 @@ impl Memory {
             let path = src.join(ros_madair_emit::RESTATE_FILE);
             fs::write(&path, json!({"value_concepts": value_concepts, "entries": restated}).to_string()).map_err(|e| io("cannot write", &path, e))?;
         }
+        // When each fact was remembered and its note: emitted beside the
+        // tiles (`memory_facts.parquet`), so a reader of the layer has them.
+        let told: Vec<Value> = facts
+            .iter()
+            .filter(|f| !f.scaffold)
+            .map(|f| {
+                json!({"tile": f.tile_id, "resource": f.resource_id, "at": f.at, "note": f.note,
+                       "new_record": f.header.created, "stands_in": f.supersedes})
+            })
+            .collect();
+        let path = src.join(ros_madair_emit::MEMORY_FACTS_INPUT);
+        fs::write(&path, json!({"facts": told}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+        let provenance = self.name.as_ref().map(|n| ros_madair_format::ProvenanceManifest { owner_display_name: Some(n.clone()), ..Default::default() });
         let mut text_by_graph: HashMap<String, ClusterConfig> = HashMap::new();
         for (graph_id, records) in &by_graph {
             let graph = graphs.get(*graph_id).ok_or_else(|| format!("memory: no model graph for {graph_id}"))?;
@@ -521,7 +587,7 @@ impl Memory {
             &ros_madair_handlers::default_registry(),
             &text_by_graph,
             None,
-            None,
+            provenance.as_ref(),
             None,
             ros_madair_format::ComposeMode::Contribute,
             &mut |_| std::ops::ControlFlow::Continue(()),
@@ -656,7 +722,7 @@ pub const LIST_PAGE: usize = 20;
 const NEAREST_NAMED: usize = 3;
 
 /// Seconds since 1970 as `YYYY-MM-DDTHH:MM:SSZ`.
-fn iso_utc(at: u64) -> String {
+pub(crate) fn iso_utc(at: u64) -> String {
     let (days, rest) = ((at / 86_400) as i64, at % 86_400);
     // Civil date from a day count (Howard Hinnant's algorithm).
     let z = days + 719_468;
@@ -727,6 +793,10 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
         "note".into(),
         json!("your own remembered facts only, oldest first (none of the base's). \"tile\" is what \"forget\" and \"replaces\" take; \"at\" is when it was remembered (UTC)."),
     );
+    // Whose facts these are, as every other layer's reader sees them named.
+    if let Some(own) = s.stack.own.filter(|_| s.labelled() || mem.name().is_some()) {
+        out.insert("layer".into(), json!(s.layer_label(own)));
+    }
     if !mem.signed() {
         out.insert("unsigned".into(), json!("the memory layer is not signed (no --memory-key)"));
     }
@@ -1010,7 +1080,7 @@ fn entries_seen(mem: &Memory, id: &str, existing: &[alizarin_core::StaticTile], 
 }
 
 /// The record ids a stored link value names.
-fn link_ids(v: &Value, out: &mut Vec<String>) {
+pub(crate) fn link_ids(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::String(s) => out.push(s.clone()),
         Value::Array(a) => a.iter().for_each(|x| link_ids(x, out)),
@@ -1080,7 +1150,7 @@ fn says(s: &Session, field: &crate::session::Field, wanted: &Value, have: &Value
 
 /// A stored value as an answer shows it: a linked record by name, a term by
 /// label, a string by its text, a geometry in a few words.
-fn show(s: &Session, field: &crate::session::Field, v: &Value) -> Value {
+pub(crate) fn show(s: &Session, field: &crate::session::Field, v: &Value) -> Value {
     match field.datatype.as_str() {
         "resource-instance" | "resource-instance-list" => {
             let mut ids = Vec::new();
@@ -1966,7 +2036,13 @@ impl Session {
     /// date (re-stating the names of the base records it touches from the
     /// base as it is NOW), and reopen the reader with the overlay on top.
     pub fn attach_memory(&mut self, dir: &Path, key: Option<&Path>) -> Result<(), String> {
-        let mut mem = Memory::open(dir, key)?;
+        self.attach_memory_named(dir, key, None)
+    }
+
+    /// [`attach_memory`](Self::attach_memory), declaring the layer's display
+    /// name ([`Memory::open_named`]).
+    pub fn attach_memory_named(&mut self, dir: &Path, key: Option<&Path>, name: Option<&str>) -> Result<(), String> {
+        let mut mem = Memory::open_named(dir, key, name)?;
         // The reader is the base alone at this point: refresh what the
         // overlay restates of it.
         let touched: Vec<String> = mem.facts.iter().filter(|f| !f.header.created).map(|f| f.resource_id.clone()).collect();

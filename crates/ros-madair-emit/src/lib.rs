@@ -110,6 +110,12 @@
 //! concepts of a vocabulary the overlay does not carry, and a base record's
 //! map pin and render columns); see the `restate` module.
 //!
+//! Remembered-layer input: an optional `memory_facts.json` in the data
+//! directory becomes `memory_facts.parquet` in the head (when each remembered
+//! tile was remembered, and its writer's note); see the `facts` module and
+//! [`ros_madair_format::MEMORY_FACTS_FILE`]. Additive: no FORMAT_VERSION bump,
+//! and a data directory without the input emits byte-for-byte as before.
+//!
 //! Vocabulary input: SKOS XML and `SkosCollection` JSON, under
 //! `reference_data/{concepts,collections,controlled_lists,staging}` or
 //! `vocabularies/`, all through alizarin's SKOS loading (there is no second
@@ -127,6 +133,7 @@
 #[cfg(feature = "attest")]
 mod attest;
 mod closure;
+mod facts;
 mod geo;
 mod input;
 mod labels;
@@ -192,7 +199,9 @@ pub use crate::parquet::{
     ParquetModelSummary, TierFilter,
 };
 pub use crate::memory::{EmitOutOfMemory, StageSettings};
+pub use crate::facts::MEMORY_FACTS_INPUT;
 pub use crate::restate::RESTATE_FILE;
+pub use ros_madair_format::MEMORY_FACTS_FILE;
 pub use crate::text::TextIndexConfig;
 pub use crate::tiergraph::tier_graph;
 pub use ros_madair_format::TERM_VECTORS_FILE;

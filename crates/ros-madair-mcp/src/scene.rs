@@ -413,13 +413,15 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
 /// it, marked when the link (or the record) is one the caller remembered.
 fn shown_target(s: &Session, entries: &HashMap<String, Entry>, id: &str, from: &str, node: &str, to: &str) -> Value {
     let mut v = target_json(s, id, entries);
-    if let Some(mem) = &s.memory {
-        // Whose word this is: a link you remembered, or a base link to a
-        // record that exists only because you remembered it.
-        if mem.links(from, node, to) {
-            v["remembered"] = json!("link");
-        } else if mem.mark(id) == Some("record") {
-            v["remembered"] = json!("record");
+    // Whose word this is: a link a memory layer states, or a published link
+    // to a record that exists only in memory (and, in a stack of several
+    // memories, which layer's).
+    if let Some(o) = v.as_object_mut() {
+        if let Some(layer) = s.link_layer(from, node, to) {
+            o.insert("remembered".into(), json!("link"));
+            s.layer_into(o, layer);
+        } else if s.mark_of(id).is_some_and(|(kind, _)| kind == "record") {
+            s.mark_into(o, id);
         }
     }
     v
@@ -964,7 +966,8 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         if let Some(by) = &x.found_by {
             o.insert("found_by".into(), by.clone());
         }
-        if let Some(r) = crate::tools::remembered_json(s, &x.id) {
+        let visible: HashSet<String> = x.tiles.iter().filter_map(|t| t.tileid.clone()).collect();
+        if let Some(r) = s.remembered_json(&x.id, model, &visible) {
             o.insert("remembered".into(), r);
         }
         if let Some(d) = &entry.description {
@@ -1076,12 +1079,11 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             if !f.qualified.is_empty() {
                 o.insert("qualified".into(), json!(f.qualified));
             }
-            if let Some(mem) = &s.memory {
-                if mem.dated(&f.id, &f.node_id, &f.raw) {
-                    o.insert("remembered".into(), json!(true));
-                } else if mem.mark(&f.id) == Some("record") {
-                    o.insert("remembered".into(), json!("record"));
-                }
+            if let Some(layer) = s.date_layer(&f.id, &f.node_id, &f.raw) {
+                o.insert("remembered".into(), json!(true));
+                s.layer_into(&mut o, layer);
+            } else if s.mark_of(&f.id).is_some_and(|(kind, _)| kind == "record") {
+                s.mark_into(&mut o, &f.id);
             }
             Value::Object(o)
         })
