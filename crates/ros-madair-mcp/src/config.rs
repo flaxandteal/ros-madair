@@ -23,6 +23,7 @@
 //! | `--memory-name-cap <chars>` | `RM_MCP_MEMORY_NAME_CAP` | EXPERIMENTAL. The separate limit for a record's NAME while the text cap is on (default 60). Read by [`memory`] |
 //! | `--branches <dir>` | `RM_MCP_BRANCHES` | with `--memory`: the branch library the base publishes, a directory of branch graph files (`*.json`, one branch each). The server gains the `graft` tool. Needs `--ontology`. Read by [`branches`] |
 //! | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML: every branch of the library, and every graft, is validated against it. Read by [`branches`] |
+//! | `--crm-primitives on\|off` | `RM_MCP_CRM_PRIMITIVES` | with `--ontology`: whether the six CIDOC CRM primitive value classes (`E62_String` …), which the published CRM RDFS leaves out, are added as LITERAL classes when the ontology given defines the CRM namespace. Default `on`; for any other ontology nothing is added either way. Read by [`branches`] |
 //! | `--base-form-hint on\|off\|auto` | `RM_MCP_BASE_FORM_HINT` | ask the calling model to send the dictionary form of a name beside the form it wrote. `auto` (default): only when the head's labels or strings are in a language that inflects (see `lang`). Read by [`base_form_hint`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
@@ -41,12 +42,12 @@ pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …]
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
        [--memory <dir> [--memory-key <file>] [--memory-name <name>] [--memory-fields on|off]\n\
         [--memory-text-cap <chars> [--memory-name-cap <chars>]]]\n\
-       [--branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …]]\n\
+       [--branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …] [--crm-primitives on|off]]\n\
        [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
        RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_MEMORY_FIELDS, RM_MCP_MEMORY_TEXT_CAP, RM_MCP_MEMORY_NAME_CAP,\n\
-       RM_MCP_BRANCHES, RM_MCP_ONTOLOGY (':'-separated), RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
+       RM_MCP_BRANCHES, RM_MCP_ONTOLOGY (':'-separated), RM_MCP_CRM_PRIMITIVES, RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
 --base-form-hint asks the caller to send names and search words as [as written, dictionary form]. auto (the\n\
 default) does so only when the head's labels or strings are tagged with a language that inflects.\n\
 --full-source sends the whole \"source\" (and \"semantic\") block with every answer. By default, while every\n\
@@ -68,6 +69,11 @@ structured field. A record's NAME has its own limit, --memory-name-cap (default 
 `graft`, which adds one of its branches to a model in the memory layer. Every branch is checked once against\n\
 the ontology (--ontology: RDFS/XML, base first) and one that fails is not offered; `overview` says why.\n\
 A memory whose journal names a graft is not attached unless the library still has that branch, unchanged.\n\
+The ontology must be the one the base was built against: at start the base's own models are checked against\n\
+it, and where they disagree NOTHING is grafted (`overview` and stderr say what disagrees). A class is a\n\
+LITERAL (a value: valid only under a property whose range is rdfs:Literal) when it is a subclass of\n\
+rdfs:Literal. --crm-primitives on|off (default on): when the ontology defines the CIDOC CRM namespace, the\n\
+six CRM primitive value classes (E62_String …) the published RDFS leaves out are added as literal classes.\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
 
 fn lists(v: &Value, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
@@ -220,6 +226,9 @@ pub struct BranchConfig {
     pub dir: Option<PathBuf>,
     /// The base's ontology, RDFS/XML files, base first.
     pub ontology: Vec<PathBuf>,
+    /// `--crm-primitives off`: do not add the CIDOC CRM primitive value
+    /// classes to an ontology that defines the CRM namespace.
+    pub no_crm_primitives: bool,
 }
 
 /// Read `--branches` / `--ontology` (or their environment variables) out of
@@ -229,11 +238,13 @@ pub struct BranchConfig {
 pub fn branches(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<BranchConfig, String> {
     let (mut dir, mut ontology): (Option<String>, Vec<String>) = (None, Vec::new());
     let mut memory = false;
+    let mut primitives: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--branches" => dir = Some(it.next().cloned().ok_or("--branches needs a directory")?),
             "--ontology" => ontology.push(it.next().cloned().ok_or("--ontology needs an RDFS file")?),
+            "--crm-primitives" => primitives = Some(it.next().cloned().ok_or("--crm-primitives needs on or off")?),
             "--memory" => memory = true,
             _ => {}
         }
@@ -251,7 +262,12 @@ pub fn branches(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result
     if dir.is_some() && !memory {
         return Err("--branches was given without --memory".into());
     }
-    Ok(BranchConfig { dir: dir.map(PathBuf::from), ontology: ontology.into_iter().map(PathBuf::from).collect() })
+    let no_crm_primitives = match primitives.or_else(|| env("RM_MCP_CRM_PRIMITIVES")).as_deref().map(str::trim) {
+        None | Some("") | Some("on") => false,
+        Some("off") => true,
+        Some(other) => return Err(format!("--crm-primitives takes on or off, not '{other}'")),
+    };
+    Ok(BranchConfig { dir: dir.map(PathBuf::from), ontology: ontology.into_iter().map(PathBuf::from).collect(), no_crm_primitives })
 }
 
 /// `--full-source` / `RM_MCP_FULL_SOURCE=1`: every answer carries the whole
@@ -295,7 +311,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
             "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-name" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
-            | "--base-form-hint" | "--branches" | "--ontology" => {
+            | "--base-form-hint" | "--branches" | "--ontology" | "--crm-primitives" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),
@@ -394,6 +410,12 @@ mod tests {
         assert_eq!(branches(&args(&["--memory", "/m"]), &none).unwrap(), BranchConfig::default());
         let b = branches(&args(&["--memory", "/m", "--branches", "/b", "--ontology", "/o1", "--ontology", "/o2"]), &none).unwrap();
         assert_eq!((b.dir, b.ontology), (Some(PathBuf::from("/b")), vec![PathBuf::from("/o1"), PathBuf::from("/o2")]));
+        assert!(!b.no_crm_primitives, "on unless turned off");
+        let off = |extra: &[&str], env: &dyn Fn(&str) -> Option<String>| branches(&args(&[&["--memory", "/m", "--branches", "/b", "--ontology", "/o"], extra].concat()), env).map(|b| b.no_crm_primitives);
+        assert_eq!(off(&["--crm-primitives", "off"], &none), Ok(true));
+        assert_eq!(off(&["--crm-primitives", "on"], &|k| (k == "RM_MCP_CRM_PRIMITIVES").then(|| "off".to_string())), Ok(false), "the flag wins");
+        assert_eq!(off(&[], &|k| (k == "RM_MCP_CRM_PRIMITIVES").then(|| "off".to_string())), Ok(true));
+        assert!(off(&["--crm-primitives", "maybe"], &none).is_err());
         let env = |k: &str| match k {
             "RM_MCP_MEMORY" => Some("/m".to_string()),
             "RM_MCP_BRANCHES" => Some("/eb".to_string()),

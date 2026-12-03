@@ -79,16 +79,21 @@ fn main() {
     };
     if let Some(dir) = &library.dir {
         // Before the memory: its journal's grafts are replayed against the library.
-        match session.attach_branches(dir, &library.ontology) {
+        match session.attach_branches_with(dir, &library.ontology, !library.no_crm_primitives) {
             Ok(lib) => {
                 eprintln!(
-                    "ros-madair-mcp: branches: {} ({} offered, {} not; ontology: {} classes, {} properties)",
+                    "ros-madair-mcp: branches: {} ({} offered, {} not; ontology: {} classes, {} properties, {})",
                     dir.display(),
                     lib.branches.len(),
                     lib.rejected.len(),
                     lib.ontology.classes(),
-                    lib.ontology.property_count()
+                    lib.ontology.property_count(),
+                    lib.ontology.literal_said()
                 );
+                // The base's own models against the ontology: everything, for the operator.
+                for line in lib.base.report() {
+                    eprintln!("ros-madair-mcp: ontology: {line}");
+                }
                 for r in &lib.rejected {
                     eprintln!("ros-madair-mcp: branches: {} is NOT offered: {}", r.file, r.why);
                 }

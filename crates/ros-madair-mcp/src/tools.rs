@@ -171,7 +171,7 @@ pub fn instructions_for(session: &Session) -> String {
         if session.memory_fields {
             text.push_str(MEMORY_FIELDS_INSTRUCTIONS);
         }
-        if session.branches.is_some() {
+        if session.grafting_offered() {
             text.push_str(GRAFT_INSTRUCTIONS);
         }
         if let Some(cap) = crate::memory::TextCap::of(session) {
@@ -261,7 +261,7 @@ pub fn tool_list_for(session: &Session) -> Value {
             }, "additionalProperties": false}
         }));
     }
-    if let (true, Some(library)) = (session.memory.is_some(), &session.branches) {
+    if let (true, Some(library)) = (session.memory.is_some() && session.grafting_offered(), &session.branches) {
         let tools = list["tools"].as_array_mut().unwrap();
         tools.push(json!({
             "name": "graft",
