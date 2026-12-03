@@ -21,6 +21,11 @@
 //! the "man with a horse's head" who turns out to be a sign; Hollowmere (a
 //! Place with a polygon) goes the other way for the map-grid check.
 //!
+//! **Since the spike:** the tier leak `k6` found is closed by the tier's cut by
+//! values (`docs/design/tier-cut-by-values.md`). `k6`'s pins say what the
+//! stack does now; the tests `t1`…`t8` at the end pin that RULE and are not
+//! part of the spike.
+//!
 //! Run: `cargo test -j2 --release -p ros-madair-mcp --test reclassify_kept_id -- --nocapture --test-threads=1`
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -128,8 +133,18 @@ fn names(ids: &[String]) -> String {
 /// files beside the business data, a text index over every string, the given
 /// compose mode and tier. Returns the head.
 fn emit(tag: &str, graphs: &[&StaticGraph], records: Vec<(&str, Vec<Value>)>, mode: ComposeMode, tier: Option<&TierFilter>) -> PathBuf {
+    emit_with(tag, graphs, records, mode, tier, false)
+}
+
+/// [`emit`], with the world's vocabulary beside the business data when
+/// `vocabulary` is set (a published head carries one; an overlay does not).
+fn emit_with(tag: &str, graphs: &[&StaticGraph], records: Vec<(&str, Vec<Value>)>, mode: ComposeMode, tier: Option<&TierFilter>, vocabulary: bool) -> PathBuf {
     let src = fixture::scratch(&format!("kept-{tag}-in"));
     std::fs::create_dir_all(src.join("graphs")).unwrap();
+    if vocabulary {
+        std::fs::create_dir_all(src.join("vocabularies")).unwrap();
+        std::fs::write(src.join("vocabularies").join("vocab.json"), serde_json::to_vec(&skos()).unwrap()).unwrap();
+    }
     let mut cfg: HashMap<String, ClusterConfig> = HashMap::new();
     for g in graphs {
         let doc = json!({"graph": [serde_json::to_value(g).unwrap()]});
@@ -1005,17 +1020,26 @@ fn k6_the_tier_and_a_kind_that_differs_by_layer() {
             note(t, &format!("{label}: mcp query {} (the visible model)", model_name(visible)), said(&call(&s, "query", json!({"model": model_name(visible).to_lowercase()})).map(|v| json!({"count": v["count"], "results": v["results"]})), 520));
             note(t, &format!("{label}: mcp query {} (the excluded model)", model_name(exclude)), said(&call(&s, "query", json!({"model": model_name(exclude).to_lowercase()})), 200));
             if stack == "full base, tiered head, overlay" {
-                // OUT of the excluded model: `get` is still refused (some layer
-                // holds the id under the excluded model), but `find`, `scene`
-                // and `query` now NAME the record.
+                // What the spike found here (2026-12-03, before the rule):
+                // OUT of the excluded model, `get` refused while `find`, `scene`
+                // and `query` NAMED the record; INTO it, `get` refused and
+                // `find` empty while `query` on the published model still
+                // listed it. Since the tier's cut by values
+                // (`docs/design/tier-cut-by-values.md`; the `t1`…`t6` tests
+                // below pin it path by path) every path gives ONE answer: the
+                // record is what the layers file under the model the caller
+                // reads. OUT: the overlay's filing, by every path.
                 let name = if out_id == a { "Brother Alder" } else { "Hollowmere" };
-                assert!(call(&s, "get", json!({"id": out_id})).is_err_and(|e| e.contains("excluded model")));
+                let shown = model_name(visible);
+                assert_eq!(call(&s, "get", json!({"id": out_id})).unwrap()["model"], shown);
                 assert_eq!(call(&s, "find", json!({"name": name})).unwrap()["candidates"][0]["id"], out_id.as_str());
                 let listed = call(&s, "query", json!({"model": model_name(visible).to_lowercase()})).unwrap()["results"].to_string();
                 assert!(listed.contains(&out_id), "{listed}");
-                // INTO the excluded model: refused by `get`, gone from `find`,
-                // still listed by `query` on the model it was published under.
-                assert!(call(&s, "get", json!({"id": in_id})).is_err());
+                // INTO: the base's record, by every path, as if the overlay had
+                // not touched it.
+                let name = if in_id == a { "Brother Alder" } else { "Hollowmere" };
+                assert_eq!(call(&s, "get", json!({"id": in_id})).unwrap()["model"], shown);
+                assert_eq!(call(&s, "find", json!({"name": name})).unwrap()["candidates"][0]["id"], in_id.as_str());
                 assert!(listed.contains(&in_id), "{listed}");
                 // No VALUE of the excluded model comes out by text: a posting
                 // is found only under the model its own layer filed the record
@@ -1212,5 +1236,694 @@ fn k9_prototype_rows_filed_under_another_kind_are_not_shown() {
         let (in_npc, in_place, shunned, status) = (ask(&b, &ng, None).contains(&"Alder".to_string()), ask(&b, &pg, None).contains(&"Alder".to_string()), ask(&b, &ng, is("standing", SHUNNED)).contains(&"Alder".to_string()), ask(&b, &pg, has("status")).contains(&"Alder".to_string()));
         note(t, &format!("{order}, prototype rule: Alder among NPC / among Place / NPC standing Shunned finds him / Place status finds him"), format!("{in_npc} / {in_place} / {shunned} / {status}"));
         assert_eq!((in_npc, in_place, shunned, status), (kind == "NPC", kind == "Place", kind == "NPC", kind == "Place"), "{order}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 10. The tier, cut by values (`docs/design/tier-cut-by-values.md`).
+//
+// NOT part of the spike above: these pin the RULE. A record that layers file
+// under two models, one of them excluded by a tier, is read by a tiered
+// reader as what the layers file under the model it may read, and as nothing
+// else, by every read path alike. `TIER|` lines print what was seen.
+//
+// What these tests show is what a READER DOES over files that are all on its
+// disk. In every stack with the full base, the excluded model's values are
+// physically present in what the reader was handed; the reader does not show
+// them. That is honest UX, not protection. Only the stacks without the full
+// base (`tiered head alone`) show absence.
+// ---------------------------------------------------------------------------
+
+fn seen(test: &str, what: &str, saw: impl std::fmt::Display) {
+    eprintln!("TIER|{test}|{what}|{saw}");
+}
+
+/// The structured world under a tier that excludes `models` and `groups`.
+fn tiered(tag: &str, models: &[&str], groups: &[String]) -> PathBuf {
+    let gs: Vec<StaticGraph> = [N, P].iter().map(|g| base_graph(g)).collect();
+    let tier = TierFilter {
+        name: "tier".into(),
+        exclude_models: models.iter().map(|m| m.to_string()).collect(),
+        exclude_nodegroups: groups.iter().cloned().collect(),
+        ..Default::default()
+    };
+    let records: Vec<(&str, Vec<Value>)> = resources().into_iter().map(|(slug, rs)| (if slug == "npc" { N } else { P }, rs)).collect();
+    emit_with(tag, &gs.iter().collect::<Vec<_>>(), records, ComposeMode::Edit, Some(&tier), true)
+}
+
+const NAMES: [&str; 7] = ["Brother Alder", "Marta", "Hroth", "Ysolde", "Hollowmere", "Marrow Ford", "Cael Tower"];
+
+fn every_id() -> Vec<String> {
+    (1..=4).map(npc).chain((1..=3).map(place)).collect()
+}
+
+/// What no answer to a reader under a tier excluding `model` may contain: a
+/// value some layer files under it, the name of a record only it holds, its
+/// name as a record's model. (The emitter overlay of `reclassify` files Brother
+/// Alder as a Place with a status and a kind, and Hollowmere as an NPC with a
+/// standing; a memory layer of `bo_and_ann` adds the words of its notes.)
+fn withheld_words(model: &str) -> Vec<&'static str> {
+    if model == N {
+        vec!["Trusted", "Shunned", "Friend", "Rival", "0800", "Marta", "Hroth", "Ysolde", "brother-alder", "\"model\":\"NPC\"", "turned away", "saw them talk", "Bo@"]
+    } else {
+        vec!["Burned", "Open", "Village", "Damp", "Fortified", "Marrow Ford", "Cael Tower", "painted sign", "Ruin", "10.2", "\"hollowmere\"", "\"model\":\"Place\"", "Ann@"]
+    }
+}
+
+/// Every record-shaped answer the tools give a caller, as text: `get`,
+/// `scene` (both with and without history), `find` by every name, the
+/// listing and the count of the model the caller may read, and a text search
+/// for words of each side.
+fn sweep(s: &Session, visible: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut ask = |tool: &str, args: Value| {
+        let text = match call(s, tool, args.clone()) {
+            Ok(mut v) => {
+                // The layer list differs between the stacks compared, and the
+                // size of an answer with the length of a label.
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("source");
+                    o.remove("budget");
+                }
+                v.to_string()
+            }
+            Err(e) => format!("REFUSED {e}"),
+        };
+        out.push((format!("{tool} {args}"), text));
+    };
+    for id in every_id() {
+        ask("get", json!({"id": id}));
+        ask("get", json!({"id": id, "history": true}));
+        ask("scene", json!({"about": id}));
+        ask("scene", json!({"about": id, "history": true}));
+    }
+    for name in NAMES {
+        ask("find", json!({"name": name}));
+        ask("scene", json!({"about": name}));
+    }
+    let model = model_name(visible).to_lowercase();
+    ask("query", json!({"model": model}));
+    ask("query", json!({"model": model, "count_only": true}));
+    for word in ["burned", "painted", "sign", "alder", "hollowmere", "marta", "open"] {
+        ask("query", json!({"model": model, "text": word}));
+        ask("find", json!({"name": word}));
+    }
+    ask("overview", json!({}));
+    out
+}
+
+/// No answer of `sweep` holds a withheld word. `overview` is checked for the
+/// names and free text only: it lists the vocabulary, which a full base holds
+/// whole (not this fault; see the note's "not covered").
+fn no_withheld_word(label: &str, answers: &[(String, String)], excluded: &str) {
+    let vocabulary = ["Trusted", "Shunned", "Friend", "Rival", "Village", "Damp", "Fortified", "Ruin", "Open"];
+    for (asked, text) in answers {
+        for word in withheld_words(excluded) {
+            if asked.starts_with("overview") && vocabulary.contains(&word) {
+                continue;
+            }
+            // What the caller itself sent is not a disclosure.
+            if asked.to_lowercase().contains(&word.to_lowercase()) {
+                continue;
+            }
+            assert!(!text.contains(word), "{label}: '{word}' in the answer to {asked}: {text}");
+        }
+    }
+}
+
+/// One record as every read path sees it, for a reader that may read
+/// `visible`: `Some((model, name))` when all of them show it so, `None` when
+/// none of them shows it. Panics where they disagree.
+fn one_answer(label: &str, duck: &DuckReader, s: &Session, visible: &str, id: &str) -> Option<(String, String)> {
+    let g = base_graph(visible);
+    let query = Query { model: visible.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+    let model = model_name(visible).to_string();
+    let lower = model.to_lowercase();
+    let name = NAMES[every_id().iter().position(|i| i == id).unwrap()];
+    let entry = duck.resource_entries(&[id.to_string()]).unwrap().remove(id).filter(|e| e.0 == visible);
+    let get = call(s, "get", json!({"id": id}));
+    let scene = call(s, "scene", json!({"about": id})).unwrap();
+    let find = call(s, "find", json!({"name": name})).unwrap();
+    let listed = call(s, "query", json!({"model": lower})).unwrap();
+    let by: Vec<(&str, bool)> = vec![
+        ("duck entry row", entry.is_some()),
+        ("duck all records of the model", duck.resolve_ids(&query, &g, &default_registry()).unwrap().contains(&id.to_string())),
+        ("duck resource_tiles", duck.resource_tiles(id).is_ok_and(|t| !t.is_empty())),
+        ("mcp get", get.as_ref().is_ok_and(|v| v["model"] == model.as_str())),
+        ("mcp scene", scene["entities"].as_array().is_some_and(|e| e.iter().any(|x| x["id"] == id && x["model"] == model.as_str()))),
+        ("mcp find", find["candidates"].as_array().is_some_and(|c| c.iter().any(|x| x["id"] == id && x["model"] == model.as_str()))),
+        ("mcp query", listed["results"].as_array().is_some_and(|r| r.iter().any(|x| x["id"] == id))),
+    ];
+    let shown: Vec<&str> = by.iter().filter(|(_, yes)| *yes).map(|(w, _)| *w).collect();
+    seen("visibility", &format!("{label}: {name}"), format!("{shown:?}"));
+    assert!(shown.is_empty() || shown.len() == by.len(), "{label}: the read paths disagree about {name}: shown by {shown:?} of {:?}", by.iter().map(|(w, _)| *w).collect::<Vec<_>>());
+    // Refused or not found, never answered, when it is not shown; and no
+    // tile of it is handed back.
+    if shown.is_empty() {
+        assert!(get.is_err(), "{label}: get answered for {name}: {get:?}");
+        assert!(duck.resource_tiles(id).map(|t| t.is_empty()).unwrap_or(true), "{label}: tiles of {name}");
+        return None;
+    }
+    Some((model, get.unwrap()["name"].as_str().unwrap_or_default().to_string()))
+}
+
+/// The counts every path gives for the model the caller may read.
+fn counts_agree(label: &str, duck: &DuckReader, s: &Session, visible: &str, want: usize) {
+    let g = base_graph(visible);
+    let query = Query { model: visible.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+    let lower = model_name(visible).to_lowercase();
+    let composed = duck.composed_model_counts().unwrap().unwrap_or_default();
+    let facet = duck.facet_counts(&query, &g, &default_registry(), &[FacetSpec::Model]).unwrap();
+    let overview = call(s, "overview", json!({})).unwrap();
+    let in_overview = overview["models"].as_array().unwrap().iter().find(|m| m["id"] == visible).map(|m| m["records"].clone());
+    let got = (
+        composed.get(visible).copied().unwrap_or(0) as usize,
+        duck.count_records(&query, &g, &default_registry()).unwrap(),
+        facet.total as usize,
+        call(s, "query", json!({"model": lower, "count_only": true})).unwrap()["count"].as_u64().unwrap() as usize,
+        call(s, "query", json!({"model": lower})).unwrap()["results"].as_array().map(|r| r.len()).unwrap_or(0),
+        in_overview.and_then(|n| n.as_u64()).unwrap_or(0) as usize,
+    );
+    seen("counts", label, format!("composed entry rows / count_records / model facet total / mcp count / mcp listing / overview = {got:?}"));
+    assert_eq!(got, (want, want, want, want, want, want), "{label}: the counts of {} disagree", model_name(visible));
+    // The excluded model is counted nowhere.
+    assert!(composed.keys().all(|k| k == visible), "{label}: {composed:?}");
+    assert!(overview["models"].as_array().unwrap().iter().all(|m| m["id"] == visible), "{label}: {}", overview["models"]);
+}
+
+/// Open a stack as the two readers a tiered caller has.
+fn tiered_readers(dirs: &[&Path]) -> (DuckReader, Session) {
+    let (_, base_graphs) = head().clone();
+    (
+        DuckReader::open_layers(dirs).unwrap_or_else(|e| panic!("the stack does not open: {e}")),
+        session(dirs.iter().map(|d| d.to_path_buf()).collect(), vec![base_graphs]).expect("session"),
+    )
+}
+
+/// The rule, model by model, for the emitter overlay of `reclassify` over a
+/// full base under a tiered head: both directions, contributing and edit,
+/// with and without the overlay's empty tiles.
+#[test]
+fn t1_a_tiered_reader_sees_what_is_filed_under_the_model_it_reads_and_nothing_else() {
+    let (base, _) = head().clone();
+    let (a, h) = (npc(1), place(1));
+    for exclude in [N, P] {
+        let visible = if exclude == N { P } else { N };
+        let head_tier = tiered(&format!("t1-tier-{}", model_name(exclude)), &[exclude], &[]);
+        for (mode, hide) in [(ComposeMode::Contribute, false), (ComposeMode::Contribute, true), (ComposeMode::Edit, false)] {
+            let over = reclassify(&format!("t1-over-{}-{hide}", mode_name(mode)), mode, hide);
+            let label = format!("{} excluded, {} overlay{}", model_name(exclude), mode_name(mode), if hide { " with empty tiles" } else { "" });
+            let full = [base.as_path(), head_tier.as_path(), over.as_path()];
+            let (duck, s) = tiered_readers(&full);
+            assert_eq!(duck.split_records().unwrap(), 2, "{label}: Alder and Hollowmere are filed under both models");
+
+            // 1. Every read path agrees on which records there are, and as what.
+            let got: Vec<Option<(String, String)>> = every_id().iter().map(|id| one_answer(&label, &duck, &s, visible, id)).collect();
+            let want: Vec<Option<(String, String)>> = every_id()
+                .iter()
+                .zip(NAMES)
+                .map(|(id, name)| {
+                    // A record is there when some layer files it under the model
+                    // the caller reads: the base's own records of that model, and
+                    // the one the overlay files under it.
+                    let base_files_it = if visible == N { id.starts_with("71") } else { id.starts_with("72") };
+                    let overlay_files_it = *id == if visible == P { a.clone() } else { h.clone() };
+                    (base_files_it || overlay_files_it).then(|| (model_name(visible).to_string(), name.to_string()))
+                })
+                .collect();
+            assert_eq!(got, want, "{label}");
+            counts_agree(&label, &duck, &s, visible, want.iter().flatten().count());
+
+            // 2. No withheld value, name or model label in any answer.
+            let answers = sweep(&s, visible);
+            no_withheld_word(&label, &answers, exclude);
+
+            // 3. The record moved OUT of the excluded model is what the overlay
+            // files under the model the caller reads; the one moved INTO it is
+            // what the base says, whole, as if the overlay had not touched it.
+            let (out_id, in_id) = if exclude == N { (&a, &h) } else { (&h, &a) };
+            let out = call(&s, "get", json!({"id": out_id})).unwrap();
+            let into = call(&s, "get", json!({"id": in_id})).unwrap();
+            seen("t1", &format!("{label}: get, moved OUT"), short(&out["record"], 400));
+            seen("t1", &format!("{label}: get, moved INTO"), short(&into["record"], 400));
+            if exclude == N {
+                assert_eq!(out["record"]["status_group"]["status"], "A painted sign above the inn door", "{label}: {out}");
+                assert_eq!(into["record"]["status_group"]["status"], "Burned", "{label}: {into}");
+                assert_eq!(into["record"]["geometry_group"]["geometry"], hollowmere_polygon(), "{label}: {into}");
+                assert!(!into.to_string().contains("standing"), "{label}: {into}");
+            } else {
+                assert_eq!(out["record"]["standing_group"]["standing"], "Shunned", "{label}: {out}");
+                assert_eq!(into["record"]["standing_group"]["standing"], "Trusted", "{label}: the base's standing, not hidden by a tile the caller cannot read: {into}");
+                assert_eq!(into["record"]["ties"].as_array().map(|t| t.len()), Some(2), "{label}: {into}");
+            }
+            // Its tiles, as duck hands them back: of the model the caller reads only.
+            let g = base_graph(visible);
+            for id in [out_id, in_id] {
+                for t in duck.resource_tiles(id).unwrap().iter().filter(|t| !t.data.is_empty()) {
+                    assert!(g.get_nodegroup_by_id(&t.nodegroup_id).is_some(), "{label}: a tile of {} under {}", name_of(id), group_name(&t.nodegroup_id));
+                }
+            }
+
+            // NOT covered, pinned (the note, "Where the rule needed
+            // interpretation", 2): the overlay's EMPTY tiles under the base's
+            // NPC tile ids are tiles of a record it files as a Place, so they
+            // are read: shells with a tile id and a nodegroup id, no value.
+            if exclude == N && hide {
+                let tiles = duck.resource_tiles(&a).unwrap();
+                assert_eq!((tiles.len(), tiles.iter().filter(|t| t.data.is_empty()).count()), (9, 6), "{label}");
+                assert!(!call(&s, "get", json!({"id": a})).unwrap()["record"].to_string().contains("ties"), "{label}: the MCP tools do not show them");
+            }
+
+            // 4. Text: a word of a withheld value finds nothing; a word of a
+            // value the caller reads finds its record.
+            let lower = model_name(visible).to_lowercase();
+            let hits = |word: &str| call(&s, "query", json!({"model": lower, "text": word})).unwrap()["count"].as_u64().unwrap();
+            if exclude == N {
+                assert_eq!((hits("painted"), hits("burned")), (1, 1), "{label}");
+            } else {
+                assert_eq!((hits("painted"), hits("burned"), hits("sign")), (0, 0, 0), "{label}");
+            }
+
+            // 5. Space. Hollowmere's polygon is a Place value of the base.
+            let by_place = duck.ids_in_bbox([10.05, 50.02, 10.15, 50.08], 10).unwrap();
+            let pin = duck.render_summaries(std::slice::from_ref(&h)).unwrap().remove(&h).and_then(|r| r.1);
+            seen("t1", &format!("{label}: in Hollowmere's box / its pin"), format!("{} / {pin:?}", names(&by_place)));
+            if exclude == N {
+                for grid in [false, true] {
+                    let q = Query { model: P.into(), r#where: hollowmere_box(grid), measures: vec![Measure::SelectIds], limit: None };
+                    assert_eq!(duck.resolve_ids(&q, &g, &default_registry()).unwrap(), [h.clone()], "{label}: grid {grid}");
+                }
+                assert_eq!(by_place, [h.clone()], "{label}");
+                assert!(pin.is_some(), "{label}: the base's pin");
+            } else {
+                assert!(by_place.is_empty(), "{label}: found by a polygon the caller cannot read: {by_place:?}");
+                assert_eq!(pin, None, "{label}: a pin made from a polygon the caller cannot read");
+            }
+
+            // 6. The same answers as over the tiered head ALONE, where what the
+            // tier excludes is absent from the files: the full base under it
+            // changes nothing a caller is told.
+            let alone = [head_tier.as_path(), over.as_path()];
+            let (_, s_alone) = tiered_readers(&alone);
+            let absent = sweep(&s_alone, visible);
+            for ((asked, with_base), (_, without)) in answers.iter().zip(&absent) {
+                // (The tiered head carries the vocabulary its own fields use,
+                // so a term reads the same in both stacks.)
+                // And for the wording of a refusal by id: a record only the
+                // excluded model holds is "denied: model … (excluded model)"
+                // where the full base holds it, and "no record with id" where
+                // no layer does. (As before this rule, and for every stack: a
+                // caller who already has the id learns that it is on file.)
+                if with_base.starts_with("REFUSED") && without.starts_with("REFUSED") {
+                    assert!(with_base.contains("excluded model") || with_base == without, "{label}: {asked}: {with_base}");
+                    continue;
+                }
+                // And for the list of vocabularies in `overview`: a full base
+                // holds the whole vocabulary, the excluded model's pick-lists
+                // with it (NOT this rule's doing; the note's "not covered").
+                if asked.starts_with("overview") {
+                    let part = |t: &str| serde_json::from_str::<Value>(t).map(|v| json!([v["models"], v["relationships"]])).unwrap();
+                    assert_eq!(part(with_base), part(without), "{label}: {asked}");
+                    continue;
+                }
+                let denied = format!(r#""reason":"denied: model '{exclude}' is out of scope for this tier (excluded model)","status":"denied""#);
+                assert_eq!(with_base.replace(&denied, r#""status":"unmatched""#), *without, "{label}: {asked} differs with the full base under the tier");
+            }
+        }
+    }
+}
+
+/// Links (PROVISIONAL, the conservative reading): a link whose target ANY
+/// layer files under an excluded model is not shown, also when another layer
+/// files that target under a model the caller reads.
+#[test]
+fn t2_a_link_to_a_record_some_layer_files_under_an_excluded_model_is_cut() {
+    let (base, _) = head().clone();
+    let (a, h) = (npc(1), place(1));
+    let head_tier = tiered("t2-tier", &[P], &[]);
+    let over = reclassify("t2-over", ComposeMode::Contribute, false);
+    let (duck, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), over.as_path()]);
+    // Marta (NPC) lives at Hollowmere and is tied to Alder. Hollowmere is
+    // shown (the overlay files it as an NPC) and so is Alder (the base's NPC).
+    assert!(call(&s, "get", json!({"id": h})).is_ok() && call(&s, "get", json!({"id": a})).is_ok());
+    let marta = call(&s, "get", json!({"id": npc(2)})).unwrap();
+    seen("t2", "Marta", short(&marta["record"], 300));
+    assert!(marta["record"].get("home_group").is_none() && marta["record"].get("home").is_none(), "her home is a link to a record the base files as a Place: {marta}");
+    assert!(marta["record"]["ties"][0].get("tie_with").is_none(), "PROVISIONAL: her tie to Alder goes because the overlay files him as a Place: {marta}");
+    assert_eq!(marta["record"]["ties"][0]["tie_kind"], "Friend", "the rest of the tie stays: {marta}");
+    for (node, target) in [(node(N, HOME, 1), &h), (node(N, TIES, 1), &a)] {
+        assert!(duck.cited_by(&node, target).unwrap().is_empty());
+    }
+    for (path, target) in [("home", &h), ("tie_with", &a)] {
+        let q = call(&s, "query", json!({"model": "npc", "where": {"has_link": {"path": path, "target": target}}})).unwrap();
+        assert_eq!(q["count"], 0, "{path}: {q}");
+    }
+    // Who links to Hollowmere: nobody the caller is told of. (Alder's scene
+    // names Marta through his OWN tie to her, an NPC value the caller reads.)
+    let scene = call(&s, "scene", json!({"about": h})).unwrap().to_string();
+    assert!(!scene.contains("Marta") && !scene.contains("Brother Alder"), "who links to it: {scene}");
+    assert_eq!(duck.withheld_link_targets(&[a.clone(), h.clone(), npc(2)]).unwrap(), HashSet::from([a.clone(), h.clone()]));
+
+    // The same for a REMEMBERED link, in the record and in what is said of
+    // the fact: another agent's layer (written over the full base) says
+    // Ysolde lives at Hollowmere and is tied to Brother Alder.
+    let bo = remembered_layer("t2-bo", "Bo", &[&base], &[
+        json!({"facts": [{"about": npc(4), "set": {"home": h}, "note": "Bo saw her door"}]}),
+        json!({"facts": [{"about": npc(4), "set": {"tie_with": a, "tie_kind": "Rival"}, "note": "Bo saw them quarrel"}]}),
+    ]);
+    let (_, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), over.as_path(), bo.as_path()]);
+    for args in [json!({"id": npc(4)}), json!({"id": npc(4), "history": true})] {
+        let mut ysolde = call(&s, "get", args).unwrap();
+        ysolde.as_object_mut().unwrap().remove("source");
+        seen("t2", "Ysolde, with Bo's layer", short(&ysolde, 700));
+        let text = ysolde.to_string();
+        assert!(!text.contains("Hollowmere") && !text.contains(&h) && !text.contains("home"), "a remembered link to a record the base files as a Place: {ysolde}");
+        assert!(!text.contains("Brother Alder") && !text.contains(&a) && !text.contains("tie_with"), "PROVISIONAL: a remembered link to a record the overlay files as a Place: {ysolde}");
+        assert!(!text.contains("Bo saw her door"), "the note of a fact left with no field: {ysolde}");
+        assert_eq!(ysolde["record"]["ties"][0]["tie_kind"], "Rival", "the rest of the remembered tie stays: {ysolde}");
+    }
+}
+
+/// A withheld FIELD GROUP (no model is excluded): a value under it is shown
+/// from no layer, whatever model the layer files its record under.
+#[test]
+fn t3_a_value_under_a_withheld_field_group_is_shown_from_no_layer() {
+    let (base, _) = head().clone();
+    let (a, h) = (npc(1), place(1));
+    let groups = [group(P, STATUS), group(N, STANDING)];
+    let head_tier = tiered("t3-tier", &[], &groups);
+    for mode in [ComposeMode::Contribute, ComposeMode::Edit] {
+        // The overlay files Alder as a Place with a status, Hollowmere as an NPC with a standing.
+        let over = reclassify(&format!("t3-over-{}", mode_name(mode)), mode, false);
+        let label = format!("status and standing withheld, {} overlay", mode_name(mode));
+        let (duck, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), over.as_path()]);
+        assert_eq!(duck.split_records().unwrap(), 0, "{label}: no MODEL is excluded");
+        for id in every_id() {
+            for (tool, args) in [("get", json!({"id": id})), ("get", json!({"id": id, "history": true})), ("scene", json!({"about": id}))] {
+                let text = call(&s, tool, args.clone()).map(|v| v.to_string()).unwrap_or_else(|e| e);
+                for word in ["Burned", "Open", "painted sign", "Trusted", "Shunned"] {
+                    assert!(!text.contains(word), "{label}: '{word}' from {tool} {args}: {text}");
+                }
+            }
+            for t in duck.resource_tiles(&id).unwrap() {
+                assert!(!groups.contains(&t.nodegroup_id), "{label}: a tile of {}", group_name(&t.nodegroup_id));
+            }
+        }
+        // Asked for by name, by value or by word: refused, or nothing.
+        for (model, cond) in [("place", json!({"has_value": {"path": "status"}})), ("npc", json!({"has_value": {"path": "standing"}}))] {
+            let e = call(&s, "query", json!({"model": model, "where": cond})).unwrap_err();
+            assert!(e.contains("out of scope for this tier"), "{label}: {e}");
+        }
+        for (model, word) in [("place", "burned"), ("place", "painted"), ("npc", "painted")] {
+            assert_eq!(call(&s, "query", json!({"model": model, "text": word})).unwrap()["count"], 0, "{label}: {model} {word}");
+        }
+        // What the overlay says under groups the caller reads is there.
+        assert_eq!(call(&s, "get", json!({"id": a})).ok().and_then(|v| v["record"].get("kind_group").cloned()).is_some(), duck.resource_entries(std::slice::from_ref(&a)).unwrap()[&a].0 == P, "{label}");
+        let _ = h;
+    }
+}
+
+/// Bo (the real tool) remembers NPC facts about Brother Alder; Ann (a journal
+/// written by hand) files him as a Place.
+fn bo_and_ann(tag: &str, below: &[&Path]) -> (PathBuf, PathBuf) {
+    let a = npc(1);
+    let bo = remembered_layer(&format!("{tag}-bo"), "Bo", below, &[
+        json!({"facts": [{"about": a, "set": {"standing": "Shunned"}, "replace": true, "note": "Bo saw him turned away"}]}),
+        json!({"facts": [{"about": a, "set": {"tie_with": "Ysolde", "tie_kind": "Friend"}, "note": "Bo saw them talk"}]}),
+    ]);
+    let ann = journal_layer(&format!("{tag}-ann"), "Ann", below, &alder_journal(3, false)).expect("Ann's layer");
+    (bo, ann)
+}
+
+/// MEMORY layers over a full base under a tiered head, in both orders: the
+/// record is what the layers file under the model the caller reads, whichever
+/// layer is on top, and nothing marks, counts or explains a fact the caller
+/// cannot read (`remembered`, `not_shown`, `also_new_in`, history, notes,
+/// reasons).
+#[test]
+fn t4_memory_layers_that_file_one_record_under_two_models() {
+    let (base, _) = head().clone();
+    let a = npc(1);
+    let (bo, ann) = bo_and_ann("t4", &[&base]);
+    for exclude in [N, P] {
+        let visible = if exclude == N { P } else { N };
+        let head_tier = tiered(&format!("t4-tier-{}", model_name(exclude)), &[exclude], &[]);
+        let mut answers: Vec<Vec<(String, String)>> = Vec::new();
+        for (order, upper) in [("Bo under Ann", [bo.as_path(), ann.as_path()]), ("Ann under Bo", [ann.as_path(), bo.as_path()])] {
+            let label = format!("{} excluded, {order}", model_name(exclude));
+            let (duck, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), upper[0], upper[1]]);
+            // The model does not follow the order of the layers.
+            assert_eq!(one_answer(&label, &duck, &s, visible, &a), Some((model_name(visible).to_string(), "Brother Alder".to_string())), "{label}");
+            counts_agree(&label, &duck, &s, visible, if visible == N { 4 } else { 4 });
+            let swept = sweep(&s, visible);
+            no_withheld_word(&label, &swept, exclude);
+            let mut got = call(&s, "get", json!({"id": a, "history": true})).unwrap();
+            // The layer list names every layer of the stack: not a fact.
+            got.as_object_mut().unwrap().remove("source");
+            seen("t4", &format!("{label}: get Alder, with history"), short(&got, 900));
+            let text = got.to_string();
+            assert!(got.get("not_shown").is_none() && !text.contains("also_new_in"), "{label}: {got}");
+            if exclude == N {
+                // A Place, by Ann's facts; nothing of Bo's.
+                assert_eq!(got["record"]["status_group"]["status"], "A painted sign above the inn door", "{label}: {got}");
+                assert!(got["remembered"].to_string().contains("Ann@") && !text.contains("Bo@"), "{label}: {got}");
+            } else {
+                // An NPC, by the base and Bo's facts; nothing of Ann's.
+                assert_eq!(got["record"]["standing_group"]["standing"], "Shunned", "{label}: {got}");
+                assert!(got["remembered"].to_string().contains("Bo@") && !text.contains("Ann@"), "{label}: {got}");
+                assert!(text.contains("Bo saw him turned away"), "{label}: a note on a fact the caller reads stays: {got}");
+            }
+            answers.push(swept);
+        }
+        // Either order of the two memory layers gives the same answers, but
+        // for the layer labels (which carry no value).
+        for ((asked, x), (_, y)) in answers[0].iter().zip(&answers[1]) {
+            let level = |t: &str| t.replace("layer-2", "layer-n").replace("layer-3", "layer-n");
+            assert_eq!(level(x), level(y), "{} excluded: {asked} follows the order of the layers", model_name(exclude));
+        }
+    }
+}
+
+/// An OFFLINE SLICE cut from the stack: its files are one per store, not one
+/// per model, so what a layer files under an excluded model is found by the
+/// layer's own entry rows. The slice of the full base PHYSICALLY HOLDS the
+/// excluded model's rows of a record the caller may read under another model.
+#[test]
+fn t5_an_offline_slice_of_the_stack_is_cut_the_same_way() {
+    use ros_madair_duck::{export_offline_layers, LayerSpec};
+    let (base, base_graphs) = head().clone();
+    let (a, h) = (npc(1), place(1));
+    // Brother Alder as a Place WITH a point inside the region, so that the
+    // region's closure holds him; Hollowmere as an NPC, as before.
+    let alder = record(P, &a, "Brother Alder", vec![
+        a_tile(&tid(5, 1), &a, &group(P, 0), None, json!({node(P, 0, 1): text("Brother Alder")})),
+        a_tile(&tid(5, 2), &a, &group(P, STATUS), None, json!({node(P, STATUS, 1): text("A painted sign above the inn door")})),
+        a_tile(&tid(5, 3), &a, &group(P, GEOMETRY), None, json!({node(P, GEOMETRY, 1): {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [10.1, 50.05]}}]}})),
+    ]);
+    let over = emit("t5-over", &[&base_graph(N), &base_graph(P)], vec![(P, vec![alder]), (N, vec![hollowmere_as_npc(5, false)])], ComposeMode::Contribute, None);
+    let head_tier = tiered("t5-tier", &[N], &[]);
+    let dirs = [base.as_path(), head_tier.as_path(), over.as_path()];
+    let out = fixture::scratch("t5-slice");
+    let layers: Vec<LayerSpec> = dirs.iter().map(|d| LayerSpec::Local(d.to_path_buf())).collect();
+    let summary = export_offline_layers(&layers, [10.0, 50.0, 10.2, 50.1], 100, 0, &out).expect("export");
+    seen("t5", "slice", format!("seed {} hop1 {}", summary.seed, summary.hop1));
+    // What the slice of the FULL BASE holds on disk: Alder's NPC rows.
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    let held: i64 = conn.query_row(&format!("SELECT count(*) FROM read_parquet('{}/layer-0/tiles_slice.parquet') WHERE resource_id = '{a}'", out.display()), [], |r| r.get(0)).unwrap();
+    seen("t5", "tiles of Alder (NPC) physically in the slice of the full base", held);
+    assert!(held > 0, "the withheld values are PRESENT in the slice; the reader does not show them");
+    let (duck, s) = (
+        DuckReader::open_layers(&[out.as_path()]).expect("the slice opens"),
+        session(vec![out.clone()], vec![base_graphs.clone()]).expect("session"),
+    );
+    let (duck_local, s_local) = tiered_readers(&dirs);
+    assert!(duck.excluded_models().contains(N), "the slice carries the tier of its source");
+    for (label, duck, s) in [("the stack", &duck_local, &s_local), ("its slice", &duck, &s)] {
+        assert_eq!(duck.split_records().unwrap(), 2, "{label}");
+        for id in [&a, &h] {
+            assert_eq!(one_answer(label, duck, s, P, id).map(|x| x.0), Some("Place".to_string()), "{label}");
+            let got = call(s, "get", json!({"id": id})).unwrap().to_string();
+            for word in withheld_words(N) {
+                assert!(!got.contains(word), "{label}: '{word}' in {got}");
+            }
+            for t in duck.resource_tiles(id).unwrap() {
+                assert!(base_graph(P).get_nodegroup_by_id(&t.nodegroup_id).is_some(), "{label}: a tile under {}", group_name(&t.nodegroup_id));
+            }
+        }
+        assert_eq!(call(s, "get", json!({"id": h})).unwrap()["record"]["status_group"]["status"], "Burned", "{label}");
+        assert_eq!(call(s, "get", json!({"id": a})).unwrap()["record"]["status_group"]["status"], "A painted sign above the inn door", "{label}");
+        let listed = call(s, "query", json!({"model": "place"})).unwrap();
+        assert!(listed["results"].to_string().contains(&a) && listed["results"].to_string().contains(&h), "{label}: {listed}");
+    }
+}
+
+/// The same stack with every layer read over HTTP (`open_http_layers`): the
+/// reader's own cut, over files a host serves whole.
+/// Needs `python3` and DuckDB's `httpfs` extension:
+/// `cargo test -j2 --release -p ros-madair-mcp --test reclassify_kept_id t6 -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
+fn t6_layers_opened_over_http_are_cut_the_same_way() {
+    struct Server(std::process::Child, String);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let serve = |dir: &Path| {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/multihop/range_log_server.py");
+        let child = std::process::Command::new("python3")
+            .arg(&script)
+            .arg(port.to_string())
+            .arg(dir)
+            .arg(fixture::scratch("t6-log").join("requests.jsonl"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the range server");
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Server(child, format!("http://127.0.0.1:{port}"))
+    };
+    let (base, _) = head().clone();
+    let (a, h) = (npc(1), place(1));
+    let over = reclassify("t6-over", ComposeMode::Contribute, false);
+    for exclude in [N, P] {
+        let visible = if exclude == N { P } else { N };
+        let head_tier = tiered(&format!("t6-tier-{}", model_name(exclude)), &[exclude], &[]);
+        let dirs = [base.as_path(), head_tier.as_path(), over.as_path()];
+        let servers: Vec<Server> = dirs.iter().map(|d| serve(d)).collect();
+        let urls: Vec<&str> = servers.iter().map(|s| s.1.as_str()).collect();
+        let remote = DuckReader::open_http_layers(&urls).expect("the stack opens over HTTP");
+        let local = DuckReader::open_layers(&dirs).unwrap();
+        let g = base_graph(visible);
+        let all = Query { model: visible.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+        for (label, duck) in [("local", &local), ("http", &remote)] {
+            let label = format!("{} excluded, {label}", model_name(exclude));
+            assert_eq!(duck.split_records().unwrap(), 2, "{label}");
+            let mut ids = duck.resolve_ids(&all, &g, &default_registry()).unwrap();
+            ids.sort();
+            seen("t6", &format!("{label}: all records of {}", model_name(visible)), names(&ids));
+            assert_eq!(ids.len(), if visible == N { 5 } else { 4 }, "{label}");
+            assert_eq!(duck.composed_model_counts().unwrap().unwrap(), HashMap::from([(visible.to_string(), ids.len() as u64)]), "{label}");
+            for id in [&a, &h] {
+                assert_eq!(duck.resource_entries(std::slice::from_ref(id)).unwrap()[id].0, visible, "{label}");
+                let tiles = duck.resource_tiles(id).unwrap();
+                assert!(!tiles.is_empty() && tiles.iter().all(|t| g.get_nodegroup_by_id(&t.nodegroup_id).is_some()), "{label}: {}", name_of(id));
+            }
+            let other = base_graph(exclude);
+            let refused = duck.resolve_ids(&Query { model: exclude.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None }, &other, &default_registry());
+            assert!(refused.is_err_and(|e| e.to_string().contains("excluded model")), "{label}");
+        }
+    }
+}
+
+/// ONE layer that files a record under two models (the journal of `k1` with
+/// the old kind's facts left live): the layer's own record, an NPC and a
+/// Place at once. A tiered reader sees the half filed under the model it reads.
+#[test]
+fn t7_one_layer_that_files_its_own_record_under_two_models() {
+    let (base, base_graphs) = head().clone();
+    let dir = fixture::scratch("t7").join("memory");
+    let id = {
+        let mut s = session(vec![base.clone()], vec![base_graphs.clone()]).unwrap();
+        s.attach_memory_named(&dir, None, Some("Cy")).expect("attach");
+        let made = call_mut(&mut s, "remember", json!({"facts": [{"about": {"new": {"model": "npc", "name": "The Horse-Headed Man"}}, "set": {"standing": "Shunned"}, "note": "Cy heard he is cursed"}]})).expect("new npc");
+        made["remembered"][0]["record"]["id"].as_str().or_else(|| made["remembered"][0]["id"].as_str()).unwrap().to_string()
+    };
+    let mut journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
+    journal.push_str(&fact_line(&tid(7, 1), &id, P, &group(P, STATUS), json!({node(P, STATUS, 1): text("A painted pub sign, not a man")}), json!({"status": "A painted pub sign, not a man"}), "The Horse-Headed Man", true).to_string());
+    journal.push('\n');
+    std::fs::write(dir.join("journal.jsonl"), journal).unwrap();
+    let layer = {
+        let mut s = session(vec![base.clone()], vec![base_graphs.clone()]).unwrap();
+        s.attach_memory_named(&dir, None, Some("Cy")).expect("the journal replays");
+        s.memory.as_ref().unwrap().layer().expect("layer")
+    };
+    for exclude in [N, P] {
+        let visible = if exclude == N { P } else { N };
+        let head_tier = tiered(&format!("t7-tier-{}", model_name(exclude)), &[exclude], &[]);
+        let label = format!("{} excluded", model_name(exclude));
+        let (duck, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), layer.as_path()]);
+        assert_eq!(duck.split_records().unwrap(), 1, "{label}");
+        let mut got = call(&s, "get", json!({"id": id, "history": true})).unwrap();
+        got.as_object_mut().unwrap().remove("source");
+        seen("t7", &format!("{label}: get"), short(&got, 700));
+        assert_eq!(got["model"], model_name(visible), "{label}: {got}");
+        let text = got.to_string();
+        let (shown, hidden) = if exclude == N { ("painted pub sign", ["Shunned", "cursed"]) } else { ("Shunned", ["painted pub sign", "status"]) };
+        assert!(text.contains(shown) && hidden.iter().all(|w| !text.contains(w)), "{label}: {got}");
+        for t in duck.resource_tiles(&id).unwrap() {
+            assert!(base_graph(visible).get_nodegroup_by_id(&t.nodegroup_id).is_some(), "{label}: a tile under {}", group_name(&t.nodegroup_id));
+        }
+        let g = base_graph(visible);
+        let all = Query { model: visible.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+        assert!(duck.resolve_ids(&all, &g, &default_registry()).unwrap().contains(&id), "{label}");
+        assert_eq!(duck.resource_entries(std::slice::from_ref(&id)).unwrap()[&id].0, visible, "{label}");
+        let found = call(&s, "find", json!({"name": "The Horse-Headed Man"})).unwrap();
+        assert_eq!((found["candidates"].as_array().map(|c| c.len()), &found["candidates"][0]["model"]), (Some(1), &json!(model_name(visible))), "{label}: {found}");
+        let scene = call(&s, "scene", json!({"about": id})).unwrap();
+        assert!(hidden.iter().all(|w| !scene.to_string().contains(w)), "{label}: {scene}");
+        // The layer's fact store as the READER hands it out (before the
+        // server cuts it to the model's fields): no fact, note or retracted
+        // fact of the half the caller cannot read.
+        let facts = format!("{:?} {:?}", duck.layer_facts(2).unwrap(), duck.layer_retracted(2).unwrap());
+        seen("t7", &format!("{label}: the reader's facts of the layer"), short(&json!(facts), 500));
+        // (A term is in the store by its value id.)
+        let (held, not_held) = if exclude == N { ("painted pub sign", vec!["cursed".to_string(), value(SHUNNED)]) } else { ("Cy heard he is cursed", vec!["painted pub sign".to_string()]) };
+        assert!(facts.contains(held) && not_held.iter().all(|w| !facts.contains(w.as_str())), "{label}: {facts}");
+    }
+}
+
+/// **OPEN, pinned so that it is seen. NOT the two-models fault, and not
+/// closed by the cut by values.** A layer written with a WIDER view than the
+/// reader's (here a memory layer whose writer read the full base) restates a
+/// record's entry row, and that row carries columns DERIVED from field groups
+/// the reader's tier withholds: the map pin (from the geometry) and the render
+/// fields (the status VALUE itself). `DuckReader::render_summaries` hands them
+/// to a tiered reader, with or without the full base in the stack: the
+/// withheld value is PHYSICALLY PRESENT in the layer the reader was given. The
+/// MCP tools do not show these columns. A by-place lookup (`ids_in_bbox`)
+/// reads the tiles' own bounds, withheld group or not, where a layer holds
+/// them. See `docs/design/tier-cut-by-values.md`, "Not covered".
+#[test]
+fn t8_open_derived_columns_of_a_layer_written_with_a_wider_view() {
+    let (base, _) = head().clone();
+    let h = place(1);
+    let groups = [group(P, STATUS), group(P, GEOMETRY)];
+    let head_tier = tiered("t8-tier", &[], &groups);
+    // Bo reads the FULL base and remembers a tag on Hollowmere: his layer
+    // restates the record's entry row, pin and render fields included.
+    let bo = remembered_layer("t8-bo", "Bo", &[&base], &[json!({"facts": [{"about": h, "set": {"tags": "Haunted"}}]})]);
+    let row = |dirs: &[&Path]| {
+        let duck = DuckReader::open_layers(dirs).unwrap();
+        let r = duck.render_summaries(std::slice::from_ref(&h)).unwrap().remove(&h).unwrap();
+        (r.1.is_some(), r.3, duck.ids_in_bbox([10.05, 50.02, 10.15, 50.08], 10).unwrap().len())
+    };
+    let burned = Some(r#"{"status":"Burned"}"#.to_string());
+    for (stack, dirs, want) in [
+        // As it should be everywhere: no pin, no render field, not found by place.
+        ("the tiered head alone", vec![head_tier.as_path()], (false, None, 0)),
+        // The tiered head's entry row is on top; the base's geometry tile is found by place.
+        ("the full base under the tiered head", vec![base.as_path(), head_tier.as_path()], (false, None, 1)),
+        // OPEN: Bo's row is on top, with the pin and the withheld status.
+        ("the tiered head under Bo's layer (no full base)", vec![head_tier.as_path(), bo.as_path()], (true, burned.clone(), 0)),
+        ("the full base, the tiered head, Bo's layer", vec![base.as_path(), head_tier.as_path(), bo.as_path()], (true, burned.clone(), 1)),
+    ] {
+        let got = row(&dirs);
+        seen("t8", &format!("{stack}: has a pin / render fields / records found in Hollowmere's box"), format!("{got:?}"));
+        assert_eq!(got, want, "{stack}: this pin moved; update the note's \"Not covered\"");
+    }
+    // The MCP tools show neither column, and no withheld value.
+    let (_, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), bo.as_path()]);
+    for (tool, args) in [("get", json!({"id": h})), ("get", json!({"id": h, "history": true})), ("scene", json!({"about": h})), ("find", json!({"name": "Hollowmere"}))] {
+        let text = call(&s, tool, args).unwrap().to_string();
+        assert!(!text.contains("Burned") && !text.contains("10.1") && !text.contains("50.05"), "{tool}: {text}");
     }
 }
