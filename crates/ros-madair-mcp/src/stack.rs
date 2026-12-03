@@ -365,8 +365,8 @@ impl Session {
     }
 
     /// A fact of another layer as a read lists it: its readable fields by
-    /// alias, long text cut short (the record shows it whole). `names`: the
-    /// names of the link targets the caller reads.
+    /// alias, long text cut short and a link by its target's name (the record
+    /// shows both whole). `names`: the link targets the caller reads.
     fn held_fields(&self, model: &crate::session::Model, f: &Held, names: &HashMap<String, crate::session::Entry>) -> Map<String, Value> {
         let mut out = Map::new();
         for (node, v) in &f.data {
@@ -379,8 +379,9 @@ impl Session {
                     let mut named: Vec<Value> = ids
                         .iter()
                         .filter_map(|id| names.get(id).map(|e| (id, e)))
+                        // By name: the record itself shows the link with its id.
                         .map(|(id, e)| match &e.name {
-                            Some(name) => json!({"id": id, "name": name}),
+                            Some(name) => json!(name),
                             None => json!({"id": id}),
                         })
                         .collect();
@@ -451,6 +452,8 @@ impl Session {
         }
         let names = if targets.is_empty() { HashMap::new() } else { self.entries(&targets).unwrap_or_default() };
         let mut not_shown: Vec<Value> = Vec::new();
+        // Where the other layers' facts start in `facts` (one's own are never merged).
+        let merge_from = facts.len();
         // A record made in memory by one layer says so once; its facts are
         // then listed only where they add a note, a time or a stand-in.
         let brief = kind == "record" && layers.len() == 1;
@@ -471,7 +474,22 @@ impl Session {
             if brief && f.note.is_none() && !is_dated && !f.stands_in {
                 continue;
             }
+            // Facts of one call (one layer, one note, one time) on different
+            // fields are said once.
+            let same = |x: &Value| {
+                x.get("tile").is_none()
+                    && x.get("stands_in_for").is_some() == f.stands_in
+                    && x.get("note").and_then(Value::as_str) == f.note.as_deref()
+                    && x.get("layer").and_then(Value::as_str) == several.then(|| self.layer_label(f.layer))
+                    && x.get("at").and_then(Value::as_str) == is_dated.then_some(at.as_str())
+                    && x["fields"].as_object().is_some_and(|have| fields.keys().all(|k| !have.contains_key(k)))
+            };
+            if let Some(Value::Object(have)) = facts[merge_from..].iter_mut().rev().find(|x| x.get("held_at") == Some(&json!(f.at)) && same(x)).map(|x| &mut x["fields"]) {
+                have.extend(fields);
+                continue;
+            }
             let mut fact = Map::new();
+            fact.insert("held_at".into(), json!(f.at));
             fact.insert("fields".into(), Value::Object(fields));
             if f.stands_in {
                 fact.insert("stands_in_for".into(), json!("a lower layer's entry of the same tile id"));
@@ -486,6 +504,12 @@ impl Session {
                 fact.insert("at".into(), json!(at));
             }
             facts.push(Value::Object(fact));
+        }
+        // The time a fact was held at served only to merge facts of one call.
+        for fact in facts.iter_mut() {
+            if let Some(o) = fact.as_object_mut() {
+                o.remove("held_at");
+            }
         }
         // With the server's own layer alone the list is always there, as it was.
         if !labelled || !facts.is_empty() {

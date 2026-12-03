@@ -72,7 +72,7 @@ fn three_layers(tag: &str) -> (Vec<PathBuf>, PathBuf) {
     let (full, graphs) = full().clone();
     let facts = |who: &str, participant: String, year: &str| {
         vec![
-            json!({"facts": [{"about": {"new": {"model": "person", "name": "Sister Alda"}}, "set": {"epithet": format!("the novice ({who})")}, "note": format!("{who} met her")}]}),
+            json!({"facts": [{"about": {"new": {"model": "person", "name": "Sister Alda"}}, "set": {"epithet": format!("the novice ({who})"), "lives_in": "Hollowmere"}, "note": format!("{who} met her")}]}),
             json!({"facts": [{"about": event(1), "set": {"participants": participant}, "note": format!("{who}: Alder said")}]}),
             json!({"facts": [{"about": {"new": {"model": "event", "name": format!("{who}'s Vigil")}}, "set": {"when": year, "took_place_at": "Marrow Ford"}}]}),
         ]
@@ -144,10 +144,12 @@ fn every_remembered_value_in_a_stack_of_three_says_which_layer_it_is_from() {
     let g = ok(&s, "get", json!({"id": alda}));
     let r = &g["remembered"];
     assert_eq!((&r["record"], &r["layer"], &r["also_new_in"]), (&json!(true), &json!(bo), &json!([ann, cy])), "{g}");
+    // Two fields of one call (one note, one time) are one entry; the link by name.
+    assert_eq!(r["facts"].as_array().unwrap().len(), 1, "{g}");
     let fact = &r["facts"][0];
-    assert_eq!((&fact["fields"], &fact["note"]), (&json!({"epithet": "the novice (Bo)"}), &json!("Bo met her")), "{g}");
+    assert_eq!((&fact["fields"], &fact["note"]), (&json!({"epithet": "the novice (Bo)", "lives_in": "Hollowmere"}), &json!("Bo met her")), "{g}");
     assert!(is_time(&fact["at"]), "{g}");
-    assert!(fact.get("tile").is_none() && fact.get("layer").is_none(), "one layer's record names its layer once: {g}");
+    assert!(fact.get("tile").is_none() && fact.get("layer").is_none() && fact.get("held_at").is_none(), "one layer's record names its layer once: {g}");
 
     // A PUBLISHED record three layers added to: each added participant is
     // attributed to its layer, with the note; the published ones are not.
@@ -159,7 +161,8 @@ fn every_remembered_value_in_a_stack_of_three_says_which_layer_it_is_from() {
     assert_eq!(facts.len(), 3, "{g}");
     for (who, label, target) in [("Ann", ann, person(3)), ("Bo", bo, person(5)), ("Cy", cy, person(1))] {
         let fact = facts.iter().find(|f| f["layer"] == label).unwrap_or_else(|| panic!("{g}"));
-        assert_eq!(fact["fields"]["participants"]["id"], target.as_str(), "{g}");
+        let name = ok(&s, "get", json!({"id": target}))["name"].clone();
+        assert_eq!(fact["fields"]["participants"], name, "a link by its target's name: {g}");
         assert_eq!(fact["note"], format!("{who}: Alder said"), "{g}");
         // Three facts give `participants`: each says when.
         assert!(is_time(&fact["at"]), "{g}");

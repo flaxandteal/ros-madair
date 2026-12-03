@@ -1,6 +1,9 @@
 # `remember`: a write tool for the MCP server
 
-*2026-12-01, extended 2026-12-02. Written as a design before the per-layer composition mode
+*2026-12-01, extended 2026-12-02 and 2026-12-03 (labels, notes and times in a stack: "Reading a
+stack of memories").*
+
+*Originally: Written as a design before the per-layer composition mode
 existed; **built the same day** once it had (`docs/design/layer-composition.md`, "As built"),
 and extended the next day with concepts, entries, nested field groups and geometry. The first
 section describes the tool AS BUILT; the design sections after it are kept as written, with the
@@ -13,7 +16,8 @@ Code: `crates/ros-madair-mcp/src/memory.rs`; tests: `tests/memory.rs`, `tests/st
 (`tests/scene.rs`); measurements: `bench/mcp-scene/results/scene.md`.
 
 **Starting it.** `ros-madair-mcp … --memory <dir> [--memory-key <file>]` (or `RM_MCP_MEMORY`,
-`RM_MCP_MEMORY_KEY`); also `--memory-fields on|off` and the experimental `--memory-text-cap`, below. Without `--memory` the server is as before: `remember` is not in the tool
+`RM_MCP_MEMORY_KEY`); `--memory-name <name>` (`RM_MCP_MEMORY_NAME`) declares the layer's display
+name (below); also `--memory-fields on|off` and the experimental `--memory-text-cap`, below. Without `--memory` the server is as before: `remember` is not in the tool
 list, the instructions do not mention it, nothing says which fields are writable, and a call to
 it is an unknown tool.
 
@@ -278,6 +282,138 @@ Not expressible at all, by design or for want of a format change:
 - Writes over HTTP-opened stacks; one layer with several writers; term vectors for remembered
   strings.
 
+### Reading a stack of memories: labels, notes, times (2026-12-03)
+
+Code: `crates/ros-madair-mcp/src/stack.rs`, `crates/ros-madair-duck/src/facts.rs`,
+`crates/ros-madair-emit/src/facts.rs`; tests: `crates/ros-madair-mcp/tests/stack.rs`,
+`crates/ros-madair-emit/tests/memory_facts.rs`. Why: a fresh agent read three players' layers
+stacked with `--layer` about as well as their owners, and failed where nothing said whose word a
+value was (`bench/memory-probes/intelligibility/RESULTS.md`, tool findings 1, 3, 5 and 10).
+
+**What was added on disk.** One optional file per emitted memory generation,
+`memory_facts.parquet` (`ros_madair_format::MEMORY_FACTS_FILE`), one row per remembered tile:
+
+| column | type | |
+|---|---|---|
+| `resource_id` | VARCHAR | the record |
+| `tile_id` | VARCHAR | the tile, as in `tiles_*.parquet` |
+| `nodegroup_id` | VARCHAR | the tile's field group, copied from the emitted tile |
+| `remembered_at` | BIGINT | seconds since 1970 (UTC), the journal's `at` |
+| `note` | VARCHAR, NULL | the fact's note |
+| `new_record` | BOOLEAN | the record exists only because this layer made it |
+| `stands_in` | BOOLEAN | the tile carries a lower layer's tile id (`supersedes`) |
+
+and, when the layer declares a name, the existing manifest field
+`provenance.owner_display_name`. Nothing else: no column added to any store, no new manifest
+key, `FORMAT_VERSION` still 8.
+
+- The memory writer hands the emitter `src/memory_facts.json`; the emitter writes a row only for
+  a tile it staged (a tile a tier cut gets none) and takes the field group from that tile. A
+  data directory without the input emits byte for byte as before (pinned: every other file of
+  the head has the same hash with and without the store).
+- The file is a `*.parquet` in the head, written before the manifest, so the manifest lists and
+  hashes it and the signed `snapshot_id` covers it. Altered, removed, or dropped unlisted into a
+  signed head, the layer does not open (tested for all three).
+- **A reader built before this change opens such a layer.** No opener globs `*.parquet`; each
+  store is found by its own name pattern, and a listed file is only re-hashed. Run by hand: the
+  release server built from `feat/multihop` `88b6a78` opened a stack of the base and three
+  re-emitted layers under `--strict` with pinned signers, all four `verified`, and answered
+  `overview`, `get`, `scene`, `find` and `query` as it always did (no marks; the layers named by
+  path). Not tested: a reader older than `provenance` in the manifest, the browser reader, a
+  read over HTTP.
+- A layer WITHOUT the store (every layer emitted before this) opens and reads as before. Its
+  values are not marked one by one; `overview` calls it `remembered` if its directory sits in a
+  memory directory (a `layer.json` beside it: unsigned evidence, used for that one word) and
+  says `facts_not_marked`. Its owner's server re-emits it with the store at its next start with
+  `--memory` (the head is derived from the journal). Sizes, the probe's first-run Wren layer: 98,343 bytes
+  before, 108,684 after, of which the store is 6,094.
+- An offline slice does not carry the store (the export copies the stores it knows), and a
+  stack opened over HTTP does not read it: both then read as a layer without it.
+
+**Labels.** A layer is named `NAME@KEY`: the declared name, and the first 8 characters of its
+signer's key id. No name: `@KEY`. Unsigned: `NAME@unsigned`, or `layer-<position>`. Two alike:
+`#<position>` is appended. A memory layer declares its name with `--memory-name` (1 to 40
+characters, one line); it is kept in `layer.json` and signed into every head emitted after. The
+label is made of nothing else: no path, no record, field or model name. The name itself is its
+owner's free choice and is not checked against the tier. `source.layers[]` in `overview` (and in
+every full `source` block) is now `{"layer": LABEL, "kind": "published" | "remembered", "name"?,
+"trust", "signers"?, "snapshot"?}`; **the directory path is no longer printed** except under
+`--full-source` (`"dir"`). This changes a base-only server's `source` too: a label where the
+path was, and `kind`.
+
+**Marks.** The rule is the earlier one for `source`: say nothing where there is nothing to say.
+
+- A record that comes wholly from published layers carries no mark, as before.
+- With the server's own memory layer alone, every mark is as it was (`"remembered"`, no layer):
+  they are all that one layer's.
+- When the stack holds a remembered layer OTHER than the server's own (one given with
+  `--layer`), every mark also names its layer: `query` rows, `find` candidates, `scene` link
+  targets and sources, and timeline entries get `"layer": LABEL` (or `"layers": […]` for a
+  published record several layers added to) beside `"remembered"`. The instructions gain one
+  paragraph and the four read tools one sentence each, only then.
+- A record made separately in several layers under the same model and name (the same name
+  after the tokeniser's folding; "Sister Alda" three times) says `"also_new_in": [LABEL, …]` on
+  each `find` candidate and on each record in `get` and `scene`. Names that differ ("Sister
+  Alda (novice)") are not matched. Nothing merges the records.
+- `get` and `scene` list another layer's facts under `remembered.facts` with their fields (text
+  cut to 80 characters, a link by its target's name: the record itself shows both whole), the
+  `note`, and the `layer` where the record's facts are from several layers. No tile id (only
+  one's own facts can be forgotten). Facts of one call on different fields are one entry. For a
+  record one layer made, facts that add no note and no time are not listed: the record-level
+  `"layer"` covers them.
+- **`at`** (when it was remembered, UTC) is shown only where it helps choose: on every listed
+  fact of a record that has parallel records (`also_new_in`), and on a fact that shares a field
+  with another remembered fact of the same record. This also applies to one's own facts, the
+  one change to a single-memory answer.
+- **`not_shown`**: where a higher layer's value hides another layer's (a single-valued field
+  several layers set), the hidden fact is listed as `{"layer", "fields", "at"}`: that it
+  exists, whose it is and when, NOT its value. Showing the value is an option not taken here
+  (`docs/design/shared-memory-composition.md`).
+- `remember` with `"list": true` says `"layer"` (the caller's own label) when the layer is named
+  or the stack holds other memories.
+
+**Notes are not searchable.** A note is in no text index and no `query` or `find` matches on
+it; it is read with the value it is on. Chosen because the text index is keyed by field, a note
+has none, and a hit on a note would have to carry its own tier check (the note of a fact on a
+withheld field must not be a way to find the record); and because a note read beside its value
+is what the probe lacked. The cost: "which facts did Alder tell us" cannot be asked of the
+index, only read off the records.
+
+**The tier.** Tested (`labels_notes_and_times_show_nothing_of_what_a_tier_withholds`): a layer
+written by someone who reads everything, read under a player's tier. A fact on a withheld field,
+a fact on a record of a withheld model, a new record of a withheld model and a link into a
+withheld model give no mark, no layer, no note and no time on any tool; a record whose only
+remembered fact is withheld carries no mark at all. The cut is made twice: the reader drops rows
+of excluded field groups and models (`DuckReader::layer_facts`), and the server keeps only
+fields of the models it was given that the caller may read, and only link targets the caller
+reads. A note's own words are free text: nothing checks what an agent wrote in a note on a
+readable field.
+
+**Cost in bytes** (the probe's first-run stack of three, one run; before = the server built from
+`88b6a78` on the same re-emitted layers):
+
+| call | before | now |
+|---|--:|--:|
+| `scene` Brother Alder (published, three layers wrote to it) | 1,876 | 2,504 |
+| `get` Brother Alder | 736 | 1,192 |
+| `scene` of the three "Wren Tallow" records | 905 | 1,957 |
+| `query` every NPC (15 rows, 12 remembered) | 1,176 | 1,996 |
+| `find` "Sister Alda" | 863 | 1,372 |
+| `overview` | 12,827 | 12,642 |
+| base only: `scene`, `get`, `query`, `find` | | unchanged, byte for byte |
+| base only: `overview` | 11,472 | 11,424 |
+
+A third to two thirds more on a stack, most of it the labels (13 characters each here) and, on
+the records, the notes. Not measured: time. The other layers' facts are read once at start (one
+query per memory layer); `get` and `scene` add one lookup of link names per record that has
+such facts.
+
+**Not built.** Marks for a published overlay (a layer above the base that is not a memory: its
+values read as published, which is what they are, but not attributed to that layer); merging or
+linking parallel records; `unique` for a name three layers made (`find` still returns three
+candidates); notes without a fact; the store in slices and over HTTP; any change to how
+single-valued fields compose.
+
 ### What leans on the PROVISIONAL composition mode
 
 `layer-composition.md`'s per-layer mode is provisional. `remember` leans on these parts of it:
@@ -335,8 +471,9 @@ Not expressible at all, by design or for want of a format change:
   itself (see "Signing" below).
 - *Shared (party) layers:* not built. One memory directory, one writer.
 
-**Rumour and canon.** Built as the design asked, from the journal (the layer knows its own
-tiles): `get` and each `scene` record carry `remembered: {record?: true, facts: [{tile, fields,
+**Rumour and canon.** (For the server's OWN layer; other memory layers in the stack are marked
+the same way with their layer named, see "Reading a stack of memories".) Built as the design
+asked, from the journal (the layer knows its own tiles): `get` and each `scene` record carry `remembered: {record?: true, facts: [{tile, fields,
 note?, stands_in_for?}]}`; a `scene` link target or source carries `"remembered": "link"` (the
 link was remembered) or `"record"` (the record at the other end exists only in memory); a
 timeline entry `true` (THAT date was remembered: a base date of the same field on the same record

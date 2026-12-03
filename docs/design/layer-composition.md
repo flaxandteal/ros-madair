@@ -168,6 +168,11 @@ it writes cardinality-1 groups nested under a base parent tile (`single_nested_n
 probe at open); and it restates the base's entry row because the topmost row wins whole. A
 change to any of those three rules changes what a player's memory layer shows.
 
+Added 2026-12-03: a stack of several agents' memory layers shows what the cardinality-1 rule
+does to a single-valued field several layers set (one value shown, the topmost layer's; the
+others hidden and unsearchable). The reads now say so (`not_shown`); how such a field SHOULD
+compose is laid out, undecided, in `docs/design/shared-memory-composition.md`.
+
 ### The owner's main reservation (2026-12-01)
 
 Of the doubts above, the one that matters most: **the need may be per nodegroup, not per
