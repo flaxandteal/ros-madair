@@ -70,6 +70,9 @@ def cells():
     for rot in ("rotA", "rotB", "rotC"):
         for qs in ("quiz3", "quizx", "quizb"):
             out.append(("p3-%s-%s" % (rot, qs), "3", STACKS[rot], "layers", "sonnet", qs, False))
+    # Added after the first reader of p3-rotA-quizx declared its own run void (it used python3 and a scratch
+    # file, and gave NO answers). The void run is kept and reported; this is a second reader of the same cell.
+    out.append(("p3-rotA-quizx-r2", "3", STACKS["rotA"], "layers", "sonnet", "quizx", False))
     for qs in ("quiz3", "quizx", "quizb"):
         out.append(("p3m-rotA-%s" % qs, "3m", STACKS["rotA"], "layers", OTHER_MODEL, qs, False))
     for qs in ("quiz3", "quizx", "quizb"):

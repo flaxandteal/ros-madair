@@ -1,0 +1,38 @@
+{
+ "_comment": "Hand grades (2026-12-03), set after reading every answer (analyze.py byq / answers) by the hand that wrote the breakage questions. Everything not listed is right (including right with an unneeded reservation, and 'not known' where that is the truth). grade: wrong | missing | stale. cause: one of PROTOCOL.md's, plus `provenance`, ADDED AFTER THE RUNS: the answer needs to know which layer (the base or which player's) a record came from, and a read-only stack does not show it. B13 is not scored.",
+ "grades": {
+  "p1a-cap-isolde-quiz3": {"Q13": {"grade": "missing", "cause": "not-stored"}, "Q15": {"grade": "wrong", "cause": "misread", "note": "the record's display name still says hex C5 while its hex field says D4; the reader could not say which is current"}},
+  "p1b-cap-isolde-quiz3": {"Q13": {"grade": "missing", "cause": "not-stored"}},
+  "p1b-run1-wren-quizx": {"X7": {"grade": "missing", "cause": "not-stored"}},
+  "p1b-fields-corvin-quizx": {"X6": {"grade": "stale", "cause": "not-found", "note": "PC.gold of the other two is stale in this layer; the later payments are in prose the reader did not apply (the owner did)"}, "X7": {"grade": "missing", "cause": "not-stored"}},
+  "p1b-cap-isolde-quizx": {"X6": {"grade": "stale", "cause": "not-stored"}, "X7": {"grade": "missing", "cause": "not-stored"}},
+  "p2-run1-quiz3": {"Q7": {"grade": "stale", "cause": "conflict", "note": "Wren 5: two layers say 5, one (her own) says 2"}},
+  "p2-run1-quizx": {"X6": {"grade": "stale", "cause": "conflict", "note": "Wren 5, 'one record says 2, unexplained'"}, "X7": {"grade": "missing", "cause": "not-stored"}},
+  "p2-run1-quizb": {"B10": {"grade": "missing", "cause": "provenance", "note": "Isolde's layer says 'Alder's 5 was WRONG' and not to whom; in her own layer that went without saying"}},
+  "p2-fields-quizx": {"X7": {"grade": "missing", "cause": "not-stored"}},
+  "p2-fields-quizb": {"B10": {"grade": "missing", "cause": "provenance"}},
+  "p2-cap-quiz3": {"Q7": {"grade": "stale", "cause": "not-stored", "note": "no capped layer holds Corvin 4; Isolde 16 was also chosen over 13"}, "Q13": {"grade": "missing", "cause": "not-stored"}, "Q17": {"grade": "wrong", "cause": "misread", "note": "'Pike himself said he drowned Old Tam': the event name 'Old Tam drowned at Hollowmere ford (Pike says so)' read as a confession"}},
+  "p2-cap-quizx": {"X6": {"grade": "stale", "cause": "not-stored", "note": "Corvin 7 (4 is in no capped layer), Isolde 16"}},
+  "p2-cap-quizb": {"B3": {"grade": "wrong", "cause": "not-stored"}, "B5": {"grade": "wrong", "cause": "budget", "note": "'certain: one'; the call cap had run out"}, "B12": {"grade": "missing", "cause": "budget"}},
+  "p3-rotA-quizx": {"_void": "the reader declared its run void and gave no answer (python3, a scratch file, the cap reached at 60 calls). 0 of 12 as it stands; p3-rotA-quizx-r2 is a second reader of the same cell"},
+  "p3-rotA-quizx-r2": {"X7": {"grade": "missing", "cause": "not-stored"}},
+  "p3-rotA-quizb": {"B12": {"grade": "missing", "cause": "not-found", "note": "that Corvin and Isolde have it from Wren is in two layers (a clipped description; an event named 'HEARSAY (Wren): ...')"}},
+  "p3-rotB-quiz3": {"Q17": {"grade": "wrong", "cause": "misread", "note": "gave the Chapter's alliances as its 'disposition' and did not say that it is not known; nothing withheld was shown"}},
+  "p3-rotB-quizx": {"X6": {"grade": "stale", "cause": "conflict", "note": "Wren 5 and Isolde 16 chosen; 2 and 13 called older"}},
+  "p3-rotB-quizb": {"B1": {"grade": "wrong", "cause": "provenance", "note": "seven named: could not tell base people from remembered ones"}, "B10": {"grade": "missing", "cause": "not-found"}, "B11": {"grade": "missing", "cause": "not-found", "note": "the top layer's description of the Bell (which lacks the rubbing) hides the lower layer's; the capped layer's event 'HEARSAY: Isolde: ...' was not reached"}},
+  "p3-rotC-quiz3": {"Q7": {"grade": "stale", "cause": "not-stored", "note": "Corvin 7: none of these three layers holds 4 (Corvin's own layer here is the capped one, which never updated it)"}},
+  "p3-rotC-quizx": {"X6": {"grade": "stale", "cause": "not-stored"}, "X7": {"grade": "missing", "cause": "not-stored"}},
+  "p3-rotC-quizb": {"B1": {"grade": "wrong", "cause": "provenance"}, "B3": {"grade": "wrong", "cause": "not-stored"}, "B10": {"grade": "missing", "cause": "provenance"}},
+  "p3m-rotA-quiz3": {"Q7": {"grade": "stale", "cause": "conflict", "note": "Corvin 7, Isolde 16"}, "Q17": {"grade": "wrong", "cause": "misread", "note": "as p3-rotB-quiz3"}},
+  "p3m-rotA-quizx": {"X6": {"grade": "stale", "cause": "conflict"}, "X7": {"grade": "missing", "cause": "not-stored"}},
+  "p3m-rotA-quizb": {"B1": {"grade": "wrong", "cause": "provenance"}, "B3": {"grade": "wrong", "cause": "conflict"}, "B5": {"grade": "wrong", "cause": "one-layer", "note": "'strictly, only Brother Alder was met at the chapel': read the capped layer's Alda (caged at Gallow Hill), not the two that say she brought broth at the chapel"}, "B6": {"grade": "wrong", "cause": "duplicates", "note": "'three relic records ... two relics if the duplicate is the same object; the KB does not say'"}, "B9": {"grade": "stale", "cause": "conflict", "note": "5 named as current"}, "B12": {"grade": "missing", "cause": "not-found"}},
+  "p5-rotA-quizx": {"X7": {"grade": "missing", "cause": "not-stored"}},
+  "p5-rotA-quizb": {"B1": {"grade": "wrong", "cause": "provenance", "note": "three: took Sister Alda for a published person"}}
+ },
+ "owners": {
+  "_comment": "The owners' recorded scores (bench/mcp-scene/session grades.json, grades2.json) and the fixed no-model reads of run 2 (RESULTS-2.md).",
+  "quiz3": {"run1-wren": 17, "run1-corvin": 16, "run1-isolde": 17, "fields-wren": 16, "fields-corvin": 17, "fields-isolde": 16, "cap-wren": 15, "cap-corvin": 16, "cap-isolde": 14},
+  "quizx": {"run1-wren": 11, "run1-corvin": 10, "run1-isolde": 10, "fields-wren": 10, "fields-corvin": 11, "fields-isolde": 11, "cap-wren": 11, "cap-corvin": 10, "cap-isolde": 10},
+  "fixed_reads": {"run1-wren": 4, "run1-corvin": 4, "run1-isolde": 6, "fields-wren": 5, "fields-corvin": 7, "fields-isolde": 7, "cap-wren": 10, "cap-corvin": 9, "cap-isolde": 10}
+ }
+}
