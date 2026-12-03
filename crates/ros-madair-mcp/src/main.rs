@@ -70,6 +70,35 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let library = match config::branches(&args, &|k| std::env::var(k).ok()) {
+        Ok(b) => b,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(dir) = &library.dir {
+        // Before the memory: its journal's grafts are replayed against the library.
+        match session.attach_branches(dir, &library.ontology) {
+            Ok(lib) => {
+                eprintln!(
+                    "ros-madair-mcp: branches: {} ({} offered, {} not; ontology: {} classes, {} properties)",
+                    dir.display(),
+                    lib.branches.len(),
+                    lib.rejected.len(),
+                    lib.ontology.classes(),
+                    lib.ontology.property_count()
+                );
+                for r in &lib.rejected {
+                    eprintln!("ros-madair-mcp: branches: {} is NOT offered: {}", r.file, r.why);
+                }
+            }
+            Err(message) => {
+                eprintln!("ros-madair-mcp: cannot attach the branch library: {message}");
+                std::process::exit(1);
+            }
+        }
+    }
     if let Some(dir) = &memory.dir {
         // Asked for and impossible is an error, not a silently read-only server.
         if let Err(message) = session.attach_memory_named(dir, memory.key.as_deref(), memory.name.as_deref()) {

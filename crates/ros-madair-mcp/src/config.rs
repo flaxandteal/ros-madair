@@ -21,6 +21,8 @@
 //! | `--memory-fields on\|off` | `RM_MCP_MEMORY_FIELDS` | with `--memory`: whether `overview` lists every readable model's fields (type, one or several, writable) under `memory.fields`. Default `on`; turn it `off` for a head with very many models. Read by [`memory`] |
 //! | `--memory-text-cap <chars>` | `RM_MCP_MEMORY_TEXT_CAP` | EXPERIMENTAL. With `--memory`: `remember` refuses free text longer than this (a string field's value, a `note`, a new record's `description`). Default: no cap. Read by [`memory`] |
 //! | `--memory-name-cap <chars>` | `RM_MCP_MEMORY_NAME_CAP` | EXPERIMENTAL. The separate limit for a record's NAME while the text cap is on (default 60). Read by [`memory`] |
+//! | `--branches <dir>` | `RM_MCP_BRANCHES` | with `--memory`: the branch library the base publishes, a directory of branch graph files (`*.json`, one branch each). The server gains the `graft` tool. Needs `--ontology`. Read by [`branches`] |
+//! | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML: every branch of the library, and every graft, is validated against it. Read by [`branches`] |
 //! | `--base-form-hint on\|off\|auto` | `RM_MCP_BASE_FORM_HINT` | ask the calling model to send the dictionary form of a name beside the form it wrote. `auto` (default): only when the head's labels or strings are in a language that inflects (see `lang`). Read by [`base_form_hint`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
@@ -39,11 +41,12 @@ pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …]
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
        [--memory <dir> [--memory-key <file>] [--memory-name <name>] [--memory-fields on|off]\n\
         [--memory-text-cap <chars> [--memory-name-cap <chars>]]]\n\
+       [--branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …]]\n\
        [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
        RM_MCP_MEMORY, RM_MCP_MEMORY_KEY, RM_MCP_MEMORY_FIELDS, RM_MCP_MEMORY_TEXT_CAP, RM_MCP_MEMORY_NAME_CAP,\n\
-       RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
+       RM_MCP_BRANCHES, RM_MCP_ONTOLOGY (':'-separated), RM_MCP_FULL_SOURCE=1, RM_MCP_BASE_FORM_HINT\n\
 --base-form-hint asks the caller to send names and search words as [as written, dictionary form]. auto (the\n\
 default) does so only when the head's labels or strings are tagged with a language that inflects.\n\
 --full-source sends the whole \"source\" (and \"semantic\") block with every answer. By default, while every\n\
@@ -61,6 +64,10 @@ head with very many models.\n\
 --memory-text-cap <chars> is EXPERIMENTAL (default: no cap): `remember` refuses free text longer than\n\
 that (a text field's value, a \"note\", a new record's \"description\") and tells the caller to use a\n\
 structured field. A record's NAME has its own limit, --memory-name-cap (default 60).\n\
+--branches <dir> (with --memory and --ontology) is the branch library the base publishes: the server gains\n\
+`graft`, which adds one of its branches to a model in the memory layer. Every branch is checked once against\n\
+the ontology (--ontology: RDFS/XML, base first) and one that fails is not offered; `overview` says why.\n\
+A memory whose journal names a graft is not attached unless the library still has that branch, unchanged.\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
 
 fn lists(v: &Value, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
@@ -206,6 +213,47 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
     Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from), fields, text_cap, name_cap, name })
 }
 
+/// The branch library, if any: where it is and what it is validated against.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BranchConfig {
+    /// `None` = no library: no `graft` tool.
+    pub dir: Option<PathBuf>,
+    /// The base's ontology, RDFS/XML files, base first.
+    pub ontology: Vec<PathBuf>,
+}
+
+/// Read `--branches` / `--ontology` (or their environment variables) out of
+/// the same arguments [`parse`] takes. A library without an ontology is an
+/// error (nothing unvalidated is offered), and so is either without
+/// `--memory` (a graft is a write to the memory layer).
+pub fn branches(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<BranchConfig, String> {
+    let (mut dir, mut ontology): (Option<String>, Vec<String>) = (None, Vec::new());
+    let mut memory = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--branches" => dir = Some(it.next().cloned().ok_or("--branches needs a directory")?),
+            "--ontology" => ontology.push(it.next().cloned().ok_or("--ontology needs an RDFS file")?),
+            "--memory" => memory = true,
+            _ => {}
+        }
+    }
+    let dir = dir.or_else(|| env("RM_MCP_BRANCHES")).filter(|d| !d.trim().is_empty());
+    if ontology.is_empty() {
+        ontology = env("RM_MCP_ONTOLOGY").map(|s| s.split(':').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
+    }
+    memory |= env("RM_MCP_MEMORY").is_some_and(|m| !m.trim().is_empty());
+    match (&dir, ontology.is_empty()) {
+        (None, false) => return Err("--ontology was given without --branches".into()),
+        (Some(_), true) => return Err("--branches was given without --ontology: a branch is offered only when every class and property in it has been checked against the base's ontology".into()),
+        _ => {}
+    }
+    if dir.is_some() && !memory {
+        return Err("--branches was given without --memory".into());
+    }
+    Ok(BranchConfig { dir: dir.map(PathBuf::from), ontology: ontology.into_iter().map(PathBuf::from).collect() })
+}
+
 /// `--full-source` / `RM_MCP_FULL_SOURCE=1`: every answer carries the whole
 /// `source` and `semantic` blocks, not their brief forms (see `protocol`).
 pub fn full_source(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> bool {
@@ -247,7 +295,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
             "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-name" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
-            | "--base-form-hint" => {
+            | "--base-form-hint" | "--branches" | "--ontology" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),
@@ -337,6 +385,35 @@ mod tests {
         }
         // `parse` steps over the flags and their values.
         let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--memory", "/m", "--memory-fields", "on", "--memory-text-cap", "10", "--memory-name-cap", "60"]), &none);
+        assert!(parsed.is_ok(), "{:?}", parsed.err());
+    }
+
+    #[test]
+    fn branch_options_flag_and_environment() {
+        let none = |_: &str| None;
+        assert_eq!(branches(&args(&["--memory", "/m"]), &none).unwrap(), BranchConfig::default());
+        let b = branches(&args(&["--memory", "/m", "--branches", "/b", "--ontology", "/o1", "--ontology", "/o2"]), &none).unwrap();
+        assert_eq!((b.dir, b.ontology), (Some(PathBuf::from("/b")), vec![PathBuf::from("/o1"), PathBuf::from("/o2")]));
+        let env = |k: &str| match k {
+            "RM_MCP_MEMORY" => Some("/m".to_string()),
+            "RM_MCP_BRANCHES" => Some("/eb".to_string()),
+            "RM_MCP_ONTOLOGY" => Some("/e1:/e2".to_string()),
+            _ => None,
+        };
+        let b = branches(&args(&[]), &env).unwrap();
+        assert_eq!((b.dir, b.ontology), (Some(PathBuf::from("/eb")), vec![PathBuf::from("/e1"), PathBuf::from("/e2")]));
+        // The flag wins over the environment.
+        assert_eq!(branches(&args(&["--branches", "/b"]), &env).unwrap().dir, Some(PathBuf::from("/b")));
+        for bad in [
+            &["--memory", "/m", "--branches", "/b"][..],
+            &["--memory", "/m", "--ontology", "/o"],
+            &["--branches", "/b", "--ontology", "/o"],
+            &["--memory", "/m", "--branches"],
+        ] {
+            assert!(branches(&args(bad), &none).is_err(), "{bad:?}");
+        }
+        // `parse` steps over the flags and their values.
+        let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--memory", "/m", "--branches", "/b", "--ontology", "/o"]), &none);
         assert!(parsed.is_ok(), "{:?}", parsed.err());
     }
 

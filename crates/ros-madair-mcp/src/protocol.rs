@@ -218,25 +218,32 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
 }
 
 /// [`handle_line`] for a session that may be written to: a `tools/call` of
-/// `remember` on a server with a memory directory runs here; everything else
+/// `remember` (or of `graft`, where there is a branch library) on a server
+/// with a memory directory runs here; everything else
 /// (and `remember` on a read-only server, which is then an unknown tool) goes
 /// through [`handle_line`] unchanged.
 pub fn handle_line_mut(session: &mut Session, line: &str) -> Option<Value> {
     if session.memory.is_some() {
         if let Ok(msg) = serde_json::from_str::<Value>(line.trim()) {
             let params = &msg["params"];
-            if msg["method"] == "tools/call" && params["name"] == "remember" && !msg["id"].is_null() {
+            let tool = match params["name"].as_str() {
+                Some("remember") => "remember",
+                // Present only with a branch library; without one it is an unknown tool.
+                Some("graft") if session.branches.is_some() => "graft",
+                _ => "",
+            };
+            if msg["method"] == "tools/call" && !tool.is_empty() && !msg["id"].is_null() {
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                 if !(args.is_null() || args.is_object()) {
                     return Some(error(msg["id"].clone(), -32602, "invalid params: \"arguments\" must be an object"));
                 }
                 let started = std::time::Instant::now();
-                let mut outcome = tools::call_mut(session, "remember", args);
+                let mut outcome = tools::call_mut(session, tool, args);
                 if let Ok(answer) = &mut outcome {
-                    compact(session, "remember", answer);
+                    compact(session, tool, answer);
                 }
                 eprintln!(
-                    "ros-madair-mcp: remember {} in {} ms",
+                    "ros-madair-mcp: {tool} {} in {} ms",
                     if outcome.is_ok() { "ok" } else { "refused" },
                     started.elapsed().as_millis()
                 );

@@ -153,6 +153,12 @@ const MEMORY_FIELDS_INSTRUCTIONS: &str = "\n\
 `overview` lists every model's fields under \"memory\".\"fields\" (name, type, whether a record holds one or \
 several, whether it can be written): look there for the field that fits a fact BEFORE writing it as text.";
 
+/// And when the server has a branch library (`--branches`).
+const GRAFT_INSTRUCTIONS: &str = "\n\
+When what you learn fits NO field a model has, `graft` can add a published branch of fields to the model in your \
+layer (the record keeps its model and its id); `overview` lists the branches under \"memory\".\"branches\". Look \
+for a fitting field first.";
+
 /// The instructions for `session`: [`instructions`], plus the paragraph on
 /// `remember` when it has a memory directory.
 pub fn instructions_for(session: &Session) -> String {
@@ -164,6 +170,9 @@ pub fn instructions_for(session: &Session) -> String {
         text.push_str(MEMORY_INSTRUCTIONS);
         if session.memory_fields {
             text.push_str(MEMORY_FIELDS_INSTRUCTIONS);
+        }
+        if session.branches.is_some() {
+            text.push_str(GRAFT_INSTRUCTIONS);
         }
         if let Some(cap) = crate::memory::TextCap::of(session) {
             text.push_str(&format!(
@@ -252,12 +261,35 @@ pub fn tool_list_for(session: &Session) -> Value {
             }, "additionalProperties": false}
         }));
     }
+    if let (true, Some(library)) = (session.memory.is_some(), &session.branches) {
+        let tools = list["tools"].as_array_mut().unwrap();
+        tools.push(json!({
+            "name": "graft",
+            "description": format!("Add a published BRANCH (a small group of fields, checked against the base's ontology) to a model, in YOUR memory layer, when what you have learnt fits no field the model has. The record keeps its model and its id; the model gains the branch's fields, and you then set them with `remember`. Use it sparingly: first look for a field that fits (`overview` lists the fields; `browse` describes them). Branches on offer: {NAMES} (`overview` lists each with its fields under \"memory\".\"branches\"). Give \"branch\", \"into\" (the model), \"property\" (the ontology property that runs from the model's class to the branch's root class) and \"because\" (one sentence, at most {BECAUSE} characters, on why the model needs it); \"at\" names a field group to attach under instead of the model itself. Everything is checked and anything wrong is REFUSED with the reason, never adjusted: a property the ontology does not allow between the two classes (the refusal names its declared domain and range and the properties that would be valid), a branch the model already has elsewhere, a branch whose field names the model already uses. Grafting the same branch at the same place twice is a no-op that says so. A graft cannot be undone and a grafted branch cannot be changed. \"dry_run\": true checks without writing.", NAMES = if library.branches.is_empty() { "none".to_string() } else { library.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ") }, BECAUSE = crate::memory::BECAUSE_CHARS),
+            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["branch", "into", "property"], "properties": {
+                "branch": {"type": "string", "description": "The branch, by its name."},
+                "into": {"type": "string", "description": "The model to extend, by name or id."},
+                "at": {"type": "string", "description": "A field group of the model (its alias) to attach the branch under. Leave out to attach to the model itself."},
+                "property": {"type": "string", "description": "The ontology property (full URI) from the attach point's class to the branch's root class."},
+                "because": {"type": "string", "description": "Why the model needs this branch, in a sentence."},
+                "dry_run": {"type": "boolean", "description": "Check and say what would be added; write nothing."},
+            }},
+        }));
+    }
     list
 }
 
 /// Run one tool on a session that may be written to: `remember` (present only
 /// with a memory directory), or any read tool as [`call`] runs it.
 pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value, String> {
+    if name == "graft" {
+        if session.memory.is_none() || session.branches.is_none() {
+            return Err("unknown tool 'graft': this server was started without a memory directory and a branch library (--memory, --branches)".into());
+        }
+        let req: crate::branch::GraftRequest =
+            serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `graft`: {e}"))?;
+        return crate::branch::graft(session, &req);
+    }
     if name != "remember" {
         return call(session, name, args);
     }
@@ -609,9 +641,34 @@ fn overview(s: &Session) -> Result<Value, String> {
         if s.memory_fields {
             m["fields"] = crate::memory::field_list(s);
         }
+        if let Some(library) = &s.branches {
+            m["branches"] = library.overview_json(s.memory_fields);
+        }
+        if !mem.grafts().is_empty() {
+            // What this layer added to the models: in a model's field list
+            // above the grafted fields read like any other.
+            m["grafted"] = Value::Array(
+                mem.grafts()
+                    .iter()
+                    .filter_map(|g| {
+                        let model = s.model_index(&g.graph_id).filter(|i| s.denied_model(*i).is_none())?;
+                        let mut o = json!({"branch": g.branch, "into": s.models[model].name, "at": g.at_alias.clone().unwrap_or_else(|| g.at_node.clone()), "property": g.property, "when": crate::memory::iso_utc(g.at)});
+                        if let Some(b) = &g.because {
+                            o["because"] = json!(b);
+                        }
+                        Some(o)
+                    })
+                    .collect(),
+            );
+        }
         out["memory"] = m;
     }
     out["source"] = s.source(s.reader.has_text_index());
+    // Only here, and only when there is something to say: what the layers
+    // hold that the model graphs in use cannot show (`crate::branch`).
+    if let Some(gaps) = s.schema_gaps() {
+        out["source"]["schema_not_in_use"] = gaps;
+    }
     // Only here, and only when there is something to say: where two layers
     // write one field group of the same record.
     if let Some(report) = s.multi_writer_report()? {
