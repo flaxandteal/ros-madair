@@ -12,6 +12,13 @@ something that contradicts how it has filed things, and should be able to change
 not only the values. The owner's two examples: "two geometries are needed" (a single-valued
 field must hold several), and "a man with a horse's head is a sign, not an animal part".
 
+**Built since (2026-12-03): grafting a published branch into a model, in a memory layer, with
+ontology validation: `branch-graft.md`** (`crates/ros-madair-mcp/src/branch.rs`,
+`tests/graft.rs`). It is the "schema is extended by grafting a branch from a library the base
+publishes" route of decision 3: no field is declared freely, no record changes its model, and
+nothing was added on disk. The schema carrier (decision 5, stage 5) is still not built; that
+note says what a reader without the grafted graphs is told in the meantime.
+
 ## Decisions (2026-12-03)
 
 The owner's, on the questions this note left open. Stages 2 onward are still not started.

@@ -1,7 +1,8 @@
 # `remember`: a write tool for the MCP server
 
 *2026-12-01, extended 2026-12-02 and 2026-12-03 (labels, notes and times in a stack: "Reading a
-stack of memories"; reasons on retractions: "Retracting, and why").*
+stack of memories"; reasons on retractions: "Retracting, and why"; a second write tool:
+"Grafting a branch").*
 
 *Originally: Written as a design before the per-layer composition mode
 existed; **built the same day** once it had (`docs/design/layer-composition.md`, "As built"),
@@ -285,6 +286,39 @@ Not expressible at all, by design or for want of a format change:
 - **One footprint per record in the grid** (see the geometry row above).
 - Writes over HTTP-opened stacks; one layer with several writers; term vectors for remembered
   strings.
+
+### Grafting a branch: `graft` (2026-12-03)
+
+Full note: `branch-graft.md`. Code: `crates/ros-madair-mcp/src/branch.rs`; tests:
+`tests/graft.rs`.
+
+A server started with `--memory`, `--branches <dir>` and `--ontology <rdfs file>` has a second
+write tool, `graft`. It adds a published branch (a small group of fields from the library the
+base publishes) to a model **in the memory layer**; the fields are then set with `remember`
+like any others. A record keeps its model and its id.
+
+What it changes in this document's terms:
+
+- **The journal has a third kind of line**, `{"op": "graft", …}`: the branch (name, graph id,
+  publication id, SHA-256 of its file), the host model, the attach node, the property, the time
+  and the `because`. It holds no fact. A server built before it stops at that line.
+- **At start the journal's grafts are replayed** over the model graphs the server was handed,
+  before the facts are read. If one cannot be replayed exactly (no library, the branch gone or
+  changed, the edge no longer valid) the memory is not attached and the reason is given.
+- **The overlay is emitted from the grafted model graph.** Nothing is added to the head: no
+  manifest key, no file, `FORMAT_VERSION` still 8. So a reader of the layer that was handed the
+  base's graphs does not see the grafted fields; `overview` now tells it how many of the
+  layer's remembered values it cannot show (`source.schema_not_in_use`, from the layer's fact
+  store and, where it lies beside the layer, its journal).
+- **`overview`'s `memory` block** gains `branches` (what is on offer, with fields, class and
+  property; and what is not offered, with the reason) and `grafted` (what this layer grafted,
+  when and why). The branch list is under `--memory-fields`.
+- **Every class and property is checked** with alizarin's `OntologyValidator`: a branch's
+  inside when the library is loaded, the attaching edge when a graft is made and again when it
+  is replayed. `remember` itself still checks no ontology: it writes values into fields, and
+  the fields are the model's or a checked branch's.
+
+Without `--branches` nothing above applies and the server is as this document describes it.
 
 ### Reading a stack of memories: labels, notes, times (2026-12-03)
 
