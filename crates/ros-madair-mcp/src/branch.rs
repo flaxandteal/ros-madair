@@ -1,0 +1,1011 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `graft`: extend a model, in the caller's memory layer, with a branch from
+//! the library the base publishes. See `docs/design/branch-graft.md`.
+//!
+//! A record keeps its one model and its id. When what an agent learns does not
+//! fit the model's fields, it does not move the record to another model: it
+//! grafts a published branch (an alizarin graph with `isresource = false`)
+//! into the model and files the value under the grafted fields with
+//! `remember`.
+//!
+//! # The library (`--branches <dir>`, with `--ontology <file>`)
+//!
+//! A directory of branch graph files, one branch per `*.json`. Each is checked
+//! ONCE, when the server starts, against the ontology the server was given
+//! ([`Ontology`]: RDFS/XML, read with alizarin's `OntologyValidator`):
+//! published; not a resource model; a root field group with a stated
+//! cardinality; every node an alias and a class the ontology has; every edge a
+//! property, valid for the classes at its two ends. A branch that fails is
+//! NOT OFFERED and the reason is reported (stderr at start, `overview`). So
+//! are two entries of one graph id, and a branch whose graph id is a model's:
+//! alizarin derives a graph id from the NAME alone, so a branch and a model of
+//! one name are one id.
+//!
+//! # What alizarin does not check, and this module does
+//!
+//! `GraphMutation::AddSubgraph` (alizarin-core `=2.0.0-alpha.153`) checks
+//! nothing against an ontology, grafts the same branch twice into a graph
+//! with duplicate node ids, and renames a clashing alias to `…_n1`
+//! (`docs/alizarin-handoff-branch-graft.md`). [`plan`] is the one place a
+//! graft is decided, for the tool and for replay alike; it refuses:
+//!
+//! - an empty property; an attach node with no class; an attaching edge that
+//!   alizarin's `validate_edge_multi(host classes, property, root classes)`
+//!   refuses. The refusal names the property's declared domain and range and
+//!   the properties that WOULD be valid between the two;
+//! - a branch already in the model at another node or by another property
+//!   (the same ids under another shape), or only partly there;
+//! - a branch alias the model already uses (no `_n1` rename).
+//!
+//! A graft is always made with **no id suffix and no alias prefix**, so two
+//! layers that graft the same branch file into the same model at the same
+//! node hold the same field ids, and their values read as one field.
+//!
+//! # The journal, and replay
+//!
+//! A graft is one line of the memory journal ([`crate::memory::Graft`]): the
+//! branch (name, graph id, publication id, the SHA-256 of its file), the host
+//! model, the attach node, the property, the time and the reason. Nothing
+//! else is stored: **no manifest key, no file in the head, `FORMAT_VERSION`
+//! unchanged**. At every start the server replays the journal's grafts over
+//! the model graphs it was handed ([`Session::replay_grafts`]) and refuses to
+//! attach the memory, saying why, when one cannot be replayed exactly: no
+//! library, the branch gone or no longer offered, its file changed (the hash;
+//! alizarin's publication id does not change with content), the model or the
+//! attach node gone, the edge no longer valid.
+//!
+//! # What another reader sees
+//!
+//! The schema carrier (how a layer's schema change reaches other readers) is
+//! stage 5 of `schema-realignment.md` and is not built. A reader of the
+//! emitted layer that was handed the base's graphs does not know the grafted
+//! fields. What it CAN know without a format change, and now says in
+//! `overview` ([`Session::schema_gaps`]): that the layer's journal, where it
+//! lies beside the layer, names a graft the handed graphs do not carry; and
+//! how many of the layer's remembered values sit under field groups no handed
+//! graph has (from the layer's fact store).
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use alizarin_core::graph::{StaticGraph, StaticNode};
+use alizarin_core::graph_mutator::{apply_mutations, AddSubgraphParams, GraphMutation, MutatorOptions};
+use alizarin_core::ontology::{OntologyValidationDetail, OntologyValidator};
+use rio_api::model::{Subject, Term};
+use rio_api::parser::TriplesParser;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::memory::Graft;
+use crate::session::{Model, Session};
+
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const RDF_PROPERTY: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property";
+const RDFS_DOMAIN: &str = "http://www.w3.org/2000/01/rdf-schema#domain";
+const RDFS_RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
+
+/// Valid properties a refusal names at most.
+const PROPERTIES_NAMED: usize = 12;
+/// Problems of one branch a rejection names at most.
+const PROBLEMS_NAMED: usize = 4;
+
+/// The last path segment (or fragment) of a URI, for a message.
+pub fn short(uri: &str) -> &str {
+    uri.rsplit(['/', '#']).next().filter(|s| !s.is_empty()).unwrap_or(uri)
+}
+
+fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
+    let list: Vec<&str> = uris.into_iter().map(|u| short(u)).collect();
+    if list.is_empty() {
+        "none".to_string()
+    } else {
+        list.join(", ")
+    }
+}
+
+/// The ontology grafts are validated against: alizarin's validator over the
+/// RDFS files the server was given, and each property's DECLARED domain and
+/// range (the validator keeps them private; a refusal names them).
+pub struct Ontology {
+    validator: OntologyValidator,
+    /// property → (declared domains, declared ranges)
+    properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+}
+
+impl Ontology {
+    pub fn from_rdfs_xml(files: &[&str]) -> Result<Ontology, String> {
+        let validator = OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?;
+        let mut properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
+        for xml in files {
+            rio_xml::RdfXmlParser::new(xml.as_bytes(), None)
+                .parse_all(&mut |t| {
+                    if let (Subject::NamedNode(s), Term::NamedNode(o)) = (t.subject, t.object) {
+                        match t.predicate.iri {
+                            RDF_TYPE if o.iri == RDF_PROPERTY => {
+                                properties.entry(s.iri.to_string()).or_default();
+                            }
+                            RDFS_DOMAIN => {
+                                properties.entry(s.iri.to_string()).or_default().0.insert(o.iri.to_string());
+                            }
+                            RDFS_RANGE => {
+                                properties.entry(s.iri.to_string()).or_default().1.insert(o.iri.to_string());
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(()) as Result<(), rio_xml::RdfXmlError>
+                })
+                .map_err(|e| format!("Ontology parse error: {e}"))?;
+        }
+        Ok(Ontology { validator, properties })
+    }
+
+    /// Read RDFS/XML files, base first (a later file may extend an earlier).
+    pub fn load(files: &[PathBuf]) -> Result<Ontology, String> {
+        let texts: Vec<String> = files
+            .iter()
+            .map(|f| std::fs::read_to_string(f).map_err(|e| format!("reading the ontology {}: {e}", f.display())))
+            .collect::<Result<_, _>>()?;
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        Ontology::from_rdfs_xml(&refs)
+    }
+
+    pub fn classes(&self) -> usize {
+        self.validator.class_count()
+    }
+
+    pub fn property_count(&self) -> usize {
+        self.properties.len()
+    }
+
+    pub fn has_class(&self, class: &str) -> bool {
+        self.validator.is_valid_class(class)
+    }
+
+    /// The declared domain and range of `property`; `None` when the ontology
+    /// has no such property.
+    pub fn declared(&self, property: &str) -> Option<&(BTreeSet<String>, BTreeSet<String>)> {
+        self.properties.get(property)
+    }
+
+    /// Whether `property` may run from a node of `domain` classes to one of
+    /// `range` classes. Stricter than alizarin's own call, which passes an
+    /// empty property or a classless end: here both are refusals.
+    pub fn check(&self, domain: &[String], property: &str, range: &[String]) -> Result<(), String> {
+        let named = |c: &[String]| c.iter().any(|x| !x.trim().is_empty());
+        if property.trim().is_empty() {
+            return Err("no ontology property".into());
+        }
+        if !named(domain) || !named(range) {
+            return Err("a node without an ontology class".into());
+        }
+        if self.declared(property).is_none() {
+            return Err(format!("the ontology has no property '{property}'"));
+        }
+        self.validator.validate_edge_multi(domain, property, range).map_err(|d| match d {
+            OntologyValidationDetail::UnknownClass(c) => format!("the ontology has no class '{c}'"),
+            other => other.to_string(),
+        })
+    }
+
+    /// Every property the ontology lets run from `domain` to `range`.
+    pub fn valid_between(&self, domain: &[String], range: &[String]) -> Vec<&str> {
+        self.properties.keys().filter(|p| self.check(domain, p, range).is_ok()).map(String::as_str).collect()
+    }
+
+    /// "'p' is declared from A to B", for a refusal.
+    fn declared_said(&self, property: &str) -> String {
+        match self.declared(property) {
+            Some((domains, ranges)) => format!("'{}' is declared from {} to {}", short(property), shorts(domains), shorts(ranges)),
+            None => format!("the ontology has no property '{property}'"),
+        }
+    }
+
+    /// "Valid from here to this branch: …", for a refusal.
+    fn valid_said(&self, domain: &[String], range: &[String]) -> String {
+        let valid = self.valid_between(domain, range);
+        if valid.is_empty() {
+            return format!("The ontology has no property that runs from {} to {}, so this branch cannot be attached here", shorts(domain), shorts(range));
+        }
+        let shown = &valid[..valid.len().min(PROPERTIES_NAMED)];
+        format!(
+            "Valid from {} to {}: {}{}",
+            shorts(domain),
+            shorts(range),
+            shown.join(", "),
+            if shown.len() < valid.len() { format!(" and {} more", valid.len() - shown.len()) } else { String::new() }
+        )
+    }
+}
+
+/// One branch on offer.
+pub struct Branch {
+    pub name: String,
+    pub graph: StaticGraph,
+    pub graph_id: String,
+    /// alizarin's origin mark; a function of the graph id alone.
+    pub publication: String,
+    /// SHA-256 of the file, hex.
+    pub sha256: String,
+    pub file: PathBuf,
+    pub root_classes: Vec<String>,
+    /// Whether a record may hold several of it (the root field group's cardinality is `n`).
+    pub many: bool,
+}
+
+/// A library entry that is not offered, and why.
+#[derive(Debug, Clone)]
+pub struct Rejected {
+    pub file: String,
+    pub name: Option<String>,
+    pub graph_id: Option<String>,
+    pub why: String,
+}
+
+pub struct Library {
+    pub dir: PathBuf,
+    pub ontology: Ontology,
+    pub branches: Vec<Branch>,
+    pub rejected: Vec<Rejected>,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn classes_of(node: &StaticNode) -> Vec<String> {
+    ros_madair_handlers::ontology::node_classes(node)
+}
+
+/// The root of a branch as alizarin's `AddSubgraph` picks it.
+fn root_of(graph: &StaticGraph) -> &StaticNode {
+    graph.nodes_slice().iter().find(|n| n.istopnode).unwrap_or(&graph.root)
+}
+
+/// Why `graph` cannot be offered as a branch, if it cannot: every check a
+/// graft would otherwise carry over unmade (alizarin copies a branch's inside
+/// as it is).
+fn inside_problems(graph: &StaticGraph, ontology: &Ontology) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if graph.isresource == Some(true) {
+        out.push("it is a resource model, not a branch (isresource is true)".into());
+    }
+    if graph.publication.as_ref().and_then(|p| p.get("publicationid")).and_then(Value::as_str).is_none_or(str::is_empty) {
+        out.push("it is not published (no publication.publicationid)".into());
+    }
+    let nodes = graph.nodes_slice();
+    let root = root_of(graph);
+    if !nodes.iter().any(|n| n.nodeid == root.nodeid) {
+        out.push("its root is not among its nodes".into());
+    }
+    let root_group = root.nodegroup_id.clone().unwrap_or_else(|| root.nodeid.clone());
+    match graph.nodegroups_slice().iter().find(|g| g.nodegroupid == root_group).map(|g| g.cardinality.as_deref()) {
+        Some(Some("1")) | Some(Some("n")) => {}
+        Some(_) => out.push("its root field group states no cardinality (\"1\" or \"n\"): whether a record may hold several must be decided before it is published".into()),
+        None => out.push("it has no field group for its root, so a graft would leave the root's fields in no group".into()),
+    }
+    let mut aliases: HashSet<&str> = HashSet::new();
+    let mut ids: HashSet<&str> = HashSet::new();
+    for n in nodes {
+        let called = n.alias.as_deref().filter(|a| !a.trim().is_empty());
+        let shown = called.unwrap_or(&n.nodeid);
+        if !ids.insert(&n.nodeid) {
+            out.push(format!("node id {} is in it twice", n.nodeid));
+        }
+        match called {
+            None => out.push(format!("node {} has no alias", n.nodeid)),
+            Some(a) if !aliases.insert(a) => out.push(format!("alias '{a}' is in it twice")),
+            Some(_) => {}
+        }
+        let classes = classes_of(n);
+        if classes.is_empty() {
+            out.push(format!("node '{shown}' has no ontology class"));
+        }
+        for c in classes.iter().filter(|c| !ontology.has_class(c)) {
+            out.push(format!("node '{shown}': the ontology has no class '{c}'"));
+        }
+        if n.nodeid != root.nodeid {
+            let into = graph.edges_slice().iter().filter(|e| e.rangenode_id == n.nodeid).count();
+            if into != 1 {
+                out.push(format!("node '{shown}' has {into} edges into it (a branch is a tree: exactly one)"));
+            }
+            if n.nodegroup_id.as_ref().is_none_or(|g| !graph.nodegroups_slice().iter().any(|x| x.nodegroupid == *g)) {
+                out.push(format!("node '{shown}' is in no field group of the branch"));
+            }
+        }
+    }
+    let node = |id: &str| nodes.iter().find(|n| n.nodeid == id);
+    for e in graph.edges_slice() {
+        let (Some(from), Some(to)) = (node(&e.domainnode_id), node(&e.rangenode_id)) else {
+            out.push(format!("edge {} joins a node the branch does not have", e.edgeid));
+            continue;
+        };
+        let (a, b) = (from.alias.as_deref().unwrap_or(&from.nodeid), to.alias.as_deref().unwrap_or(&to.nodeid));
+        let property = e.ontologyproperty.as_deref().unwrap_or("");
+        if let Err(why) = ontology.check(&classes_of(from), property, &classes_of(to)) {
+            out.push(format!("edge '{a}' -> '{b}': {why}"));
+        }
+    }
+    out
+}
+
+impl Library {
+    /// Read and check every `*.json` of `dir` (a file whose name starts with
+    /// `_` is skipped, as for model graphs). `models`: `(graph id, name)` of
+    /// the models the server holds; a branch of one of those ids is not
+    /// offered.
+    pub fn load(dir: &Path, ontology: Ontology, models: &[(String, String)]) -> Result<Library, String> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map_err(|e| format!("reading the branch library {}: {e}", dir.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|f| f.extension().is_some_and(|x| x == "json") && !f.file_stem().is_some_and(|s| s.to_string_lossy().starts_with('_')))
+            .collect();
+        files.sort();
+        let mut branches: Vec<Branch> = Vec::new();
+        let mut rejected: Vec<Rejected> = Vec::new();
+        for file in files {
+            let shown = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            let mut reject = |name: Option<String>, graph_id: Option<String>, why: String| rejected.push(Rejected { file: shown.clone(), name, graph_id, why });
+            let bytes = match std::fs::read(&file) {
+                Ok(b) => b,
+                Err(e) => {
+                    reject(None, None, format!("it cannot be read: {e}"));
+                    continue;
+                }
+            };
+            let raw: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    reject(None, None, format!("it is not JSON: {e}"));
+                    continue;
+                }
+            };
+            let doc = match raw.get("graph").and_then(Value::as_array) {
+                Some(list) if list.len() == 1 => list[0].clone(),
+                Some(list) => {
+                    reject(None, None, format!("it holds {} graphs: a library file is one branch (its content hash is what a graft records)", list.len()));
+                    continue;
+                }
+                None => raw,
+            };
+            let mut graph: StaticGraph = match serde_json::from_value(doc) {
+                Ok(g) => g,
+                Err(e) => {
+                    reject(None, None, format!("it is not a graph: {e}"));
+                    continue;
+                }
+            };
+            graph.build_indices();
+            let name = ros_madair_query::graph_name_in(&graph, &[]);
+            let graph_id = graph.graph_id().to_string();
+            let problems = inside_problems(&graph, &ontology);
+            if !problems.is_empty() {
+                let more = problems.len().saturating_sub(PROBLEMS_NAMED);
+                let mut why = problems.into_iter().take(PROBLEMS_NAMED).collect::<Vec<_>>().join("; ");
+                if more > 0 {
+                    why.push_str(&format!("; and {more} more"));
+                }
+                reject(Some(name), Some(graph_id), why);
+                continue;
+            }
+            if let Some((_, model)) = models.iter().find(|(id, _)| *id == graph_id) {
+                reject(Some(name), Some(graph_id), format!("its graph id is the id of the model '{model}' (alizarin derives a graph id from the name alone: publish the branch under another name, or with an explicit graph id)"));
+                continue;
+            }
+            let root = root_of(&graph);
+            let root_group = root.nodegroup_id.clone().unwrap_or_else(|| root.nodeid.clone());
+            branches.push(Branch {
+                root_classes: classes_of(root),
+                many: graph.nodegroups_slice().iter().any(|g| g.nodegroupid == root_group && g.cardinality.as_deref() == Some("n")),
+                publication: graph.publication.as_ref().and_then(|p| p.get("publicationid")).and_then(Value::as_str).unwrap_or_default().to_string(),
+                sha256: sha256_hex(&bytes),
+                name,
+                graph_id,
+                file,
+                graph,
+            });
+        }
+        // Two entries of one graph id (or of one name): neither is offered,
+        // so which one a graft means never depends on file order.
+        let twice = |key: &dyn Fn(&Branch) -> String| -> HashSet<String> {
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            for b in &branches {
+                *seen.entry(key(b)).or_default() += 1;
+            }
+            seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, _)| k).collect()
+        };
+        let same_id = twice(&|b| b.graph_id.clone());
+        let same_name = twice(&|b| b.name.to_lowercase());
+        let file_of = |b: &Branch| b.file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let mut kept = Vec::new();
+        for b in std::mem::take(&mut branches) {
+            let clash = if same_id.contains(&b.graph_id) {
+                Some(format!("another library entry has the same graph id {} (alizarin derives a graph id from the name alone)", b.graph_id))
+            } else if same_name.contains(&b.name.to_lowercase()) {
+                Some(format!("another library entry is also named '{}'", b.name))
+            } else {
+                None
+            };
+            match clash {
+                Some(why) => rejected.push(Rejected { file: file_of(&b), name: Some(b.name.clone()), graph_id: Some(b.graph_id.clone()), why }),
+                None => kept.push(b),
+            }
+        }
+        rejected.sort_by(|a, b| a.file.cmp(&b.file));
+        Ok(Library { dir: dir.to_path_buf(), ontology, branches: kept, rejected })
+    }
+
+    /// A branch on offer, by name (case does not matter) or graph id.
+    pub fn find(&self, said: &str) -> Option<&Branch> {
+        let said = said.trim();
+        self.branches.iter().find(|b| b.graph_id == said || b.name.eq_ignore_ascii_case(said))
+    }
+
+    fn names(&self) -> String {
+        if self.branches.is_empty() {
+            "none".into()
+        } else {
+            self.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")
+        }
+    }
+
+    /// The `branches` block of `overview`. `fields`: list each branch's
+    /// fields (the `--memory-fields` switch); without it, names only.
+    pub fn overview_json(&self, fields: bool) -> Value {
+        let mut out = Map::new();
+        if fields {
+            out.insert("how_to_read".into(), json!("branches `graft` can add to a model, when what you learn fits no field it has. Per branch: its root class (the range the attaching \"property\" must have), whether a record holds one or several, and its fields as NAME TYPE [Class via property] (types as in \"fields\"; `+`: several; `group{…}`: fields of one entry). Classes and properties are shown by their last segment."));
+            let offered: Vec<Value> = self
+                .branches
+                .iter()
+                .map(|b| json!({"name": b.name, "root_class": b.root_classes, "holds": if b.many { "several per record" } else { "one per record" }, "fields": branch_fields(&b.graph)}))
+                .collect();
+            out.insert("offered".into(), json!(offered));
+        } else {
+            out.insert("offered".into(), json!(self.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>()));
+            out.insert("note".into(), json!("names only (the field list is off); `graft` with \"dry_run\": true says what a branch would add"));
+        }
+        if !self.rejected.is_empty() {
+            let list: Vec<Value> = self
+                .rejected
+                .iter()
+                .map(|r| {
+                    let mut o = json!({"file": r.file, "why": r.why});
+                    if let Some(n) = &r.name {
+                        o["name"] = json!(n);
+                    }
+                    o
+                })
+                .collect();
+            out.insert("not_offered".into(), json!(list));
+        }
+        Value::Object(out)
+    }
+}
+
+fn short_type(datatype: &str) -> &str {
+    match datatype {
+        "string" => "text",
+        "boolean" => "bool",
+        "edtf" => "date",
+        "concept" => "term",
+        "concept-list" | "reference" => "terms",
+        "resource-instance" => "link",
+        "resource-instance-list" => "links",
+        "geojson-feature-collection" => "geo",
+        other => other,
+    }
+}
+
+/// A branch's fields on one line: `NAME TYPE [Class via property]`.
+fn branch_fields(graph: &StaticGraph) -> String {
+    let root = root_of(graph);
+    fn walk(graph: &StaticGraph, parent: &str) -> Vec<String> {
+        let mut children: Vec<(&StaticNode, Option<&str>)> = graph
+            .edges_slice()
+            .iter()
+            .filter(|e| e.domainnode_id == parent)
+            .filter_map(|e| graph.nodes_slice().iter().find(|n| n.nodeid == e.rangenode_id).map(|n| (n, e.ontologyproperty.as_deref())))
+            .collect();
+        children.sort_by_key(|(n, _)| (n.sortorder.unwrap_or(0), n.alias.clone()));
+        children
+            .into_iter()
+            .map(|(n, property)| {
+                let alias = n.alias.as_deref().unwrap_or(&n.nodeid);
+                // Its own field group, holding several.
+                let many = n.nodegroup_id.as_deref() == Some(n.nodeid.as_str())
+                    && graph.nodegroups_slice().iter().any(|g| g.nodegroupid == n.nodeid && g.cardinality.as_deref() == Some("n"));
+                let plus = if many { "+" } else { "" };
+                let typed = format!("[{} via {}]", shorts(&classes_of(n)), property.map(short).unwrap_or("?"));
+                if n.datatype == "semantic" {
+                    format!("{alias}{plus}{{{}}} {typed}", walk(graph, &n.nodeid).join("; "))
+                } else {
+                    format!("{alias} {}{plus} {typed}", short_type(&n.datatype))
+                }
+            })
+            .collect()
+    }
+    walk(graph, &root.nodeid).join("; ")
+}
+
+/// What [`plan`] decided.
+pub enum Planned {
+    /// The model graph already carries this branch at this node by this
+    /// property: nothing to do.
+    Present,
+    /// The grafted model graph.
+    Apply(Box<StaticGraph>),
+}
+
+fn alias_or_id(node: &StaticNode) -> &str {
+    node.alias.as_deref().filter(|a| !a.is_empty()).unwrap_or(&node.nodeid)
+}
+
+/// Decide one graft of `branch` into `host` at node `at` by `property`: the
+/// one statement of what is refused, for the tool and for replay.
+///
+/// The ids a graft gives are learnt by RUNNING alizarin's graft, not by
+/// copying its derivation: the grafted nodes are the ones it appends, in the
+/// branch's node order.
+pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, branch: &Branch, at: &str, property: &str) -> Result<Planned, String> {
+    let name = &branch.name;
+    let at_node = host.nodes_slice().iter().find(|n| n.nodeid == at).ok_or_else(|| format!("model {model} has no node {at} to attach branch {name} to"))?;
+    let at_said = alias_or_id(at_node).to_string();
+    let host_classes = classes_of(at_node);
+    if host_classes.is_empty() {
+        return Err(format!(
+            "'{at_said}' of model {model} has no ontology class, so no property from it to branch {name} can be checked against the ontology, and nothing unchecked is grafted"
+        ));
+    }
+    let property = property.trim();
+    if property.is_empty() {
+        return Err(format!(
+            "\"property\" is required: the ontology property that runs from '{at_said}' of {model} ({}) to the root of branch {name} ({}). {}",
+            shorts(&host_classes),
+            shorts(&branch.root_classes),
+            ontology.valid_said(&host_classes, &branch.root_classes)
+        ));
+    }
+    if let Err(why) = ontology.check(&host_classes, property, &branch.root_classes) {
+        // The declared domain and range, where the ontology has the property.
+        let declared = if ontology.declared(property).is_some() { format!("{}; here", ontology.declared_said(property)) } else { "Here".to_string() };
+        return Err(format!(
+            "{why}. {declared} it would run from '{at_said}' of {model} ({}) to the root of branch {name} ({}). {}",
+            shorts(&host_classes),
+            shorts(&branch.root_classes),
+            ontology.valid_said(&host_classes, &branch.root_classes)
+        ));
+    }
+    // What alizarin would add. Its ids depend on the host's graph id and the
+    // branch alone, so this is also how an earlier graft is recognised.
+    let before = host.nodes_slice().len();
+    let mutation = GraphMutation::AddSubgraph(AddSubgraphParams {
+        subgraph: branch.graph.clone(),
+        target_node_id: at_node.nodeid.clone(),
+        ontology_property: property.to_string(),
+        alias_suffix: None,
+        alias_prefix: None,
+        name_prefix: None,
+    });
+    let options = MutatorOptions { autocreate_card: false, autocreate_widget: false, ontology_validator: None, skip_publication: true, ..Default::default() };
+    let mut grafted = apply_mutations(host, vec![mutation], options).map_err(|e| format!("alizarin refused the graft of branch {name} into {model}: {e}"))?;
+    grafted.build_indices();
+    let added: Vec<&StaticNode> = grafted.nodes_slice()[before..].iter().collect();
+    let branch_nodes = branch.graph.nodes_slice();
+    if added.len() != branch_nodes.len() {
+        return Err(format!("alizarin added {} nodes for the {} of branch {name}: not grafted", added.len(), branch_nodes.len()));
+    }
+    let root_at = branch_nodes.iter().position(|n| n.nodeid == root_of(&branch.graph).nodeid).unwrap_or(0);
+    let new_root = added[root_at].nodeid.clone();
+    let new_ids: HashSet<&str> = added.iter().map(|n| n.nodeid.as_str()).collect();
+    let already: Vec<&StaticNode> = host.nodes_slice().iter().filter(|n| new_ids.contains(n.nodeid.as_str())).collect();
+    if !already.is_empty() {
+        // The branch (or something with its ids) is in the model already.
+        let whole = already.len() == added.len() && already.iter().all(|n| n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str()));
+        let joined: Vec<(&str, Option<&str>)> =
+            host.edges_slice().iter().filter(|e| e.rangenode_id == new_root).map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref())).collect();
+        return match (whole, joined.as_slice()) {
+            (true, [(node, by)]) if *node == at_node.nodeid && *by == Some(property) => Ok(Planned::Present),
+            (true, [(node, by)]) => {
+                let there = host.nodes_slice().iter().find(|n| n.nodeid == *node).map(alias_or_id).unwrap_or(node);
+                Err(format!(
+                    "branch {name} is already in model {model}, attached at '{there}' by {}. The same branch cannot also be attached at '{at_said}' by {property}: its fields would be the same ids under another shape. Write to the fields it already has",
+                    by.unwrap_or("no property")
+                ))
+            }
+            _ => Err(format!(
+                "model {model} already holds {} of the {} nodes a graft of branch {name} would add, and not as a whole graft of this branch: grafting again would repeat their ids. The model graph must be repaired first",
+                already.len(),
+                added.len()
+            )),
+        };
+    }
+    if let Some(n) = host.nodes_slice().iter().find(|n| n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str())) {
+        return Err(format!(
+            "model {model} already carries branch {name} under other ids (node '{}' has its origin mark): it was grafted with an id suffix, which this server never does, so a second copy is refused",
+            alias_or_id(n)
+        ));
+    }
+    // No rename: a field must be called in every layer what the branch calls it.
+    let taken: HashSet<&str> = host.nodes_slice().iter().filter_map(|n| n.alias.as_deref()).collect();
+    let mut clashes: Vec<&str> = branch_nodes.iter().filter_map(|n| n.alias.as_deref()).filter(|a| taken.contains(a)).collect();
+    clashes.sort_unstable();
+    if !clashes.is_empty() {
+        return Err(format!(
+            "branch {name} names {} '{}', and model {model} already has {} of that name. A branch is grafted under its own names (alizarin would rename the newcomer to '{}_n1', and then no other layer's graft of this branch would match it), so this graft is refused",
+            if clashes.len() == 1 { "a field" } else { "fields" },
+            clashes.join("', '"),
+            if clashes.len() == 1 { "a node" } else { "nodes" },
+            clashes[0]
+        ));
+    }
+    for (new, old) in added.iter().zip(branch_nodes) {
+        if new.alias != old.alias {
+            return Err(format!("alizarin renamed '{}' to '{}' while grafting branch {name}: not grafted", old.alias.clone().unwrap_or_default(), new.alias.clone().unwrap_or_default()));
+        }
+    }
+    let mut seen = HashSet::new();
+    if let Some(n) = grafted.nodes_slice().iter().find(|n| !seen.insert(n.nodeid.as_str())) {
+        return Err(format!("the graft of branch {name} would leave node id {} in model {model} twice: not grafted", n.nodeid));
+    }
+    Ok(Planned::Apply(Box::new(grafted)))
+}
+
+/// The `graft` tool's arguments.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraftRequest {
+    /// The branch, by name or graph id.
+    pub branch: String,
+    /// The host model, by name, slug or graph id.
+    pub into: String,
+    /// The alias of the node to attach to; the model itself when absent.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The ontology property from that node to the branch's root.
+    #[serde(default)]
+    pub property: Option<String>,
+    /// Why the model needs the branch, in a sentence.
+    #[serde(default)]
+    pub because: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// A graft another layer of the stack made, as its journal (lying beside the
+/// layer) says. Unsigned evidence: used to refuse and to report, never to
+/// change what is read.
+#[derive(Debug, Clone)]
+pub struct LayerGraft {
+    pub layer: usize,
+    pub graft: Graft,
+}
+
+const NOT_WRITTEN: &str = "Nothing was written";
+
+impl Session {
+    /// Attach the branch library at `dir`, checked against the ontology in
+    /// `ontology` (RDFS/XML files, base first). Before the memory is
+    /// attached: the memory's journal is replayed against it. Returns the
+    /// rejected entries (also in `overview`).
+    pub fn attach_branches(&mut self, dir: &Path, ontology: &[PathBuf]) -> Result<&Library, String> {
+        if self.memory.is_some() {
+            return Err("the branch library must be attached before the memory directory (its journal's grafts are replayed against the library)".into());
+        }
+        if ontology.is_empty() {
+            return Err("a branch library needs the base's ontology (--ontology <rdfs file>): a branch is offered only once every class and property in it has been checked, and a graft only when its attaching property has".into());
+        }
+        let ontology = Ontology::load(ontology)?;
+        let models: Vec<(String, String)> = self.models.iter().map(|m| (m.graph_id.clone(), m.name.clone())).collect();
+        self.branches = Some(Library::load(dir, ontology, &models)?);
+        Ok(self.branches.as_ref().unwrap())
+    }
+
+    /// Put `graph` in place of model `m`'s graph and describe the model
+    /// afresh. The caller reinstalls the reader (text flags, scopes).
+    pub(crate) fn replace_model(&mut self, m: usize, graph: StaticGraph) -> Model {
+        let records = self.models[m].records;
+        let new = Model::from_graph(graph, &self.registry, records, &self.languages);
+        std::mem::replace(&mut self.models[m], new)
+    }
+
+    /// Replay the memory journal's grafts over the handed model graphs, in
+    /// journal order. An error is the reason the memory cannot be attached:
+    /// a layer whose facts sit under grafted fields must not be opened
+    /// without them.
+    pub(crate) fn replay_grafts(&mut self, grafts: &[Graft]) -> Result<(), String> {
+        // All or nothing: a session whose memory was not attached reads the
+        // model graphs it was handed.
+        let mut undo: Vec<(usize, Model)> = Vec::new();
+        let done = self.replay_onto(grafts, &mut undo);
+        if done.is_err() {
+            for (m, old) in undo.into_iter().rev() {
+                self.models[m] = old;
+            }
+        } else if !grafts.is_empty() {
+            self.models_changed();
+        }
+        done
+    }
+
+    fn replay_onto(&mut self, grafts: &[Graft], undo: &mut Vec<(usize, Model)>) -> Result<(), String> {
+        for (n, g) in grafts.iter().enumerate() {
+            let said = format!(
+                "the memory journal's graft {} (branch {} into model {}, {})",
+                n + 1,
+                g.branch,
+                self.model_index(&g.graph_id).map(|m| self.models[m].name.clone()).unwrap_or_else(|| g.graph_id.clone()),
+                crate::memory::iso_utc(g.at)
+            );
+            let fail = |why: String| format!("{said} cannot be replayed: {why}. The layer's facts under the grafted fields cannot be read without it, so the memory is not attached");
+            let Some(library) = &self.branches else {
+                return Err(fail("this server was started without a branch library (--branches, with --ontology)".into()));
+            };
+            let Some(branch) = library.branches.iter().find(|b| b.graph_id == g.branch_graph_id) else {
+                return Err(fail(match library.rejected.iter().find(|r| r.graph_id.as_deref() == Some(g.branch_graph_id.as_str())) {
+                    Some(r) => format!("the library at {} holds the branch ({}) but does not offer it: {}", library.dir.display(), r.file, r.why),
+                    None => format!("the library at {} has no branch with graph id {}", library.dir.display(), g.branch_graph_id),
+                }));
+            };
+            if branch.sha256 != g.sha256 {
+                return Err(fail(format!(
+                    "the branch file {} has changed since it was grafted (its SHA-256 was {} and is now {}); a published branch must not change, and alizarin's publication id cannot tell the versions apart",
+                    branch.file.display(),
+                    g.sha256,
+                    branch.sha256
+                )));
+            }
+            if branch.publication != g.publication {
+                return Err(fail(format!("the branch's publication id was {} and is now {}", g.publication, branch.publication)));
+            }
+            let Some(m) = self.model_index(&g.graph_id) else {
+                return Err(fail(format!("this server was given no model graph {}", g.graph_id)));
+            };
+            if let Some(denied) = self.denied_model(m) {
+                return Err(fail(denied));
+            }
+            match plan(&library.ontology, &self.models[m].graph, &self.models[m].name, branch, &g.at_node, &g.property).map_err(fail)? {
+                Planned::Present => {}
+                Planned::Apply(graph) => {
+                    let old = self.replace_model(m, *graph);
+                    undo.push((m, old));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The grafts the OTHER layers of the stack made, by their journals: a
+    /// layer given with `--layer` that is a generation of a memory directory
+    /// has its journal beside it. Read once.
+    pub fn layer_grafts(&self) -> &[LayerGraft] {
+        self.layer_grafts.get_or_init(|| {
+            let mut out = Vec::new();
+            for (layer, dir) in self.base_layer_dirs().iter().enumerate() {
+                let Some(parent) = dir.parent().filter(|p| p.join("layer.json").is_file()) else { continue };
+                match crate::memory::journal_grafts(&parent.join("journal.jsonl")) {
+                    Ok(list) => out.extend(list.into_iter().map(|graft| LayerGraft { layer, graft })),
+                    Err(e) => eprintln!("ros-madair-mcp: layer {layer}: its journal's grafts cannot be read ({e})"),
+                }
+            }
+            out
+        })
+    }
+
+    /// What this reader lacks of the schema its layers were written under,
+    /// for `overview`: per layer, the grafts its journal names with whether
+    /// the model graphs in use carry them, and the count of its remembered
+    /// values under field groups no model graph in use has. `None` when there
+    /// is nothing to say.
+    ///
+    /// The tier: a graft into a model the caller may not read is not listed,
+    /// and the count is of records the caller reads only (a fact of a
+    /// withheld field group is dropped by the reader before it is counted).
+    pub fn schema_gaps(&self) -> Option<Value> {
+        let mut per_layer: BTreeMap<usize, Map<String, Value>> = BTreeMap::new();
+        for lg in self.layer_grafts() {
+            let g = &lg.graft;
+            let Some(m) = self.model_index(&g.graph_id) else {
+                per_layer.entry(lg.layer).or_default().entry("grafts").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
+                    "branch": g.branch, "into": g.graph_id, "in_use": false,
+                    "note": "this server was given no graph for that model",
+                }));
+                continue;
+            };
+            if self.denied_model(m).is_some() {
+                continue;
+            }
+            let model = &self.models[m];
+            let carried = model.graph.nodes_slice().iter().any(|n| n.sourcebranchpublication_id.as_deref() == Some(g.publication.as_str()));
+            let mut o = json!({"branch": g.branch, "into": model.name, "at": g.at_alias.clone().unwrap_or_else(|| g.at_node.clone()), "property": g.property, "in_use": carried});
+            if !carried {
+                o["note"] = json!("the model graph this server reads does not carry this branch: the fields it adds are unknown here, and values the layer holds under them are not shown");
+            }
+            per_layer.entry(lg.layer).or_default().entry("grafts").or_insert_with(|| json!([])).as_array_mut().unwrap().push(o);
+        }
+        for (layer, (facts, groups)) in self.stack.unknown_groups() {
+            let o = per_layer.entry(*layer).or_default();
+            o.insert("values_not_shown".into(), json!(facts));
+            o.insert("unknown_field_groups".into(), json!(groups.len()));
+        }
+        // Only what is missing is worth a line in every overview.
+        let list: Vec<Value> = per_layer
+            .into_iter()
+            .filter(|(_, o)| o.contains_key("values_not_shown") || o.get("grafts").and_then(Value::as_array).is_some_and(|a| a.iter().any(|g| g["in_use"] == false)))
+            .map(|(layer, mut o)| {
+                o.insert("layer".into(), json!(self.layer_label(layer)));
+                Value::Object(o)
+            })
+            .collect();
+        if list.is_empty() {
+            return None;
+        }
+        Some(json!({
+            "layers": list,
+            "means": "these layers were written under a model extended beyond the model graphs this server was given (a branch was grafted). \"values_not_shown\": remembered values of the layer that sit under field groups no model graph here has; they are in the layer and are NOT shown by get, scene, query or browse (`find` may still match their text). To read them, give this server the layer's model graphs, or attach it as the memory with the branch library its journal names.",
+        }))
+    }
+}
+
+/// The `graft` tool.
+pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
+    let started = Instant::now();
+    if s.memory.is_none() {
+        return Err("this server has no memory directory (--memory): it is read-only".into());
+    }
+    let refuse = |why: String| format!("graft: {why}. {NOT_WRITTEN}");
+    let (line, graph, m, said) = {
+        let s: &Session = s;
+        let Some(library) = &s.branches else {
+            return Err("this server has no branch library (--branches): nothing can be grafted".into());
+        };
+        let because = crate::memory::reason("because", req.because.as_ref())?;
+        let Some(branch) = library.find(&req.branch) else {
+            let said = req.branch.trim();
+            let not_offered = library
+                .rejected
+                .iter()
+                .find(|r| r.graph_id.as_deref() == Some(said) || r.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(said)))
+                .map(|r| format!(" '{}' is in the library ({}) but is NOT offered: {}.", said, r.file, r.why))
+                .unwrap_or_default();
+            return Err(refuse(format!("no branch '{said}' is on offer.{not_offered} Branches on offer: {}", library.names())));
+        };
+        let said = req.into.trim();
+        let Some(m) = s.models.iter().position(|x| x.graph_id == said || x.slug.eq_ignore_ascii_case(said) || x.name.eq_ignore_ascii_case(said)) else {
+            let names: Vec<&str> = s.models.iter().enumerate().filter(|(i, _)| s.denied_model(*i).is_none()).map(|(_, x)| x.name.as_str()).collect();
+            return Err(refuse(format!("no model '{said}'. Models: {}", names.join(", "))));
+        };
+        if let Some(denied) = s.denied_model(m) {
+            return Err(format!("{denied}. {NOT_WRITTEN}"));
+        }
+        let model = &s.models[m];
+        let root = model.graph.get_root();
+        let at = match req.at.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            None => root,
+            Some(a) if root.alias.as_deref() == Some(a) || root.nodeid == a => root,
+            Some(a) => {
+                let Some(node) = model.graph.nodes_slice().iter().find(|n| n.alias.as_deref() == Some(a) || n.nodeid == a) else {
+                    return Err(refuse(format!(
+                        "model {} has no node '{a}'. Attach at the model itself (leave \"at\" out) or at a field group, by its alias as `browse` lists it",
+                        model.name
+                    )));
+                };
+                // A node of a field group the tier withholds: as any tool says it.
+                if let Some(ng) = node.nodegroup_id.as_deref().filter(|ng| s.reader.excluded_nodegroups().contains(*ng)) {
+                    return Err(format!("denied: '{a}' is out of scope for this tier (nodegroup '{ng}' was excluded at emit). {NOT_WRITTEN}"));
+                }
+                if node.datatype != "semantic" {
+                    return Err(refuse(format!(
+                        "'{a}' of model {} holds a value ({}); a branch is attached to the model itself or to a field group",
+                        model.name, node.datatype
+                    )));
+                }
+                node
+            }
+        };
+        let property = req.property.clone().unwrap_or_default();
+        let planned = plan(&library.ontology, &model.graph, &model.name, branch, &at.nodeid, &property).map_err(&refuse)?;
+        // What the layers below say they did with this branch in this model.
+        let mut also: Vec<String> = Vec::new();
+        for lg in s.layer_grafts().iter().filter(|lg| lg.graft.graph_id == model.graph_id && lg.graft.branch_graph_id == branch.graph_id) {
+            let (g, label) = (&lg.graft, s.layer_label(lg.layer).to_string());
+            if g.sha256 != branch.sha256 {
+                return Err(refuse(format!(
+                    "layer {label} grafted ANOTHER VERSION of branch {} into {} (its file's SHA-256 was {}; the library's is {}): the two would share field ids and disagree on what they are",
+                    branch.name, model.name, g.sha256, branch.sha256
+                )));
+            }
+            if g.at_node != at.nodeid || g.property != property.trim() {
+                return Err(refuse(format!(
+                    "layer {label}, lower in this stack, grafted branch {} into {} at '{}' by {}. Grafted at '{}' by {} it would have the same field ids under another shape. Graft it there, or not at all",
+                    branch.name,
+                    model.name,
+                    g.at_alias.as_deref().unwrap_or(&g.at_node),
+                    g.property,
+                    alias_or_id(at),
+                    property.trim()
+                )));
+            }
+            if !also.contains(&label) {
+                also.push(label);
+            }
+        }
+        let fields: Vec<String> = branch
+            .graph
+            .nodes_slice()
+            .iter()
+            .filter(|n| n.datatype != "semantic")
+            .map(|n| format!("{} ({})", n.alias.clone().unwrap_or_default(), short_type(&n.datatype)))
+            .collect();
+        let mut said = json!({
+            "branch": branch.name, "into": model.name, "at": alias_or_id(at), "property": property.trim(),
+            "holds": if branch.many { "several per record" } else { "one per record" },
+            "fields": fields,
+        });
+        if let Some(b) = &because {
+            said["because"] = json!(b);
+        }
+        if !also.is_empty() {
+            said["same_fields_as"] = json!(also);
+        }
+        let graph = match planned {
+            Planned::Present => {
+                if s.memory.as_ref().is_some_and(|mem| mem.grafts().iter().any(|g| g.graph_id == model.graph_id && g.branch_graph_id == branch.graph_id)) {
+                    return Ok(json!({
+                        "already_grafted": said,
+                        "note": "your layer already grafted this branch here: nothing was written. Set its fields with `remember`.",
+                        "source": s.source(false),
+                    }));
+                }
+                // The model graph the server was HANDED carries the branch
+                // (another party's graft, by the same rules). The model does
+                // not change; the layer still records that it relies on the
+                // graft, so that it replays over graphs that lack it.
+                said["already_in_model"] = json!("the model graph this server was given already carries this branch here: the model is unchanged, and the graft is recorded in your layer so that it is replayed where the graph lacks it");
+                None
+            }
+            Planned::Apply(graph) => Some(graph),
+        };
+        if req.dry_run {
+            return Ok(json!({"would_graft": said, "dry_run": "nothing was written", "source": s.source(false)}));
+        }
+        let line = Graft {
+            branch: branch.name.clone(),
+            branch_graph_id: branch.graph_id.clone(),
+            publication: branch.publication.clone(),
+            sha256: branch.sha256.clone(),
+            graph_id: model.graph_id.clone(),
+            at_node: at.nodeid.clone(),
+            at_alias: at.alias.clone(),
+            property: property.trim().to_string(),
+            at: crate::memory::now(),
+            because,
+        };
+        (line, graph, m, said)
+    };
+    let validate_ms = started.elapsed().as_secs_f64() * 1e3;
+    // The overlay is emitted from the session's model graphs: the grafted
+    // model goes in first and comes out again if the write fails.
+    let old = graph.map(|graph| s.replace_model(m, *graph));
+    s.models_changed();
+    let (cost, reload_ms) = match s.write_memory_grafting(Vec::new(), &[], Some(line)) {
+        Ok(done) => done,
+        Err(e) => {
+            if let Some(old) = old {
+                s.models[m] = old;
+            }
+            s.models_changed();
+            return Err(e);
+        }
+    };
+    let mem = s.memory.as_ref().unwrap();
+    let round = |x: f64| (x * 10.0).round() / 10.0;
+    Ok(json!({
+        "grafted": said,
+        "memory": {"facts": mem.told().count(), "grafts": mem.grafts().len(), "ms": {"validate": round(validate_ms), "emit": round(cost.emit_ms), "reload": round(reload_ms)}},
+        "note": "the branch's fields are now fields of this model IN YOUR LAYER: set them with `remember` (`browse` lists them). The graft is kept in your memory journal and replayed when the server starts; it needs the same branch library. Someone who reads your layer without your model graphs does not see these fields.",
+        "source": s.source(false),
+    }))
+}

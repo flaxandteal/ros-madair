@@ -17,8 +17,13 @@
 //! A server started with a memory directory also has [`memory`] (`remember`):
 //! facts written to a per-player contributing layer over the base.
 //!
+//! Started also with a branch library, it has [`branch`] (`graft`): a
+//! published branch added to a model in that layer, checked against the
+//! base's ontology (`docs/design/branch-graft.md`).
+//!
 //! See `docs/design/llm-query-resolution.md`.
 
+pub mod branch;
 pub mod config;
 pub mod describe;
 pub mod entity;

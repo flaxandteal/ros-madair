@@ -31,6 +31,13 @@ alizarin-core.workspace = true
 ros-madair-emit = { path = "../ros-madair-emit", version = "0.1.0-alpha.34" }
 # Deterministic (v5) ids for remembered records and tiles.
 uuid = { version = "1", features = ["v5"] }
+# `graft` (a server started with --branches): the declared domain and range of
+# each ontology property, read from the same RDFS files alizarin validates
+# against (the versions alizarin-core itself uses), and the content hash of a
+# branch file kept in the memory journal.
+rio_api = "0.8"
+rio_xml = "0.8"
+sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Accent-keeping comparison of names the tokeniser folds together (`lang`).

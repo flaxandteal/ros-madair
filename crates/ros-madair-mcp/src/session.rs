@@ -246,6 +246,12 @@ pub struct Session {
     /// The memory directory, when the server was started with one
     /// ([`attach_memory`](Self::attach_memory)). `None` = read-only.
     pub memory: Option<crate::memory::Memory>,
+    /// The branch library, when the server was started with one
+    /// ([`attach_branches`](Self::attach_branches)): what `graft` offers and
+    /// what the memory journal's grafts are replayed against.
+    pub branches: Option<crate::branch::Library>,
+    /// The grafts the other layers' journals name ([`Self::layer_grafts`]).
+    pub(crate) layer_grafts: OnceCell<Vec<crate::branch::LayerGraft>>,
     /// The stack's layers by label, and what the remembered ones hold
     /// ([`crate::stack`]). Rebuilt whenever the reader is replaced.
     pub stack: crate::stack::Stack,
@@ -478,6 +484,8 @@ impl Session {
             base_layers: config.layers.clone(),
             policy: config.policy.clone(),
             memory: None,
+            branches: None,
+            layer_grafts: OnceCell::new(),
             stack: Default::default(),
             overlay_on: false,
             memory_fields: true,
@@ -592,6 +600,12 @@ impl Session {
         self.scopes.borrow_mut().clear();
         self.overlay_on = overlay.is_some();
         self.restack();
+    }
+
+    /// The layer directories the server was opened on, base first (the
+    /// server's own memory overlay is not among them).
+    pub(crate) fn base_layer_dirs(&self) -> &[PathBuf] {
+        &self.base_layers
     }
 
     /// The base URI the first base layer's manifest states, if it has one.

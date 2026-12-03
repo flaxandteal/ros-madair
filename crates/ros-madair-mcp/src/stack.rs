@@ -145,8 +145,20 @@ pub struct Stack {
     /// Record id → the layers in which ANOTHER record of the same model and
     /// name was made (parallel records).
     parallel: HashMap<String, Vec<usize>>,
-    /// Whether `held` was read (it does not change while the server runs).
+    /// Layer → (remembered facts, their field groups) that sit under field
+    /// groups NO model graph in use has: values the layer holds and this
+    /// reader cannot show (the layer was written under an extended model).
+    unknown: BTreeMap<usize, (u64, std::collections::BTreeSet<String>)>,
+    /// Whether `held` was read (it changes only when the models do).
     loaded: bool,
+}
+
+impl Stack {
+    /// Per layer: how many of its remembered facts sit under field groups no
+    /// model graph in use has, and those groups.
+    pub fn unknown_groups(&self) -> &BTreeMap<usize, (u64, std::collections::BTreeSet<String>)> {
+        &self.unknown
+    }
 }
 
 /// A layer's declared name, made safe to repeat in every answer.
@@ -214,15 +226,24 @@ impl Session {
                 layer.label = format!("{}#{i}", layer.label);
             }
         }
-        let (held, gone) = if previous.loaded { (previous.held, previous.gone) } else { self.load_held(&has, own) };
-        let mut stack = Stack { layers, own, held, gone, parallel: HashMap::new(), loaded: true };
+        let (held, gone, unknown) = if previous.loaded { (previous.held, previous.gone, previous.unknown) } else { self.load_held(&has, own) };
+        let mut stack = Stack { layers, own, held, gone, unknown, parallel: HashMap::new(), loaded: true };
         stack.parallel = self.parallels(&stack);
         self.stack = stack;
     }
 
+    /// The model graphs changed (a branch was grafted): what was read of the
+    /// other layers' facts was cut to the OLD models' fields, so it is read
+    /// again at the next [`restack`](Self::restack).
+    pub(crate) fn models_changed(&mut self) {
+        self.stack.loaded = false;
+    }
+
     /// The remembered facts of every layer but this server's own, and the
-    /// facts those layers retracted, less what the caller may not read.
-    fn load_held(&self, has: &[bool], own: Option<usize>) -> (HashMap<String, Vec<Held>>, HashMap<String, Vec<Gone>>) {
+    /// facts those layers retracted, less what the caller may not read; and
+    /// per layer the facts under field groups no model graph in use has.
+    #[allow(clippy::type_complexity)]
+    fn load_held(&self, has: &[bool], own: Option<usize>) -> (HashMap<String, Vec<Held>>, HashMap<String, Vec<Gone>>, BTreeMap<usize, (u64, std::collections::BTreeSet<String>)>) {
         let mut rows = Vec::new();
         let mut retracted = Vec::new();
         for (i, _) in has.iter().enumerate().filter(|(i, h)| **h && own != Some(*i)) {
@@ -237,6 +258,20 @@ impl Session {
         }
         let ids: Vec<String> = rows.iter().map(|(_, f)| f.resource_id.clone()).chain(retracted.iter().map(|(_, f)| f.resource_id.clone())).collect();
         let entries = self.entries(&ids).unwrap_or_default();
+        // A live fact of a record the caller reads, under a field group its
+        // model's graph does not have: the layer was written under a model
+        // this server was not given (a grafted branch). It cannot be shown;
+        // it is counted, so that `overview` can say so. (A fact of a field
+        // group a TIER withholds never arrives here: the reader drops it.)
+        let mut unknown: BTreeMap<usize, (u64, std::collections::BTreeSet<String>)> = BTreeMap::new();
+        for (layer, f) in &rows {
+            let Some(m) = entries.get(&f.resource_id).and_then(|e| e.model).filter(|m| self.denied_model(*m).is_none()) else { continue };
+            if self.models[m].graph.get_nodegroup_by_id(&f.nodegroup_id).is_none() && !self.reader.excluded_nodegroups().contains(&f.nodegroup_id) {
+                let e = unknown.entry(*layer).or_default();
+                e.0 += 1;
+                e.1.insert(f.nodegroup_id.clone());
+            }
+        }
         let is_link = |m: usize, node: &str| self.models[m].fields.iter().any(|x| x.node_id == node && x.datatype.starts_with("resource-instance"));
         // A fact's data cut to what the caller reads: the record must be one
         // the caller reads, of a model the server has; its fields the ones
@@ -333,7 +368,7 @@ impl Session {
         for facts in gone.values_mut() {
             facts.sort_by_key(|f| f.retracted_at);
         }
-        (held, gone)
+        (held, gone, unknown)
     }
 
     /// Records made separately in several layers under one model and name.

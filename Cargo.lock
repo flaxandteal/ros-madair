@@ -2129,6 +2129,8 @@ version = "0.1.0-alpha.34"
 dependencies = [
  "alizarin-core",
  "duckdb",
+ "rio_api",
+ "rio_xml",
  "ros-madair-compile",
  "ros-madair-duck",
  "ros-madair-embed",
@@ -2139,6 +2141,7 @@ dependencies = [
  "ros-madair-resolve",
  "serde",
  "serde_json",
+ "sha2",
  "unicode-normalization",
  "uuid",
 ]
