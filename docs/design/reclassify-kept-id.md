@@ -6,6 +6,12 @@ observations are the `SPIKE|` lines of `$RM_BENCH_DATA/reclassify-kept-id/spike.
 `feat/multihop` `e2af18f`, alizarin-core `=2.0.0-alpha.153`, format 8. Everything else was read in
 the code or is reasoning, and says so.*
 
+> **Since this note (2026-12-03, later the same day): the tier leak is closed**, by the owner's
+> rule "cut the excluded values, not the whole record", which is NOT the rule this note
+> recommended under "The tier" below. See [`tier-cut-by-values.md`](tier-cut-by-values.md). The
+> three `k6` rows of the table and "The tier" paragraph describe the stack BEFORE that change;
+> the `k6` test now pins what it does after. Everything else here stands.
+
 Fixture: `support/structured_world.rs`. The published kind is `NPC`, the new kind `Place`.
 Brother Alder (ties, a standing, a home) is reclassified as a Place; Hollowmere (a Place with a
 polygon) as an NPC, for the map grid. "The three readers" are `ros-madair-duck`, the compiler's
@@ -98,7 +104,9 @@ own links under old-kind fields go with the old kind's values; `carry` re-states
 kind has a field for. A hop that names the old model stops matching through the record once the
 rule is in.
 
-**The tier.** Today the three meanings above give three answers (`k6`). One rule is needed: **a
+**The tier.** *(Superseded: the owner chose the other rule, built in
+[`tier-cut-by-values.md`](tier-cut-by-values.md). What follows is the recommendation as it was
+made.)* Today the three meanings above give three answers (`k6`). One rule is needed: **a
 record is cut for a tier if ANY layer of the stack files it under an excluded model.** The link
 cut and `get` already do this; `find`, `scene`, `Session::entries` and the listing `query` returns
 do not. With it, reclassifying cannot move a record out from under an exclusion while the stack
@@ -164,7 +172,9 @@ path of two readers and the MCP server. The smallest honest step is 2a now and 2
 4. Whether a reader that cannot apply the rule must refuse the layer, and if so a manifest key
    in format 8 or a bump.
 5. The tier: "cut if any layer files it under an excluded model" everywhere, accepting that a
-   stacked layer can thereby hide a visible record from a tiered reader.
+   stacked layer can thereby hide a visible record from a tiered reader. **Decided 2026-12-03:
+   no. Cut the excluded values, not the record** ([`tier-cut-by-values.md`](tier-cut-by-values.md);
+   the link cut alone still follows "any layer", provisionally).
 6. Whether 2a ships alone.
 
 **What I am least sure of**
