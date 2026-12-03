@@ -313,6 +313,13 @@ impl Session {
         // link into a withheld model says nothing here, not even that it is
         // there); a fact left with no field is no fact.
         let readable = self.entries(&targets).unwrap_or_default();
+        // The reader's link cut, made here too: a target SOME layer files
+        // under an excluded model is in no tile the reader returns, also when
+        // another layer files it under a model the caller reads
+        // (`docs/design/tier-cut-by-values.md`, links). A fact must not say
+        // of a link what the record does not show. If the cut cannot be read,
+        // no link is kept.
+        let cut_targets = self.reader.withheld_link_targets(&targets).ok();
         let links_cut = |m: usize, data: &mut Map<String, Value>| {
             data.retain(|node, v| {
                 if !is_link(m, node) {
@@ -320,7 +327,10 @@ impl Session {
                 }
                 let mut ids = Vec::new();
                 crate::memory::link_ids(v, &mut ids);
-                ids.iter().any(|id| readable.get(id).is_some_and(|e| e.model.is_some_and(|tm| self.denied_model(tm).is_none())))
+                ids.iter().any(|id| {
+                    cut_targets.as_ref().is_some_and(|cut| !cut.contains(id))
+                        && readable.get(id).is_some_and(|e| e.model.is_some_and(|tm| self.denied_model(tm).is_none()))
+                })
             });
         };
         let mut gone: HashMap<String, Vec<Gone>> = HashMap::new();

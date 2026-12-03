@@ -54,6 +54,47 @@
 //! - `render_summaries` / `render_summary_of` drop those targets' titles;
 //! - the relationship summary has no row reaching an excluded model.
 //!
+//! # A record filed under two models
+//!
+//! A layer FILES a record under a model by its entry row for it, and a head
+//! keeps what it files under a model in that model's own files
+//! (`<store>_<graph id>.parquet`). Layers normally agree on a record's model.
+//! Where they do not, and a tier excludes one of the models, the record is
+//! SPLIT: some layer files it under an excluded model and some layer under a
+//! model the caller reads. The rule (`docs/design/tier-cut-by-values.md`,
+//! decided 2026-12-03): **cut the excluded values, not the record.**
+//!
+//! - at open the split records are read into [`SPLIT`]: the cut targets above
+//!   that also have an entry row under a model no tier excludes. One more read
+//!   of the entry tables' key columns, and only for a stack that has cut
+//!   targets at all (a full head under a tiered one);
+//! - when there are any, each layer's source of every per-model store (tiles,
+//!   edges, reverse edges, concept and ordered rows, grid, entry rows) is
+//!   re-defined without what the layer files under an excluded model for a
+//!   split record: the rows of those records in the files named for an
+//!   excluded model and, for a layer whose files are not one per model (an
+//!   offline slice), every row of the layer for a split record that its own
+//!   entry row files under an excluded model. The composed views are built
+//!   from those sources, so no read path meets the rows: the composed entry
+//!   row is the topmost one under a model the caller reads, and the record is
+//!   then an ordinary record of that model;
+//! - text postings carry the model their layer filed the record under and are
+//!   cut by it; a layer's remembered facts are cut by the layer's own entry
+//!   rows (`facts`), as before;
+//! - the link cut is unchanged: a split record IS a cut target, so no link to
+//!   it is shown although the record is (PROVISIONAL, the conservative
+//!   reading; [`DuckReader::withheld_link_targets`] lets a consumer make the
+//!   same cut on links it gathers by another road).
+//!
+//! A record EVERY layer files under excluded models is not split, and nothing
+//! above applies to it: it is refused, left out or cut as the sections above
+//! say. A stack with no split record (every stack whose layers agree on each
+//! record's model) is composed exactly as it was before this rule existed.
+//!
+//! This is a reader's cut over files that are all present: what is not shown
+//! is still in what the reader was handed. It is honest reading, not
+//! protection; only a tiered head, which does not hold the data, protects it.
+//!
 //! Not covered: SQL a caller runs itself over the `tiles`, `resources` or
 //! `grid` views reads the layers' own `data` / `render_summary` text; and the
 //! tile `data` edit recognises the core link shapes (a bare id, an object
@@ -98,24 +139,179 @@ pub(crate) const CUT_TARGETS: &str = "_rm_cut_targets";
 const EDGES_UNCUT: &str = "_rm_edges_uncut";
 const EDGES_REV_UNCUT: &str = "_rm_edges_rev_uncut";
 
-/// Apply the stack's link cut (module docs, "Links into an excluded model"):
-/// build [`CUT_TARGETS`] and re-define the edge views over it. Call after
-/// [`register_tier`] and [`register_layers`], with the composed `edges` /
-/// `edges_rev` views in place. Returns whether there is anything to cut.
-pub(crate) fn register_link_cut(conn: &Connection, has_resources: bool) -> Result<bool, DuckError> {
-    let Some(models) = registered_sql_list(conn, "model") else {
-        return Ok(false);
-    };
-    if !has_resources {
-        return Ok(false);
+/// The records the stack files under BOTH an excluded model and a model the
+/// caller reads (module docs, "A record filed under two models"):
+/// `(resource_id VARCHAR)`. Absent when there is none.
+pub(crate) const SPLIT: &str = "_rm_split";
+/// One layer's split records that it files under an excluded model in an
+/// entry file NOT named for that model (a slice's one entry file):
+/// `(resource_id VARCHAR)`, suffixed with the layer's rank.
+const LAYER_CUT: &str = "_rm_layer_cut_";
+const TEXT_UNCUT: &str = "_rm_text_uncut";
+
+/// Whether a (temp) table of this name is on the connection.
+fn table_exists(conn: &Connection, name: &str) -> bool {
+    conn.query_row("SELECT count(*) > 0 FROM duckdb_tables() WHERE table_name = ?", [name], |r| r.get(0))
+        .unwrap_or(false)
+}
+
+/// Whether `file` (a path or URL) is the store `<prefix><graph id>.parquet` —
+/// or lies in the partition directory `<prefix><graph id>/` — of one of
+/// `models`: how a head files what it holds under a model.
+pub(crate) fn filed_under(file: &str, prefix: &str, models: &HashSet<String>) -> bool {
+    file.split(['/', '\\']).any(|part| {
+        part.strip_prefix(prefix)
+            .map(|rest| rest.strip_suffix(".parquet").unwrap_or(rest))
+            .is_some_and(|stem| models.contains(stem))
+    })
+}
+
+/// What the openers need to cut a stack BY FILING (module docs, "A record
+/// filed under two models"): made by [`register_split`] only when the stack
+/// holds a split record.
+pub(crate) struct FilingCut {
+    models: HashSet<String>,
+    /// The excluded models as a SQL list.
+    list: String,
+}
+
+impl FilingCut {
+    /// One layer's source for the per-model store `prefix` (its files, by path
+    /// or URL), without what the layer files under an excluded model for a
+    /// split record. `key` is the store's resource column; `read` turns a file
+    /// list into a table source. `None` = the layer is not touched (use the
+    /// source the opener would have used).
+    pub(crate) fn source(
+        &self,
+        conn: &Connection,
+        rank: usize,
+        files: &[String],
+        prefix: &str,
+        key: &str,
+        read: &dyn Fn(&[String]) -> String,
+    ) -> Option<String> {
+        let (named, other): (Vec<String>, Vec<String>) =
+            files.iter().cloned().partition(|f| filed_under(f, prefix, &self.models));
+        let residual = format!("{LAYER_CUT}{rank}");
+        let has_residual = table_exists(conn, &residual);
+        if named.is_empty() && !has_residual {
+            return None;
+        }
+        let mut arms = Vec::new();
+        if !other.is_empty() {
+            let src = read(&other);
+            arms.push(match (has_residual, prefix) {
+                (false, _) => format!("SELECT * FROM {src}"),
+                // The entry store: only the rows that file a split record
+                // under an excluded model go.
+                (true, "resources_") => format!(
+                    "SELECT * FROM {src} WHERE graph_id IS NULL OR graph_id NOT IN ({}) \
+                     OR resource_id NOT IN (SELECT resource_id FROM {SPLIT})",
+                    self.list
+                ),
+                (true, _) => format!(
+                    "SELECT s.* FROM {src} s WHERE NOT EXISTS \
+                     (SELECT 1 FROM {residual} c WHERE c.resource_id = s.{key})"
+                ),
+            });
+        }
+        if !named.is_empty() {
+            arms.push(format!(
+                "SELECT s.* FROM {} s WHERE NOT EXISTS \
+                 (SELECT 1 FROM {SPLIT} c WHERE c.resource_id = s.{key})",
+                read(&named)
+            ));
+        }
+        Some(format!("({})", arms.join(" UNION ALL BY NAME ")))
     }
-    let entries = if crate::view_exists(conn, RESOURCES_ALL)? { RESOURCES_ALL } else { "resources" };
+
+    /// Record, for layer `rank`, the split records it files under an excluded
+    /// model in the entry files NOT named for one (`other`, as a table
+    /// source): the layer's other stores are then read without their rows.
+    pub(crate) fn register_residual(&self, conn: &Connection, rank: usize, other: &str) -> Result<(), DuckError> {
+        conn.execute_batch(&format!(
+            "CREATE OR REPLACE TEMP TABLE {LAYER_CUT}{rank} AS \
+             SELECT DISTINCT resource_id FROM {other} WHERE graph_id IN ({}) \
+             AND resource_id IN (SELECT resource_id FROM {SPLIT});",
+            self.list
+        ))?;
+        let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {LAYER_CUT}{rank}"), [], |r| r.get(0))?;
+        if n == 0 {
+            conn.execute_batch(&format!("DROP TABLE {LAYER_CUT}{rank};"))?;
+        }
+        Ok(())
+    }
+
+    /// The models of this cut.
+    pub(crate) fn models(&self) -> &HashSet<String> {
+        &self.models
+    }
+
+    /// Re-define the composed `text_index` view without the postings a layer
+    /// files under an excluded model for a split record (a posting carries the
+    /// model its layer filed the record under).
+    pub(crate) fn cut_text(&self, conn: &Connection) -> Result<(), DuckError> {
+        if !crate::view_exists(conn, "text_index")? {
+            return Ok(());
+        }
+        conn.execute_batch(&format!(
+            "ALTER VIEW text_index RENAME TO {TEXT_UNCUT}; \
+             CREATE VIEW text_index AS SELECT t.* FROM {TEXT_UNCUT} t \
+             WHERE t.graph_id IS NULL OR t.graph_id NOT IN ({}) \
+                OR NOT EXISTS (SELECT 1 FROM {SPLIT} c WHERE c.resource_id = t.resource_id);",
+            self.list
+        ))?;
+        Ok(())
+    }
+}
+
+/// Build [`CUT_TARGETS`] from EVERY layer's entry rows as the layer holds them
+/// (`entries`: per layer, its entry source), and from it [`SPLIT`]: the cut
+/// targets that some layer also files under a model no tier excludes. Call
+/// after [`register_tier`]. `None` when the stack has no split record — every
+/// stack whose layers agree on each record's model — and then nothing about
+/// the stack's sources changes.
+pub(crate) fn register_split(conn: &Connection, entries: &[(usize, String)]) -> Result<Option<FilingCut>, DuckError> {
+    let Some(list) = registered_sql_list(conn, "model") else {
+        return Ok(None);
+    };
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let all = entries
+        .iter()
+        .map(|(_, src)| format!("SELECT resource_id, graph_id FROM {src}"))
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ");
     conn.execute_batch(&format!(
-        "CREATE OR REPLACE TEMP TABLE {CUT_TARGETS} AS          SELECT DISTINCT resource_id FROM {entries} WHERE graph_id IN ({models});"
+        "CREATE OR REPLACE TEMP TABLE {CUT_TARGETS} AS \
+         SELECT DISTINCT resource_id FROM ({all}) WHERE graph_id IN ({list});"
     ))?;
     let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {CUT_TARGETS}"), [], |r| r.get(0))?;
     if n == 0 {
         conn.execute_batch(&format!("DROP TABLE {CUT_TARGETS};"))?;
+        return Ok(None);
+    }
+    conn.execute_batch(&format!(
+        "CREATE OR REPLACE TEMP TABLE {SPLIT} AS \
+         SELECT DISTINCT e.resource_id FROM ({all}) e \
+         WHERE e.graph_id NOT IN ({list}) \
+           AND EXISTS (SELECT 1 FROM {CUT_TARGETS} c WHERE c.resource_id = e.resource_id);"
+    ))?;
+    let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {SPLIT}"), [], |r| r.get(0))?;
+    if n == 0 {
+        conn.execute_batch(&format!("DROP TABLE {SPLIT};"))?;
+        return Ok(None);
+    }
+    Ok(Some(FilingCut { models: registered(conn, "model"), list }))
+}
+
+/// Apply the stack's link cut (module docs, "Links into an excluded model"):
+/// re-define the edge views over [`CUT_TARGETS`], which [`register_split`]
+/// built. Call with the composed `edges` / `edges_rev` views in place. Returns
+/// whether there is anything to cut.
+pub(crate) fn register_link_cut(conn: &Connection) -> Result<bool, DuckError> {
+    if !table_exists(conn, CUT_TARGETS) {
         return Ok(false);
     }
     for (view, uncut) in [("edges", EDGES_UNCUT), ("edges_rev", EDGES_REV_UNCUT)] {
@@ -126,7 +322,9 @@ pub(crate) fn register_link_cut(conn: &Connection, has_resources: bool) -> Resul
         // an anti-join on the small in-memory id table, so a filter on any edge
         // column still reaches each layer's scan.
         conn.execute_batch(&format!(
-            "ALTER VIEW {view} RENAME TO {uncut};              CREATE VIEW {view} AS SELECT e.* FROM {uncut} e              WHERE NOT EXISTS (SELECT 1 FROM {CUT_TARGETS} c WHERE c.resource_id = e.target_resource);"
+            "ALTER VIEW {view} RENAME TO {uncut}; \
+             CREATE VIEW {view} AS SELECT e.* FROM {uncut} e \
+             WHERE NOT EXISTS (SELECT 1 FROM {CUT_TARGETS} c WHERE c.resource_id = e.target_resource);"
         ))?;
     }
     Ok(true)
@@ -287,6 +485,28 @@ impl DuckReader {
             }
         }
         Ok(out)
+    }
+
+    /// Which of `ids` some layer of the stack files under a model a tier
+    /// excludes: the targets of the stack's link cut (module docs, "Links into
+    /// an excluded model"). A link to one of these is in no edge view and no
+    /// tile this reader returns, WHETHER OR NOT another layer files the record
+    /// under a model the caller reads. For a consumer that gathers link
+    /// targets by another road (a fact store, a title cache) and must make the
+    /// same cut. Empty when the stack has no link cut.
+    pub fn withheld_link_targets(&self, ids: &[String]) -> Result<HashSet<String>, DuckError> {
+        self.cut_targets_among(&ids.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// How many records the stack files under both an excluded model and a
+    /// model the caller reads (module docs, "A record filed under two
+    /// models"). 0 for every stack whose layers agree on each record's model.
+    pub fn split_records(&self) -> Result<u64, DuckError> {
+        if !table_exists(&self.conn, SPLIT) {
+            return Ok(0);
+        }
+        let n: i64 = self.conn.query_row(&format!("SELECT count(*) FROM {SPLIT}"), [], |r| r.get(0))?;
+        Ok(n.max(0) as u64)
     }
 
     /// The link cut over one record's tiles as read from the stack: the values

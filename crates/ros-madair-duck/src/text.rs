@@ -127,6 +127,16 @@ impl LayerText {
         self
     }
 
+    /// The same layer, hiding the layers below by `tiles` / `resources`: the
+    /// tile and entry sources the reader composes for it, when those are not
+    /// the layer's files as held (a stack cut by filing, `crate::layers`: a
+    /// tile the reader does not read must not hide a posting it does).
+    pub(crate) fn shadowing_by(mut self, tiles: Option<String>, resources: Option<String>) -> Self {
+        self.tiles_src = tiles;
+        self.resources_src = resources;
+        self
+    }
+
     /// A local layer directory.
     pub(crate) fn local(conn: &Connection, dir: &Path) -> Self {
         let pattern = |p: &str| format!("{}/{p}*.parquet", dir.display());

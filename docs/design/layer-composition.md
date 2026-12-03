@@ -267,7 +267,7 @@ layer's resource header.
 | `hydrate_layers` (free function over directories) | the same in-memory composition, each directory's declaration read from its `manifest.json` (a slice's `layer-<i>`: from the slice manifest beside it) |
 | `open_http_layers` | the same SQL as `open_layers`, declarations from each judged remote manifest |
 | offline slice export / open | each layer's block travels in the slice manifest |
-| tier exclusions | unchanged: the refusals are by nodegroup and model, applied after composition; the absence scans pass |
+| tier exclusions | unchanged: the refusals are by nodegroup and model, applied after composition; the absence scans pass. Since 2026-12-03 one cut is made BEFORE composition, in both modes: for a record that layers file under two models, one of them excluded, each layer's rows filed under the excluded model are left out of its sources ([`tier-cut-by-values.md`](tier-cut-by-values.md)). A stack with no such record composes as described here |
 | browser (wasm) | `LayerStack` builds the same views from the same SQL; `TextIndex` takes each layer's `compose` |
 
 ### Where the mode is resolved
