@@ -1,0 +1,756 @@
+
+## pair level, candidate set 'declared' (255 pairs), floor chosen on half A
+form                                 floor |   MRR    @1    @5   @10 |    top5   top10 |  margin>0  med.marg | seeds right/wrong | no-answer: none clear, mean over, max, median top
+T0 value only                         0.68 |  0.68  0.61  0.69  0.83 |  39/68   50/68  |   22/36       0.015 |   21/68 wrong 17 | 16/17, 0.1, 1, 0.62
+T1 phrase                             0.66 |  0.61  0.50  0.78  0.89 |  39/68   51/68  |   18/36      -0.001 |   22/68 wrong 116 | 15/17, 0.1, 1, 0.61
+T2 phrase                             0.67 |  0.57  0.42  0.72  0.89 |  38/68   53/68  |   15/36      -0.005 |   24/68 wrong 81 | 17/17, 0.0, 0, 0.63
+T3 phrase+CIDOC                       0.64 |  0.52  0.42  0.64  0.75 |  36/68   47/68  |   15/36      -0.015 |   21/68 wrong 147 | 16/17, 0.1, 1, 0.61
+sum w=0.3                             0.69 |  0.64  0.56  0.81  0.86 |  44/68   53/68  |   20/36       0.006 |   23/68 wrong 71 | 16/17, 0.1, 1, 0.66
+sum w=0.5                             0.70 |  0.59  0.47  0.78  0.86 |  40/68   54/68  |   17/36      -0.010 |   22/68 wrong 57 | 16/17, 0.1, 1, 0.65
+sum w=0.7                             0.69 |  0.38  0.22  0.56  0.67 |  26/68   36/68  |    8/36      -0.017 |   13/68 wrong 63 | 17/17, 0.0, 0, 0.62
+sum alias w=0.5                       0.70 |  0.49  0.36  0.61  0.75 |  35/68   48/68  |   13/36      -0.012 |   16/68 wrong 19 | 16/17, 0.1, 1, 0.65
+T0 at 0.74 (term vectors as today)    0.74 |  0.68  0.61  0.69  0.83 |  39/68   50/68  |   22/36       0.015 |   10/68 wrong 2 | 17/17, 0.0, 0, 0.62
+T1 phrase, instructed cue             0.60 |  0.64  0.53  0.81  0.92 |  44/68   55/68  |   19/36       0.003 |   31/68 wrong 162 | 14/17, 0.2, 2, 0.56
+T0 value only, cue in clauses         0.67 |  0.61  0.53  0.69  0.78 |  38/68   44/68  |   19/36       0.012 |   37/68 wrong 88 | 16/17, 0.1, 1, 0.62
+T1 phrase, cue in clauses             0.66 |  0.58  0.50  0.67  0.78 |  36/68   45/68  |   18/36      -0.004 |   39/68 wrong 192 | 15/17, 0.2, 2, 0.61
+sum w=0.3, cue in clauses             0.69 |  0.56  0.47  0.67  0.78 |  37/68   44/68  |   17/36      -0.005 |   39/68 wrong 226 | 16/17, 0.1, 1, 0.66
+words (baseline)                      0.50 |  0.36  0.36  0.36  0.36 |  29/68   31/68  |   13/36       0.000 |   20/68 wrong 4 | 15/17, 0.1, 1, 0.00
+words, any value word (post-hoc)      0.00 |  0.36  0.36  0.36  0.36 |  29/68   31/68  |   13/36       0.000 |   31/68 wrong 9 | 14/17, 0.2, 2, 0.00
+  by class (MRR, first right at 1):
+  T0 value only                        P 0.78/0.75  C 1.00/1.00  L 0.37/0.29  S 0.59/0.44  | lowest-right margin > 0: 16/36, median -0.013
+  T1 phrase                            P 0.70/0.62  C 1.00/1.00  L 0.18/0.00  S 0.61/0.44  | lowest-right margin > 0: 10/36, median -0.037
+  T2 phrase                            P 0.64/0.50  C 1.00/1.00  L 0.22/0.00  S 0.53/0.33  | lowest-right margin > 0: 10/36, median -0.031
+  T3 phrase+CIDOC                      P 0.55/0.50  C 1.00/1.00  L 0.12/0.00  S 0.53/0.33  | lowest-right margin > 0: 9/36, median -0.030
+  sum w=0.3                            P 0.78/0.75  C 1.00/1.00  L 0.30/0.14  S 0.48/0.33  | lowest-right margin > 0: 15/36, median -0.021
+  sum w=0.5                            P 0.74/0.69  C 1.00/1.00  L 0.19/0.00  S 0.45/0.22  | lowest-right margin > 0: 12/36, median -0.027
+  sum w=0.7                            P 0.47/0.31  C 0.79/0.75  L 0.15/0.00  S 0.22/0.00  | lowest-right margin > 0: 6/36, median -0.038
+  sum alias w=0.5                      P 0.59/0.44  C 0.88/0.75  L 0.26/0.14  S 0.32/0.22  | lowest-right margin > 0: 11/36, median -0.025
+  T0 at 0.74 (term vectors as today)   P 0.78/0.75  C 1.00/1.00  L 0.37/0.29  S 0.59/0.44  | lowest-right margin > 0: 16/36, median -0.013
+  T1 phrase, instructed cue            P 0.72/0.62  C 1.00/1.00  L 0.18/0.00  S 0.68/0.56  | lowest-right margin > 0: 10/36, median -0.028
+  T0 value only, cue in clauses        P 0.63/0.56  C 1.00/1.00  L 0.29/0.14  S 0.65/0.56  | lowest-right margin > 0: 13/36, median -0.032
+  T1 phrase, cue in clauses            P 0.63/0.56  C 1.00/1.00  L 0.13/0.00  S 0.66/0.56  | lowest-right margin > 0: 10/36, median -0.047
+  sum w=0.3, cue in clauses            P 0.64/0.56  C 1.00/1.00  L 0.16/0.00  S 0.54/0.44  | lowest-right margin > 0: 12/36, median -0.040
+  words (baseline)                     P 0.12/0.12  C 1.00/1.00  L 0.00/0.00  S 0.78/0.78  | lowest-right margin > 0: 5/36, median 0.000
+  words, any value word (post-hoc)     P 0.12/0.12  C 1.00/1.00  L 0.00/0.00  S 0.78/0.78  | lowest-right margin > 0: 5/36, median 0.000
+  floors (cues handled; chosen on A, tested on B; and the label floor 0.74):
+  T0 value only                        {"chosen A": "16/27", "chosen B": "16/26", "label A": "12/27", "label B": "12/26", "floor": 0.68, "handled_A": 16, "of_A": 27}
+  T1 phrase                            {"chosen A": "14/27", "chosen B": "15/26", "label A": "10/27", "label B": "12/26", "floor": 0.66, "handled_A": 14, "of_A": 27}
+  T2 phrase                            {"chosen A": "15/27", "chosen B": "14/26", "label A": "12/27", "label B": "12/26", "floor": 0.67, "handled_A": 15, "of_A": 27}
+  T3 phrase+CIDOC                      {"chosen A": "14/27", "chosen B": "16/26", "label A": "10/27", "label B": "9/26", "floor": 0.64, "handled_A": 14, "of_A": 27}
+  sum w=0.3                            {"chosen A": "16/27", "chosen B": "17/26", "label A": "13/27", "label B": "14/26", "floor": 0.69, "handled_A": 16, "of_A": 27}
+  sum w=0.5                            {"chosen A": "16/27", "chosen B": "16/26", "label A": "13/27", "label B": "13/26", "floor": 0.7, "handled_A": 16, "of_A": 27}
+  sum w=0.7                            {"chosen A": "13/27", "chosen B": "12/26", "label A": "10/27", "label B": "10/26", "floor": 0.69, "handled_A": 13, "of_A": 27}
+  sum alias w=0.5                      {"chosen A": "14/27", "chosen B": "12/26", "label A": "10/27", "label B": "10/26", "floor": 0.7, "handled_A": 14, "of_A": 27}
+  T0 at 0.74 (term vectors as today)   {"chosen A": "12/27", "chosen B": "12/26", "label A": "12/27", "label B": "12/26"}
+  T1 phrase, instructed cue            {"chosen A": "14/27", "chosen B": "19/26", "label A": "10/27", "label B": "9/26", "floor": 0.6, "handled_A": 14, "of_A": 27}
+  T0 value only, cue in clauses        {"chosen A": "18/27", "chosen B": "21/26", "label A": "13/27", "label B": "16/26", "floor": 0.67, "handled_A": 18, "of_A": 27}
+  T1 phrase, cue in clauses            {"chosen A": "17/27", "chosen B": "19/26", "label A": "12/27", "label B": "13/26", "floor": 0.66, "handled_A": 17, "of_A": 27}
+  sum w=0.3, cue in clauses            {"chosen A": "18/27", "chosen B": "20/26", "label A": "14/27", "label B": "17/26", "floor": 0.69, "handled_A": 18, "of_A": 27}
+  words (baseline)                     {"chosen A": "11/27", "chosen B": "12/26"}
+  words, any value word (post-hoc)     {"chosen A": "13/27", "chosen B": "16/26"}
+
+## pair level, candidate set 'used' (30 pairs), floor chosen on half A
+form                                 floor |   MRR    @1    @5   @10 |    top5   top10 |  margin>0  med.marg | seeds right/wrong | no-answer: none clear, mean over, max, median top
+T0 value only                         0.67 |  0.79  0.68  0.94  0.97 |  41/50   47/50  |   23/34       0.040 |   18/50 wrong 3 | 19/19, 0.0, 0, 0.59
+T1 phrase                             0.65 |  0.89  0.85  0.94  1.00 |  42/50   48/50  |   29/34       0.030 |   23/50 wrong 27 | 19/19, 0.0, 0, 0.59
+T2 phrase                             0.66 |  0.86  0.76  0.97  1.00 |  43/50   49/50  |   26/34       0.030 |   23/50 wrong 26 | 19/19, 0.0, 0, 0.59
+T3 phrase+CIDOC                       0.61 |  0.83  0.76  0.97  1.00 |  46/50   49/50  |   26/34       0.013 |   21/50 wrong 44 | 19/19, 0.0, 0, 0.55
+sum w=0.3                             0.68 |  0.86  0.79  1.00  1.00 |  46/50   47/50  |   27/34       0.037 |   19/50 wrong 21 | 19/19, 0.0, 0, 0.63
+sum w=0.5                             0.69 |  0.84  0.76  1.00  1.00 |  46/50   48/50  |   26/34       0.020 |   20/50 wrong 18 | 19/19, 0.0, 0, 0.63
+sum w=0.7                             0.64 |  0.70  0.56  0.88  0.97 |  41/50   48/50  |   19/34       0.004 |   23/50 wrong 108 | 16/19, 0.6, 7, 0.61
+sum alias w=0.5                       0.68 |  0.73  0.59  0.91  1.00 |  40/50   47/50  |   20/34       0.011 |   15/50 wrong 10 | 19/19, 0.0, 0, 0.61
+T0 at 0.74 (term vectors as today)    0.74 |  0.79  0.68  0.94  0.97 |  41/50   47/50  |   23/34       0.040 |    9/50 wrong 0 | 19/19, 0.0, 0, 0.59
+T1 phrase, instructed cue             0.58 |  0.86  0.76  0.97  1.00 |  46/50   49/50  |   26/34       0.030 |   33/50 wrong 72 | 18/19, 0.1, 1, 0.54
+T0 value only, cue in clauses         0.66 |  0.78  0.68  0.94  0.94 |  40/50   46/50  |   23/34       0.030 |   28/50 wrong 15 | 17/19, 0.2, 2, 0.61
+T1 phrase, cue in clauses             0.64 |  0.79  0.68  0.94  1.00 |  40/50   47/50  |   23/34       0.017 |   31/50 wrong 57 | 17/19, 0.2, 2, 0.60
+sum w=0.3, cue in clauses             0.68 |  0.77  0.62  1.00  1.00 |  42/50   47/50  |   21/34       0.024 |   30/50 wrong 37 | 18/19, 0.2, 3, 0.63
+words (baseline)                      0.50 |  0.35  0.35  0.35  0.35 |  17/50   17/50  |   12/34       0.000 |    8/50 wrong 0 | 19/19, 0.0, 0, 0.00
+words, any value word (post-hoc)      0.00 |  0.35  0.35  0.35  0.35 |  17/50   17/50  |   12/34       0.000 |   17/50 wrong 2 | 17/19, 0.1, 1, 0.00
+  by class (MRR, first right at 1):
+  T0 value only                        P 0.82/0.75  C 1.00/1.00  L 0.64/0.43  S 0.74/0.57  | lowest-right margin > 0: 21/34, median 0.028
+  T1 phrase                            P 0.87/0.81  C 1.00/1.00  L 0.76/0.71  S 1.00/1.00  | lowest-right margin > 0: 23/34, median 0.020
+  T2 phrase                            P 0.86/0.75  C 1.00/1.00  L 0.80/0.71  S 0.81/0.71  | lowest-right margin > 0: 20/34, median 0.025
+  T3 phrase+CIDOC                      P 0.83/0.75  C 1.00/1.00  L 0.68/0.57  S 0.89/0.86  | lowest-right margin > 0: 21/34, median 0.006
+  sum w=0.3                            P 0.87/0.81  C 1.00/1.00  L 0.78/0.71  S 0.82/0.71  | lowest-right margin > 0: 24/34, median 0.026
+  sum w=0.5                            P 0.87/0.81  C 1.00/1.00  L 0.70/0.57  S 0.83/0.71  | lowest-right margin > 0: 21/34, median 0.014
+  sum w=0.7                            P 0.67/0.50  C 1.00/1.00  L 0.57/0.43  S 0.73/0.57  | lowest-right margin > 0: 15/34, median -0.005
+  sum alias w=0.5                      P 0.77/0.62  C 1.00/1.00  L 0.49/0.29  S 0.73/0.57  | lowest-right margin > 0: 18/34, median 0.005
+  T0 at 0.74 (term vectors as today)   P 0.82/0.75  C 1.00/1.00  L 0.64/0.43  S 0.74/0.57  | lowest-right margin > 0: 21/34, median 0.028
+  T1 phrase, instructed cue            P 0.92/0.88  C 1.00/1.00  L 0.64/0.43  S 0.86/0.71  | lowest-right margin > 0: 24/34, median 0.022
+  T0 value only, cue in clauses        P 0.70/0.56  C 1.00/1.00  L 0.63/0.43  S 1.00/1.00  | lowest-right margin > 0: 17/34, median 0.002
+  T1 phrase, cue in clauses            P 0.74/0.62  C 1.00/1.00  L 0.62/0.43  S 0.93/0.86  | lowest-right margin > 0: 18/34, median 0.008
+  sum w=0.3, cue in clauses            P 0.79/0.69  C 1.00/1.00  L 0.56/0.29  S 0.79/0.57  | lowest-right margin > 0: 17/34, median -0.002
+  words (baseline)                     P 0.12/0.12  C 1.00/1.00  L 0.00/0.00  S 0.86/0.86  | lowest-right margin > 0: 6/34, median 0.000
+  words, any value word (post-hoc)     P 0.12/0.12  C 1.00/1.00  L 0.00/0.00  S 0.86/0.86  | lowest-right margin > 0: 6/34, median 0.000
+  floors (cues handled; chosen on A, tested on B; and the label floor 0.74):
+  T0 value only                        {"chosen A": "17/27", "chosen B": "19/26", "label A": "12/27", "label B": "14/26", "floor": 0.67, "handled_A": 17, "of_A": 27}
+  T1 phrase                            {"chosen A": "19/27", "chosen B": "20/26", "label A": "10/27", "label B": "14/26", "floor": 0.65, "handled_A": 19, "of_A": 27}
+  T2 phrase                            {"chosen A": "20/27", "chosen B": "20/26", "label A": "12/27", "label B": "15/26", "floor": 0.66, "handled_A": 20, "of_A": 27}
+  T3 phrase+CIDOC                      {"chosen A": "18/27", "chosen B": "17/26", "label A": "10/27", "label B": "11/26", "floor": 0.61, "handled_A": 18, "of_A": 27}
+  sum w=0.3                            {"chosen A": "18/27", "chosen B": "19/26", "label A": "13/27", "label B": "16/26", "floor": 0.68, "handled_A": 18, "of_A": 27}
+  sum w=0.5                            {"chosen A": "18/27", "chosen B": "19/26", "label A": "13/27", "label B": "15/26", "floor": 0.69, "handled_A": 18, "of_A": 27}
+  sum w=0.7                            {"chosen A": "14/27", "chosen B": "16/26", "label A": "10/27", "label B": "12/26", "floor": 0.64, "handled_A": 14, "of_A": 27}
+  sum alias w=0.5                      {"chosen A": "15/27", "chosen B": "15/26", "label A": "10/27", "label B": "13/26", "floor": 0.68, "handled_A": 15, "of_A": 27}
+  T0 at 0.74 (term vectors as today)   {"chosen A": "12/27", "chosen B": "14/26", "label A": "12/27", "label B": "14/26"}
+  T1 phrase, instructed cue            {"chosen A": "21/27", "chosen B": "23/26", "label A": "10/27", "label B": "11/26", "floor": 0.58, "handled_A": 21, "of_A": 27}
+  T0 value only, cue in clauses        {"chosen A": "20/27", "chosen B": "21/26", "label A": "12/27", "label B": "17/26", "floor": 0.66, "handled_A": 20, "of_A": 27}
+  T1 phrase, cue in clauses            {"chosen A": "22/27", "chosen B": "19/26", "label A": "11/27", "label B": "14/26", "floor": 0.64, "handled_A": 22, "of_A": 27}
+  sum w=0.3, cue in clauses            {"chosen A": "20/27", "chosen B": "19/26", "label A": "13/27", "label B": "17/26", "floor": 0.68, "handled_A": 20, "of_A": 27}
+  words (baseline)                     {"chosen A": "13/27", "chosen B": "12/26"}
+  words, any value word (post-hoc)     {"chosen A": "15/27", "chosen B": "16/26"}
+
+## pair level, candidate set 'extension' (400 pairs), floor chosen on half A
+form                                 floor |   MRR    @1    @5   @10 |    top5   top10 |  margin>0  med.marg | seeds right/wrong | no-answer: none clear, mean over, max, median top
+T0 value only                         0.65 |  0.63  0.56  0.69  0.74 |  41/76   50/76  |   22/39       0.009 |   28/76 wrong 167 | 10/14, 0.4, 2, 0.62
+T1 phrase                             0.66 |  0.59  0.51  0.74  0.79 |  43/76   52/76  |   20/39       0.002 |   27/76 wrong 285 | 10/14, 2.6, 32, 0.63
+T2 phrase                             0.67 |  0.55  0.38  0.74  0.87 |  43/76   57/76  |   15/39      -0.006 |   28/76 wrong 186 | 12/14, 0.6, 8, 0.63
+T3 phrase+CIDOC                       0.64 |  0.49  0.38  0.62  0.69 |  39/76   49/76  |   15/39      -0.011 |   26/76 wrong 365 | 11/14, 4.9, 67, 0.61
+sum w=0.3                             0.67 |  0.58  0.49  0.69  0.82 |  41/76   56/76  |   19/39      -0.004 |   32/76 wrong 392 | 8/14, 3.8, 42, 0.66
+sum w=0.5                             0.69 |  0.52  0.41  0.67  0.79 |  40/76   53/76  |   16/39      -0.011 |   25/76 wrong 305 | 9/14, 4.6, 57, 0.66
+sum w=0.7                             0.69 |  0.34  0.21  0.49  0.56 |  28/76   36/76  |    8/39      -0.017 |   15/76 wrong 228 | 12/14, 5.1, 71, 0.65
+sum alias w=0.5                       0.71 |  0.30  0.15  0.44  0.56 |  27/76   38/76  |    6/39      -0.028 |   13/76 wrong 100 | 12/14, 0.5, 6, 0.66
+T0 at 0.74 (term vectors as today)    0.74 |  0.63  0.56  0.69  0.74 |  41/76   50/76  |   22/39       0.009 |   10/76 wrong 5 | 13/14, 0.1, 1, 0.62
+T1 phrase, instructed cue             0.59 |  0.66  0.59  0.74  0.87 |  47/76   57/76  |   23/39       0.004 |   43/76 wrong 474 | 9/14, 1.2, 8, 0.56
+T0 value only, cue in clauses         0.68 |  0.59  0.51  0.67  0.72 |  41/76   46/76  |   20/39       0.009 |   38/76 wrong 122 | 12/14, 0.1, 1, 0.63
+T1 phrase, cue in clauses             0.66 |  0.60  0.54  0.67  0.72 |  42/76   49/76  |   21/39       0.006 |   47/76 wrong 367 | 10/14, 4.9, 34, 0.63
+sum w=0.3, cue in clauses             0.68 |  0.56  0.49  0.62  0.74 |  38/76   47/76  |   19/39      -0.001 |   51/76 wrong 661 | 8/14, 2.4, 20, 0.66
+words (baseline)                      0.50 |  0.35  0.33  0.36  0.36 |  33/76   36/76  |   13/39       0.000 |   21/76 wrong 5 | 13/14, 0.1, 1, 0.00
+words, any value word (post-hoc)      0.00 |  0.35  0.33  0.36  0.36 |  33/76   36/76  |   13/39       0.000 |   36/76 wrong 41 | 11/14, 0.2, 1, 0.00
+  by class (MRR, first right at 1):
+  T0 value only                        P 0.74/0.69  C 0.88/0.75  L 0.37/0.33  S 0.60/0.50  | lowest-right margin > 0: 15/39, median -0.032
+  T1 phrase                            P 0.62/0.56  C 1.00/1.00  L 0.34/0.22  S 0.62/0.50  | lowest-right margin > 0: 10/39, median -0.039
+  T2 phrase                            P 0.56/0.38  C 1.00/1.00  L 0.33/0.11  S 0.57/0.40  | lowest-right margin > 0: 9/39, median -0.033
+  T3 phrase+CIDOC                      P 0.46/0.38  C 0.88/0.75  L 0.29/0.22  S 0.56/0.40  | lowest-right margin > 0: 9/39, median -0.044
+  sum w=0.3                            P 0.69/0.62  C 0.88/0.75  L 0.31/0.22  S 0.52/0.40  | lowest-right margin > 0: 13/39, median -0.028
+  sum w=0.5                            P 0.62/0.56  C 0.88/0.75  L 0.26/0.11  S 0.44/0.30  | lowest-right margin > 0: 10/39, median -0.030
+  sum w=0.7                            P 0.37/0.25  C 0.66/0.50  L 0.21/0.11  S 0.27/0.10  | lowest-right margin > 0: 6/39, median -0.044
+  sum alias w=0.5                      P 0.34/0.12  C 0.64/0.50  L 0.18/0.11  S 0.21/0.10  | lowest-right margin > 0: 4/39, median -0.042
+  T0 at 0.74 (term vectors as today)   P 0.74/0.69  C 0.88/0.75  L 0.37/0.33  S 0.60/0.50  | lowest-right margin > 0: 15/39, median -0.032
+  T1 phrase, instructed cue            P 0.72/0.62  C 1.00/1.00  L 0.33/0.22  S 0.73/0.70  | lowest-right margin > 0: 12/39, median -0.031
+  T0 value only, cue in clauses        P 0.62/0.56  C 0.88/0.75  L 0.24/0.11  S 0.74/0.70  | lowest-right margin > 0: 12/39, median -0.062
+  T1 phrase, cue in clauses            P 0.60/0.56  C 1.00/1.00  L 0.31/0.22  S 0.69/0.60  | lowest-right margin > 0: 12/39, median -0.047
+  sum w=0.3, cue in clauses            P 0.63/0.56  C 0.88/0.75  L 0.20/0.11  S 0.66/0.60  | lowest-right margin > 0: 13/39, median -0.055
+  words (baseline)                     P 0.09/0.06  C 1.00/1.00  L 0.00/0.00  S 0.80/0.80  | lowest-right margin > 0: 5/39, median 0.000
+  words, any value word (post-hoc)     P 0.09/0.06  C 1.00/1.00  L 0.00/0.00  S 0.80/0.80  | lowest-right margin > 0: 5/39, median 0.000
+  floors (cues handled; chosen on A, tested on B; and the label floor 0.74):
+  T0 value only                        {"chosen A": "13/27", "chosen B": "17/26", "label A": "8/27", "label B": "11/26", "floor": 0.65, "handled_A": 13, "of_A": 27}
+  T1 phrase                            {"chosen A": "12/27", "chosen B": "14/26", "label A": "8/27", "label B": "12/26", "floor": 0.66, "handled_A": 12, "of_A": 27}
+  T2 phrase                            {"chosen A": "12/27", "chosen B": "13/26", "label A": "9/27", "label B": "12/26", "floor": 0.67, "handled_A": 12, "of_A": 27}
+  T3 phrase+CIDOC                      {"chosen A": "11/27", "chosen B": "15/26", "label A": "8/27", "label B": "9/26", "floor": 0.64, "handled_A": 11, "of_A": 27}
+  sum w=0.3                            {"chosen A": "12/27", "chosen B": "14/26", "label A": "8/27", "label B": "14/26", "floor": 0.67, "handled_A": 12, "of_A": 27}
+  sum w=0.5                            {"chosen A": "9/27", "chosen B": "14/26", "label A": "8/27", "label B": "13/26", "floor": 0.69, "handled_A": 9, "of_A": 27}
+  sum w=0.7                            {"chosen A": "9/27", "chosen B": "10/26", "label A": "8/27", "label B": "9/26", "floor": 0.69, "handled_A": 9, "of_A": 27}
+  sum alias w=0.5                      {"chosen A": "9/27", "chosen B": "9/26", "label A": "7/27", "label B": "9/26", "floor": 0.71, "handled_A": 9, "of_A": 27}
+  T0 at 0.74 (term vectors as today)   {"chosen A": "8/27", "chosen B": "11/26", "label A": "8/27", "label B": "11/26"}
+  T1 phrase, instructed cue            {"chosen A": "15/27", "chosen B": "17/26", "label A": "8/27", "label B": "9/26", "floor": 0.59, "handled_A": 15, "of_A": 27}
+  T0 value only, cue in clauses        {"chosen A": "15/27", "chosen B": "19/26", "label A": "10/27", "label B": "15/26", "floor": 0.68, "handled_A": 15, "of_A": 27}
+  T1 phrase, cue in clauses            {"chosen A": "16/27", "chosen B": "17/26", "label A": "12/27", "label B": "13/26", "floor": 0.66, "handled_A": 16, "of_A": 27}
+  sum w=0.3, cue in clauses            {"chosen A": "15/27", "chosen B": "16/26", "label A": "12/27", "label B": "17/26", "floor": 0.68, "handled_A": 15, "of_A": 27}
+  words (baseline)                     {"chosen A": "11/27", "chosen B": "11/26"}
+  words, any value word (post-hoc)     {"chosen A": "12/27", "chosen B": "14/26"}
+
+## record level, candidate set 'declared'
+T0 value only                        best [no floor]                          {"cues": 34, "mrr": 0.6217897301741875, "first@1": 19, "first@5": 23, "top5": "61/100", "top10": "98/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only                        idf [no floor]                           {"cues": 34, "mrr": 0.33767623087222287, "first@1": 8, "first@5": 15, "top5": "18/100", "top10": "44/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only                        idf+fill [no floor]                      {"cues": 34, "mrr": 0.24301780668798334, "first@1": 4, "first@5": 14, "top5": "29/100", "top10": "51/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only                        mean [no floor]                          {"cues": 34, "mrr": 0.72657490764225, "first@1": 23, "first@5": 26, "top5": "77/100", "top10": "124/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only                        best                                     {"cues": 34, "mrr": 0.3285963709493121, "first@1": 11, "first@5": 11, "top5": "34/100", "top10": "59/151", "recall": "405/765", "precision": "405/736"}
+T0 value only                        idf                                      {"cues": 34, "mrr": 0.38382055852644087, "first@1": 13, "first@5": 13, "top5": "41/100", "top10": "66/151", "recall": "405/765", "precision": "405/736"}
+T0 value only                        idf+fill                                 {"cues": 34, "mrr": 0.38382055852644087, "first@1": 13, "first@5": 13, "top5": "41/100", "top10": "66/151", "recall": "405/765", "precision": "405/736"}
+T0 value only                        mean                                     {"cues": 34, "mrr": 0.4411764705882353, "first@1": 15, "first@5": 15, "top5": "51/100", "top10": "86/151", "recall": "405/765", "precision": "405/790"}
+T0 value only                        best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only                        idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only                        idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only                        mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only                        links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T1 phrase                            best [no floor]                          {"cues": 34, "mrr": 0.7714608159974043, "first@1": 25, "first@5": 28, "top5": "72/100", "top10": "110/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase                            idf [no floor]                           {"cues": 34, "mrr": 0.3059467770115261, "first@1": 6, "first@5": 13, "top5": "16/100", "top10": "45/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase                            idf+fill [no floor]                      {"cues": 34, "mrr": 0.24085359904645376, "first@1": 4, "first@5": 14, "top5": "28/100", "top10": "49/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase                            mean [no floor]                          {"cues": 34, "mrr": 0.7624641030931284, "first@1": 24, "first@5": 29, "top5": "77/100", "top10": "125/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase                            best                                     {"cues": 34, "mrr": 0.3874199003610768, "first@1": 13, "first@5": 13, "top5": "34/100", "top10": "54/151", "recall": "141/765", "precision": "141/1272"}
+T1 phrase                            idf                                      {"cues": 34, "mrr": 0.39852644087938205, "first@1": 12, "first@5": 15, "top5": "40/100", "top10": "60/151", "recall": "141/765", "precision": "141/1272"}
+T1 phrase                            idf+fill                                 {"cues": 34, "mrr": 0.4279382055852644, "first@1": 14, "first@5": 15, "top5": "40/100", "top10": "60/151", "recall": "141/765", "precision": "141/1272"}
+T1 phrase                            mean                                     {"cues": 34, "mrr": 0.4266042780748663, "first@1": 14, "first@5": 16, "top5": "46/100", "top10": "71/151", "recall": "141/765", "precision": "141/1321"}
+T1 phrase                            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase                            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase                            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase                            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase                            links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T2 phrase                            best [no floor]                          {"cues": 34, "mrr": 0.7421818051229816, "first@1": 22, "first@5": 29, "top5": "75/100", "top10": "114/151", "recall": "765/765", "precision": "765/25459"}
+T2 phrase                            idf [no floor]                           {"cues": 34, "mrr": 0.30962633707084397, "first@1": 6, "first@5": 14, "top5": "19/100", "top10": "47/151", "recall": "765/765", "precision": "765/25459"}
+T2 phrase                            idf+fill [no floor]                      {"cues": 34, "mrr": 0.24120097369282972, "first@1": 4, "first@5": 14, "top5": "28/100", "top10": "50/151", "recall": "765/765", "precision": "765/25459"}
+T2 phrase                            mean [no floor]                          {"cues": 34, "mrr": 0.7921568627450979, "first@1": 24, "first@5": 31, "top5": "84/100", "top10": "131/151", "recall": "765/765", "precision": "765/25459"}
+T2 phrase                            best                                     {"cues": 34, "mrr": 0.44624342977284154, "first@1": 15, "first@5": 15, "top5": "41/100", "top10": "63/151", "recall": "150/765", "precision": "150/1563"}
+T2 phrase                            idf                                      {"cues": 34, "mrr": 0.4547104529457471, "first@1": 15, "first@5": 16, "top5": "42/100", "top10": "60/151", "recall": "150/765", "precision": "150/1563"}
+T2 phrase                            idf+fill                                 {"cues": 34, "mrr": 0.4743182960830019, "first@1": 16, "first@5": 16, "top5": "43/100", "top10": "60/151", "recall": "150/765", "precision": "150/1563"}
+T2 phrase                            mean                                     {"cues": 34, "mrr": 0.5021008403361344, "first@1": 16, "first@5": 18, "top5": "51/100", "top10": "81/151", "recall": "151/765", "precision": "151/1632"}
+T2 phrase                            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T2 phrase                            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T2 phrase                            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T2 phrase                            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T2 phrase                            links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T3 phrase+CIDOC                      best [no floor]                          {"cues": 34, "mrr": 0.7173866040236739, "first@1": 22, "first@5": 29, "top5": "74/100", "top10": "115/151", "recall": "765/765", "precision": "765/25459"}
+T3 phrase+CIDOC                      idf [no floor]                           {"cues": 34, "mrr": 0.3011127366375433, "first@1": 6, "first@5": 12, "top5": "15/100", "top10": "45/151", "recall": "765/765", "precision": "765/25459"}
+T3 phrase+CIDOC                      idf+fill [no floor]                      {"cues": 34, "mrr": 0.24265098466736876, "first@1": 4, "first@5": 14, "top5": "28/100", "top10": "50/151", "recall": "765/765", "precision": "765/25459"}
+T3 phrase+CIDOC                      mean [no floor]                          {"cues": 34, "mrr": 0.7070432438130254, "first@1": 22, "first@5": 28, "top5": "70/100", "top10": "108/151", "recall": "765/765", "precision": "765/25459"}
+T3 phrase+CIDOC                      best                                     {"cues": 34, "mrr": 0.277125782714018, "first@1": 9, "first@5": 10, "top5": "26/100", "top10": "46/151", "recall": "133/765", "precision": "133/996"}
+T3 phrase+CIDOC                      idf                                      {"cues": 34, "mrr": 0.3176440879382056, "first@1": 10, "first@5": 12, "top5": "33/100", "top10": "53/151", "recall": "133/765", "precision": "133/996"}
+T3 phrase+CIDOC                      idf+fill                                 {"cues": 34, "mrr": 0.33234997029114677, "first@1": 11, "first@5": 12, "top5": "33/100", "top10": "53/151", "recall": "133/765", "precision": "133/996"}
+T3 phrase+CIDOC                      mean                                     {"cues": 34, "mrr": 0.3251336898395722, "first@1": 10, "first@5": 13, "top5": "34/100", "top10": "54/151", "recall": "134/765", "precision": "134/1010"}
+T3 phrase+CIDOC                      best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T3 phrase+CIDOC                      idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T3 phrase+CIDOC                      idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T3 phrase+CIDOC                      mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T3 phrase+CIDOC                      links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+sum w=0.3                            best [no floor]                          {"cues": 34, "mrr": 0.7016426284761749, "first@1": 23, "first@5": 24, "top5": "65/100", "top10": "102/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3                            idf [no floor]                           {"cues": 34, "mrr": 0.3290155744504022, "first@1": 8, "first@5": 14, "top5": "17/100", "top10": "44/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3                            idf+fill [no floor]                      {"cues": 34, "mrr": 0.23529105174343687, "first@1": 4, "first@5": 14, "top5": "29/100", "top10": "50/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3                            mean [no floor]                          {"cues": 34, "mrr": 0.7421825207016106, "first@1": 24, "first@5": 26, "top5": "74/100", "top10": "116/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3                            best                                     {"cues": 34, "mrr": 0.35800813565519446, "first@1": 12, "first@5": 12, "top5": "39/100", "top10": "69/151", "recall": "419/765", "precision": "419/1572"}
+sum w=0.3                            idf                                      {"cues": 34, "mrr": 0.44130718954248366, "first@1": 15, "first@5": 15, "top5": "51/100", "top10": "86/151", "recall": "419/765", "precision": "419/1572"}
+sum w=0.3                            idf+fill                                 {"cues": 34, "mrr": 0.44130718954248366, "first@1": 15, "first@5": 15, "top5": "51/100", "top10": "86/151", "recall": "419/765", "precision": "419/1572"}
+sum w=0.3                            mean                                     {"cues": 34, "mrr": 0.45601604278074864, "first@1": 15, "first@5": 16, "top5": "52/100", "top10": "87/151", "recall": "417/765", "precision": "417/1603"}
+sum w=0.3                            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3                            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3                            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3                            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3                            links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+sum w=0.5                            best [no floor]                          {"cues": 34, "mrr": 0.6947618419791918, "first@1": 22, "first@5": 25, "top5": "62/100", "top10": "97/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.5                            idf [no floor]                           {"cues": 34, "mrr": 0.2946472321243873, "first@1": 6, "first@5": 12, "top5": "15/100", "top10": "41/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.5                            idf+fill [no floor]                      {"cues": 34, "mrr": 0.24085236077409136, "first@1": 4, "first@5": 14, "top5": "28/100", "top10": "49/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.5                            mean [no floor]                          {"cues": 34, "mrr": 0.6971092936961585, "first@1": 21, "first@5": 26, "top5": "66/100", "top10": "104/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.5                            best                                     {"cues": 34, "mrr": 0.3874199003610768, "first@1": 13, "first@5": 13, "top5": "42/100", "top10": "72/151", "recall": "422/765", "precision": "422/1552"}
+sum w=0.5                            idf                                      {"cues": 34, "mrr": 0.4279382055852644, "first@1": 14, "first@5": 15, "top5": "49/100", "top10": "79/151", "recall": "422/765", "precision": "422/1552"}
+sum w=0.5                            idf+fill                                 {"cues": 34, "mrr": 0.4279382055852644, "first@1": 14, "first@5": 15, "top5": "48/100", "top10": "79/151", "recall": "422/765", "precision": "422/1552"}
+sum w=0.5                            mean                                     {"cues": 34, "mrr": 0.372927807486631, "first@1": 12, "first@5": 13, "top5": "45/100", "top10": "78/151", "recall": "418/765", "precision": "418/1587"}
+sum w=0.5                            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.5                            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.5                            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.5                            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.5                            links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+sum w=0.7                            best [no floor]                          {"cues": 34, "mrr": 0.5482540432502354, "first@1": 15, "first@5": 25, "top5": "57/100", "top10": "92/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.7                            idf [no floor]                           {"cues": 34, "mrr": 0.27615425618438944, "first@1": 5, "first@5": 12, "top5": "15/100", "top10": "40/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.7                            idf+fill [no floor]                      {"cues": 34, "mrr": 0.2405230734386583, "first@1": 4, "first@5": 14, "top5": "28/100", "top10": "48/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.7                            mean [no floor]                          {"cues": 34, "mrr": 0.695722203419829, "first@1": 21, "first@5": 28, "top5": "69/100", "top10": "109/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.7                            best                                     {"cues": 34, "mrr": 0.16081562228621052, "first@1": 5, "first@5": 6, "top5": "20/100", "top10": "35/151", "recall": "132/765", "precision": "132/1007"}
+sum w=0.7                            idf                                      {"cues": 34, "mrr": 0.22431829608300197, "first@1": 7, "first@5": 8, "top5": "30/100", "top10": "50/151", "recall": "132/765", "precision": "132/1007"}
+sum w=0.7                            idf+fill                                 {"cues": 34, "mrr": 0.23902417843594315, "first@1": 8, "first@5": 8, "top5": "30/100", "top10": "50/151", "recall": "132/765", "precision": "132/1007"}
+sum w=0.7                            mean                                     {"cues": 34, "mrr": 0.2661764705882353, "first@1": 9, "first@5": 9, "top5": "32/100", "top10": "52/151", "recall": "99/765", "precision": "99/982"}
+sum w=0.7                            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.7                            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.7                            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.7                            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.7                            links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+sum alias w=0.5                      best [no floor]                          {"cues": 34, "mrr": 0.5216699339643197, "first@1": 16, "first@5": 19, "top5": "51/100", "top10": "86/151", "recall": "765/765", "precision": "765/25459"}
+sum alias w=0.5                      idf [no floor]                           {"cues": 34, "mrr": 0.27980170071518395, "first@1": 6, "first@5": 12, "top5": "15/100", "top10": "34/151", "recall": "765/765", "precision": "765/25459"}
+sum alias w=0.5                      idf+fill [no floor]                      {"cues": 34, "mrr": 0.24116509627650431, "first@1": 4, "first@5": 14, "top5": "28/100", "top10": "50/151", "recall": "765/765", "precision": "765/25459"}
+sum alias w=0.5                      mean [no floor]                          {"cues": 34, "mrr": 0.6500105363965955, "first@1": 21, "first@5": 23, "top5": "66/100", "top10": "111/151", "recall": "765/765", "precision": "765/25459"}
+sum alias w=0.5                      best                                     {"cues": 34, "mrr": 0.21277937748525982, "first@1": 7, "first@5": 7, "top5": "23/100", "top10": "43/151", "recall": "115/765", "precision": "115/461"}
+sum alias w=0.5                      idf                                      {"cues": 34, "mrr": 0.2954545454545454, "first@1": 10, "first@5": 10, "top5": "34/100", "top10": "54/151", "recall": "115/765", "precision": "115/461"}
+sum alias w=0.5                      idf+fill                                 {"cues": 34, "mrr": 0.2954545454545454, "first@1": 10, "first@5": 10, "top5": "34/100", "top10": "54/151", "recall": "115/765", "precision": "115/461"}
+sum alias w=0.5                      mean                                     {"cues": 34, "mrr": 0.3259803921568627, "first@1": 11, "first@5": 11, "top5": "36/100", "top10": "61/151", "recall": "99/765", "precision": "99/453"}
+sum alias w=0.5                      best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum alias w=0.5                      idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum alias w=0.5                      idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum alias w=0.5                      mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum alias w=0.5                      links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T0 at 0.74 (term vectors as today)   best [no floor]                          {"cues": 34, "mrr": 0.6217897301741875, "first@1": 19, "first@5": 23, "top5": "61/100", "top10": "98/151", "recall": "765/765", "precision": "765/25459"}
+T0 at 0.74 (term vectors as today)   idf [no floor]                           {"cues": 34, "mrr": 0.33767623087222287, "first@1": 8, "first@5": 15, "top5": "18/100", "top10": "44/151", "recall": "765/765", "precision": "765/25459"}
+T0 at 0.74 (term vectors as today)   idf+fill [no floor]                      {"cues": 34, "mrr": 0.24301780668798334, "first@1": 4, "first@5": 14, "top5": "29/100", "top10": "51/151", "recall": "765/765", "precision": "765/25459"}
+T0 at 0.74 (term vectors as today)   mean [no floor]                          {"cues": 34, "mrr": 0.72657490764225, "first@1": 23, "first@5": 26, "top5": "77/100", "top10": "124/151", "recall": "765/765", "precision": "765/25459"}
+T0 at 0.74 (term vectors as today)   best                                     {"cues": 34, "mrr": 0.12258329905388728, "first@1": 4, "first@5": 4, "top5": "16/100", "top10": "31/151", "recall": "83/765", "precision": "83/143"}
+T0 at 0.74 (term vectors as today)   idf                                      {"cues": 34, "mrr": 0.17780748663101603, "first@1": 6, "first@5": 6, "top5": "23/100", "top10": "38/151", "recall": "83/765", "precision": "83/143"}
+T0 at 0.74 (term vectors as today)   idf+fill                                 {"cues": 34, "mrr": 0.17780748663101603, "first@1": 6, "first@5": 6, "top5": "23/100", "top10": "38/151", "recall": "83/765", "precision": "83/143"}
+T0 at 0.74 (term vectors as today)   mean                                     {"cues": 34, "mrr": 0.20588235294117646, "first@1": 7, "first@5": 7, "top5": "32/100", "top10": "57/151", "recall": "90/765", "precision": "90/148"}
+T0 at 0.74 (term vectors as today)   best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 at 0.74 (term vectors as today)   idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 at 0.74 (term vectors as today)   idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 at 0.74 (term vectors as today)   mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 at 0.74 (term vectors as today)   links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T1 phrase, instructed cue            best [no floor]                          {"cues": 34, "mrr": 0.7129398040871866, "first@1": 22, "first@5": 26, "top5": "68/100", "top10": "106/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, instructed cue            idf [no floor]                           {"cues": 34, "mrr": 0.3251225608228443, "first@1": 7, "first@5": 15, "top5": "18/100", "top10": "48/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, instructed cue            idf+fill [no floor]                      {"cues": 34, "mrr": 0.24481010965490685, "first@1": 4, "first@5": 14, "top5": "30/100", "top10": "49/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, instructed cue            mean [no floor]                          {"cues": 34, "mrr": 0.722128546967743, "first@1": 23, "first@5": 27, "top5": "72/100", "top10": "115/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, instructed cue            best                                     {"cues": 34, "mrr": 0.5638904885963709, "first@1": 18, "first@5": 20, "top5": "54/100", "top10": "86/151", "recall": "436/765", "precision": "436/2357"}
+T1 phrase, instructed cue            idf                                      {"cues": 34, "mrr": 0.5368549260194875, "first@1": 15, "first@5": 21, "top5": "54/100", "top10": "89/151", "recall": "436/765", "precision": "436/2357"}
+T1 phrase, instructed cue            idf+fill                                 {"cues": 34, "mrr": 0.5477481722068513, "first@1": 16, "first@5": 21, "top5": "54/100", "top10": "84/151", "recall": "436/765", "precision": "436/2357"}
+T1 phrase, instructed cue            mean                                     {"cues": 34, "mrr": 0.5852982154199192, "first@1": 19, "first@5": 21, "top5": "60/100", "top10": "97/151", "recall": "435/765", "precision": "435/2417"}
+T1 phrase, instructed cue            best (no answer: records returned)       {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+T1 phrase, instructed cue            idf (no answer: records returned)        {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+T1 phrase, instructed cue            idf+fill (no answer: records returned)   {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+T1 phrase, instructed cue            mean (no answer: records returned)       {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+T1 phrase, instructed cue            links                                    named 36 (resolved 36): in the 5 seeds 1, after one hop 2; median hop size 0
+T0 value only, cue in clauses        best [no floor]                          {"cues": 34, "mrr": 0.5927674698280114, "first@1": 19, "first@5": 21, "top5": "50/100", "top10": "77/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only, cue in clauses        idf [no floor]                           {"cues": 34, "mrr": 0.33247137406246713, "first@1": 8, "first@5": 13, "top5": "16/100", "top10": "40/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only, cue in clauses        idf+fill [no floor]                      {"cues": 34, "mrr": 0.2142606505769514, "first@1": 3, "first@5": 14, "top5": "25/100", "top10": "50/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only, cue in clauses        mean [no floor]                          {"cues": 34, "mrr": 0.72657490764225, "first@1": 23, "first@5": 26, "top5": "77/100", "top10": "124/151", "recall": "765/765", "precision": "765/25459"}
+T0 value only, cue in clauses        best                                     {"cues": 34, "mrr": 0.4757757344980103, "first@1": 16, "first@5": 16, "top5": "43/100", "top10": "68/151", "recall": "421/765", "precision": "421/1047"}
+T0 value only, cue in clauses        idf                                      {"cues": 34, "mrr": 0.5602911467617351, "first@1": 19, "first@5": 19, "top5": "55/100", "top10": "82/151", "recall": "421/765", "precision": "421/1047"}
+T0 value only, cue in clauses        idf+fill                                 {"cues": 34, "mrr": 0.5455852644087938, "first@1": 18, "first@5": 19, "top5": "55/100", "top10": "82/151", "recall": "421/765", "precision": "421/1047"}
+T0 value only, cue in clauses        mean                                     {"cues": 34, "mrr": 0.4852941176470588, "first@1": 16, "first@5": 17, "top5": "53/100", "top10": "88/151", "recall": "407/765", "precision": "407/811"}
+T0 value only, cue in clauses        best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only, cue in clauses        idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only, cue in clauses        idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only, cue in clauses        mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T0 value only, cue in clauses        links                                    named 36 (resolved 36): in the 5 seeds 4, after one hop 8; median hop size 0
+T1 phrase, cue in clauses            best [no floor]                          {"cues": 34, "mrr": 0.6709761252365959, "first@1": 21, "first@5": 25, "top5": "58/100", "top10": "85/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, cue in clauses            idf [no floor]                           {"cues": 34, "mrr": 0.3008508925038769, "first@1": 6, "first@5": 12, "top5": "15/100", "top10": "39/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, cue in clauses            idf+fill [no floor]                      {"cues": 34, "mrr": 0.2405862193673094, "first@1": 4, "first@5": 14, "top5": "25/100", "top10": "48/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, cue in clauses            mean [no floor]                          {"cues": 34, "mrr": 0.7624641030931284, "first@1": 24, "first@5": 29, "top5": "77/100", "top10": "125/151", "recall": "765/765", "precision": "765/25459"}
+T1 phrase, cue in clauses            best                                     {"cues": 34, "mrr": 0.5197728415375474, "first@1": 17, "first@5": 18, "top5": "43/100", "top10": "63/151", "recall": "164/765", "precision": "164/1303"}
+T1 phrase, cue in clauses            idf                                      {"cues": 34, "mrr": 0.5602911467617351, "first@1": 18, "first@5": 20, "top5": "50/100", "top10": "70/151", "recall": "164/765", "precision": "164/1303"}
+T1 phrase, cue in clauses            idf+fill                                 {"cues": 34, "mrr": 0.5897029114676174, "first@1": 20, "first@5": 20, "top5": "50/100", "top10": "70/151", "recall": "164/765", "precision": "164/1303"}
+T1 phrase, cue in clauses            mean                                     {"cues": 34, "mrr": 0.4266042780748663, "first@1": 14, "first@5": 16, "top5": "46/100", "top10": "71/151", "recall": "141/765", "precision": "141/1321"}
+T1 phrase, cue in clauses            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase, cue in clauses            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase, cue in clauses            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase, cue in clauses            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+T1 phrase, cue in clauses            links                                    named 36 (resolved 36): in the 5 seeds 5, after one hop 11; median hop size 0
+sum w=0.3, cue in clauses            best [no floor]                          {"cues": 34, "mrr": 0.6309852342407135, "first@1": 20, "first@5": 22, "top5": "55/100", "top10": "87/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3, cue in clauses            idf [no floor]                           {"cues": 34, "mrr": 0.3290579346606728, "first@1": 8, "first@5": 13, "top5": "16/100", "top10": "38/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3, cue in clauses            idf+fill [no floor]                      {"cues": 34, "mrr": 0.21395354909985245, "first@1": 3, "first@5": 14, "top5": "25/100", "top10": "49/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3, cue in clauses            mean [no floor]                          {"cues": 34, "mrr": 0.7421825207016106, "first@1": 24, "first@5": 26, "top5": "74/100", "top10": "116/151", "recall": "765/765", "precision": "765/25459"}
+sum w=0.3, cue in clauses            best                                     {"cues": 34, "mrr": 0.4168316650669592, "first@1": 13, "first@5": 15, "top5": "42/100", "top10": "67/151", "recall": "427/765", "precision": "427/1610"}
+sum w=0.3, cue in clauses            idf                                      {"cues": 34, "mrr": 0.46091503267973855, "first@1": 14, "first@5": 18, "top5": "50/100", "top10": "81/151", "recall": "427/765", "precision": "427/1610"}
+sum w=0.3, cue in clauses            idf+fill                                 {"cues": 34, "mrr": 0.4609150326797386, "first@1": 14, "first@5": 18, "top5": "50/100", "top10": "81/151", "recall": "427/765", "precision": "427/1610"}
+sum w=0.3, cue in clauses            mean                                     {"cues": 34, "mrr": 0.45601604278074864, "first@1": 15, "first@5": 16, "top5": "52/100", "top10": "87/151", "recall": "417/765", "precision": "417/1603"}
+sum w=0.3, cue in clauses            best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3, cue in clauses            idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3, cue in clauses            idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3, cue in clauses            mean (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+sum w=0.3, cue in clauses            links                                    named 36 (resolved 36): in the 5 seeds 4, after one hop 8; median hop size 0
+words (baseline)                     best                                     {"cues": 34, "mrr": 0.17647058823529413, "first@1": 6, "first@5": 6, "top5": "11/100", "top10": "11/151", "recall": "11/765", "precision": "11/11"}
+words (baseline)                     idf                                      {"cues": 34, "mrr": 0.17647058823529413, "first@1": 6, "first@5": 6, "top5": "11/100", "top10": "11/151", "recall": "11/765", "precision": "11/11"}
+words (baseline)                     idf+fill                                 {"cues": 34, "mrr": 0.17647058823529413, "first@1": 6, "first@5": 6, "top5": "11/100", "top10": "11/151", "recall": "11/765", "precision": "11/11"}
+words (baseline)                     best (no answer: records returned)       {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+words (baseline)                     idf (no answer: records returned)        {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+words (baseline)                     idf+fill (no answer: records returned)   {"cues": 17, "none": 17, "mean": 0.0, "max": 0}
+words (baseline)                     links                                    named 36 (resolved 36): in the 5 seeds 7, after one hop 15; median hop size 0
+words, any value word (post-hoc)     best                                     {"cues": 34, "mrr": 0.24036107683166505, "first@1": 8, "first@5": 8, "top5": "18/100", "top10": "23/151", "recall": "70/765", "precision": "70/886"}
+words, any value word (post-hoc)     idf                                      {"cues": 34, "mrr": 0.26751039809863336, "first@1": 9, "first@5": 9, "top5": "20/100", "top10": "25/151", "recall": "70/765", "precision": "70/886"}
+words, any value word (post-hoc)     idf+fill                                 {"cues": 34, "mrr": 0.26751039809863336, "first@1": 9, "first@5": 9, "top5": "20/100", "top10": "25/151", "recall": "70/765", "precision": "70/886"}
+words, any value word (post-hoc)     best (no answer: records returned)       {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+words, any value word (post-hoc)     idf (no answer: records returned)        {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+words, any value word (post-hoc)     idf+fill (no answer: records returned)   {"cues": 17, "none": 16, "mean": 15.823529411764707, "max": 269}
+words, any value word (post-hoc)     links                                    named 36 (resolved 36): in the 5 seeds 8, after one hop 16; median hop size 0
+
+## record level, candidate set 'extension'
+T0 value only                        best [no floor]                          {"cues": 37, "mrr": 0.5594168893693393, "first@1": 19, "first@5": 23, "top5": "55/104", "top10": "92/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only                        idf [no floor]                           {"cues": 37, "mrr": 0.3644713595010569, "first@1": 7, "first@5": 23, "top5": "36/104", "top10": "52/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only                        idf+fill [no floor]                      {"cues": 37, "mrr": 0.23798894802845294, "first@1": 5, "first@5": 11, "top5": "24/104", "top10": "48/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only                        mean [no floor]                          {"cues": 37, "mrr": 0.6122632344987646, "first@1": 20, "first@5": 25, "top5": "64/104", "top10": "101/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only                        best                                     {"cues": 37, "mrr": 0.4100081169646387, "first@1": 15, "first@5": 15, "top5": "43/104", "top10": "70/155", "recall": "416/769", "precision": "416/2006"}
+T0 value only                        idf                                      {"cues": 37, "mrr": 0.39711711711711717, "first@1": 13, "first@5": 16, "top5": "43/104", "top10": "74/155", "recall": "416/769", "precision": "416/2006"}
+T0 value only                        idf+fill                                 {"cues": 37, "mrr": 0.41063063063063066, "first@1": 14, "first@5": 16, "top5": "47/104", "top10": "75/155", "recall": "416/769", "precision": "416/2006"}
+T0 value only                        mean                                     {"cues": 37, "mrr": 0.46266721266721267, "first@1": 16, "first@5": 18, "top5": "54/104", "top10": "86/155", "recall": "418/769", "precision": "418/2215"}
+T0 value only                        best (no answer: records returned)       {"cues": 14, "none": 11, "mean": 0.2857142857142857, "max": 2}
+T0 value only                        idf (no answer: records returned)        {"cues": 14, "none": 11, "mean": 0.2857142857142857, "max": 2}
+T0 value only                        idf+fill (no answer: records returned)   {"cues": 14, "none": 11, "mean": 0.2857142857142857, "max": 2}
+T0 value only                        mean (no answer: records returned)       {"cues": 14, "none": 7, "mean": 2.5, "max": 23}
+T0 value only                        links                                    named 36 (resolved 36): in the 5 seeds 3, after one hop 5; median hop size 0
+T1 phrase                            best [no floor]                          {"cues": 37, "mrr": 0.6666216063806802, "first@1": 23, "first@5": 27, "top5": "62/104", "top10": "90/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase                            idf [no floor]                           {"cues": 37, "mrr": 0.3828911211417143, "first@1": 8, "first@5": 23, "top5": "35/104", "top10": "52/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase                            idf+fill [no floor]                      {"cues": 37, "mrr": 0.2614854263633851, "first@1": 6, "first@5": 12, "top5": "26/104", "top10": "44/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase                            mean [no floor]                          {"cues": 37, "mrr": 0.6162112084846273, "first@1": 20, "first@5": 26, "top5": "62/104", "top10": "103/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase                            best                                     {"cues": 37, "mrr": 0.4110625310625311, "first@1": 15, "first@5": 15, "top5": "33/104", "top10": "48/155", "recall": "145/769", "precision": "145/1618"}
+T1 phrase                            idf                                      {"cues": 37, "mrr": 0.3506020788636, "first@1": 11, "first@5": 15, "top5": "27/104", "top10": "44/155", "recall": "145/769", "precision": "145/1618"}
+T1 phrase                            idf+fill                                 {"cues": 37, "mrr": 0.36630339225966696, "first@1": 12, "first@5": 16, "top5": "31/104", "top10": "44/155", "recall": "145/769", "precision": "145/1618"}
+T1 phrase                            mean                                     {"cues": 37, "mrr": 0.34797069797069796, "first@1": 11, "first@5": 16, "top5": "43/104", "top10": "63/155", "recall": "143/769", "precision": "143/1786"}
+T1 phrase                            best (no answer: records returned)       {"cues": 14, "none": 11, "mean": 8.285714285714286, "max": 112}
+T1 phrase                            idf (no answer: records returned)        {"cues": 14, "none": 11, "mean": 8.285714285714286, "max": 112}
+T1 phrase                            idf+fill (no answer: records returned)   {"cues": 14, "none": 11, "mean": 8.285714285714286, "max": 112}
+T1 phrase                            mean (no answer: records returned)       {"cues": 14, "none": 10, "mean": 5.571428571428571, "max": 65}
+T1 phrase                            links                                    named 36 (resolved 36): in the 5 seeds 4, after one hop 6; median hop size 0
+T2 phrase                            best [no floor]                          {"cues": 37, "mrr": 0.6833759783766709, "first@1": 23, "first@5": 29, "top5": "66/104", "top10": "98/155", "recall": "769/769", "precision": "769/38257"}
+T2 phrase                            idf [no floor]                           {"cues": 37, "mrr": 0.37331067549542657, "first@1": 8, "first@5": 23, "top5": "36/104", "top10": "53/155", "recall": "769/769", "precision": "769/38257"}
+T2 phrase                            idf+fill [no floor]                      {"cues": 37, "mrr": 0.2660031097583852, "first@1": 6, "first@5": 13, "top5": "26/104", "top10": "47/155", "recall": "769/769", "precision": "769/38257"}
+T2 phrase                            mean [no floor]                          {"cues": 37, "mrr": 0.7116323499572553, "first@1": 23, "first@5": 30, "top5": "71/104", "top10": "110/155", "recall": "769/769", "precision": "769/38257"}
+T2 phrase                            best                                     {"cues": 37, "mrr": 0.44249396249396244, "first@1": 16, "first@5": 17, "top5": "40/104", "top10": "62/155", "recall": "153/769", "precision": "153/1778"}
+T2 phrase                            idf                                      {"cues": 37, "mrr": 0.4507858806018315, "first@1": 16, "first@5": 17, "top5": "41/104", "top10": "62/155", "recall": "153/769", "precision": "153/1778"}
+T2 phrase                            idf+fill                                 {"cues": 37, "mrr": 0.4401681199840709, "first@1": 15, "first@5": 18, "top5": "45/104", "top10": "62/155", "recall": "153/769", "precision": "153/1778"}
+T2 phrase                            mean                                     {"cues": 37, "mrr": 0.4833382858120489, "first@1": 16, "first@5": 20, "top5": "50/104", "top10": "75/155", "recall": "155/769", "precision": "155/1940"}
+T2 phrase                            best (no answer: records returned)       {"cues": 14, "none": 12, "mean": 1.2857142857142858, "max": 17}
+T2 phrase                            idf (no answer: records returned)        {"cues": 14, "none": 12, "mean": 1.2857142857142858, "max": 17}
+T2 phrase                            idf+fill (no answer: records returned)   {"cues": 14, "none": 12, "mean": 1.2857142857142858, "max": 17}
+T2 phrase                            mean (no answer: records returned)       {"cues": 14, "none": 11, "mean": 1.9285714285714286, "max": 25}
+T2 phrase                            links                                    named 36 (resolved 36): in the 5 seeds 3, after one hop 5; median hop size 0
+T3 phrase+CIDOC                      best [no floor]                          {"cues": 37, "mrr": 0.5534716430911757, "first@1": 18, "first@5": 23, "top5": "48/104", "top10": "76/155", "recall": "769/769", "precision": "769/38257"}
+T3 phrase+CIDOC                      idf [no floor]                           {"cues": 37, "mrr": 0.36995058835286865, "first@1": 8, "first@5": 21, "top5": "33/104", "top10": "49/155", "recall": "769/769", "precision": "769/38257"}
+T3 phrase+CIDOC                      idf+fill [no floor]                      {"cues": 37, "mrr": 0.3213064757794302, "first@1": 10, "first@5": 13, "top5": "26/104", "top10": "43/155", "recall": "769/769", "precision": "769/38257"}
+T3 phrase+CIDOC                      mean [no floor]                          {"cues": 37, "mrr": 0.5860688185960766, "first@1": 19, "first@5": 26, "top5": "52/104", "top10": "79/155", "recall": "769/769", "precision": "769/38257"}
+T3 phrase+CIDOC                      best                                     {"cues": 37, "mrr": 0.30904286599938774, "first@1": 11, "first@5": 12, "top5": "25/104", "top10": "40/155", "recall": "137/769", "precision": "137/1416"}
+T3 phrase+CIDOC                      idf                                      {"cues": 37, "mrr": 0.30520433773021766, "first@1": 10, "first@5": 13, "top5": "27/104", "top10": "37/155", "recall": "137/769", "precision": "137/1416"}
+T3 phrase+CIDOC                      idf+fill                                 {"cues": 37, "mrr": 0.29030350077969125, "first@1": 10, "first@5": 13, "top5": "27/104", "top10": "37/155", "recall": "137/769", "precision": "137/1416"}
+T3 phrase+CIDOC                      mean                                     {"cues": 37, "mrr": 0.3473247598634595, "first@1": 11, "first@5": 17, "top5": "35/104", "top10": "55/155", "recall": "139/769", "precision": "139/1486"}
+T3 phrase+CIDOC                      best (no answer: records returned)       {"cues": 14, "none": 12, "mean": 13.785714285714286, "max": 192}
+T3 phrase+CIDOC                      idf (no answer: records returned)        {"cues": 14, "none": 12, "mean": 13.785714285714286, "max": 192}
+T3 phrase+CIDOC                      idf+fill (no answer: records returned)   {"cues": 14, "none": 12, "mean": 13.785714285714286, "max": 192}
+T3 phrase+CIDOC                      mean (no answer: records returned)       {"cues": 14, "none": 12, "mean": 11.071428571428571, "max": 153}
+T3 phrase+CIDOC                      links                                    named 36 (resolved 36): in the 5 seeds 4, after one hop 6; median hop size 0
+sum w=0.3                            best [no floor]                          {"cues": 37, "mrr": 0.5565230413981036, "first@1": 18, "first@5": 25, "top5": "56/104", "top10": "92/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3                            idf [no floor]                           {"cues": 37, "mrr": 0.3595576200034177, "first@1": 7, "first@5": 23, "top5": "34/104", "top10": "51/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3                            idf+fill [no floor]                      {"cues": 37, "mrr": 0.23040780829504148, "first@1": 5, "first@5": 11, "top5": "22/104", "top10": "46/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3                            mean [no floor]                          {"cues": 37, "mrr": 0.6052916950536321, "first@1": 19, "first@5": 26, "top5": "62/104", "top10": "101/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3                            best                                     {"cues": 37, "mrr": 0.40775586471238645, "first@1": 14, "first@5": 17, "top5": "41/104", "top10": "72/155", "recall": "435/769", "precision": "435/2913"}
+sum w=0.3                            idf                                      {"cues": 37, "mrr": 0.4002764391872045, "first@1": 13, "first@5": 16, "top5": "36/104", "top10": "61/155", "recall": "435/769", "precision": "435/2913"}
+sum w=0.3                            idf+fill                                 {"cues": 37, "mrr": 0.37379541270617805, "first@1": 12, "first@5": 15, "top5": "38/104", "top10": "63/155", "recall": "435/769", "precision": "435/2913"}
+sum w=0.3                            mean                                     {"cues": 37, "mrr": 0.43503365025104146, "first@1": 14, "first@5": 18, "top5": "49/104", "top10": "82/155", "recall": "436/769", "precision": "436/3146"}
+sum w=0.3                            best (no answer: records returned)       {"cues": 14, "none": 8, "mean": 6.214285714285714, "max": 80}
+sum w=0.3                            idf (no answer: records returned)        {"cues": 14, "none": 8, "mean": 6.214285714285714, "max": 80}
+sum w=0.3                            idf+fill (no answer: records returned)   {"cues": 14, "none": 8, "mean": 6.214285714285714, "max": 80}
+sum w=0.3                            mean (no answer: records returned)       {"cues": 14, "none": 6, "mean": 9.571428571428571, "max": 108}
+sum w=0.3                            links                                    named 36 (resolved 36): in the 5 seeds 3, after one hop 5; median hop size 0
+sum w=0.5                            best [no floor]                          {"cues": 37, "mrr": 0.5566099185538571, "first@1": 19, "first@5": 21, "top5": "47/104", "top10": "78/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.5                            idf [no floor]                           {"cues": 37, "mrr": 0.3509008603433084, "first@1": 7, "first@5": 21, "top5": "31/104", "top10": "51/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.5                            idf+fill [no floor]                      {"cues": 37, "mrr": 0.23210648602736056, "first@1": 5, "first@5": 12, "top5": "24/104", "top10": "44/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.5                            mean [no floor]                          {"cues": 37, "mrr": 0.5578958690900203, "first@1": 17, "first@5": 25, "top5": "56/104", "top10": "89/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.5                            best                                     {"cues": 37, "mrr": 0.3097078166643384, "first@1": 11, "first@5": 11, "top5": "30/104", "top10": "55/155", "recall": "424/769", "precision": "424/1996"}
+sum w=0.5                            idf                                      {"cues": 37, "mrr": 0.28106476175507816, "first@1": 8, "first@5": 13, "top5": "31/104", "top10": "51/155", "recall": "424/769", "precision": "424/1996"}
+sum w=0.5                            idf+fill                                 {"cues": 37, "mrr": 0.2966257773160937, "first@1": 9, "first@5": 13, "top5": "34/104", "top10": "56/155", "recall": "424/769", "precision": "424/1996"}
+sum w=0.5                            mean                                     {"cues": 37, "mrr": 0.3575123825123825, "first@1": 11, "first@5": 16, "top5": "39/104", "top10": "67/155", "recall": "422/769", "precision": "422/2115"}
+sum w=0.5                            best (no answer: records returned)       {"cues": 14, "none": 9, "mean": 8.785714285714286, "max": 116}
+sum w=0.5                            idf (no answer: records returned)        {"cues": 14, "none": 9, "mean": 8.785714285714286, "max": 116}
+sum w=0.5                            idf+fill (no answer: records returned)   {"cues": 14, "none": 9, "mean": 8.785714285714286, "max": 116}
+sum w=0.5                            mean (no answer: records returned)       {"cues": 14, "none": 10, "mean": 8.642857142857142, "max": 114}
+sum w=0.5                            links                                    named 36 (resolved 36): in the 5 seeds 2, after one hop 2; median hop size 0
+sum w=0.7                            best [no floor]                          {"cues": 37, "mrr": 0.4345708255173973, "first@1": 13, "first@5": 20, "top5": "41/104", "top10": "63/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.7                            idf [no floor]                           {"cues": 37, "mrr": 0.3426437510991965, "first@1": 7, "first@5": 21, "top5": "31/104", "top10": "48/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.7                            idf+fill [no floor]                      {"cues": 37, "mrr": 0.24371996380642824, "first@1": 6, "first@5": 12, "top5": "23/104", "top10": "43/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.7                            mean [no floor]                          {"cues": 37, "mrr": 0.5533375782354205, "first@1": 18, "first@5": 24, "top5": "54/104", "top10": "78/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.7                            best                                     {"cues": 37, "mrr": 0.14788891466138732, "first@1": 5, "first@5": 6, "top5": "17/104", "top10": "27/155", "recall": "134/769", "precision": "134/1317"}
+sum w=0.7                            idf                                      {"cues": 37, "mrr": 0.17922626736159386, "first@1": 6, "first@5": 7, "top5": "22/104", "top10": "32/155", "recall": "134/769", "precision": "134/1317"}
+sum w=0.7                            idf+fill                                 {"cues": 37, "mrr": 0.1791685173038438, "first@1": 6, "first@5": 7, "top5": "22/104", "top10": "32/155", "recall": "134/769", "precision": "134/1317"}
+sum w=0.7                            mean                                     {"cues": 37, "mrr": 0.22733590733590733, "first@1": 8, "first@5": 9, "top5": "28/104", "top10": "39/155", "recall": "107/769", "precision": "107/1348"}
+sum w=0.7                            best (no answer: records returned)       {"cues": 14, "none": 12, "mean": 14.357142857142858, "max": 198}
+sum w=0.7                            idf (no answer: records returned)        {"cues": 14, "none": 12, "mean": 14.357142857142858, "max": 198}
+sum w=0.7                            idf+fill (no answer: records returned)   {"cues": 14, "none": 12, "mean": 14.357142857142858, "max": 198}
+sum w=0.7                            mean (no answer: records returned)       {"cues": 14, "none": 11, "mean": 11.142857142857142, "max": 151}
+sum w=0.7                            links                                    named 36 (resolved 36): in the 5 seeds 2, after one hop 2; median hop size 0
+sum alias w=0.5                      best [no floor]                          {"cues": 37, "mrr": 0.26286800695032253, "first@1": 6, "first@5": 13, "top5": "30/104", "top10": "55/155", "recall": "769/769", "precision": "769/38257"}
+sum alias w=0.5                      idf [no floor]                           {"cues": 37, "mrr": 0.335834969536588, "first@1": 7, "first@5": 21, "top5": "29/104", "top10": "45/155", "recall": "769/769", "precision": "769/38257"}
+sum alias w=0.5                      idf+fill [no floor]                      {"cues": 37, "mrr": 0.16076673660681678, "first@1": 2, "first@5": 8, "top5": "18/104", "top10": "42/155", "recall": "769/769", "precision": "769/38257"}
+sum alias w=0.5                      mean [no floor]                          {"cues": 37, "mrr": 0.3283018369748352, "first@1": 9, "first@5": 16, "top5": "34/104", "top10": "52/155", "recall": "769/769", "precision": "769/38257"}
+sum alias w=0.5                      best                                     {"cues": 37, "mrr": 0.13393813393813395, "first@1": 4, "first@5": 6, "top5": "17/104", "top10": "32/155", "recall": "66/769", "precision": "66/295"}
+sum alias w=0.5                      idf                                      {"cues": 37, "mrr": 0.16666666666666666, "first@1": 5, "first@5": 8, "top5": "22/104", "top10": "37/155", "recall": "66/769", "precision": "66/295"}
+sum alias w=0.5                      idf+fill                                 {"cues": 37, "mrr": 0.17567567567567569, "first@1": 6, "first@5": 7, "top5": "22/104", "top10": "38/155", "recall": "66/769", "precision": "66/295"}
+sum alias w=0.5                      mean                                     {"cues": 37, "mrr": 0.16891891891891891, "first@1": 5, "first@5": 8, "top5": "24/104", "top10": "39/155", "recall": "72/769", "precision": "72/330"}
+sum alias w=0.5                      best (no answer: records returned)       {"cues": 14, "none": 12, "mean": 0.7142857142857143, "max": 9}
+sum alias w=0.5                      idf (no answer: records returned)        {"cues": 14, "none": 12, "mean": 0.7142857142857143, "max": 9}
+sum alias w=0.5                      idf+fill (no answer: records returned)   {"cues": 14, "none": 12, "mean": 0.7142857142857143, "max": 9}
+sum alias w=0.5                      mean (no answer: records returned)       {"cues": 14, "none": 12, "mean": 0.7142857142857143, "max": 9}
+sum alias w=0.5                      links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T0 at 0.74 (term vectors as today)   best [no floor]                          {"cues": 37, "mrr": 0.5594168893693393, "first@1": 19, "first@5": 23, "top5": "55/104", "top10": "92/155", "recall": "769/769", "precision": "769/38257"}
+T0 at 0.74 (term vectors as today)   idf [no floor]                           {"cues": 37, "mrr": 0.3644713595010569, "first@1": 7, "first@5": 23, "top5": "36/104", "top10": "52/155", "recall": "769/769", "precision": "769/38257"}
+T0 at 0.74 (term vectors as today)   idf+fill [no floor]                      {"cues": 37, "mrr": 0.23798894802845294, "first@1": 5, "first@5": 11, "top5": "24/104", "top10": "48/155", "recall": "769/769", "precision": "769/38257"}
+T0 at 0.74 (term vectors as today)   mean [no floor]                          {"cues": 37, "mrr": 0.6122632344987646, "first@1": 20, "first@5": 25, "top5": "64/104", "top10": "101/155", "recall": "769/769", "precision": "769/38257"}
+T0 at 0.74 (term vectors as today)   best                                     {"cues": 37, "mrr": 0.1125906995472213, "first@1": 4, "first@5": 4, "top5": "16/104", "top10": "31/155", "recall": "83/769", "precision": "83/148"}
+T0 at 0.74 (term vectors as today)   idf                                      {"cues": 37, "mrr": 0.16333725029377205, "first@1": 6, "first@5": 6, "top5": "23/104", "top10": "38/155", "recall": "83/769", "precision": "83/148"}
+T0 at 0.74 (term vectors as today)   idf+fill                                 {"cues": 37, "mrr": 0.16333725029377205, "first@1": 6, "first@5": 6, "top5": "23/104", "top10": "38/155", "recall": "83/769", "precision": "83/148"}
+T0 at 0.74 (term vectors as today)   mean                                     {"cues": 37, "mrr": 0.16216216216216217, "first@1": 6, "first@5": 6, "top5": "27/104", "top10": "47/155", "recall": "71/769", "precision": "71/112"}
+T0 at 0.74 (term vectors as today)   best (no answer: records returned)       {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 at 0.74 (term vectors as today)   idf (no answer: records returned)        {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 at 0.74 (term vectors as today)   idf+fill (no answer: records returned)   {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 at 0.74 (term vectors as today)   mean (no answer: records returned)       {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 at 0.74 (term vectors as today)   links                                    named 36 (resolved 36): in the 5 seeds 0, after one hop 0; median hop size 0
+T1 phrase, instructed cue            best [no floor]                          {"cues": 37, "mrr": 0.6808314351746555, "first@1": 23, "first@5": 28, "top5": "71/104", "top10": "109/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, instructed cue            idf [no floor]                           {"cues": 37, "mrr": 0.37385132673684024, "first@1": 8, "first@5": 23, "top5": "38/104", "top10": "53/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, instructed cue            idf+fill [no floor]                      {"cues": 37, "mrr": 0.27468977235453, "first@1": 7, "first@5": 12, "top5": "25/104", "top10": "44/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, instructed cue            mean [no floor]                          {"cues": 37, "mrr": 0.6736942777865487, "first@1": 23, "first@5": 28, "top5": "70/104", "top10": "106/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, instructed cue            best                                     {"cues": 37, "mrr": 0.6473988673988674, "first@1": 23, "first@5": 25, "top5": "64/104", "top10": "102/155", "recall": "492/769", "precision": "492/3483"}
+T1 phrase, instructed cue            idf                                      {"cues": 37, "mrr": 0.52685206362116, "first@1": 17, "first@5": 23, "top5": "36/104", "top10": "64/155", "recall": "492/769", "precision": "492/3483"}
+T1 phrase, instructed cue            idf+fill                                 {"cues": 37, "mrr": 0.5193517061208024, "first@1": 16, "first@5": 24, "top5": "40/104", "top10": "60/155", "recall": "492/769", "precision": "492/3483"}
+T1 phrase, instructed cue            mean                                     {"cues": 37, "mrr": 0.5882399689746016, "first@1": 20, "first@5": 25, "top5": "63/104", "top10": "98/155", "recall": "456/769", "precision": "456/3620"}
+T1 phrase, instructed cue            best (no answer: records returned)       {"cues": 14, "none": 10, "mean": 1.5, "max": 11}
+T1 phrase, instructed cue            idf (no answer: records returned)        {"cues": 14, "none": 10, "mean": 1.5, "max": 11}
+T1 phrase, instructed cue            idf+fill (no answer: records returned)   {"cues": 14, "none": 10, "mean": 1.5, "max": 11}
+T1 phrase, instructed cue            mean (no answer: records returned)       {"cues": 14, "none": 9, "mean": 1.8571428571428572, "max": 10}
+T1 phrase, instructed cue            links                                    named 36 (resolved 36): in the 5 seeds 7, after one hop 10; median hop size 4
+T0 value only, cue in clauses        best [no floor]                          {"cues": 37, "mrr": 0.5363509964573526, "first@1": 18, "first@5": 22, "top5": "50/104", "top10": "77/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only, cue in clauses        idf [no floor]                           {"cues": 37, "mrr": 0.36142343231167573, "first@1": 7, "first@5": 23, "top5": "36/104", "top10": "53/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only, cue in clauses        idf+fill [no floor]                      {"cues": 37, "mrr": 0.2262682516678188, "first@1": 5, "first@5": 10, "top5": "23/104", "top10": "47/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only, cue in clauses        mean [no floor]                          {"cues": 37, "mrr": 0.6122632344987646, "first@1": 20, "first@5": 25, "top5": "64/104", "top10": "101/155", "recall": "769/769", "precision": "769/38257"}
+T0 value only, cue in clauses        best                                     {"cues": 37, "mrr": 0.43253063948716125, "first@1": 15, "first@5": 17, "top5": "43/104", "top10": "70/155", "recall": "416/769", "precision": "416/1077"}
+T0 value only, cue in clauses        idf                                      {"cues": 37, "mrr": 0.38336808582776327, "first@1": 12, "first@5": 18, "top5": "35/104", "top10": "60/155", "recall": "416/769", "precision": "416/1077"}
+T0 value only, cue in clauses        idf+fill                                 {"cues": 37, "mrr": 0.381115833575511, "first@1": 12, "first@5": 17, "top5": "38/104", "top10": "62/155", "recall": "416/769", "precision": "416/1077"}
+T0 value only, cue in clauses        mean                                     {"cues": 37, "mrr": 0.3943488943488943, "first@1": 14, "first@5": 15, "top5": "47/104", "top10": "77/155", "recall": "407/769", "precision": "407/855"}
+T0 value only, cue in clauses        best (no answer: records returned)       {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 value only, cue in clauses        idf (no answer: records returned)        {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 value only, cue in clauses        idf+fill (no answer: records returned)   {"cues": 14, "none": 13, "mean": 0.07142857142857142, "max": 1}
+T0 value only, cue in clauses        mean (no answer: records returned)       {"cues": 14, "none": 12, "mean": 0.21428571428571427, "max": 2}
+T0 value only, cue in clauses        links                                    named 36 (resolved 36): in the 5 seeds 8, after one hop 14; median hop size 4
+T1 phrase, cue in clauses            best [no floor]                          {"cues": 37, "mrr": 0.6213049715862188, "first@1": 21, "first@5": 26, "top5": "53/104", "top10": "80/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, cue in clauses            idf [no floor]                           {"cues": 37, "mrr": 0.37398574682803354, "first@1": 8, "first@5": 23, "top5": "35/104", "top10": "53/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, cue in clauses            idf+fill [no floor]                      {"cues": 37, "mrr": 0.2866474941751807, "first@1": 8, "first@5": 12, "top5": "26/104", "top10": "43/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, cue in clauses            mean [no floor]                          {"cues": 37, "mrr": 0.6162112084846273, "first@1": 20, "first@5": 26, "top5": "62/104", "top10": "103/155", "recall": "769/769", "precision": "769/38257"}
+T1 phrase, cue in clauses            best                                     {"cues": 37, "mrr": 0.5506020706020706, "first@1": 20, "first@5": 21, "top5": "44/104", "top10": "69/155", "recall": "170/769", "precision": "170/1703"}
+T1 phrase, cue in clauses            idf                                      {"cues": 37, "mrr": 0.4887920337920338, "first@1": 16, "first@5": 20, "top5": "36/104", "top10": "58/155", "recall": "170/769", "precision": "170/1703"}
+T1 phrase, cue in clauses            idf+fill                                 {"cues": 37, "mrr": 0.47073111573111576, "first@1": 15, "first@5": 21, "top5": "40/104", "top10": "58/155", "recall": "170/769", "precision": "170/1703"}
+T1 phrase, cue in clauses            mean                                     {"cues": 37, "mrr": 0.34797069797069796, "first@1": 11, "first@5": 16, "top5": "43/104", "top10": "63/155", "recall": "143/769", "precision": "143/1786"}
+T1 phrase, cue in clauses            best (no answer: records returned)       {"cues": 14, "none": 11, "mean": 16.5, "max": 118}
+T1 phrase, cue in clauses            idf (no answer: records returned)        {"cues": 14, "none": 11, "mean": 16.5, "max": 118}
+T1 phrase, cue in clauses            idf+fill (no answer: records returned)   {"cues": 14, "none": 11, "mean": 16.5, "max": 118}
+T1 phrase, cue in clauses            mean (no answer: records returned)       {"cues": 14, "none": 10, "mean": 5.571428571428571, "max": 65}
+T1 phrase, cue in clauses            links                                    named 36 (resolved 36): in the 5 seeds 11, after one hop 18; median hop size 7
+sum w=0.3, cue in clauses            best [no floor]                          {"cues": 37, "mrr": 0.5148538880889344, "first@1": 17, "first@5": 22, "top5": "48/104", "top10": "80/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3, cue in clauses            idf [no floor]                           {"cues": 37, "mrr": 0.34819969338332835, "first@1": 7, "first@5": 22, "top5": "33/104", "top10": "51/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3, cue in clauses            idf+fill [no floor]                      {"cues": 37, "mrr": 0.22977921099091228, "first@1": 5, "first@5": 13, "top5": "24/104", "top10": "44/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3, cue in clauses            mean [no floor]                          {"cues": 37, "mrr": 0.6052916950536321, "first@1": 19, "first@5": 26, "top5": "62/104", "top10": "101/155", "recall": "769/769", "precision": "769/38257"}
+sum w=0.3, cue in clauses            best                                     {"cues": 37, "mrr": 0.45389953670896055, "first@1": 16, "first@5": 18, "top5": "41/104", "top10": "73/155", "recall": "688/769", "precision": "688/2707"}
+sum w=0.3, cue in clauses            idf                                      {"cues": 37, "mrr": 0.47651720145906196, "first@1": 16, "first@5": 20, "top5": "46/104", "top10": "64/155", "recall": "688/769", "precision": "688/2707"}
+sum w=0.3, cue in clauses            idf+fill                                 {"cues": 37, "mrr": 0.4559697309115914, "first@1": 14, "first@5": 19, "top5": "47/104", "top10": "69/155", "recall": "688/769", "precision": "688/2707"}
+sum w=0.3, cue in clauses            mean                                     {"cues": 37, "mrr": 0.3801605953779867, "first@1": 12, "first@5": 16, "top5": "43/104", "top10": "74/155", "recall": "424/769", "precision": "424/2373"}
+sum w=0.3, cue in clauses            best (no answer: records returned)       {"cues": 14, "none": 8, "mean": 3.642857142857143, "max": 35}
+sum w=0.3, cue in clauses            idf (no answer: records returned)        {"cues": 14, "none": 8, "mean": 3.642857142857143, "max": 35}
+sum w=0.3, cue in clauses            idf+fill (no answer: records returned)   {"cues": 14, "none": 8, "mean": 3.642857142857143, "max": 35}
+sum w=0.3, cue in clauses            mean (no answer: records returned)       {"cues": 14, "none": 8, "mean": 4.357142857142857, "max": 52}
+sum w=0.3, cue in clauses            links                                    named 36 (resolved 36): in the 5 seeds 9, after one hop 17; median hop size 7
+words (baseline)                     best                                     {"cues": 37, "mrr": 0.1891891891891892, "first@1": 7, "first@5": 7, "top5": "12/104", "top10": "12/155", "recall": "12/769", "precision": "12/12"}
+words (baseline)                     idf                                      {"cues": 37, "mrr": 0.1891891891891892, "first@1": 7, "first@5": 7, "top5": "12/104", "top10": "12/155", "recall": "12/769", "precision": "12/12"}
+words (baseline)                     idf+fill                                 {"cues": 37, "mrr": 0.1891891891891892, "first@1": 7, "first@5": 7, "top5": "12/104", "top10": "12/155", "recall": "12/769", "precision": "12/12"}
+words (baseline)                     best (no answer: records returned)       {"cues": 14, "none": 14, "mean": 0.0, "max": 0}
+words (baseline)                     idf (no answer: records returned)        {"cues": 14, "none": 14, "mean": 0.0, "max": 0}
+words (baseline)                     idf+fill (no answer: records returned)   {"cues": 14, "none": 14, "mean": 0.0, "max": 0}
+words (baseline)                     links                                    named 36 (resolved 36): in the 5 seeds 8, after one hop 16; median hop size 3
+words, any value word (post-hoc)     best                                     {"cues": 37, "mrr": 0.23438585438585438, "first@1": 8, "first@5": 9, "top5": "19/104", "top10": "24/155", "recall": "72/769", "precision": "72/919"}
+words, any value word (post-hoc)     idf                                      {"cues": 37, "mrr": 0.25928046623698797, "first@1": 9, "first@5": 10, "top5": "21/104", "top10": "26/155", "recall": "72/769", "precision": "72/919"}
+words, any value word (post-hoc)     idf+fill                                 {"cues": 37, "mrr": 0.2323068523068523, "first@1": 7, "first@5": 10, "top5": "18/104", "top10": "26/155", "recall": "72/769", "precision": "72/919"}
+words, any value word (post-hoc)     best (no answer: records returned)       {"cues": 14, "none": 12, "mean": 19.285714285714285, "max": 269}
+words, any value word (post-hoc)     idf (no answer: records returned)        {"cues": 14, "none": 12, "mean": 19.285714285714285, "max": 269}
+words, any value word (post-hoc)     idf+fill (no answer: records returned)   {"cues": 14, "none": 12, "mean": 19.285714285714285, "max": 269}
+words, any value word (post-hoc)     links                                    named 36 (resolved 36): in the 5 seeds 10, after one hop 19; median hop size 4
+
+## term vectors as today, field resolution
+{
+ "right pairs": 68,
+ "concept >= 0.74": 10,
+ "field alias >= 0.74": 0,
+ "model name >= 0.74": 0,
+ "concept and (field or model) >= 0.74": 0,
+ "median concept cosine": 0.5939884930585413,
+ "median field cosine": 0.47793271242350155
+}
+
+## separation (min, median, max cosine)
+T0 value only {"same value, other field (n=23)": [0.9999999999999989, 1.0, 1.0000000000000013], "same field, other value (n=2161)": [0.4018173540619364, 0.5904272708207099, 0.8757612243747437], "any two pairs": [0.36178849627019993, 0.5498087891111644, 1.0000000000000013], "minimal cues right of 14": 0, "minimal margins": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "minimal median margin": 0.0}
+T1 phrase {"same value, other field (n=23)": [0.6317848730701399, 0.8886890900043052, 0.9304085506996149], "same field, other value (n=2161)": [0.6504206806095227, 0.8074734029344306, 0.9601551271441107], "any two pairs": [0.40807364994870543, 0.5846024334671462, 0.9601551271441107], "minimal cues right of 14": 13, "minimal margins": [0.103, 0.093, 0.103, 0.093, 0.237, 0.01, 0.21, 0.202, 0.025, 0.054, 0.106, -0.018, 0.124, 0.016], "minimal median margin": 0.09760029686448618}
+T2 phrase {"same value, other field (n=23)": [0.6953020728906472, 0.875074909889201, 0.9490426271629953], "same field, other value (n=2161)": [0.6087316861460104, 0.7548323152354177, 0.9619702623270728], "any two pairs": [0.3664857425815771, 0.5721090025177992, 0.9619702623270728], "minimal cues right of 14": 13, "minimal margins": [0.075, 0.077, 0.079, 0.054, 0.214, 0.044, 0.171, 0.172, 0.019, 0.035, 0.089, -0.002, 0.111, 0.032], "minimal median margin": 0.07602791850936691}
+T3 phrase+CIDOC {"same value, other field (n=23)": [0.6083033727125393, 0.9247596216792, 0.9413759142863205], "same field, other value (n=2161)": [0.707222043147033, 0.8394856142394995, 0.9803946918593391], "any two pairs": [0.4286684760311701, 0.6233064150794734, 0.9803946918593391], "minimal cues right of 14": 13, "minimal margins": [0.089, 0.086, 0.083, 0.079, 0.228, 0.075, 0.207, 0.166, 0.011, 0.054, 0.086, -0.014, 0.11, 0.068], "minimal median margin": 0.08476794481640754}
+sum w=0.3 {"same value, other field (n=23)": [0.938693679445721, 0.9804336652746299, 0.98388146939245], "same field, other value (n=2161)": [0.6372977330354426, 0.7554793833314861, 0.9252489442304308], "any two pairs": [0.5100420808822879, 0.6730477837624818, 0.98388146939245], "minimal cues right of 14": 13, "minimal margins": [0.046, 0.033, 0.041, 0.043, 0.09, 0.011, 0.084, 0.071, 0.01, 0.017, 0.044, -0.003, 0.049, 0.006], "minimal median margin": 0.04200714352744228}
+sum w=0.5 {"same value, other field (n=23)": [0.8213430000174344, 0.9431392464051028, 0.9533593836231464], "same field, other value (n=2161)": [0.8064084019204228, 0.8698681869203875, 0.9601318067781295], "any two pairs": [0.5422942319431396, 0.7125293005897181, 0.9601318067781295], "minimal cues right of 14": 13, "minimal margins": [0.081, 0.053, 0.067, 0.076, 0.152, 0.021, 0.133, 0.131, 0.019, 0.027, 0.072, -0.002, 0.082, 0.011], "minimal median margin": 0.06948492347393659}
+sum w=0.7 {"same value, other field (n=23)": [0.6648375819075373, 0.8933742257677897, 0.9121358310344707], "same field, other value (n=2161)": [0.933603613061929, 0.9552096269017751, 0.9862709799281324], "any two pairs": [0.5190100644559297, 0.6938605329336058, 0.9862709799281324], "minimal cues right of 14": 14, "minimal margins": [0.116, 0.068, 0.087, 0.109, 0.206, 0.031, 0.167, 0.195, 0.03, 0.034, 0.095, 0.0, 0.111, 0.017], "minimal median margin": 0.09111758282400068}
+sum alias w=0.5 {"same value, other field (n=23)": [0.8658770114747664, 0.9999999999999998, 1.0000000000000007], "same field, other value (n=2161)": [0.8113875469818428, 0.8706029403952019, 0.9593034544490822], "any two pairs": [0.5726202921483734, 0.7391463614134168, 1.0000000000000007], "minimal cues right of 14": 12, "minimal margins": [0.094, 0.072, 0.1, 0.091, 0.073, -0.016, 0.159, 0.061, 0.018, 0.042, 0.101, 0.001, 0.044, -0.018], "minimal median margin": 0.06645538397925016}
+
+## link probe
+{
+ "L05 who has turned against a former friend": [
+  [
+   "Group allies: The Chapter of Ash",
+   0.642
+  ],
+  [
+   "Group enemies: The Chapter of Ash",
+   0.632
+  ],
+  [
+   "Item Type listed in: Who took you in?",
+   0.607
+  ],
+  [
+   "Rule part of: 6 - The Fractured Hall",
+   0.606
+  ],
+  [
+   "Rule part of: 5 - Tree at the Crossroads",
+   0.596
+  ]
+ ],
+ "S07 Wren, Corvin and Isolde hold 2, 4 and 13 gold. Corvin carrie": [
+  [
+   "Event involved: Bell of the Drowned",
+   0.737
+  ],
+  [
+   "Relic location: Gallow Hill",
+   0.731
+  ],
+  [
+   "Group base: Gallow Hill",
+   0.723
+  ],
+  [
+   "Document refers to: Gallow Hill",
+   0.716
+  ],
+  [
+   "NPC home: Gallow Hill",
+   0.699
+  ]
+ ],
+ "N08 the date of the muster at Gallow Hill": [
+  [
+   "Document refers to: Gallow Hill",
+   0.83
+  ],
+  [
+   "Event place: Gallow Hill",
+   0.804
+  ],
+  [
+   "Group base: Gallow Hill",
+   0.79
+  ],
+  [
+   "NPC home: Gallow Hill",
+   0.767
+  ],
+  [
+   "Relic location: Gallow Hill",
+   0.763
+  ]
+ ],
+ "N09 who holds the bell now": [
+  [
+   "Relic itemtype: Bell",
+   0.699
+  ],
+  [
+   "Event involved: Bell of the Drowned",
+   0.688
+  ],
+  [
+   "Rule part of: People",
+   0.616
+  ],
+  [
+   "Rule refers to: Strengthening Ties",
+   0.611
+  ],
+  [
+   "Group allies: The Chapter of Ash",
+   0.598
+  ]
+ ],
+ "N12 Hroth the Antlered": [
+  [
+   "Event participants: Hroth the Antlered",
+   0.926
+  ],
+  [
+   "NPC tie with: Hroth the Antlered",
+   0.868
+  ],
+  [
+   "NPC member of: The Brackenfolk",
+   0.649
+  ],
+  [
+   "Monster Type spells: Pacify",
+   0.64
+  ],
+  [
+   "Group allies: The Brackenfolk",
+   0.636
+  ]
+ ]
+}
+
+## bytes
+{
+ "used in the base": {
+  "vectors": 26,
+  "bytes": 9232
+ },
+ "used, base and layers": {
+  "vectors": 30,
+  "bytes": 10433
+ },
+ "declared": {
+  "vectors": 255,
+  "bytes": 82324
+ },
+ "head": 2364844,
+ "head terms_vectors.parquet": 196641,
+ "head concepts_*.parquet": 70425
+}
+
+## reach
+{"base": {"prose": 2534, "link": 2202, "number": 1898, "name field": 1278, "concept": 825, "short string": 423, "boolean": 2}, "cap-wren": {"date": 36, "link": 139, "number": 38, "short string": 6, "concept": 9, "boolean": 3, "name field": 4, "name of a record the player made": 49, "notes on facts": 182}, "cap-corvin": {"date": 33, "link": 116, "number": 35, "short string": 3, "name field": 8, "concept": 1, "name of a record the player made": 43, "notes on facts": 156}, "cap-isolde": {"date": 31, "link": 100, "number": 33, "short string": 2, "name field": 5, "concept": 1, "name of a record the player made": 41, "notes on facts": 0}, "fields-wren": {"prose": 29, "date": 14, "concept": 5, "link": 24, "number": 3, "short string": 1, "descriptor description of a made record": 0, "name of a record the player made": 27, "notes on facts": 71}, "fields-corvin": {"prose": 25, "date": 11, "link": 12, "number": 12, "concept": 2, "short string": 1, "descriptor description of a made record": 0, "name of a record the player made": 22, "notes on facts": 64}, "fields-isolde": {"prose": 35, "date": 20, "link": 33, "number": 22, "short string": 1, "descriptor description of a made record": 0, "name of a record the player made": 31, "notes on facts": 110}}
+
+## reach, shares
+cap-wren {"values": 235, "concept": 9, "link": 139, "literal": 87, "short string": 6, "made names": 49, "records touched": 56, "touched records holding a remembered concept": 9, "touched records within one link of one of those": 26, "touched records holding any concept (base or remembered)": 13, "touched records within one link of any record holding a concept": 48} | concept 3.8% link 59.1% literal 37.0% of values; concept 3.2% of values and made names
+cap-corvin {"values": 196, "concept": 1, "link": 116, "literal": 79, "short string": 3, "made names": 43, "records touched": 49, "touched records holding a remembered concept": 1, "touched records within one link of one of those": 7, "touched records holding any concept (base or remembered)": 4, "touched records within one link of any record holding a concept": 32} | concept 0.5% link 59.2% literal 40.3% of values; concept 0.4% of values and made names
+cap-isolde {"values": 172, "concept": 1, "link": 100, "literal": 71, "short string": 2, "made names": 41, "records touched": 45, "touched records holding a remembered concept": 1, "touched records within one link of one of those": 8, "touched records holding any concept (base or remembered)": 4, "touched records within one link of any record holding a concept": 30} | concept 0.6% link 58.1% literal 41.3% of values; concept 0.5% of values and made names
+fields-wren {"values": 76, "concept": 5, "link": 24, "literal": 47, "short string": 1, "made names": 27, "records touched": 35, "touched records holding a remembered concept": 5, "touched records within one link of one of those": 7, "touched records holding any concept (base or remembered)": 10, "touched records within one link of any record holding a concept": 26} | concept 6.6% link 31.6% literal 61.8% of values; concept 4.9% of values and made names
+fields-corvin {"values": 63, "concept": 2, "link": 12, "literal": 49, "short string": 1, "made names": 22, "records touched": 31, "touched records holding a remembered concept": 2, "touched records within one link of one of those": 7, "touched records holding any concept (base or remembered)": 6, "touched records within one link of any record holding a concept": 15} | concept 3.2% link 19.0% literal 77.8% of values; concept 2.4% of values and made names
+fields-isolde {"values": 111, "concept": 0, "link": 33, "literal": 78, "short string": 1, "made names": 31, "records touched": 39, "touched records holding a remembered concept": 0, "touched records within one link of one of those": 0, "touched records holding any concept (base or remembered)": 5, "touched records within one link of any record holding a concept": 26} | concept 0.0% link 29.7% literal 70.3% of values; concept 0.0% of values and made names
+all six {"values": 853, "concept": 18, "link": 424, "literal": 411, "short string": 14, "made names": 213, "records touched": 255, "touched records holding a remembered concept": 18, "touched records within one link of one of those": 55, "touched records holding any concept (base or remembered)": 42, "touched records within one link of any record holding a concept": 177} | concept 2.1% link 49.7% literal 48.2% of values; concept 1.7% of values and made names
+
+## pair level at the label floor 0.74, declared set
+T0 value only                        seeds right 10/68 wrong 2 | no-answer: none clear 17/17, mean over 0.0
+T1 phrase                            seeds right 6/68 wrong 3 | no-answer: none clear 17/17, mean over 0.0
+T2 phrase                            seeds right 10/68 wrong 3 | no-answer: none clear 17/17, mean over 0.0
+T3 phrase+CIDOC                      seeds right 2/68 wrong 0 | no-answer: none clear 17/17, mean over 0.0
+sum w=0.3                            seeds right 14/68 wrong 5 | no-answer: none clear 17/17, mean over 0.0
+sum w=0.5                            seeds right 12/68 wrong 4 | no-answer: none clear 17/17, mean over 0.0
+sum w=0.7                            seeds right 4/68 wrong 3 | no-answer: none clear 17/17, mean over 0.0
+sum alias w=0.5                      seeds right 6/68 wrong 2 | no-answer: none clear 17/17, mean over 0.0
+T0 at 0.74 (term vectors as today)   seeds right 10/68 wrong 2 | no-answer: none clear 17/17, mean over 0.0
+T1 phrase, instructed cue            seeds right 2/68 wrong 0 | no-answer: none clear 17/17, mean over 0.0
+T0 value only, cue in clauses        seeds right 17/68 wrong 7 | no-answer: none clear 17/17, mean over 0.0
+T1 phrase, cue in clauses            seeds right 11/68 wrong 8 | no-answer: none clear 17/17, mean over 0.0
+sum w=0.3, cue in clauses            seeds right 23/68 wrong 24 | no-answer: none clear 17/17, mean over 0.0
+
+## per cue, declared set, T1 phrase (chosen floor)
+P01 A rank 1 top5 2/2 best_right 0.669 top_wrong 0.662 top=NPC.tie_kind=Enemy 0.669 over 3 | who is hostile to us
+P02 B rank 1 top5 3/4 best_right 0.746 top_wrong 0.742 top=NPC.tie_kind=Friend 0.746 over 25 | people we can count on as friends
+P03 A rank 15 top5 0/1 best_right 0.625 top_wrong 0.711 top=Place.kind=Region 0.711 over 4 | towns and villages
+P04 B rank 1 top5 1/1 best_right 0.736 top_wrong 0.699 top=Group.type=Religious 0.736 over 10 | monks, priests and other holy orders
+P05 A rank 3 top5 1/1 best_right 0.676 top_wrong 0.698 top=Group.type=Nomads 0.698 over 5 | ordinary folk, peasants and labourers
+P06 B rank 1 top5 1/1 best_right 0.679 top_wrong 0.664 top=Group.type=Nomads 0.687 over 3 | a wild people bound by kinship
+P07 A rank 1 top5 1/1 best_right 0.729 top_wrong 0.702 top=Item Type.kind=Weapon 0.729 over 3 | things to fight with: swords, axes, bows
+P08 B rank 1 top5 1/1 best_right 0.766 top_wrong 0.726 top=Item Type.kind=Armor 0.766 over 7 | protective gear worn in battle, like helmets and s
+P09 A rank 1 top5 1/1 best_right 0.704 top_wrong 0.685 top=Item Type.properties=bulky 0.704 over 4 | heavy things that are awkward to carry
+P10 B rank 2 top5 1/1 best_right 0.656 top_wrong 0.659 top=Route.terrain=Tough 0.659 over 0 | carts, boats and beasts to ride
+P11 A rank 1 top5 1/1 best_right 0.660 top_wrong 0.631 top=Group.form=Market 0.674 over 1 | the price lists and things you can buy
+P12 B rank 1 top5 1/1 best_right 0.825 top_wrong 0.676 top=Rule.category=Character Creation 0.825 over 3 | how to make a new character
+P13 A rank 5 top5 1/1 best_right 0.660 top_wrong 0.687 top=PC.tie_kind=Enemy 0.687 over 4 | advice for whoever runs the game
+P14 B rank 1 top5 1/1 best_right 0.777 top_wrong 0.665 top=Place.kind=Region 0.777 over 2 | a wide area of country containing other places
+P15 A rank 10 top5 0/1 best_right 0.663 top_wrong 0.727 top=Route.terrain=Perilous 0.727 over 10 | a notable feature of the landscape that travellers
+P16 B rank 24 top5 0/1 best_right 0.570 top_wrong 0.646 top=PC.tie_kind=Employee 0.650 over 0 | paid work done for you by someone else
+C01 A rank 1 top5 2/2 best_right 0.731 top_wrong 0.652 top=Item Type.kind=Weapon 0.731 over 1 | big weapons that are awkward to carry
+C02 B rank 1 top5 1/2 best_right 0.713 top_wrong 0.664 top=Item Type.kind=Gear 0.713 over 3 | cheap trifling bits of gear
+C03 A rank 1 top5 2/2 best_right 0.799 top_wrong 0.695 top=Item Type.properties=bulky 0.799 over 5 | bulky armour
+C04 B rank 1 top5 1/2 best_right 0.739 top_wrong 0.716 top=Item Type.kind=Transport 0.739 over 9 | slow means of transport
+L01 A rank 38 top5 0/1 best_right 0.622 top_wrong 0.713 top=Group.type=Spies 0.713 over 18 | run-ins with hostile scouts along the way
+L02 B rank 10 top5 0/1 best_right 0.689 top_wrong 0.770 top=Route.kind=Passage 0.770 over 18 | the legs of our travels, from one place to the nex
+L03 A rank 3 top5 1/1 best_right 0.685 top_wrong 0.724 top=Document.kind=Inscription 0.724 over 5 | written scraps and jottings we found or kept
+L04 B rank 3 top5 1/1 best_right 0.629 top_wrong 0.647 top=Event.kind=Illness 0.647 over 0 | something that happened by itself, like a fire or 
+L05 A rank 10 top5 0/2 best_right 0.586 top_wrong 0.670 top=NPC.tie_kind=Former Lover 0.670 over 3 | who has turned against a former friend
+L06 B rank - top5 -/- best_right - top_wrong 0.630 top=Place.terrain=Tough 0.630 over 0 | places that were destroyed by fire
+L07 A rank - top5 -/- best_right - top_wrong 0.641 top=NPC.tie_kind=Sibling 0.641 over 0 | where is the barge tied up
+L08 B rank 36 top5 0/1 best_right 0.585 top_wrong 0.645 top=NPC.tie_kind=Apprentice 0.645 over 0 | equipment the party carries for a job, such as a t
+L09 A rank 3 top5 1/1 best_right 0.638 top_wrong 0.685 top=Place.kind=Dungeon 0.685 over 2 | a spot worth visiting that is neither a town nor a
+S01 A rank 1 top5 2/3 best_right 0.560 top_wrong 0.540 top=Group.type=Religious 0.560 over 0 | It is evening. You reach the Sunken Chapel, a half
+S02 B rank 1 top5 1/2 best_right 0.582 top_wrong 0.581 top=Group.type=Tribe 0.582 over 0 | At the ford the ferrymen, common river folk, bar y
+S03 A rank 4 top5 1/5 best_right 0.527 top_wrong 0.540 top=Group.type=Pilgrims 0.540 over 0 | Summary so far: the party travelled by night to Ga
+S04 B rank 4 top5 1/4 best_right 0.540 top_wrong 0.555 top=Group.type=Merchants 0.619 over 0 | The trader lays out his wares: a few blades and a 
+S05 A rank 7 top5 0/3 best_right 0.554 top_wrong 0.582 top=Group.type=Pilgrims 0.582 over 0 | Recap: Hollowmere, the stilt-village, burned on th
+S06 B rank 2 top5 1/2 best_right 0.550 top_wrong 0.556 top=NPC.tie_kind=Former Lover 0.556 over 0 | A relic changes hands: the old bell is taken from 
+S07 A rank - top5 -/- best_right - top_wrong 0.643 top=Rule.category=Warden's Guide 0.643 over 0 | Wren, Corvin and Isolde hold 2, 4 and 13 gold. Cor
+S08 B rank 3 top5 1/1 best_right 0.482 top_wrong 0.495 top=Rule.category=Warden's Guide 0.495 over 0 | Old Tam drowned at the Hollowmere ford on 0431-09-
+S09 A rank 1 top5 4/6 best_right 0.599 top_wrong 0.578 top=Group.type=Merchants 0.599 over 0 | A quiet settlement of artisans and merchants; the 
+S10 B rank 1 top5 3/6 best_right 0.584 top_wrong 0.560 top=PC.clothing=Filthy 0.584 over 0 | A towering, scarred sellsword with a gravelly voic
+N01 A rank - top5 -/- best_right - top_wrong 0.586 top=Event.kind=Illness 0.586 over 0 | what is the weather forecast for tomorrow
+N02 B rank - top5 -/- best_right - top_wrong 0.614 top=NPC.tie_kind=Enemy 0.614 over 0 | how many hit points does the troll have
+N03 A rank - top5 -/- best_right - top_wrong 0.638 top=Group.form=Protectorate 0.638 over 0 | the colour of the banner over the gate
+N04 B rank - top5 -/- best_right - top_wrong 0.645 top=PC.vice=Greedy 0.645 over 0 | quarterly revenue of the software division
+N05 A rank - top5 -/- best_right - top_wrong 0.572 top=PC.virtue=Merciful 0.572 over 0 | what did Sister Alda confess
+N06 B rank - top5 -/- best_right - top_wrong 0.549 top=PC.physique=Statuesque 0.549 over 0 | how much gold does Corvin have left
+N07 A rank - top5 -/- best_right - top_wrong 0.596 top=Place.terrain=Easy 0.596 over 0 | a recipe for sourdough bread
+N08 B rank - top5 -/- best_right - top_wrong 0.608 top=Event.kind=Treaty 0.608 over 0 | the date of the muster at Gallow Hill
+N09 A rank - top5 -/- best_right - top_wrong 0.595 top=NPC.tie_kind=Friend 0.595 over 0 | who holds the bell now
+N10 B rank - top5 -/- best_right - top_wrong 0.671 top=PC.clothing=Soiled 0.671 over 1 | perspex sheeting and other plastics
+N11 A rank - top5 -/- best_right - top_wrong 0.613 top=PC.virtue=Gregarious 0.613 over 0 | the wizard's favourite constellation
+N12 B rank - top5 -/- best_right - top_wrong 0.606 top=NPC.tie_kind=Enemy 0.606 over 0 | Hroth the Antlered
+N13 A rank - top5 -/- best_right - top_wrong 0.692 top=Group.form=League 0.692 over 1 | football league standings
+N14 B rank - top5 -/- best_right - top_wrong 0.583 top=PC.face=Chiseled 0.583 over 0 | the knock that opens the night-door
