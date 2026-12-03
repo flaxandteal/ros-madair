@@ -218,3 +218,9 @@ What would count for and against each arm:
    everything else (who said what, rumours, things told in private, counts, reasons, nicknames).
    Nothing else was changed: no scene, check, question, expected answer, budget or limit. The jot
    path was therefore not exercised by a model before the runs, only by hand.
+2. **Grading (after the runs): four grading participants, not one, and of the session's default
+   model.** The sheet (684 answers) was split into four parts of whole questions so that no
+   grader's context was overfull. The instructions they were given are `GRADER.md`. Nothing in
+   the grading rule changed.
+3. **No question, expected answer, scene, check, budget or limit was changed after the first
+   run.** No participant was resumed.

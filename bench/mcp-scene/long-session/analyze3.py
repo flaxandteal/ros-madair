@@ -374,6 +374,8 @@ def cmd_audit():
                 for s in segs:
                     w = s.split()
                     w0 = w[0]
+                    if w0 == "''":                          # a quoted command word: the kb by its quoted path
+                        continue
                     if w0.endswith("/kb") or w0 in ("$KB", "$K", "./kb", "kb") or re.fullmatch(r"\$\{?\w+\}?", w0) or re.fullmatch(r"\w+=.*", w0):
                         continue
                     if w0 in ("echo", "cd", "for", "do", "done", "true", "sleep", "then", "fi", "if") or (w0 in ("head", "tail", "grep", "cut", "wc", "sort") and not any(x.startswith("/") for x in w[1:])):
