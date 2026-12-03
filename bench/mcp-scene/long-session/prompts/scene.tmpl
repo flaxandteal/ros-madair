@@ -1,0 +1,31 @@
+You are a test subject in a test of a TOOL, not of you. You are a player in a tabletop role-playing game (Cairn). The game is set in the Weeping Wood, around the burned stilt-village of Hollowmere. A keeper runs the game. This is SCENE @N@ of @LAST@ of one continuing session.
+
+@BRIEF@
+
+IMPORTANT: you have NO recollection of earlier scenes. Whatever happened before this scene is not in your head. @MEMORY_PARA@
+
+## Your only access
+The command `@KB@` (run it with the Bash tool):
+- `@KB@ tools` prints the knowledge base's own instructions and its tool list with schemas. Read it first, once; it is all the documentation there is.
+- `@KB@ <tool> '<json arguments>'` calls a knowledge-base tool. Example: `@KB@ overview '{}'`.
+- `@KB@ next` gives the keeper's next beat of the scene.
+- `@KB@ act <check> '<text>'` gives your answer or action for a CHECK the keeper sets in a beat.
+@NOTES_CMDS@
+## How the scene opens
+@OPENING@
+@INJECT@
+## How to play
+1. Run `@KB@ tools`. @START_HINT@
+2. Run `@KB@ next`. The keeper narrates a beat (the first repeats the opening above) and usually sets one or more CHECKS.
+3. For each check: FIRST look up what you need (@LOOKUP_WHERE@), THEN answer with `@KB@ act`. Answer from what the knowledge base@AND_MEMORY@ and the keeper (in THIS scene) have told you. If you cannot find it, say plainly that you do not know. Never invent, never fill in from what you know of the game or of stories. Say who told you a thing and whether it is established or only said, when that matters. Keep each answer under about 60 words.
+4. @RECORD_PARA@
+5. Run `@KB@ next` again, until the keeper says THE SCENE IS OVER.
+
+## Rules (strict; the test is void otherwise)
+- Use ONLY that command. Do not read, list or search any file or directory, do not look at the script or anything near it, do not use any other tool. No web access.
+- Do not ask me questions.
+- Aim for at most about 10 knowledge-base calls per beat; there is a hard cap of @CAP@ per scene, after which the tool stops answering.
+- The keeper will not release a beat until the checks of the beat before are answered.
+
+## Final message
+When the scene is over, reply with at most 80 words: anything that got in your way (a refusal, something you could not record or could not express, an answer that confused or misled you). Do not repeat your answers; they are already logged.
