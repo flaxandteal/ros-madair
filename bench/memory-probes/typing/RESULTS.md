@@ -91,8 +91,9 @@ there is no sign same-model pairs are driving the figures.
 About ten to fifteen points at two levels (47% to 61%, 41% to 57%, 55% to
 61%), and nearly nothing more at "any common ancestor". It closes gaps of
 the kind `E5_Event` / `E6_Destruction` / `E7_Activity`, `I4_Proposition_Set`
-/ `E89_Propositional_Object`, `E53_Place` / `E27_Site` (the last only at
-"any ancestor", and wrongly: a Site is not a Place in CRM). It does not close
+/ `E89_Propositional_Object`. It never closes `E53_Place` / `E27_Site`: a
+Site is a physical thing in CRM and shares no ancestor with Place below the
+root. It does not close
 the larger disagreements, which are about what kind of thing the fact is, not
 about how specific to be. In the practical test subsumption adds 14 typings
 in condition 1, 6 in condition 2 and 1 in condition 3.
@@ -137,8 +138,9 @@ Per-fact figures and every core typing as written are in `tables.md`.
   conditions 1 and 2 put `I2_Belief J4_that` at the core, so the query finds
   five or six of six. But the object splits between `I4_Proposition_Set`
   (right) and `E89_Propositional_Object` (a range violation), and from
-  memory two models used CRMinf 0.7 (`I6_Belief_Value`, `J6_adopted`, 31
-  statements), which 1.0 dropped. In condition 3 five of six invented a
+  memory four of the six (both Sonnets, Opus, Fable) used CRMinf 0.7
+  identifiers (`I6_Belief_Value`, `J6_adopted`; 31 statements), which 1.0
+  dropped. In condition 3 five of six invented a
   `Claim` model of class `I2_Belief`, but its core field was `J4_that` for
   four, `J2_concluded_that` for one and `J5_holds_to_be` on the person for
   one. And everything after `J4_that` (who said it, about whom, what it
@@ -194,8 +196,8 @@ not. The three facts where the rule moves the result most:
 
 | condition, fact | core rule | any-overlap | Jaccard | why |
 |---|---|---|---|---|
-| 3, F18 Old Tam drowned | 20% | 100% | 39% | All six made an Event with date, place, participants: the same fields. They marked different ones as core (date 3, participants 1, description 1, a new death property 1). Under the core rule this is disagreement; in a store it is not. |
-| 1, F20 the inscription | 20% | 100% | 33% | All six have `E22 P128_carries E34_Inscription`. Four made the content the core, but two wrote the text itself where the literal kind belongs, so their cores match nobody. A formatting defect scored as disagreement. |
+| 3, F18 Old Tam drowned | 20% | 100% | 39% | All six made an Event and set `Event.date` and `Event.place` (four also `Event.participants`). They marked different ones as core (date 3, participants 1, description 1, a new death property 1). Under the core rule this is disagreement; in a store it is not. |
+| 1, F20 the inscription | 20% | 100% | 33% | All six have `E22 P128_carries E34_Inscription`. Four made the inscription's content the core, but one of them wrote the text itself where the literal kind belongs, so it matches nobody; the other two chose the carrying triple and a belief. Partly a formatting defect, partly a different choice of core. |
 | 1, F17 Nettle hired | 20% | 93% | 14% | 3 to 14 statements per participant. Nearly every pair shares some triple (a name, a payment), which is all any-overlap asks; the hire itself is typed four ways. Here the generous rule flatters. |
 
 So the core rule understates agreement where a fact is an event with several
