@@ -1140,30 +1140,57 @@ impl DuckReader {
         let mut summaries: Vec<Option<String>> = Vec::new();
         // Per layer (ALL of them, in order), its labels file(s) — empty = none.
         let mut labels: Vec<Vec<String>> = Vec::new();
+        // The models the stack's tiers exclude, and from every layer's entry
+        // rows as held the link cut's targets and whether any record is filed
+        // under both an excluded model and one the caller reads (`layers`, "A
+        // record filed under two models"; `None` = no source below changes). A
+        // remote layer is a head: its files are one per model.
+        let excluded_nodegroups = tier_exclusions(heads.iter().map(|h| &h.manifest));
+        layers::register_tier(
+            &conn,
+            &layers::excluded_models_of(heads.iter().map(|h| &h.manifest)),
+            &excluded_nodegroups,
+        )?;
+        let entries_as_held: Vec<(usize, String)> = heads
+            .iter()
+            .enumerate()
+            .filter_map(|(i, head)| {
+                let s = layer_stores(&head.base, &head.manifest);
+                (!s.resources.is_empty()).then(|| (i, url_src(&s.resources, false)))
+            })
+            .collect();
+        let filing = layers::register_split(&conn, &entries_as_held)?;
+        let src = |rank: usize, urls: &[String], prefix: &str, hive: bool| -> String {
+            let key = if prefix.contains("edges_") { "src_resource" } else { "resource_id" };
+            filing
+                .as_ref()
+                .and_then(|cut| cut.source(&conn, rank, urls, prefix, key, &|u: &[String]| url_src(u, hive)))
+                .unwrap_or_else(|| url_src(urls, hive))
+        };
         for (i, head) in heads.iter().enumerate() {
             let s = layer_stores(&head.base, &head.manifest);
             summaries.push(s.summary.clone());
             labels.push(s.labels.clone());
             if !s.tiles.is_empty() {
-                tiles.push((i, url_src(&s.tiles, true)));
+                tiles.push((i, src(i, &s.tiles, "tiles_", true)));
             }
             if !s.edges.is_empty() {
-                edges.push((i, url_src(&s.edges, false)));
+                edges.push((i, src(i, &s.edges, "edges_", false)));
             }
             if !s.redges.is_empty() {
-                redges.push((i, url_src(&s.redges, false)));
+                redges.push((i, src(i, &s.redges, "redges_", false)));
             }
             if !s.concepts.is_empty() {
-                concepts.push((i, url_src(&s.concepts, false)));
+                concepts.push((i, src(i, &s.concepts, "concepts_", false)));
             }
             if !s.ordered.is_empty() {
-                ordered.push((i, url_src(&s.ordered, false)));
+                ordered.push((i, src(i, &s.ordered, "ordered_", false)));
             }
             if !s.grid.is_empty() {
-                grid.push((i, url_src(&s.grid, false)));
+                grid.push((i, src(i, &s.grid, "grid_", false)));
             }
             if !s.resources.is_empty() {
-                resources.push((i, url_src(&s.resources, false)));
+                resources.push((i, src(i, &s.resources, "resources_", false)));
             }
             if !s.catalog.is_empty() {
                 catalog.push((i, url_src(&s.catalog, false)));
@@ -1232,23 +1259,30 @@ impl DuckReader {
             ))?;
         }
 
-        let excluded_nodegroups = tier_exclusions(heads.iter().map(|h| &h.manifest));
-        layers::register_tier(
-            &conn,
-            &layers::excluded_models_of(heads.iter().map(|h| &h.manifest)),
-            &excluded_nodegroups,
-        )?;
         layers::register_layers(&conn, &tiles, &resources)?;
-        let link_cut = layers::register_link_cut(&conn, has_resources)?;
+        let link_cut = layers::register_link_cut(&conn)?;
         let summary = summary::LayerSummaries::load(&conn, &summaries)?;
         let text = text::TextState::register(
             &conn,
             &heads
                 .iter()
-                .map(|h| text::LayerText::remote(&h.base, &h.manifest))
+                .enumerate()
+                .map(|(i, h)| {
+                    let layer = text::LayerText::remote(&h.base, &h.manifest);
+                    match &filing {
+                        Some(_) => layer.shadowing_by(
+                            tiles.iter().find(|(r, _)| *r == i).map(|(_, s)| s.clone()),
+                            resources.iter().find(|(r, _)| *r == i).map(|(_, s)| s.clone()),
+                        ),
+                        None => layer,
+                    }
+                })
                 .collect::<Vec<_>>(),
             &excluded_nodegroups,
         )?;
+        if let Some(cut) = &filing {
+            cut.cut_text(&conn)?;
+        }
         Ok(Self {
             conn,
             has_catalog,
@@ -1275,7 +1309,8 @@ impl DuckReader {
                     .iter()
                     .enumerate()
                     .map(|(i, h)| facet::EntryLayerSource {
-                        entry_table: resources
+                        // As held: the manifest counts those rows.
+                        entry_table: entries_as_held
                             .iter()
                             .find(|(rank, _)| *rank == i)
                             .map(|(_, src)| src.clone()),
@@ -1946,6 +1981,46 @@ impl DuckReader {
             )
             .unwrap_or(false);
 
+        // The stack's own bookkeeping (`layers`), first the models its tiers
+        // exclude: before the summaries load, and before the sources are listed.
+        layers::register_tier(
+            &conn,
+            &layers::local_excluded_models(&layer_trust, slices.values()),
+            &excluded_nodegroups,
+        )?;
+        // Every layer's entry rows as the layer holds them. From them: the
+        // targets of the link cut, and whether any record is filed under both
+        // an excluded model and one the caller reads (`layers`, "A record filed
+        // under two models"). `None` for every stack whose layers agree on each
+        // record's model: the sources below are then the plain globs.
+        let entries_as_held = layers_with(&conn, dirs, "resources_*.parquet");
+        let filing = layers::register_split(&conn, &entries_as_held)?;
+        if let Some(cut) = &filing {
+            // A layer whose entry rows are not in one file per model (a slice).
+            for (rank, dir) in dirs.iter().enumerate() {
+                let other: Vec<String> = glob_files(&conn, &format!("{}/resources_*.parquet", dir.display()))
+                    .into_iter()
+                    .filter(|f| !layers::filed_under(f, "resources_", cut.models()))
+                    .collect();
+                if !other.is_empty() {
+                    cut.register_residual(&conn, rank, &file_src(&other))?;
+                }
+            }
+        }
+        let layers_with = |conn: &Connection, dirs: &[&Path], pattern: &str| {
+            let plain = layers_with(conn, dirs, pattern);
+            let Some(cut) = &filing else { return plain };
+            // Only the per-model stores are filed by model.
+            let Some(prefix) = pattern.strip_suffix("*.parquet") else { return plain };
+            let key = if prefix.contains("edges_") { "src_resource" } else { "resource_id" };
+            plain
+                .into_iter()
+                .map(|(rank, src)| {
+                    let files = glob_files(conn, &format!("{}/{}", dirs[rank].display(), pattern));
+                    (rank, cut.source(conn, rank, &files, prefix, key, &file_src).unwrap_or(src))
+                })
+                .collect::<Vec<_>>()
+        };
         // Tiles (required): topmost tile per (resource_id, nodegroup_id).
         let tile_layers = layers_with(&conn, dirs, "tiles_*.parquet");
         if tile_layers.is_empty() {
@@ -2063,17 +2138,12 @@ impl DuckReader {
             ))?;
         }
 
-        // The stack's own bookkeeping (`layers`): the models its tiers exclude, each
-        // layer's tile keys, every layer's entry rows. Before the summaries load.
-        layers::register_tier(
-            &conn,
-            &layers::local_excluded_models(&layer_trust, slices.values()),
-            &excluded_nodegroups,
-        )?;
+        // The stack's own bookkeeping (`layers`): each layer's tile keys, every
+        // layer's entry rows. Before the summaries load.
         layers::register_layers(&conn, &tile_layers, &resource_layers)?;
         // The link cut of a tiered stack: before the summaries load and before
         // anything reads the edge views.
-        let link_cut = layers::register_link_cut(&conn, has_resources)?;
+        let link_cut = layers::register_link_cut(&conn)?;
         // Relationship summaries: one per layer, concatenated with the layer index
         // (never merged). Loaded AFTER the verify gate above, so a signed layer's
         // summary is only ever read once its bytes have been checked against the
@@ -2089,10 +2159,24 @@ impl DuckReader {
             &dirs
                 .iter()
                 .zip(&layer_compose)
-                .map(|(d, c)| text::LayerText::local(&conn, d).composing(c.clone()))
+                .enumerate()
+                .map(|(rank, (d, c))| {
+                    let layer = text::LayerText::local(&conn, d).composing(c.clone());
+                    // A stack cut by filing shadows by the sources it composes.
+                    match &filing {
+                        Some(_) => layer.shadowing_by(
+                            tile_layers.iter().find(|(r, _)| *r == rank).map(|(_, s)| s.clone()),
+                            resource_layers.iter().find(|(r, _)| *r == rank).map(|(_, s)| s.clone()),
+                        ),
+                        None => layer,
+                    }
+                })
                 .collect::<Vec<_>>(),
             &excluded_nodegroups,
         )?;
+        if let Some(cut) = &filing {
+            cut.cut_text(&conn)?;
+        }
         Ok(Self {
             conn,
             has_catalog,
@@ -2115,7 +2199,8 @@ impl DuckReader {
             text,
             layer_trust,
             entry_universe: {
-                for (rank, src) in &resource_layers {
+                // Each layer's entry table AS HELD: its manifest counts those rows.
+                for (rank, src) in &entries_as_held {
                     entry_layers[*rank].entry_table = Some(src.clone());
                 }
                 for (rank, layer) in entry_layers.iter_mut().enumerate() {
@@ -3610,6 +3695,25 @@ fn layers_with(conn: &Connection, dirs: &[&Path], pattern: &str) -> Vec<(usize, 
             (n > 0).then_some((i, local_src(&glob)))
         })
         .collect()
+}
+
+/// The files a glob matches, sorted.
+fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
+    conn.prepare(&format!("SELECT file FROM glob('{}') ORDER BY file", sql_lit(glob)))
+        .and_then(|mut stmt| {
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A `read_parquet([...])` table-source over an explicit list of LOCAL files
+/// (a layer's files of one store, less some of them).
+fn file_src(files: &[String]) -> String {
+    format!(
+        "read_parquet([{}], union_by_name=true)",
+        files.iter().map(|f| format!("'{}'", sql_lit(f))).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// The composition stack of a reader: each layer's declaration (`compose`, in

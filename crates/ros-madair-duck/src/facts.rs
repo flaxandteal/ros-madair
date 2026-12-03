@@ -19,7 +19,10 @@
 //! record of a model one excludes, is not returned: a note, a time or a reason
 //! on a withheld value is withheld with it. That holds for retracted rows
 //! too (a retracted row whose model cannot be told is not returned), and a
-//! live fact's reason is withheld when what it replaced is.
+//! live fact's reason is withheld when what it replaced is. A live fact's
+//! model is the one its layer filed its TILE under (the tile's file), so a
+//! layer that files one record under two models has each fact judged by its
+//! own (`crate::layers`, "A record filed under two models").
 //!
 //! The file is read only when the layer's judged manifest lists it, after the
 //! open's verify gate like every other store: a store altered after the head
@@ -136,14 +139,19 @@ impl DuckReader {
         let mut tile_sources: Vec<String> = Vec::new();
         for pattern in ["tiles_*.parquet", "tiles_*/*/*.parquet"] {
             if has(pattern) {
+                // `filename`: the model the layer FILED the tile under is the
+                // `<graph id>` of its file (`tiles_<graph id>.parquet`, or the
+                // partition directory `tiles_<graph id>/`).
                 tile_sources.push(format!(
-                    "SELECT resource_id, tileid, data FROM read_parquet('{}/{pattern}', union_by_name = true)",
+                    "SELECT resource_id, tileid, data, \
+                            regexp_extract(filename, 'tiles_([0-9a-fA-F-]{{36}})', 1) AS filed \
+                     FROM read_parquet('{}/{pattern}', union_by_name = true, filename = true)",
                     sql_lit(&files.dir)
                 ));
             }
         }
         let tiles = if tile_sources.is_empty() {
-            "SELECT NULL::VARCHAR AS resource_id, NULL::VARCHAR AS tileid, NULL::VARCHAR AS data WHERE false".to_string()
+            "SELECT NULL::VARCHAR AS resource_id, NULL::VARCHAR AS tileid, NULL::VARCHAR AS data, NULL::VARCHAR AS filed WHERE false".to_string()
         } else {
             tile_sources.join(" UNION ALL ")
         };
@@ -165,12 +173,21 @@ impl DuckReader {
                 if columns.iter().any(|have| have == c) { format!("f.{c}") } else { format!("NULL::{kind}") }
             })
             .collect();
+        // A live fact's model is the one its LAYER FILED ITS TILE under (the
+        // tile's file), where that can be told; else the layer's entry row for
+        // the record. They are the same model unless the layer files the record
+        // under two (`layers`, "A record filed under two models"): then the
+        // entry table has two rows for it, and a fact goes with the row of its
+        // own tile's model, not with both.
         let sql = format!(
-            "SELECT f.resource_id, e.graph_id, f.tile_id, f.nodegroup_id, t.data, f.remembered_at, f.note, f.new_record, f.stands_in, \
+            "SELECT f.resource_id, coalesce(nullif(t.filed, ''), e.graph_id) AS graph_id, f.tile_id, f.nodegroup_id, t.data, \
+                    f.remembered_at, f.note, f.new_record, f.stands_in, \
                     {} AS because, {} AS retracted_at, {} AS replaced_by, {} AS row_graph, {} AS was, {} AS seq \
              FROM read_parquet('{}') f \
              LEFT JOIN ({tiles}) t ON t.resource_id = f.resource_id AND t.tileid = f.tile_id \
              LEFT JOIN ({entries}) e ON e.resource_id = f.resource_id \
+             WHERE t.filed IS NULL OR t.filed = '' OR e.graph_id IS NULL OR e.graph_id = t.filed \
+                OR NOT EXISTS (SELECT 1 FROM ({entries}) x WHERE x.resource_id = f.resource_id AND x.graph_id = t.filed) \
              ORDER BY seq NULLS FIRST, retracted_at, f.resource_id, f.tile_id",
             added[0],
             added[1],
