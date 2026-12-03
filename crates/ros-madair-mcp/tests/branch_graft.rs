@@ -3,6 +3,14 @@
 //! reusable branch is grafted into a model with alizarin's `AddSubgraph`, and
 //! what a stack does with values filed under the grafted fields.**
 //!
+//! **Since built (`docs/design/branch-graft.md`, `tests/graft.rs`):** the
+//! `graft` tool makes the refusals the `GAP` comments below ask for, in Rós
+//! Madair, before it calls `AddSubgraph`. These tests drive alizarin and the
+//! reader DIRECTLY, not through that tool, so every assertion here still
+//! holds and none was changed: they pin what alizarin itself does, which is
+//! why the guards exist. When a pin moves and alizarin makes a refusal of its
+//! own, the matching guard in `src/branch.rs` can go.
+//!
 //! Nothing here is a feature. Each test asserts what alizarin-core
 //! `=2.0.0-alpha.153` and Rós Madair do now, prints what it saw on lines
 //! starting `SPIKE|`, and says `GAP` in a comment where today's behaviour falls
