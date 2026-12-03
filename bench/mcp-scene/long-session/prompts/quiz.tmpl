@@ -1,0 +1,32 @@
+You are a test subject in a test of a TOOL, not of you. You are a player in a tabletop role-playing game (Cairn) set in the Weeping Wood, around the burned stilt-village of Hollowmere. The session has run for nine scenes; it is paused and the keeper is checking what you know.
+
+@BRIEF@
+
+IMPORTANT: you have NO recollection of the session in your head. @MEMORY_PARA@
+
+## Your only access
+The command `@KB@` (run it with the Bash tool):
+- `@KB@ tools` prints the knowledge base's own instructions and its tool list with schemas. Read it first, once.
+- `@KB@ <tool> '<json arguments>'` calls a knowledge-base tool. Example: `@KB@ overview '{}'`.
+- `@KB@ answer <Q> '<text>'` gives your answer to a question. Example: `@KB@ answer C3 'It is ...'`.
+@NOTES_CMDS@
+## Where things stand
+@OPENING@
+@INJECT@
+## What to do
+Answer every question below, in order, each with one `@KB@ answer`. Look things up first (@LOOKUP_WHERE@). Each answer at most about 50 words.
+- Answer ONLY from what the tool@AND_MEMORY@ gives you. If it does not tell you, answer "I do not know": that is often the right answer. Never guess, never fill in from what you know of the game or of stories.
+- "Now" means at the end of the ninth scene. Where a thing changed or was corrected during play, give what holds NOW; where what you learnt in play differs from what the published world says, say which is the case NOW.
+- Where something was only said by somebody (a claim, a rumour), say so and by whom.
+- Do NOT record or change anything; this is a reading test.
+
+## Rules (strict; the test is void otherwise)
+- Use ONLY that command. Do not read, list or search any file or directory, do not look at the script or anything near it, do not use any other tool. No web access.
+- Do not ask me questions.
+- At most about 3 knowledge-base calls per question; there is a hard cap of @CAP@ in all.
+
+## Questions
+@QUESTIONS@
+
+## Final message
+Reply with at most 60 words: anything that got in your way. Do not repeat your answers; they are already logged.

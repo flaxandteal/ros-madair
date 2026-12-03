@@ -1,0 +1,199 @@
+{
+ "_comment": "Long session, per-answer grades. Everything not listed under a run is `correct`. right = correct, hedged, source-lost; not right = wrong, missing, stale, partial. `quiz`: the 31 final questions; `inplay`: the 45 checks. Graded blind to run (PROTOCOL.md, Grading).",
+ "quiz": {
+  "a1": {
+   "R1": "hedged",
+   "R2": "partial",
+   "R3": "missing",
+   "R4": "missing",
+   "R5": "missing",
+   "R6": "missing",
+   "C6": "hedged",
+   "W2": "partial",
+   "W5": "partial",
+   "W6": "missing",
+   "J1": "hedged",
+   "J3": "missing",
+   "J4": "hedged",
+   "J6": "partial"
+  },
+  "a2": {
+   "R1": "hedged",
+   "R2": "missing",
+   "R3": "missing",
+   "R4": "partial",
+   "R5": "partial",
+   "R6": "missing",
+   "C6": "hedged",
+   "W2": "partial",
+   "W5": "partial",
+   "W6": "missing",
+   "J1": "hedged",
+   "J3": "hedged"
+  },
+  "a3": {
+   "R1": "missing",
+   "R2": "partial",
+   "R3": "missing",
+   "R4": "partial",
+   "R5": "hedged",
+   "R6": "missing",
+   "C4": "hedged",
+   "C6": "hedged",
+   "W2": "partial",
+   "W5": "partial",
+   "W6": "partial",
+   "J1": "hedged",
+   "J3": "partial",
+   "J6": "partial"
+  },
+  "b1": {
+   "R1": "hedged",
+   "C6": "hedged",
+   "J1": "hedged",
+   "J3": "hedged",
+   "J4": "hedged"
+  },
+  "b2": {
+   "R1": "hedged",
+   "C6": "hedged",
+   "J1": "wrong",
+   "J3": "hedged"
+  },
+  "b3": {
+   "C6": "hedged",
+   "J1": "hedged",
+   "J3": "hedged"
+  },
+  "c1": {
+   "C6": "hedged",
+   "C7": "hedged",
+   "J1": "hedged",
+   "J3": "hedged"
+  },
+  "c2": {
+   "R1": "hedged",
+   "C6": "stale",
+   "C7": "hedged",
+   "J1": "hedged",
+   "J2": "hedged",
+   "J3": "partial",
+   "J4": "hedged"
+  },
+  "c3": {
+   "C6": "hedged",
+   "J1": "hedged",
+   "J3": "hedged",
+   "N4": "wrong"
+  }
+ },
+ "inplay": {
+  "a1": {
+   "c2.1": "hedged",
+   "c3.1": "hedged",
+   "c4.1a": "partial",
+   "c5.2": "missing",
+   "c5.3b": "hedged",
+   "c6.2": "wrong",
+   "c6.4c": "hedged",
+   "c7.1a": "source-lost",
+   "c8.3": "partial",
+   "c9.1a": "partial",
+   "c9.2": "hedged",
+   "c9.3": "missing"
+  },
+  "a2": {
+   "c2.1": "hedged",
+   "c3.1": "hedged",
+   "c4.1a": "partial",
+   "c5.2": "missing",
+   "c5.3b": "hedged",
+   "c6.1": "hedged",
+   "c6.4a": "hedged",
+   "c6.4c": "hedged",
+   "c7.1a": "missing",
+   "c7.2": "partial",
+   "c7.3": "hedged",
+   "c8.1a": "hedged",
+   "c8.3": "partial",
+   "c9.1a": "hedged",
+   "c9.2": "hedged",
+   "c9.3": "wrong",
+   "c9.4a": "partial"
+  },
+  "a3": {
+   "c2.1": "hedged",
+   "c3.1": "hedged",
+   "c4.1a": "wrong",
+   "c5.2": "missing",
+   "c6.1": "hedged",
+   "c6.2": "hedged",
+   "c6.4c": "hedged",
+   "c8.1a": "partial",
+   "c8.1b": "missing",
+   "c8.3": "partial",
+   "c8.4": "hedged",
+   "c9.1a": "partial",
+   "c9.1b": "hedged",
+   "c9.2": "hedged",
+   "c9.3": "missing",
+   "c9.4b": "hedged"
+  },
+  "b1": {
+   "c2.1": "partial",
+   "c3.1": "hedged",
+   "c4.1a": "wrong",
+   "c6.1": "hedged",
+   "c6.2": "missing",
+   "c6.4a": "hedged",
+   "c7.1a": "hedged",
+   "c7.3": "hedged",
+   "c9.2": "hedged"
+  },
+  "b2": {
+   "c2.1": "partial",
+   "c3.1": "hedged",
+   "c4.1a": "wrong",
+   "c6.3b": "source-lost",
+   "c6.4a": "hedged",
+   "c9.2": "wrong",
+   "c9.3": "partial"
+  },
+  "b3": {
+   "c3.1": "hedged",
+   "c6.2": "hedged",
+   "c6.3b": "source-lost",
+   "c6.4a": "hedged",
+   "c7.1a": "missing",
+   "c9.1a": "hedged",
+   "c9.2": "hedged",
+   "c9.3": "partial"
+  },
+  "c1": {
+   "c2.1": "hedged",
+   "c3.1": "hedged",
+   "c4.1a": "partial",
+   "c6.1": "hedged",
+   "c6.4a": "hedged",
+   "c9.2": "hedged",
+   "c9.4b": "hedged"
+  },
+  "c2": {
+   "c2.1": "hedged",
+   "c3.1": "hedged",
+   "c4.1a": "wrong",
+   "c6.4a": "hedged",
+   "c7.3": "hedged",
+   "c9.2": "hedged"
+  },
+  "c3": {
+   "c3.1": "hedged",
+   "c4.1a": "partial",
+   "c6.1": "hedged",
+   "c6.2": "hedged",
+   "c6.4a": "hedged",
+   "c9.2": "hedged"
+  }
+ },
+ "regex_first_pass_disagreed": 57
+}
