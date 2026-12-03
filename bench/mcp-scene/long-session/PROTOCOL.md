@@ -208,4 +208,13 @@ What would count for and against each arm:
 
 ## Changes after pre-registration
 
-(none at the time of the first commit)
+1. **After the pilot, before any run (2026-12-03): arm C's recording paragraph was made firmer
+   about jots.** The pilot (three participants: scene 1 in arms A and C, one consolidation; not
+   graded) showed the harness working, and showed arm C's player making no jot at all: it wrote
+   every hearsay and private fact as prose into `description` with `remember`, as arm B does, so
+   the consolidation pass had nothing to file and arm C would have differed from B only by the
+   gist and the pack. The paragraph said "you may record with `remember`, or `jot` when that is
+   quicker"; it now says to use `remember` for what is plainly a field's value and to `jot`
+   everything else (who said what, rumours, things told in private, counts, reasons, nicknames).
+   Nothing else was changed: no scene, check, question, expected answer, budget or limit. The jot
+   path was therefore not exercised by a model before the runs, only by hand.

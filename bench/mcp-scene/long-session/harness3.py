@@ -173,8 +173,12 @@ PARAS = {
                          "knowledge base.\n",
               START_HINT="Then look at what you have recorded so far (the tool list says how).",
               LOOKUP_WHERE="in the knowledge base, which includes what you recorded earlier", AND_MEMORY=" (with your own records in it)",
-              RECORD_PARA=RM_RECORD + " You may record with `remember`, or `jot` when that is quicker or when you do not know "
-                                      "which field fits; either way, leave nothing that matters unrecorded."),
+              RECORD_PARA=RM_RECORD + " Use `remember` for what is plainly a value of a field (a date, a sum, a hex, who holds a "
+                                      "thing, where someone lives, which group). For everything else (who said what and how "
+                                      "sure it is, a rumour, a thing told to you alone, a count, a reason, a nickname) `jot` "
+                                      "it against the record it is about: that is quicker than writing prose into a "
+                                      "description, and the filing pass will place it. Either way, leave nothing that "
+                                      "matters unrecorded."),
 }
 QUIZ_PARAS = {
     "A": dict(MEMORY_PARA="Your only memory is the plain notes file you kept during play (printed below), plus a READ-ONLY "
