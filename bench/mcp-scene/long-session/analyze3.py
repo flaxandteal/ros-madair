@@ -24,6 +24,7 @@ import harness3 as H
 OUT = H.OUT
 RUNS = [r for _, r in H.RUNS]
 ARM = {r: a for a, r in H.RUNS}
+GRADES = os.environ.get("RM_LONG_GRADES", "grades3.json")     # second run: grades-2.json
 RIGHT = ("correct", "hedged", "source-lost")
 NOT_RIGHT = ("wrong", "missing", "stale", "partial")
 GRADED_KINDS = ("memory", "join", "unknown", "rule+memory")
@@ -152,12 +153,12 @@ def cmd_final(path):
             out["regex_first_pass_disagreed"] += 1
         if gr != "correct":
             out["quiz" if k["kind"] == "quiz" else "inplay"][k["run"]][k["q"]] = gr
-    json.dump(out, open(os.path.join(HERE, "grades3.json"), "w"), indent=1)
-    print("grades3.json written")
+    json.dump(out, open(os.path.join(HERE, GRADES), "w"), indent=1)
+    print(GRADES, "written")
 
 
 def grades():
-    return json.load(open(os.path.join(HERE, "grades3.json")))
+    return json.load(open(os.path.join(HERE, GRADES)))
 
 
 def rng(v):
@@ -243,7 +244,7 @@ def cmd_collect(src):
     rows = []
     for p in sorted(glob.glob(os.path.join(src, "*.jsonl")), key=os.path.getmtime):
         _, models, first = usage_of(p)
-        m = re.search(r"long-session/(pilot-)?runs/([abc]\d)/(quiz/)?kb brief", first)
+        m = re.search(re.escape(os.path.basename(OUT)) + r"/(pilot-)?runs/([abc]\d)/(quiz/)?kb brief", first)
         if not m:
             continue
         if m.group(1):

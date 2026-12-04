@@ -19,8 +19,9 @@ is started by hand with the one line each command prints.
   harness3.py quiz          the final quiz on the snapshot after the last scene
   harness3.py docs          write KEEPER_SCRIPT-3.md and LEDGER-3.md beside this file
 
-Paths: RM_BENCH_DATA (default: ../rm-bench-data beside the repository). The server binary is
-RM_SESSION_BIN, else `long-session/bin/ros-madair-mcp` (a copy of the `--features vectors` build).
+Paths: RM_BENCH_DATA (default: ../rm-bench-data beside the repository). The run's directory under
+it is RM_LONG_OUT (default `long-session`; the second run: `long-session-2`). The server binary is
+RM_SESSION_BIN, else `<run directory>/bin/ros-madair-mcp` (a copy of the `--features vectors` build).
 """
 import sys, os, json, re, glob, shutil, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +32,7 @@ S = X.S
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 DATA = os.environ.get("RM_BENCH_DATA", os.path.abspath(os.path.join(REPO, "..", "rm-bench-data")))
 BASE = os.path.join(DATA, "cairn-session")                 # heads, graphs, keys of the first run (read only)
-OUT = os.path.join(DATA, "long-session")
+OUT = os.path.join(DATA, os.environ.get("RM_LONG_OUT", "long-session"))   # second run: long-session-2
 MODEL = os.path.join(DATA, "term-vectors", "model", "bge-small-en-v1.5")
 BIN = os.environ.get("RM_SESSION_BIN", os.path.join(OUT, "bin", "ros-madair-mcp"))
 PLAYER = X.PLAYER
