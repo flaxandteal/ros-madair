@@ -7,7 +7,9 @@
 //! concept, a link, a nested field, a value moved from an old field); every
 //! refusal; replay at the next start, and its refusals; two layers that graft
 //! independently and read as one field; what a reader without the grafted
-//! graphs is told; and that a tier holds.
+//! graphs is told; that a tier holds; literal classes (the CIDOC CRM
+//! primitives, and an ontology's own); and the check of the base's own models
+//! against the ontology at start.
 //!
 //! Run: `cargo test -j2 --release -p ros-madair-mcp --test graft -- --nocapture`
 
@@ -160,9 +162,18 @@ struct Setup<'a> {
 }
 
 fn open(setup: &Setup) -> Result<Session, String> {
+    open_with(setup, true)
+}
+
+/// `crm_primitives` false: as `--crm-primitives off`.
+fn open_with(setup: &Setup, crm_primitives: bool) -> Result<Session, String> {
     let mut s = Session::open(&Config { layers: setup.layers.clone(), graphs: setup.graphs.clone(), policy: TrustPolicy::permissive(), languages: vec![], expansion: Default::default() })?;
     if let Some((lib, ont)) = setup.library {
-        s.attach_branches(lib, &[ont.to_path_buf()])?;
+        if crm_primitives {
+            s.attach_branches(lib, &[ont.to_path_buf()])?;
+        } else {
+            s.attach_branches_with(lib, &[ont.to_path_buf()], false)?;
+        }
     }
     if let Some(dir) = setup.memory {
         s.attach_memory_named(dir, None, dir.file_name().and_then(|n| n.to_str()).map(|n| n.split('-').nth(4).unwrap_or(n)))?;
@@ -784,7 +795,9 @@ fn two_layers_that_graft_independently_read_as_one_field() {
 // 6. The tier.
 // ---------------------------------------------------------------------------
 
-/// The scene world's ontology, as far as the branch needs it.
+/// The scene world's ontology: the classes its models use (the base's own
+/// models are checked against the ontology at start) and the properties the
+/// branch needs. The world's edges carry no property.
 const CRM_ONT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
          xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xml:base="http://www.cidoc-crm.org/cidoc-crm/">
@@ -792,6 +805,11 @@ const CRM_ONT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <rdfs:Class rdf:about="E53_Place"/>
   <rdfs:Class rdf:about="E13_Attribute_Assignment"/>
   <rdfs:Class rdf:about="E62_String"/>
+  <rdfs:Class rdf:about="E5_Event"/>
+  <rdfs:Class rdf:about="E29_Design_or_Procedure"/>
+  <rdfs:Class rdf:about="E52_Time-Span"/>
+  <rdfs:Class rdf:about="E55_Type"/>
+  <rdfs:Class rdf:about="E74_Group"/>
   <rdf:Property rdf:about="P140i_was_attributed_by">
     <rdfs:domain rdf:resource="E21_Person"/><rdfs:range rdf:resource="E13_Attribute_Assignment"/>
   </rdf:Property>
@@ -910,16 +928,356 @@ fn graft_over_the_protocol() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. The real Cairn models and the real CIDOC CRM (read only; not in the repo).
+// 8. Literal classes, and the base's own models against the ontology.
 // ---------------------------------------------------------------------------
 
-/// One graft against cairn-world's own NPC and Place models, validated with
-/// the CIDOC CRM 7.1.3 RDFS cairn-world ships. Nothing of cairn-world is
+const E62: &str = "http://www.cidoc-crm.org/cidoc-crm/E62_String";
+
+/// The published CIDOC CRM RDFS in miniature: no primitive value class is
+/// declared, and `P3_has_note` ranges over `rdfs:Literal`.
+const CRM_AS_PUBLISHED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xml:base="http://www.cidoc-crm.org/cidoc-crm/">
+  <rdfs:Class rdf:about="E1_CRM_Entity"/>
+  <rdfs:Class rdf:about="E21_Person"><rdfs:subClassOf rdf:resource="E1_CRM_Entity"/></rdfs:Class>
+  <rdfs:Class rdf:about="E53_Place"><rdfs:subClassOf rdf:resource="E1_CRM_Entity"/></rdfs:Class>
+  <rdfs:Class rdf:about="E55_Type"><rdfs:subClassOf rdf:resource="E1_CRM_Entity"/></rdfs:Class>
+  <rdfs:Class rdf:about="E73_Information_Object"><rdfs:subClassOf rdf:resource="E1_CRM_Entity"/></rdfs:Class>
+  <rdf:Property rdf:about="P3_has_note">
+    <rdfs:domain rdf:resource="E1_CRM_Entity"/><rdfs:range rdf:resource="http://www.w3.org/2000/01/rdf-schema#Literal"/>
+  </rdf:Property>
+  <rdf:Property rdf:about="P2_has_type">
+    <rdfs:domain rdf:resource="E1_CRM_Entity"/><rdfs:range rdf:resource="E55_Type"/>
+  </rdf:Property>
+  <rdf:Property rdf:about="P129i_is_subject_of">
+    <rdfs:domain rdf:resource="E1_CRM_Entity"/><rdfs:range rdf:resource="E73_Information_Object"/>
+  </rdf:Property>
+</rdf:RDF>"#;
+
+/// The structured world's models as CRM classes: NPC an E21_Person, Place an E53_Place.
+fn crm_graphs(tag: &str) -> PathBuf {
+    let crm = |l: &str| format!("{}{l}", fixture::CRM);
+    classed_graphs(tag, &|id, g| {
+        let class = json!([crm(if id == G_NPC { "E21_Person" } else { "E53_Place" })]);
+        g["root"]["ontologyclass"] = class.clone();
+        for n in g["nodes"].as_array_mut().unwrap() {
+            if n["ontologyclass"].is_array() {
+                n["ontologyclass"] = class.clone();
+            }
+        }
+    })
+}
+
+fn not_offered<'a>(s: &'a Session, file: &str) -> &'a str {
+    let library = s.branches.as_ref().unwrap();
+    library.rejected.iter().find(|r| r.file == file).map(|r| r.why.as_str()).unwrap_or_else(|| panic!("{file} is offered; rejected: {:?}", library.rejected))
+}
+
+#[test]
+fn a_crm_primitive_is_valid_exactly_where_the_property_takes_a_literal() {
+    let crm = |l: &str| format!("{}{l}", fixture::CRM);
+    let branch = |name: &str, fields: Vec<Value>| {
+        let mut m = vec![json!({"CreateGraph": {"name": name, "is_resource": false, "root_alias": name.to_lowercase(), "root_ontology_class": crm("E73_Information_Object")}})];
+        m.extend(fields);
+        create(m)
+    };
+    // As the Cairn models type a text field: an E62_String by P3_has_note.
+    let note = branch("Note", vec![add(None, "note_text", "string", "1", Some(E62), &crm("P3_has_note"), json!(null))]);
+    // P3_has_note takes a literal: a person is none.
+    let person = branch("Whose", vec![add(None, "pn_who", "string", "1", Some(&crm("E21_Person")), &crm("P3_has_note"), json!(null))]);
+    // P2_has_type takes an E55_Type: a string is none.
+    let typed = branch("Typed", vec![add(None, "typed_as", "string", "1", Some(E62), &crm("P2_has_type"), json!(null))]);
+    // A literal has no properties of its own.
+    let deep = branch("Deep", vec![
+        add(None, "deep_text", "semantic", "1", Some(E62), &crm("P3_has_note"), json!(null)),
+        add(Some("deep_text"), "deep_more", "string", "1", Some(E62), &crm("P3_has_note"), json!(null)),
+    ]);
+    let (lib, ont) = library("literal", CRM_AS_PUBLISHED, &[("note.json", note), ("person.json", person), ("typed.json", typed), ("deep.json", deep)]);
+    let graphs = crm_graphs("literal");
+    let mem = fixture::scratch("graft-mem-literal");
+    let setup = Setup { layers: vec![head().0.clone()], graphs: vec![graphs.clone()], library: Some((&lib, &ont)), memory: Some(&mem) };
+    let mut s = open(&setup).unwrap();
+    {
+        let library = s.branches.as_ref().unwrap();
+        // The six primitives were added, as literal classes, because the ontology defines the CRM namespace.
+        for c in ["E59_Primitive_Value", "E60_Number", "E61_Time_Primitive", "E62_String", "E94_Space_Primitive", "E95_Spacetime_Primitive"] {
+            assert!(library.ontology.has_class(&crm(c)) && library.ontology.is_literal(&crm(c)), "{c}");
+        }
+        assert!(!library.ontology.is_literal(&crm("E21_Person")));
+        assert_eq!(library.ontology.literal_said(), "6 literal classes (the CIDOC CRM primitive value classes were added)");
+        assert_eq!(library.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["Note"], "{:?}", library.rejected);
+        assert!(library.base.agrees(), "{:?}", library.base);
+    }
+    for file in ["person.json", "typed.json", "deep.json"] {
+        eprintln!("LITERAL|not offered|{file}|{}", not_offered(&s, file));
+    }
+    assert!(
+        not_offered(&s, "person.json").contains("edge 'whose' -> 'pn_who': P3_has_note takes a literal (E59_Primitive_Value, E60_Number, E61_Time_Primitive, E62_String, E94_Space_Primitive, E95_Spacetime_Primitive, Literal), not E21_Person"),
+        "{}",
+        not_offered(&s, "person.json")
+    );
+    assert!(
+        not_offered(&s, "typed.json").contains("edge 'typed' -> 'typed_as': E62_String is a literal class (a value), and P2_has_type does not take a literal (declared range: E55_Type)"),
+        "{}",
+        not_offered(&s, "typed.json")
+    );
+    assert!(
+        not_offered(&s, "deep.json").contains("edge 'deep_text' -> 'deep_more': E62_String is a literal class (a value): it cannot be the domain of P3_has_note, or of any property"),
+        "{}",
+        not_offered(&s, "deep.json")
+    );
+    // The branch typed with a primitive is offered, grafts, and its field is written and read.
+    let overview = ok(&s, "overview", json!({}));
+    assert_eq!(overview["memory"]["branches"]["offered"][0]["fields"], "note_text text [E62_String via P3_has_note]");
+    // A literal is no attach point's range either: the root of Note is an E73, and P3_has_note does not lead to it.
+    let e = refused(&mut s, &mem, json!({"branch": "Note", "into": "npc", "property": crm("P3_has_note")}));
+    assert!(e.contains("P3_has_note takes a literal (") && e.contains("), not E73_Information_Object") && e.contains("P129i_is_subject_of"), "{e}");
+    write(&mut s, "graft", json!({"branch": "Note", "into": "npc", "property": crm("P129i_is_subject_of"), "because": "what is said of someone fits no field"}));
+    write(&mut s, "remember", json!({"facts": [{"about": npc(1), "set": {"note_text": "walks with a limp"}}]}));
+    assert_eq!(ok(&s, "get", json!({"id": npc(1)}))["record"]["note"]["note_text"], "walks with a limp");
+    let browse = ok(&s, "browse", json!({"model": "npc"}));
+    let field = browse["fields"].as_array().unwrap().iter().find(|f| f["id"] == "note_text").expect("listed");
+    assert_eq!((field["class"].as_str(), field["property"].as_str()), (Some(E62), Some(crm("P3_has_note").as_str())));
+    drop(s);
+
+    // With the extension off the old rejection returns: the published RDFS has no such class.
+    let s = open_with(&Setup { memory: None, ..setup.clone() }, false).unwrap();
+    let library = s.branches.as_ref().unwrap();
+    assert!(!library.ontology.has_class(E62) && !library.ontology.is_literal(E62));
+    assert_eq!(library.ontology.literal_said(), "0 literal classes");
+    assert!(library.branches.is_empty());
+    eprintln!("LITERAL|extension off|note.json|{}", not_offered(&s, "note.json"));
+    assert!(not_offered(&s, "note.json").contains(&format!("node 'note_text': the ontology has no class '{E62}'")), "{}", not_offered(&s, "note.json"));
+    assert!(not_offered(&s, "note.json").contains(&format!("edge 'note' -> 'note_text': the ontology has no class '{E62}'")), "{}", not_offered(&s, "note.json"));
+    drop(s);
+    // And the memory that grafted Note cannot be attached without it: the journal says why.
+    let e = open_with(&setup, false).err().expect("not attached");
+    assert!(e.contains("holds the branch (note.json) but does not offer it") && e.contains("the ontology has no class"), "{e}");
+}
+
+#[test]
+fn an_ontology_that_is_not_crm_gets_no_primitives_and_may_declare_its_own_literals() {
+    // The toy ontology the other tests use: nothing is added to it.
+    let (s, _mem, _graphs, _lib) = server("toy-literal", "wren");
+    let toy = &s.branches.as_ref().unwrap().ontology;
+    assert_eq!(toy.literal_said(), "0 literal classes");
+    assert_eq!(toy.classes(), 7, "Thing, Being, Place, Sign, Meaning, Sighting, Kind, and no more");
+    assert!(!toy.has_class(E62) && !toy.is_literal(E62));
+    drop(s);
+
+    // The same ontology with a second file that declares literal classes of its own:
+    // Text and Count are literal, Word is a Text; `says` takes any literal, `spells` a Text.
+    let own = ONT.replace(
+        "</rdf:RDF>",
+        r#"  <rdfs:Class rdf:about="Text"><rdfs:subClassOf rdf:resource="http://www.w3.org/2000/01/rdf-schema#Literal"/></rdfs:Class>
+  <rdfs:Class rdf:about="Word"><rdfs:subClassOf rdf:resource="Text"/></rdfs:Class>
+  <rdfs:Class rdf:about="Count"><rdfs:subClassOf rdf:resource="http://www.w3.org/2000/01/rdf-schema#Literal"/></rdfs:Class>
+  <rdf:Property rdf:about="says">
+    <rdfs:domain rdf:resource="Sign"/><rdfs:range rdf:resource="http://www.w3.org/2000/01/rdf-schema#Literal"/>
+  </rdf:Property>
+  <rdf:Property rdf:about="spells">
+    <rdfs:domain rdf:resource="Sign"/><rdfs:range rdf:resource="Text"/>
+  </rdf:Property>
+</rdf:RDF>"#,
+    );
+    let branch = |name: &str, fields: Vec<Value>| {
+        let mut m = vec![json!({"CreateGraph": {"name": name, "is_resource": false, "root_alias": name.to_lowercase(), "root_ontology_class": "urn:o/Sign"}})];
+        m.extend(fields);
+        create(m)
+    };
+    let spoken = branch("Spoken", vec![
+        add(None, "spoken_said", "string", "1", Some("urn:o/Count"), "urn:o/says", json!(null)),
+        add(None, "spoken_word", "string", "1", Some("urn:o/Word"), "urn:o/spells", json!(null)),
+    ]);
+    let meant = branch("Meant", vec![add(None, "meant_said", "string", "1", Some("urn:o/Meaning"), "urn:o/says", json!(null))]);
+    // Which literal a literal range takes is alizarin's to decide: a Count is no Text.
+    let counted = branch("Counted", vec![add(None, "counted_word", "string", "1", Some("urn:o/Count"), "urn:o/spells", json!(null))]);
+    let (lib, ont) = library("own-literal", &own, &[("spoken.json", spoken), ("meant.json", meant), ("counted.json", counted)]);
+    let graphs = plain_graphs("own-literal");
+    let mem = fixture::scratch("graft-mem-own-literal");
+    let mut s = open(&Setup { layers: vec![head().0.clone()], graphs: vec![graphs], library: Some((&lib, &ont)), memory: Some(&mem) }).unwrap();
+    {
+        let library = s.branches.as_ref().unwrap();
+        assert_eq!(library.ontology.literal_said(), "3 literal classes");
+        assert!(library.ontology.is_literal("urn:o/Word") && !library.ontology.is_literal("urn:o/Meaning") && !library.ontology.has_class(E62));
+        assert_eq!(library.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["Spoken"], "{:?}", library.rejected);
+        assert!(library.base.agrees());
+    }
+    eprintln!("LITERAL|own|meant.json|{}", not_offered(&s, "meant.json"));
+    eprintln!("LITERAL|own|counted.json|{}", not_offered(&s, "counted.json"));
+    assert!(not_offered(&s, "meant.json").contains("says takes a literal (Literal, Count, Text, Word), not Meaning"), "{}", not_offered(&s, "meant.json"));
+    assert!(not_offered(&s, "counted.json").contains("Class 'Count' is not a valid range for property 'spells'") && not_offered(&s, "counted.json").contains("declared range: Text"), "{}", not_offered(&s, "counted.json"));
+    write(&mut s, "graft", json!({"branch": "Spoken", "into": "npc", "property": HAS_SIGN, "because": "what a sign says fits no field"}));
+    write(&mut s, "remember", json!({"facts": [{"about": npc(1), "set": {"spoken_said": "three", "spoken_word": "crows"}}]}));
+    let got = ok(&s, "get", json!({"id": npc(1)}));
+    assert_eq!((&got["record"]["spoken"]["spoken_said"], &got["record"]["spoken"]["spoken_word"]), (&json!("three"), &json!("crows")));
+}
+
+#[test]
+fn the_base_is_checked_against_the_ontology_when_the_server_starts() {
+    // A base that agrees: grafting is offered, and `overview` says what was checked.
+    let (mut s, mem, graphs, (lib, ont)) = server("basecheck", "wren");
+    {
+        let base = &s.branches.as_ref().unwrap().base;
+        eprintln!("BASE|consistent|{:?}", base.report());
+        assert!(base.agrees() && base.models == 2 && base.nodes > 0 && base.edges > 0, "{base:?}");
+        // The fixture's fields carry no class and its edges no property: counted, and no bar.
+        assert!(base.without_class > 0 && base.without_property > 0, "{base:?}");
+    }
+    assert!(s.grafting_offered());
+    let said = ok(&s, "overview", json!({}))["memory"]["branches"]["base_ontology"].as_str().expect("one line").to_string();
+    eprintln!("BASE|overview|{said}");
+    assert!(said.contains("of 2 models agree with the ontology this server was given") && said.contains("have no class") && said.contains("no property (not checked"), "{said}");
+    graft_sign(&mut s, "npc", HAS_SIGN);
+    write(&mut s, "remember", json!({"facts": [{"about": npc(1), "set": {"sign_meaning": "a horse's head"}}]}));
+    drop(s);
+
+    // The same base against an ontology it was not built with: Being and Place are not in it,
+    // one edge has a property it lacks, and one a property that does not fit its ends.
+    let wrong = ONT.replace(r#"<rdfs:Class rdf:about="Place"><rdfs:subClassOf rdf:resource="Thing"/></rdfs:Class>"#, "").replace(r#"<rdfs:range rdf:resource="Place"/>"#, r#"<rdfs:range rdf:resource="Thing"/>"#);
+    assert!(!wrong.contains("\"Place\""));
+    let (wrong_lib, wrong_ont) = library("basecheck-wrong", &wrong, &[("sign.json", sign_branch())]);
+    let edited = classed_graphs("basecheck-wrong", &|id, g| {
+        if id != G_NPC {
+            return;
+        }
+        let id_of = |g: &Value, alias: &str| g["nodes"].as_array().unwrap().iter().find(|n| n["alias"] == alias).unwrap()["nodeid"].clone();
+        let (ties, tie_kind) = (id_of(g, "ties"), id_of(g, "tie_kind"));
+        for n in g["nodes"].as_array_mut().unwrap() {
+            if n["alias"] == "tie_kind" {
+                n["ontologyclass"] = json!(["urn:o/Kind"]);
+            }
+        }
+        for e in g["edges"].as_array_mut().unwrap() {
+            if e["rangenode_id"] == ties {
+                // has_sign runs from a Being to a Sign; `ties` is a Being.
+                e["ontologyproperty"] = json!(HAS_SIGN);
+            }
+            if e["rangenode_id"] == tie_kind {
+                e["ontologyproperty"] = json!("urn:o/has_portent");
+            }
+        }
+    });
+    let wrong_mem = fixture::scratch("graft-mem-basecheck-wrong");
+    let mut s = open(&Setup { layers: vec![head().0.clone()], graphs: vec![edited], library: Some((&wrong_lib, &wrong_ont)), memory: Some(&wrong_mem) }).expect("the server still starts");
+    {
+        let base = &s.branches.as_ref().unwrap().base;
+        for line in base.report() {
+            eprintln!("BASE|wrong|{line}");
+        }
+        assert!(!base.agrees());
+        let why: Vec<(&str, usize, &str)> = base.disagreements.iter().map(|d| (d.why.as_str(), d.count, d.first.as_str())).collect();
+        assert_eq!(why.len(), 3, "{why:?}");
+        assert!(why.contains(&("the ontology has no class 'urn:o/Place'", 1, "Place: 'place'")), "{why:?}");
+        assert!(why.contains(&("the ontology has no property 'urn:o/has_portent'", 1, "NPC: 'ties' -> 'tie_kind'")), "{why:?}");
+        assert!(why.iter().any(|(w, n, at)| w.contains("Class 'Being' is not a valid range for property 'has_sign'") && *n == 1 && *at == "NPC: 'npc' -> 'ties'"), "{why:?}");
+        assert_eq!(base.failing(), 3);
+    }
+    // Grafting is not offered: not in the tool list, not in the instructions, and a call says why.
+    assert!(!s.grafting_offered());
+    assert!(!tool_list_for(&s)["tools"].as_array().unwrap().iter().any(|t| t["name"] == "graft"));
+    assert!(tool_list_for(&s)["tools"].as_array().unwrap().iter().any(|t| t["name"] == "remember"), "the memory is as it was");
+    assert!(!ros_madair_mcp::tools::instructions_for(&s).contains("`graft`"));
+    let e = refused(&mut s, &wrong_mem, json!({"branch": "Sign", "into": "npc", "property": HAS_SIGN}));
+    assert!(e.starts_with("graft: grafting is NOT OFFERED: the models this server reads disagree with the ontology it was given (--ontology) in 3 places (3 kinds)") && e.ends_with("Nothing was written"), "{e}");
+    let e = refused(&mut s, &wrong_mem, json!({"branch": "Sign", "into": "npc", "property": HAS_SIGN, "dry_run": true}));
+    assert!(e.contains("NOT OFFERED"), "{e}");
+    // `overview` says so, with what disagrees; no branch is listed as on offer.
+    let overview = ok(&s, "overview", json!({}));
+    let branches = &overview["memory"]["branches"];
+    eprintln!("BASE|wrong|overview|{branches}");
+    assert!(branches["grafting"].as_str().unwrap().starts_with("NOT OFFERED: the models this server reads disagree with the ontology it was given"));
+    assert!(branches.get("offered").is_none() && branches.get("how_to_read").is_none());
+    let base = &branches["base_ontology"];
+    assert_eq!((&base["disagree"], &base["kinds"]), (&json!(3), &json!(3)));
+    assert!(base["first"].as_array().unwrap().iter().any(|d| d["why"] == "the ontology has no class 'urn:o/Place'" && d["count"] == 1 && d["first"] == "Place: 'place'"), "{base}");
+    assert!(base["not_checked"]["nodes_without_class"].as_u64().unwrap() > 0 && base.get("withheld").is_none(), "{base}");
+    // Everything else is as it was.
+    assert!(ok(&s, "get", json!({"id": npc(1)}))["record"].is_object());
+    drop(s);
+    let _ = graphs;
+
+    // A memory that grafted while the base agreed, reopened over a base that no longer does
+    // (Place has become a class the ontology lacks): the graft is replayed, checked as it was
+    // when made, its values are read, and nothing NEW is grafted.
+    let drifted = classed_graphs("basecheck-drifted", &|id, g| {
+        if id != G_NPC {
+            g["root"]["ontologyclass"] = json!(["urn:o/Nowhere"]);
+            g["nodes"][0]["ontologyclass"] = json!(["urn:o/Nowhere"]);
+        }
+    });
+    let mut s = open(&Setup { layers: vec![head().0.clone()], graphs: vec![drifted], library: Some((&lib, &ont)), memory: Some(&mem) }).expect("replayed");
+    assert_eq!(ok(&s, "get", json!({"id": npc(1)}))["record"]["sign"]["sign_meaning"], "a horse's head");
+    assert!(!s.grafting_offered());
+    let e = refused(&mut s, &mem, json!({"branch": "Sign", "into": "place", "property": HAS_OMEN}));
+    assert!(e.contains("NOT OFFERED") && e.contains("in 1 places (1 kinds)"), "{e}");
+}
+
+#[test]
+fn the_base_check_names_nothing_a_tier_withholds() {
+    use scene_world::{full, player, WITHHELD};
+    // The scene world (CRM classes) against the toy ontology: every class disagrees.
+    let (lib, ont) = library("basecheck-tier", ONT, &[("sign.json", sign_branch())]);
+    let (full_head, graphs) = full().clone();
+    let (tier, _) = player().clone();
+    let mem = fixture::scratch("graft-mem-basecheck-tier");
+    let s = open(&Setup { layers: vec![full_head, tier], graphs: vec![graphs], library: Some((&lib, &ont)), memory: Some(&mem) }).unwrap();
+    let base = &s.branches.as_ref().unwrap().base;
+    assert!(!base.agrees());
+    // The operator's report names everything, the withheld model included.
+    assert!(base.disagreements.iter().any(|d| d.first.starts_with("Informant:") || d.shown < d.count), "{base:?}");
+    let branches = ok(&s, "overview", json!({}))["memory"]["branches"].clone();
+    eprintln!("BASE|tier|overview|{branches}");
+    let text = branches.to_string().to_lowercase();
+    for word in WITHHELD.iter().copied().chain(["informant", "secret_notes"]) {
+        assert!(!text.contains(word), "'{word}' through a player's tier: {branches}");
+    }
+    let shown = branches["base_ontology"]["disagree"].as_u64().unwrap() as usize;
+    assert!(shown < base.failing(), "{branches}");
+    assert_eq!(branches["base_ontology"]["withheld"], format!("{} more are in models or field groups this tier does not show", base.failing() - shown));
+}
+
+// ---------------------------------------------------------------------------
+// 9. The real Cairn models and the real CIDOC CRM (read only; not in the repo).
+// ---------------------------------------------------------------------------
+
+/// cairn-world declares the terms it adds to CRM in a CSV
+/// (`worlds/cairn/ontology/extensions.csv`: term, kind, label, parent, domain,
+/// range, comment), not in RDFS. The ontology its models were built against
+/// is the CRM RDFS AND those terms, so this writes them as the RDFS/XML a
+/// server is given as a second `--ontology` file.
+fn cairn_extensions_as_rdfs(csv: &str) -> String {
+    let uri = |t: &str| match t.trim() {
+        t if t.starts_with("http") => t.to_string(),
+        t if t.starts_with("cairn:") => format!("http://cairn-world.example/ns/{}", &t[6..]),
+        t => format!("{}{t}", fixture::CRM),
+    };
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:rdfs=\"http://www.w3.org/2000/01/rdf-schema#\">\n");
+    for line in csv.lines().skip(1).filter(|l| !l.trim().is_empty()) {
+        let c: Vec<&str> = line.splitn(7, ',').collect();
+        let parents = c[3].split('|').filter(|p| !p.trim().is_empty());
+        if c[1] == "class" {
+            out.push_str(&format!("  <rdfs:Class rdf:about=\"{}\">", uri(c[0])));
+            parents.for_each(|p| out.push_str(&format!("<rdfs:subClassOf rdf:resource=\"{}\"/>", uri(p))));
+            out.push_str("</rdfs:Class>\n");
+        } else {
+            out.push_str(&format!("  <rdf:Property rdf:about=\"{}\"><rdfs:domain rdf:resource=\"{}\"/><rdfs:range rdf:resource=\"{}\"/>", uri(c[0]), uri(c[4]), uri(c[5])));
+            parents.for_each(|p| out.push_str(&format!("<rdfs:subPropertyOf rdf:resource=\"{}\"/>", uri(p))));
+            out.push_str("</rdf:Property>\n");
+        }
+    }
+    out + "</rdf:RDF>\n"
+}
+
+/// Grafts against cairn-world's own models, validated with the CIDOC CRM
+/// 7.1.3 RDFS cairn-world ships and the terms its world adds, and the
+/// start-up check of ALL its models against them. Nothing of cairn-world is
 /// copied into the repo or written to: the test reads
-/// `$RM_CAIRN_WORLD/packages/engine/ontology/cidoc_crm_v7.1.3.rdfs` and
+/// `$RM_CAIRN_WORLD/packages/engine/ontology/cidoc_crm_v7.1.3.rdfs`,
+/// `$RM_CAIRN_WORLD/worlds/cairn/ontology/extensions.csv` and
 /// `$RM_CAIRN_HEAD/{head,input/graphs}` (a head emitted from cairn-world, as
 /// `bench/mcp-scene/results/blind.md` describes), and writes its library and
-/// memory under `$RM_BENCH_DATA/branch-graft/` (or the temp directory).
+/// memory under `$RM_BENCH_DATA/ontology-primitives/` (or the temp directory).
 ///
 /// `RM_CAIRN_WORLD=…/cairn-world RM_CAIRN_HEAD=…/rm-bench-data/blind-rerun/cairn RM_BENCH_DATA=…/rm-bench-data \
 ///  cargo test -j2 --release -p ros-madair-mcp --test graft -- --ignored --nocapture`
@@ -931,7 +1289,7 @@ fn a_graft_into_the_real_cairn_models() {
     let rdfs = cairn.join("packages/engine/ontology/cidoc_crm_v7.1.3.rdfs");
     let out = match std::env::var("RM_BENCH_DATA") {
         Ok(d) => {
-            let dir = PathBuf::from(d).join("branch-graft").join(format!("cairn-{}", std::process::id()));
+            let dir = PathBuf::from(d).join("ontology-primitives").join(format!("cairn-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             dir
@@ -952,24 +1310,79 @@ fn a_graft_into_the_real_cairn_models() {
         json!({"CreateGraph": {"name": "Omen", "is_resource": false, "root_alias": "omen", "root_ontology_class": crm("E73_Information_Object")}}),
         add(None, "omen_text", "string", "1", Some(&crm("E62_String")), &crm("P3_has_note"), json!(null)),
     ]);
+    // And what CRM does not allow: an entity where a literal goes, a literal where an entity goes.
+    let entity_as_note = create(vec![
+        json!({"CreateGraph": {"name": "Whose", "is_resource": false, "root_alias": "whose", "root_ontology_class": crm("E73_Information_Object")}}),
+        add(None, "whose_who", "string", "1", Some(&crm("E21_Person")), &crm("P3_has_note"), json!(null)),
+    ]);
+    let string_as_type = create(vec![
+        json!({"CreateGraph": {"name": "Typed", "is_resource": false, "root_alias": "typed", "root_ontology_class": crm("E73_Information_Object")}}),
+        add(None, "typed_as", "string", "1", Some(&crm("E62_String")), &crm("P2_has_type"), json!(null)),
+    ]);
     let lib = out.join("branches");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("sign.json"), sign.to_string()).unwrap();
     std::fs::write(lib.join("omen.json"), as_cairn_types_text.to_string()).unwrap();
+    std::fs::write(lib.join("whose.json"), entity_as_note.to_string()).unwrap();
+    std::fs::write(lib.join("typed.json"), string_as_type.to_string()).unwrap();
     let mem = out.join("memory");
-    let mut s = open(&Setup { layers: vec![built.join("head")], graphs: vec![built.join("input/graphs")], library: Some((&lib, &rdfs)), memory: Some(&mem) }).expect("the Cairn head opens");
+    let setup = Setup { layers: vec![built.join("head")], graphs: vec![built.join("input/graphs")], library: Some((&lib, &rdfs)), memory: Some(&mem) };
+    // The world's own terms, as RDFS (written beside the library, outside both repos).
+    let extensions = out.join("cairn-extensions.rdfs");
+    std::fs::write(&extensions, cairn_extensions_as_rdfs(&std::fs::read_to_string(cairn.join("worlds/cairn/ontology/extensions.csv")).unwrap())).unwrap();
+    let open_all = |setup: &Setup, crm_primitives: bool| -> Result<Session, String> {
+        let mut s = Session::open(&Config { layers: setup.layers.clone(), graphs: setup.graphs.clone(), policy: TrustPolicy::permissive(), languages: vec![], expansion: Default::default() })?;
+        s.attach_branches_with(&lib, &[rdfs.clone(), extensions.clone()], crm_primitives)?;
+        if let Some(dir) = setup.memory {
+            s.attach_memory_named(dir, None, Some("cairn"))?;
+        }
+        Ok(s)
+    };
+
+    // FINDING: the CRM RDFS alone is not the ontology the Cairn models were built against.
+    // They use properties of the world's own (extensions.csv), which the RDFS does not have.
+    let s = open(&Setup { memory: None, ..setup.clone() }).expect("the Cairn head opens");
+    for line in s.branches.as_ref().unwrap().base.report() {
+        eprintln!("CAIRN|CRM RDFS alone|base|{line}");
+    }
+    assert!(!s.grafting_offered());
+    assert!(s.branches.as_ref().unwrap().base.disagreements.iter().all(|d| d.why.starts_with("the ontology has no property 'http://cairn-world.example/ns/")));
+    drop(s);
+
+    // With the extension off, the old finding: the published RDFS has no E62_String, so the
+    // branch typed as the Cairn models are is not offered, and the Cairn models themselves
+    // disagree with the ontology.
+    let s = open_all(&Setup { memory: None, ..setup.clone() }, false).expect("the Cairn head opens");
     let library = s.branches.as_ref().unwrap();
-    eprintln!("CAIRN|ontology|{} classes, {} properties", library.ontology.classes(), library.ontology.property_count());
-    assert_eq!(library.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["Sign"]);
-    // FINDING: the published CRM RDFS has no class E62_String (primitive
-    // values are rdfs:Literal there) and P3_has_note's range is rdfs:Literal,
-    // so a text field typed as cairn-world's models type theirs does not pass.
-    let omen = &library.rejected[0];
-    eprintln!("CAIRN|not offered|{}|{}", omen.file, omen.why);
-    assert!(omen.why.contains("the ontology has no class 'http://www.cidoc-crm.org/cidoc-crm/E62_String'"), "{}", omen.why);
+    eprintln!("CAIRN|extension off|ontology|{} classes, {} properties, {}", library.ontology.classes(), library.ontology.property_count(), library.ontology.literal_said());
+    assert!(not_offered(&s, "omen.json").contains("the ontology has no class 'http://www.cidoc-crm.org/cidoc-crm/E62_String'"), "{}", not_offered(&s, "omen.json"));
+    for line in library.base.report() {
+        eprintln!("CAIRN|extension off|base|{line}");
+    }
+    assert!(!library.base.agrees() && library.base.disagreements.iter().any(|d| d.why.contains("E62_String")));
+    drop(s);
+
+    let mut s = open_all(&setup, true).expect("the Cairn head opens");
+    let library = s.branches.as_ref().unwrap();
+    eprintln!("CAIRN|ontology|{} classes, {} properties, {}", library.ontology.classes(), library.ontology.property_count(), library.ontology.literal_said());
+    // The start-up check of every Cairn model against the RDFS, and its time.
+    for line in library.base.report() {
+        eprintln!("CAIRN|base|{line}");
+    }
+    eprintln!("CAIRN|base|check ms|{:.2}|models|{}|nodes|{}|edges|{}|disagreements|{}|without class|{}|without property|{}",
+        library.base.ms, library.base.models, library.base.nodes, library.base.edges, library.base.failing(), library.base.without_class, library.base.without_property);
+    assert_eq!(library.base.models, 21);
+    assert!(library.base.agrees(), "the Cairn models disagree with the CRM RDFS: {:?}", library.base.disagreements);
+    // The branch typed as the Cairn models type a text field is offered; the two CRM refuses are not.
+    assert_eq!(library.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["Omen", "Sign"], "{:?}", library.rejected);
+    for file in ["whose.json", "typed.json"] {
+        eprintln!("CAIRN|not offered|{file}|{}", not_offered(&s, file));
+    }
+    assert!(not_offered(&s, "whose.json").contains("P3_has_note takes a literal (E59_Primitive_Value, E60_Number, E61_Time_Primitive, E62_String, E94_Space_Primitive, E95_Spacetime_Primitive, Literal), not E21_Person"), "{}", not_offered(&s, "whose.json"));
+    assert!(not_offered(&s, "typed.json").contains("E62_String is a literal class (a value), and P2_has_type does not take a literal (declared range: E55_Type)"), "{}", not_offered(&s, "typed.json"));
     let before = ok(&s, "overview", json!({}));
     let size = |v: &Value| serde_json::to_string(v).unwrap().len();
-    eprintln!("CAIRN|overview bytes|{}|of which branches|{}", size(&before), size(&before["memory"]["branches"]));
+    eprintln!("CAIRN|overview bytes|{}|of which branches|{}|base_ontology|{}", size(&before), size(&before["memory"]["branches"]), before["memory"]["branches"]["base_ontology"]);
 
     // A Place is no physical thing: P128_carries is refused, with the valid choices.
     let e = call_mut(&mut s, "graft", json!({"branch": "Sign", "into": "Place", "property": crm("P128_carries")})).unwrap_err();
@@ -991,8 +1404,17 @@ fn a_graft_into_the_real_cairn_models() {
     let browse = ok(&s, "browse", json!({"model": "npc"}));
     let field = browse["fields"].as_array().unwrap().iter().find(|f| f["id"] == "sign_meaning").expect("listed");
     assert_eq!((field["class"].as_str(), field["property"].as_str()), (Some(crm("E33_Linguistic_Object").as_str()), Some(crm("P67i_is_referred_to_by").as_str())));
-    // Reopened: replayed.
+    // The branch typed with a primitive grafts too, and its text is written and read.
+    let done = write(&mut s, "graft", json!({"branch": "Omen", "into": "NPC", "property": crm("P129i_is_subject_of"), "because": "an omen told of someone fits no field"}));
+    eprintln!("CAIRN|grafted|{}", done["grafted"]);
+    write(&mut s, "remember", json!({"facts": [{"about": who, "set": {"omen_text": "three crows at dawn"}}]}));
+    assert_eq!(ok(&s, "get", json!({"id": who}))["record"]["omen"]["omen_text"], "three crows at dawn");
+    let browse = ok(&s, "browse", json!({"model": "npc"}));
+    let field = browse["fields"].as_array().unwrap().iter().find(|f| f["id"] == "omen_text").expect("listed");
+    assert_eq!((field["class"].as_str(), field["property"].as_str()), (Some(crm("E62_String").as_str()), Some(crm("P3_has_note").as_str())));
+    // Reopened: both replayed.
     drop(s);
-    let s = open(&Setup { layers: vec![built.join("head")], graphs: vec![built.join("input/graphs")], library: Some((&lib, &rdfs)), memory: Some(&mem) }).expect("reopens");
+    let s = open_all(&setup, true).expect("reopens");
     assert_eq!(ok(&s, "get", json!({"id": who}))["record"]["sign"]["sign_meaning"], "a horse's head");
+    assert_eq!(ok(&s, "get", json!({"id": who}))["record"]["omen"]["omen_text"], "three crows at dawn");
 }

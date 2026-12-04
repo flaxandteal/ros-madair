@@ -201,8 +201,15 @@ entity range is refused.
 
 **Ask.** The same rule in `OntologyValidator`, either built in for the CRM namespace or as a
 documented way to declare literal classes (for example `rdfs:subClassOf rdfs:Literal` in a
-loaded file). Until then RM loads a small extension RDFS that declares the six and applies the
-literal rule itself.
+loaded file). Until then RM does it itself (`branch.rs`, `Ontology::literal_rule`): a class is
+literal when it is a subclass of `rdfs:Literal`; a file embedded in the binary
+(`crates/ros-madair-mcp/ontology/crm-primitives.rdfs`) declares the six that way and is added to
+the files handed to `OntologyValidator::from_rdfs_xml` when one of them defines a term in the
+CRM namespace (`--crm-primitives off` turns that off); and the three refusals above are made
+before `validate_edge_multi` is called. With the six declared as subclasses of `rdfs:Literal`,
+the validator's own subclass reasoning already accepts `E62_String` under `P3_has_note` and
+refuses the three cases; what RM adds is the wording and independence from how a given RDFS is
+written.
 
 ---
 

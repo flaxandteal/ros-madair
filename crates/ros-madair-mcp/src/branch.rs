@@ -21,6 +21,24 @@
 //! alizarin derives a graph id from the NAME alone, so a branch and a model of
 //! one name are one id.
 //!
+//! # Literal classes, and the base's own models
+//!
+//! A class is LITERAL (a value, not an entity) when it is a subclass of
+//! `rdfs:Literal`. alizarin's validator has no notion of it
+//! (`docs/alizarin-handoff-branch-graft.md`, item 11), so [`Ontology::check`]
+//! puts one rule in front of it: a literal class is valid only under a
+//! property whose range is literal, only a literal class is valid there, and
+//! a literal class has no properties of its own. The six CIDOC CRM primitive
+//! value classes, which the published CRM RDFS leaves out, are declared that
+//! way in an embedded file ([`CRM_PRIMITIVES`]) added when the ontology given
+//! defines the CRM namespace. Delete the rule when alizarin has it.
+//!
+//! The head does not name or sign an ontology, so "the base's ontology" is
+//! the one the operator supplies. The only tie between the two is
+//! [`check_base`], run at start: every node and edge of the base's own models
+//! is checked by the rule a graft is. Where they disagree, NOTHING is grafted
+//! ([`BaseCheck::agrees`]); the server otherwise runs as it did.
+//!
 //! # What alizarin does not check, and this module does
 //!
 //! `GraphMutation::AddSubgraph` (alizarin-core `=2.0.0-alpha.153`) checks
@@ -85,11 +103,22 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDF_PROPERTY: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property";
 const RDFS_DOMAIN: &str = "http://www.w3.org/2000/01/rdf-schema#domain";
 const RDFS_RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
+const RDFS_SUBCLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
+
+/// The CIDOC CRM namespace: an ontology that defines a term in it gets
+/// [`CRM_PRIMITIVES`].
+pub const CRM_NAMESPACE: &str = "http://www.cidoc-crm.org/cidoc-crm/";
+/// The six CRM primitive value classes as subclasses of `rdfs:Literal`
+/// (RDFS/XML), embedded so that the binary depends on no path.
+pub const CRM_PRIMITIVES: &str = include_str!("../ontology/crm-primitives.rdfs");
 
 /// Valid properties a refusal names at most.
 const PROPERTIES_NAMED: usize = 12;
 /// Problems of one branch a rejection names at most.
 const PROBLEMS_NAMED: usize = 4;
+/// Disagreements between the base's models and the ontology `overview` lists at most.
+const DISAGREEMENTS_NAMED: usize = 5;
 
 /// The last path segment (or fragment) of a URI, for a message.
 pub fn short(uri: &str) -> &str {
@@ -106,50 +135,116 @@ fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
 }
 
 /// The ontology grafts are validated against: alizarin's validator over the
-/// RDFS files the server was given, and each property's DECLARED domain and
-/// range (the validator keeps them private; a refusal names them).
+/// RDFS files the server was given, each property's DECLARED domain and range
+/// (the validator keeps them private; a refusal names them), and the classes
+/// that are literal (alizarin has no such notion).
 pub struct Ontology {
     validator: OntologyValidator,
     /// property → (declared domains, declared ranges)
     properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+    /// `rdfs:Literal` and every class below it.
+    literal: BTreeSet<String>,
+    /// Whether [`CRM_PRIMITIVES`] was added.
+    crm_primitives: bool,
+}
+
+/// What this module reads from the RDFS itself, beside alizarin.
+#[derive(Default)]
+struct Declared {
+    properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+    /// class → its direct superclasses
+    parents: BTreeMap<String, BTreeSet<String>>,
+    /// Whether a term of the CRM namespace is defined.
+    crm: bool,
+}
+
+impl Declared {
+    fn read(&mut self, xml: &str) -> Result<(), String> {
+        rio_xml::RdfXmlParser::new(xml.as_bytes(), None)
+            .parse_all(&mut |t| {
+                let Subject::NamedNode(s) = t.subject else { return Ok(()) };
+                self.crm |= s.iri.starts_with(CRM_NAMESPACE);
+                if let Term::NamedNode(o) = t.object {
+                    match t.predicate.iri {
+                        RDF_TYPE if o.iri == RDF_PROPERTY => {
+                            self.properties.entry(s.iri.to_string()).or_default();
+                        }
+                        RDFS_DOMAIN => {
+                            self.properties.entry(s.iri.to_string()).or_default().0.insert(o.iri.to_string());
+                        }
+                        RDFS_RANGE => {
+                            self.properties.entry(s.iri.to_string()).or_default().1.insert(o.iri.to_string());
+                        }
+                        RDFS_SUBCLASS_OF => {
+                            self.parents.entry(s.iri.to_string()).or_default().insert(o.iri.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(()) as Result<(), rio_xml::RdfXmlError>
+            })
+            .map_err(|e| format!("Ontology parse error: {e}"))
+    }
 }
 
 impl Ontology {
+    /// [`from_rdfs_xml_with`](Self::from_rdfs_xml_with), the CRM primitives added where they apply.
     pub fn from_rdfs_xml(files: &[&str]) -> Result<Ontology, String> {
-        let validator = OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?;
-        let mut properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
+        Ontology::from_rdfs_xml_with(files, true)
+    }
+
+    /// `crm_primitives`: add [`CRM_PRIMITIVES`] when (and only when) one of
+    /// `files` defines a term of the CRM namespace.
+    pub fn from_rdfs_xml_with(files: &[&str], crm_primitives: bool) -> Result<Ontology, String> {
+        let mut declared = Declared::default();
         for xml in files {
-            rio_xml::RdfXmlParser::new(xml.as_bytes(), None)
-                .parse_all(&mut |t| {
-                    if let (Subject::NamedNode(s), Term::NamedNode(o)) = (t.subject, t.object) {
-                        match t.predicate.iri {
-                            RDF_TYPE if o.iri == RDF_PROPERTY => {
-                                properties.entry(s.iri.to_string()).or_default();
-                            }
-                            RDFS_DOMAIN => {
-                                properties.entry(s.iri.to_string()).or_default().0.insert(o.iri.to_string());
-                            }
-                            RDFS_RANGE => {
-                                properties.entry(s.iri.to_string()).or_default().1.insert(o.iri.to_string());
-                            }
-                            _ => {}
-                        }
-                    }
-                    Ok(()) as Result<(), rio_xml::RdfXmlError>
-                })
-                .map_err(|e| format!("Ontology parse error: {e}"))?;
+            declared.read(xml)?;
         }
-        Ok(Ontology { validator, properties })
+        let mut files = files.to_vec();
+        let crm_primitives = crm_primitives && declared.crm;
+        if crm_primitives {
+            declared.read(CRM_PRIMITIVES)?;
+            files.push(CRM_PRIMITIVES);
+        }
+        let validator = OntologyValidator::from_rdfs_xml(&files).map_err(|e| e.to_string())?;
+        let mut literal = BTreeSet::from([RDFS_LITERAL.to_string()]);
+        loop {
+            let before = literal.len();
+            for (class, parents) in &declared.parents {
+                if parents.iter().any(|p| literal.contains(p)) {
+                    literal.insert(class.clone());
+                }
+            }
+            if literal.len() == before {
+                break;
+            }
+        }
+        Ok(Ontology { validator, properties: declared.properties, literal, crm_primitives })
     }
 
     /// Read RDFS/XML files, base first (a later file may extend an earlier).
-    pub fn load(files: &[PathBuf]) -> Result<Ontology, String> {
+    pub fn load(files: &[PathBuf], crm_primitives: bool) -> Result<Ontology, String> {
         let texts: Vec<String> = files
             .iter()
             .map(|f| std::fs::read_to_string(f).map_err(|e| format!("reading the ontology {}: {e}", f.display())))
             .collect::<Result<_, _>>()?;
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-        Ontology::from_rdfs_xml(&refs)
+        Ontology::from_rdfs_xml_with(&refs, crm_primitives)
+    }
+
+    /// Whether `class` is a value class: `rdfs:Literal` or a class below it.
+    pub fn is_literal(&self, class: &str) -> bool {
+        self.literal.contains(class)
+    }
+
+    /// "6 literal classes (the CIDOC CRM primitives, added)", for the start-up line.
+    pub fn literal_said(&self) -> String {
+        let declared = self.literal.len() - 1;
+        format!(
+            "{declared} literal class{}{}",
+            if declared == 1 { "" } else { "es" },
+            if self.crm_primitives { " (the CIDOC CRM primitive value classes were added)" } else { "" }
+        )
     }
 
     pub fn classes(&self) -> usize {
@@ -173,6 +268,10 @@ impl Ontology {
     /// Whether `property` may run from a node of `domain` classes to one of
     /// `range` classes. Stricter than alizarin's own call, which passes an
     /// empty property or a classless end: here both are refusals.
+    ///
+    /// The literal rule comes first, over the classes the ontology has (one
+    /// it lacks is alizarin's to name); alizarin decides everything else,
+    /// the domain and WHICH literal class a literal range takes included.
     pub fn check(&self, domain: &[String], property: &str, range: &[String]) -> Result<(), String> {
         let named = |c: &[String]| c.iter().any(|x| !x.trim().is_empty());
         if property.trim().is_empty() {
@@ -184,10 +283,35 @@ impl Ontology {
         if self.declared(property).is_none() {
             return Err(format!("the ontology has no property '{property}'"));
         }
+        self.literal_rule(domain, property, range)?;
         self.validator.validate_edge_multi(domain, property, range).map_err(|d| match d {
             OntologyValidationDetail::UnknownClass(c) => format!("the ontology has no class '{c}'"),
             other => other.to_string(),
         })
+    }
+
+    /// What alizarin cannot decide yet (hand-off item 11): a literal class has
+    /// no properties of its own; a property whose range is literal takes
+    /// literal classes only; any other property takes none.
+    fn literal_rule(&self, domain: &[String], property: &str, range: &[String]) -> Result<(), String> {
+        let literal = |c: &&String| self.is_literal(c);
+        let p = short(property);
+        if let Some(c) = domain.iter().find(literal) {
+            return Err(format!("{} is a literal class (a value): it cannot be the domain of {p}, or of any property", short(c)));
+        }
+        let ranges = self.declared(property).map(|d| &d.1);
+        if ranges.is_some_and(|r| r.iter().any(|c| self.is_literal(c))) {
+            if let Some(c) = range.iter().find(|c| self.has_class(c) && !self.is_literal(c)) {
+                return Err(format!("{p} takes a literal ({}), not {}", shorts(&self.literal), short(c)));
+            }
+        } else if let Some(c) = range.iter().find(literal) {
+            return Err(format!(
+                "{} is a literal class (a value), and {p} does not take a literal (declared range: {})",
+                short(c),
+                ranges.map(|r| shorts(r)).unwrap_or_else(|| "none".into())
+            ));
+        }
+        Ok(())
     }
 
     /// Every property the ontology lets run from `domain` to `range`.
@@ -249,6 +373,174 @@ pub struct Library {
     pub ontology: Ontology,
     pub branches: Vec<Branch>,
     pub rejected: Vec<Rejected>,
+    /// The base's own models against the ontology ([`check_base`]).
+    pub base: BaseCheck,
+}
+
+/// One way the base's models disagree with the ontology, and how often.
+#[derive(Debug, Clone)]
+pub struct Disagreement {
+    pub why: String,
+    pub count: usize,
+    /// Where it was first met: `Model: 'alias'` or `Model: 'a' -> 'b'`.
+    pub first: String,
+    /// The same two, over the places the caller's tier lets it read.
+    pub shown: usize,
+    pub first_shown: Option<String>,
+}
+
+/// The base's own models, checked against the ontology the server was given.
+/// The head names no ontology, so this is the only tie between the two.
+#[derive(Debug, Clone, Default)]
+pub struct BaseCheck {
+    pub models: usize,
+    pub nodes: usize,
+    pub edges: usize,
+    /// A class or property the ontology lacks, or an edge its rule refuses.
+    /// Any of these and nothing is grafted.
+    pub disagreements: Vec<Disagreement>,
+    /// Nodes with no class and edges with no property: nothing to check.
+    /// Counted and reported; they do NOT block (a base may predate the rule).
+    pub without_class: usize,
+    pub without_property: usize,
+    pub ms: f64,
+}
+
+impl BaseCheck {
+    /// Whether grafting is offered: nothing in the base disagrees.
+    pub fn agrees(&self) -> bool {
+        self.disagreements.is_empty()
+    }
+
+    pub fn failing(&self) -> usize {
+        self.disagreements.iter().map(|d| d.count).sum()
+    }
+
+    fn unchecked_said(&self) -> String {
+        if self.without_class + self.without_property == 0 {
+            return String::new();
+        }
+        format!("; {} nodes have no class and {} edges no property (not checked, and not counted against it)", self.without_class, self.without_property)
+    }
+
+    fn checked_said(&self) -> String {
+        format!("{} nodes and {} edges of {} models", self.nodes, self.edges, self.models)
+    }
+
+    /// One sentence on why nothing is grafted.
+    fn refusal(&self) -> String {
+        format!(
+            "grafting is NOT OFFERED: the models this server reads disagree with the ontology it was given (--ontology) in {} places ({} kinds), so that ontology is not taken to be the one the base was built against, and nothing is grafted on the strength of it. `overview` lists them under \"memory\".\"branches\"",
+            self.failing(),
+            self.disagreements.len()
+        )
+    }
+
+    /// Everything, for the operator (stderr at start).
+    pub fn report(&self) -> Vec<String> {
+        let mut out = vec![format!(
+            "the base's models checked against it in {:.1} ms: {}, {}{}",
+            self.ms,
+            self.checked_said(),
+            if self.agrees() { "all agree".to_string() } else { format!("{} DISAGREE ({} kinds)", self.failing(), self.disagreements.len()) },
+            self.unchecked_said()
+        )];
+        for d in &self.disagreements {
+            out.push(format!("{} x {} (first: {})", d.count, d.why, d.first));
+        }
+        if !self.agrees() {
+            out.push(self.refusal());
+        }
+        out
+    }
+
+    /// For `overview`: one line when the base agrees; when it does not, the
+    /// count and the first few disagreements the caller's tier lets it see.
+    fn overview_json(&self) -> Value {
+        if self.agrees() {
+            return json!(format!("{} agree with the ontology this server was given{}", self.checked_said(), self.unchecked_said()));
+        }
+        let shown: Vec<&Disagreement> = self.disagreements.iter().filter(|d| d.shown > 0).collect();
+        let listed: Vec<Value> =
+            shown.iter().take(DISAGREEMENTS_NAMED).map(|d| json!({"why": d.why, "count": d.shown, "first": d.first_shown})).collect();
+        let seen: usize = shown.iter().map(|d| d.shown).sum();
+        let mut o = json!({
+            "checked": self.checked_said(),
+            "disagree": seen,
+            "kinds": shown.len(),
+            "first": listed,
+        });
+        if self.failing() > seen {
+            o["withheld"] = json!(format!("{} more are in models or field groups this tier does not show", self.failing() - seen));
+        }
+        if self.without_class + self.without_property > 0 {
+            o["not_checked"] = json!({"nodes_without_class": self.without_class, "edges_without_property": self.without_property});
+        }
+        o
+    }
+}
+
+/// Check the base's own models against `ontology`, by the rule a graft is
+/// checked by: every class a node has is in the ontology (literal classes
+/// counted), every property an edge has is in it and valid for the classes at
+/// its two ends. `models`: `(name, graph, whether the caller's tier withholds
+/// the model)`; `excluded`: the field groups the tier withholds.
+pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], excluded: &HashSet<String>) -> BaseCheck {
+    let started = Instant::now();
+    let mut out = BaseCheck { models: models.len(), ..Default::default() };
+    let mut found: BTreeMap<String, Disagreement> = BTreeMap::new();
+    let mut note = |why: String, at: String, hidden: bool| {
+        let d = found.entry(why.clone()).or_insert_with(|| Disagreement { why, count: 0, first: at.clone(), shown: 0, first_shown: None });
+        d.count += 1;
+        if !hidden {
+            d.shown += 1;
+            d.first_shown.get_or_insert(at);
+        }
+    };
+    for (model, graph, denied) in models {
+        let nodes = graph.nodes_slice();
+        let hidden = |n: &StaticNode| *denied || n.nodegroup_id.as_ref().is_some_and(|g| excluded.contains(g));
+        let by_id: BTreeMap<&str, &StaticNode> = nodes.iter().map(|n| (n.nodeid.as_str(), n)).collect();
+        out.nodes += nodes.len();
+        for n in nodes {
+            let classes = classes_of(n);
+            if classes.is_empty() {
+                out.without_class += 1;
+            }
+            for c in classes.iter().filter(|c| !ontology.has_class(c)) {
+                note(format!("the ontology has no class '{c}'"), format!("{model}: '{}'", alias_or_id(n)), hidden(n));
+            }
+        }
+        out.edges += graph.edges_slice().len();
+        for e in graph.edges_slice() {
+            let (Some(from), Some(to)) = (by_id.get(e.domainnode_id.as_str()), by_id.get(e.rangenode_id.as_str())) else { continue };
+            let at = || format!("{model}: '{}' -> '{}'", alias_or_id(from), alias_or_id(to));
+            let hidden = hidden(from) || hidden(to);
+            let property = e.ontologyproperty.as_deref().unwrap_or("").trim();
+            if property.is_empty() {
+                out.without_property += 1;
+                continue;
+            }
+            if ontology.declared(property).is_none() {
+                note(format!("the ontology has no property '{property}'"), at(), hidden);
+                continue;
+            }
+            let (domain, range) = (classes_of(from), classes_of(to));
+            // An end with no class is counted above; one with a class the
+            // ontology lacks is named above.
+            if domain.is_empty() || range.is_empty() || domain.iter().chain(&range).any(|c| !ontology.has_class(c)) {
+                continue;
+            }
+            if let Err(why) = ontology.check(&domain, property, &range) {
+                note(why, at(), hidden);
+            }
+        }
+    }
+    drop(note);
+    out.disagreements = found.into_values().collect();
+    out.disagreements.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.why.cmp(&b.why)));
+    out.ms = started.elapsed().as_secs_f64() * 1e3;
+    out
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -434,7 +726,7 @@ impl Library {
             }
         }
         rejected.sort_by(|a, b| a.file.cmp(&b.file));
-        Ok(Library { dir: dir.to_path_buf(), ontology, branches: kept, rejected })
+        Ok(Library { dir: dir.to_path_buf(), ontology, branches: kept, rejected, base: BaseCheck::default() })
     }
 
     /// A branch on offer, by name (case does not matter) or graph id.
@@ -455,6 +747,13 @@ impl Library {
     /// fields (the `--memory-fields` switch); without it, names only.
     pub fn overview_json(&self, fields: bool) -> Value {
         let mut out = Map::new();
+        if !self.base.agrees() {
+            // Nothing is on offer, so no branch is listed as if it were.
+            out.insert("grafting".into(), json!(format!("NOT OFFERED: the models this server reads disagree with the ontology it was given (--ontology), so that ontology is not taken to be the one the base was built against, and nothing is grafted on the strength of it. The operator must supply the ontology the base was built against. \"first\": what disagrees (the first {DISAGREEMENTS_NAMED} kinds, most frequent first) and where it was first met.")));
+            out.insert("base_ontology".into(), self.base.overview_json());
+            return Value::Object(out);
+        }
+        out.insert("base_ontology".into(), self.base.overview_json());
         if fields {
             out.insert("how_to_read".into(), json!("branches `graft` can add to a model, when what you learn fits no field it has. Per branch: its root class (the range the attaching \"property\" must have), whether a record holds one or several, and its fields as NAME TYPE [Class via property] (types as in \"fields\"; `+`: several; `group{…}`: fields of one entry). Classes and properties are shown by their last segment."));
             let offered: Vec<Value> = self
@@ -691,16 +990,34 @@ impl Session {
     /// attached: the memory's journal is replayed against it. Returns the
     /// rejected entries (also in `overview`).
     pub fn attach_branches(&mut self, dir: &Path, ontology: &[PathBuf]) -> Result<&Library, String> {
+        self.attach_branches_with(dir, ontology, true)
+    }
+
+    /// [`attach_branches`](Self::attach_branches); `crm_primitives` false is
+    /// `--crm-primitives off`. The base's own models are checked against the
+    /// ontology here ([`check_base`]); where they disagree the library is
+    /// still attached (a journal's grafts are replayed against it, each
+    /// checked as it was when made) and nothing new is grafted.
+    pub fn attach_branches_with(&mut self, dir: &Path, ontology: &[PathBuf], crm_primitives: bool) -> Result<&Library, String> {
         if self.memory.is_some() {
             return Err("the branch library must be attached before the memory directory (its journal's grafts are replayed against the library)".into());
         }
         if ontology.is_empty() {
             return Err("a branch library needs the base's ontology (--ontology <rdfs file>): a branch is offered only once every class and property in it has been checked, and a graft only when its attaching property has".into());
         }
-        let ontology = Ontology::load(ontology)?;
+        let ontology = Ontology::load(ontology, crm_primitives)?;
         let models: Vec<(String, String)> = self.models.iter().map(|m| (m.graph_id.clone(), m.name.clone())).collect();
-        self.branches = Some(Library::load(dir, ontology, &models)?);
+        let mut library = Library::load(dir, ontology, &models)?;
+        let base: Vec<(&str, &StaticGraph, bool)> = self.models.iter().enumerate().map(|(m, x)| (x.name.as_str(), &x.graph, self.denied_model(m).is_some())).collect();
+        library.base = check_base(&library.ontology, &base, self.reader.excluded_nodegroups());
+        self.branches = Some(library);
         Ok(self.branches.as_ref().unwrap())
+    }
+
+    /// Whether `graft` is offered: a library is attached and the base's own
+    /// models agree with the ontology it was checked against.
+    pub fn grafting_offered(&self) -> bool {
+        self.branches.as_ref().is_some_and(|l| l.base.agrees())
     }
 
     /// Put `graph` in place of model `m`'s graph and describe the model
@@ -861,6 +1178,9 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
         let Some(library) = &s.branches else {
             return Err("this server has no branch library (--branches): nothing can be grafted".into());
         };
+        if !library.base.agrees() {
+            return Err(format!("graft: {}. {NOT_WRITTEN}", library.base.refusal()));
+        }
         let because = crate::memory::reason("because", req.because.as_ref())?;
         let Some(branch) = library.find(&req.branch) else {
             let said = req.branch.trim();

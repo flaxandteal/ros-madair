@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+
+  The six primitive value classes of CIDOC CRM, which the published CRM 7.1.3
+  RDFS leaves out: there a property that ranges over one of them (P3_has_note,
+  P90_has_value, ...) has range rdfs:Literal. Models type their value fields
+  with these classes (a note is an E62_String by P3_has_note), correctly by
+  CRM.
+
+  A class is marked LITERAL by being a subclass of rdfs:Literal, directly or
+  through other classes. ros-madair-mcp embeds this file and adds it to the
+  ontology files it is given when, and only when, one of them defines a term
+  in the CRM namespace; the option "crm-primitives off" turns that off. Any
+  RDFS file given as the ontology may mark classes of its own literal the
+  same way. See docs/design/branch-graft.md, "Literal classes".
+-->
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+         xml:base="http://www.cidoc-crm.org/cidoc-crm/">
+  <rdfs:Class rdf:about="E59_Primitive_Value">
+    <rdfs:subClassOf rdf:resource="http://www.w3.org/2000/01/rdf-schema#Literal"/>
+  </rdfs:Class>
+  <rdfs:Class rdf:about="E60_Number"><rdfs:subClassOf rdf:resource="E59_Primitive_Value"/></rdfs:Class>
+  <rdfs:Class rdf:about="E61_Time_Primitive"><rdfs:subClassOf rdf:resource="E59_Primitive_Value"/></rdfs:Class>
+  <rdfs:Class rdf:about="E62_String"><rdfs:subClassOf rdf:resource="E59_Primitive_Value"/></rdfs:Class>
+  <rdfs:Class rdf:about="E94_Space_Primitive"><rdfs:subClassOf rdf:resource="E59_Primitive_Value"/></rdfs:Class>
+  <rdfs:Class rdf:about="E95_Spacetime_Primitive"><rdfs:subClassOf rdf:resource="E59_Primitive_Value"/></rdfs:Class>
+</rdf:RDF>
