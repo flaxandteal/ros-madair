@@ -125,6 +125,36 @@ fn main() {
             }
         );
     }
+    let cut = match config::cut(&args) {
+        Ok(c) => c,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(out) = &cut.out {
+        // Not a server run: cut the memory layer for a tier, say what was
+        // left out, and stop.
+        let tier = ros_madair_emit::TierFilter {
+            name: cut.tier_name.clone().unwrap_or_default(),
+            exclude_models: cut.exclude_models.iter().cloned().collect(),
+            exclude_nodegroups: cut.exclude_nodegroups.iter().cloned().collect(),
+            include_resources: None,
+        };
+        match session.cut_memory(&tier, &cut.below, out, cut.key.as_deref()) {
+            Ok(report) => {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()));
+                return;
+            }
+            Err(message) => {
+                eprintln!("ros-madair-mcp: cannot cut the memory layer: {message}");
+                std::process::exit(1);
+            }
+        }
+    }
+    for gap in session.reader.tier_gaps() {
+        eprintln!("ros-madair-mcp: WARNING: {gap}");
+    }
     eprintln!(
         "ros-madair-mcp: {} layer(s), {} model(s); serving on stdio",
         config.layers.len(),

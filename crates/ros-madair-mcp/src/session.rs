@@ -602,6 +602,12 @@ impl Session {
         self.restack();
     }
 
+    /// The policy the server was started with (every stack this session
+    /// opens is opened under it).
+    pub(crate) fn policy(&self) -> &TrustPolicy {
+        &self.policy
+    }
+
     /// The layer directories the server was opened on, base first (the
     /// server's own memory overlay is not among them).
     pub(crate) fn base_layer_dirs(&self) -> &[PathBuf] {
@@ -1126,6 +1132,16 @@ impl Session {
                 }
                 if info.is_some_and(|l| l.remembered && !l.per_fact) {
                     o["facts_not_marked"] = json!("emitted before a layer carried its facts' notes and times: its values are not marked one by one");
+                }
+                // A remembered layer that does not declare the tier it is
+                // stacked with (`DuckReader::tier_gaps`): said with every
+                // answer, because its files may hold what the tier withholds.
+                if let Some(gap) = self.reader.tier_gaps().iter().find(|g| g.rank == i) {
+                    o["not_cut_for_this_tier"] = json!(format!(
+                        "this remembered layer does not declare {} model(s) and {} field group(s) the stack's tier withholds: it was not written under this tier or cut for it, and its files may hold withheld values. What is not shown here is a reader's cut, not protection",
+                        gap.models.len(),
+                        gap.nodegroups.len()
+                    ));
                 }
                 if self.wire.full.get() {
                     o["dir"] = json!(t.source);

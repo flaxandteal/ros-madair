@@ -1881,49 +1881,113 @@ fn t7_one_layer_that_files_its_own_record_under_two_models() {
     }
 }
 
-/// **OPEN, pinned so that it is seen. NOT the two-models fault, and not
-/// closed by the cut by values.** A layer written with a WIDER view than the
+/// **Was OPEN (pinned 2026-12-03); closed by `docs/design/memory-layer-tier.md`.
+/// NOT the two-models fault.** A layer written with a WIDER view than the
 /// reader's (here a memory layer whose writer read the full base) restates a
 /// record's entry row, and that row carries columns DERIVED from field groups
 /// the reader's tier withholds: the map pin (from the geometry) and the render
-/// fields (the status VALUE itself). `DuckReader::render_summaries` hands them
-/// to a tiered reader, with or without the full base in the stack: the
-/// withheld value is PHYSICALLY PRESENT in the layer the reader was given. The
-/// MCP tools do not show these columns. A by-place lookup (`ids_in_bbox`)
-/// reads the tiles' own bounds, withheld group or not, where a layer holds
-/// them. See `docs/design/tier-cut-by-values.md`, "Not covered".
+/// fields (the status VALUE itself). The withheld value is PHYSICALLY PRESENT
+/// in the layer, so no reader's cut is the fix: the layer must not be handed
+/// to a tiered reader at all.
+///
+/// What is asserted now:
+/// 1. the layer as written still HOLDS the values, and a reader handed it
+///    still reads them out (`render_summaries`): that is what "present" means,
+///    and it is why (2) and (3) exist;
+/// 2. the reader REPORTS such a stack (`tier_gaps`), and a policy that does
+///    not allow an undeclared remembered layer refuses to open it;
+/// 3. the copy CUT for the tier (`Session::cut_memory`) holds neither value in
+///    any file, declares the tier, opens under the refusing policy, and reads
+///    as the tiered head alone does.
+///
+/// A by-place lookup (`ids_in_bbox`) over a full base under the tiered head
+/// still reads the base's own tile bounds: that base is in the reader's
+/// hands, and is `tier-cut-by-values.md`'s "Not covered", unchanged.
 #[test]
-fn t8_open_derived_columns_of_a_layer_written_with_a_wider_view() {
-    let (base, _) = head().clone();
+fn t8_derived_columns_of_a_layer_written_with_a_wider_view() {
+    let (base, base_graphs) = head().clone();
     let h = place(1);
     let groups = [group(P, STATUS), group(P, GEOMETRY)];
     let head_tier = tiered("t8-tier", &[], &groups);
     // Bo reads the FULL base and remembers a tag on Hollowmere: his layer
     // restates the record's entry row, pin and render fields included.
-    let bo = remembered_layer("t8-bo", "Bo", &[&base], &[json!({"facts": [{"about": h, "set": {"tags": "Haunted"}}]})]);
+    let dir = fixture::scratch("t8-bo").join("memory");
+    let mut bo_session = session(vec![base.clone()], vec![base_graphs]).unwrap();
+    bo_session.attach_memory_named(&dir, None, Some("Bo")).expect("attach");
+    call_mut(&mut bo_session, "remember", json!({"facts": [{"about": h, "set": {"tags": "Haunted"}}]})).unwrap();
+    let bo = bo_session.memory.as_ref().unwrap().layer().expect("a layer");
+    // The copy cut for the tiered head.
+    let cut = fixture::scratch("t8-cut").join("cut");
+    let report = bo_session.cut_memory(&TierFilter::default(), std::slice::from_ref(&head_tier), &cut, None).expect("cut");
+    seen("t8", "the cut", &report);
+    let refusing = TrustPolicy { allow_untiered_memory: false, ..TrustPolicy::permissive() };
     let row = |dirs: &[&Path]| {
         let duck = DuckReader::open_layers(dirs).unwrap();
         let r = duck.render_summaries(std::slice::from_ref(&h)).unwrap().remove(&h).unwrap();
-        (r.1.is_some(), r.3, duck.ids_in_bbox([10.05, 50.02, 10.15, 50.08], 10).unwrap().len())
+        (r.1.is_some(), r.3, duck.ids_in_bbox([10.05, 50.02, 10.15, 50.08], 10).unwrap().len(), duck.tier_gaps().len())
     };
     let burned = Some(r#"{"status":"Burned"}"#.to_string());
-    for (stack, dirs, want) in [
+    for (stack, dirs, want, opens_when_refusing) in [
         // As it should be everywhere: no pin, no render field, not found by place.
-        ("the tiered head alone", vec![head_tier.as_path()], (false, None, 0)),
+        ("the tiered head alone", vec![head_tier.as_path()], (false, None, 0, 0), true),
         // The tiered head's entry row is on top; the base's geometry tile is found by place.
-        ("the full base under the tiered head", vec![base.as_path(), head_tier.as_path()], (false, None, 1)),
-        // OPEN: Bo's row is on top, with the pin and the withheld status.
-        ("the tiered head under Bo's layer (no full base)", vec![head_tier.as_path(), bo.as_path()], (true, burned.clone(), 0)),
-        ("the full base, the tiered head, Bo's layer", vec![base.as_path(), head_tier.as_path(), bo.as_path()], (true, burned.clone(), 1)),
+        ("the full base under the tiered head", vec![base.as_path(), head_tier.as_path()], (false, None, 1, 0), true),
+        // (1) and (2): Bo's row is on top, with the pin and the withheld
+        // status. The values are in his layer. Reported; refused on request.
+        ("the tiered head under Bo's layer AS WRITTEN (no full base)", vec![head_tier.as_path(), bo.as_path()], (true, burned.clone(), 0, 1), false),
+        ("the full base, the tiered head, Bo's layer AS WRITTEN", vec![base.as_path(), head_tier.as_path(), bo.as_path()], (true, burned.clone(), 1, 1), false),
+        // (3): the cut copy reads as the tiered head alone does.
+        ("the tiered head under Bo's layer CUT for it", vec![head_tier.as_path(), cut.as_path()], (false, None, 0, 0), true),
+        ("the full base, the tiered head, Bo's layer CUT for it", vec![base.as_path(), head_tier.as_path(), cut.as_path()], (false, None, 1, 0), true),
     ] {
         let got = row(&dirs);
-        seen("t8", &format!("{stack}: has a pin / render fields / records found in Hollowmere's box"), format!("{got:?}"));
-        assert_eq!(got, want, "{stack}: this pin moved; update the note's \"Not covered\"");
+        seen("t8", &format!("{stack}: has a pin / render fields / records found in Hollowmere's box / layers reported as not declaring the tier"), format!("{got:?}"));
+        assert_eq!(got, want, "{stack}");
+        let opened = DuckReader::open_layers_with_policy(&dirs, &refusing);
+        assert_eq!(opened.is_ok(), opens_when_refusing, "{stack}: {:?}", opened.err().map(|e| e.to_string()));
     }
-    // The MCP tools show neither column, and no withheld value.
-    let (_, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), bo.as_path()]);
-    for (tool, args) in [("get", json!({"id": h})), ("get", json!({"id": h, "history": true})), ("scene", json!({"about": h})), ("find", json!({"name": "Hollowmere"}))] {
-        let text = call(&s, tool, args).unwrap().to_string();
-        assert!(!text.contains("Burned") && !text.contains("10.1") && !text.contains("50.05"), "{tool}: {text}");
+    // The FILES, not the reader: Bo's layer holds the status value and the
+    // pin; the cut holds neither, in any Parquet file or in its manifest.
+    let held = |dir: &Path, needle: &str| -> Vec<String> {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = if name.ends_with(".parquet") {
+                let mut stmt = conn.prepare(&format!("SELECT CAST(COLUMNS(*) AS VARCHAR) FROM read_parquet('{}')", path.display())).unwrap();
+                let mut rows = stmt.query([]).unwrap();
+                let mut text = String::new();
+                while let Some(r) = rows.next().unwrap() {
+                    let mut i = 0;
+                    while let Ok(v) = r.get::<_, Option<String>>(i) {
+                        text.push_str(v.as_deref().unwrap_or(""));
+                        text.push('\t');
+                        i += 1;
+                    }
+                }
+                text
+            } else {
+                String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned()
+            };
+            if text.contains(needle) {
+                found.push(name);
+            }
+        }
+        found
+    };
+    for needle in ["Burned", "10.1,50.05"] {
+        seen("t8", &format!("files of Bo's layer as written holding {needle:?}"), format!("{:?}", held(&bo, needle)));
+        assert!(!held(&bo, needle).is_empty(), "{needle}: the layer as written holds it (the fault)");
+        assert_eq!(held(&cut, needle), Vec::<String>::new(), "{needle}: the cut holds it");
+    }
+    assert_eq!(manifest(&cut)["tier"]["exclude_nodegroups"], manifest(&head_tier)["tier"]["exclude_nodegroups"]);
+    // The MCP tools show neither column, and no withheld value, over either.
+    for top in [&bo, &cut] {
+        let (_, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), top.as_path()]);
+        for (tool, args) in [("get", json!({"id": h})), ("get", json!({"id": h, "history": true})), ("scene", json!({"about": h})), ("find", json!({"name": "Hollowmere"}))] {
+            let text = call(&s, tool, args).unwrap().to_string();
+            assert!(!text.contains("Burned") && !text.contains("10.1") && !text.contains("50.05"), "{tool}: {text}");
+        }
     }
 }

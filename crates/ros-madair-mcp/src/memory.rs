@@ -122,6 +122,15 @@
 //! name is taken, for the subject or for a link target, only when `find`
 //! calls it `unique`, and `find` never names an excluded record.
 //!
+//! That is validation. The layer's FILES are held to the tier by the emitter:
+//! a session whose stack declares a tier emits its layer UNDER that tier
+//! ([`Session::stack_tier`]), so the head declares the same exclusions as the
+//! stack it was written over and nothing under a withheld field group or
+//! model is staged, whatever the journal says. A layer written over a FULL
+//! base declares no tier and may hold anything its writer read: it is never
+//! to be handed to a tiered reader as it is. [`Session::cut_memory`] makes
+//! the copy that can be (`docs/design/memory-layer-tier.md`).
+//!
 //! # Rumour and canon
 //!
 //! Every read marks what came from here: see [`Memory::mark`] and the
@@ -431,7 +440,39 @@ pub struct Memory {
     /// The branches this layer grafted into models, in journal order.
     grafts: Vec<Graft>,
     generation: u64,
+    /// The tier the layer is emitted under: the exclusions of the stack the
+    /// session reads through ([`Session::stack_tier`]). `None`: no layer of
+    /// that stack declares a tier.
+    tier: Option<ros_madair_emit::TierFilter>,
     _lock: fs::File,
+}
+
+/// A tier's exclusions as one line of text, in a stable order (for the
+/// fingerprint of what a head was emitted from).
+fn tier_text(tier: &ros_madair_emit::TierFilter) -> String {
+    let sorted = |ids: &HashSet<String>| {
+        let mut v: Vec<&str> = ids.iter().map(String::as_str).collect();
+        v.sort();
+        v.join(",")
+    };
+    format!("{}|models={}|nodegroups={}", tier.name, sorted(&tier.exclude_models), sorted(&tier.exclude_nodegroups))
+}
+
+/// What one emit of a layer is made from, besides the facts: see
+/// [`Memory::emit_layer`].
+struct EmitInput<'a> {
+    graphs: &'a HashMap<String, Value>,
+    languages: &'a [String],
+    base_uri: &'a str,
+    value_concepts: &'a BTreeMap<String, String>,
+    /// The tier applied, if any.
+    tier: Option<&'a ros_madair_emit::TierFilter>,
+    /// Records the emit is only TOLD of, `(record id, graph id)`: targets of
+    /// the tier's link cut that the facts do not themselves file. They are
+    /// written as bare records of an excluded model, which the emitter reads
+    /// for the cut and never emits.
+    withheld_targets: &'a [(String, String)],
+    key: Option<&'a Path>,
 }
 
 pub(crate) fn now() -> u64 {
@@ -521,7 +562,7 @@ impl Memory {
             .ok()
             .and_then(|g| g.trim().strip_prefix("gen-").and_then(|n| n.parse().ok()))
             .unwrap_or(0);
-        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, retired, grafts, generation, _lock: lock })
+        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, retired, grafts, generation, tier: None, _lock: lock })
     }
 
     pub fn dir(&self) -> &Path {
@@ -600,6 +641,13 @@ impl Memory {
         if !self.grafts.is_empty() {
             text.push_str("|grafts=");
             text.push_str(&serde_json::to_string(&self.grafts).unwrap_or_default());
+        }
+        // And the tier the head was emitted under (nothing added without one,
+        // so an untiered layer's fingerprint is what it was): the same journal
+        // under another tier is another head.
+        if let Some(t) = &self.tier {
+            text.push_str("|tier=");
+            text.push_str(&tier_text(t));
         }
         uuid::Uuid::new_v5(&self.namespace, text.as_bytes()).to_string()
     }
@@ -757,15 +805,30 @@ impl Memory {
     /// `retired`: the history, emitted beside the facts as rows of the fact
     /// store and as nothing else. A layer with history and NO live fact has
     /// no overlay, so its history then lives in the journal alone.
+    ///
+    /// Emitted under the tier of the stack the session reads through
+    /// ([`Session::stack_tier`]), when it has one: the head then declares the
+    /// stack's exclusions and holds nothing under them.
     fn stage(&self, facts: &[Fact], retired: &[Retired], graphs: &HashMap<String, Value>, languages: &[String], base_uri: &str, value_concepts: &BTreeMap<String, String>) -> Result<(Option<PathBuf>, WriteCost), String> {
-        let mut cost = WriteCost::default();
         if facts.is_empty() {
-            return Ok((None, cost));
+            return Ok((None, WriteCost::default()));
         }
+        let out = self.dir.join(format!("gen-{}", self.generation + 1));
+        let input = EmitInput { graphs, languages, base_uri, value_concepts, tier: self.tier.as_ref(), withheld_targets: &[], key: self.key.as_deref() };
+        let cost = self.emit_layer(&self.dir.join("src"), &out, facts, retired, &input)?;
+        Ok((Some(out), cost))
+    }
+
+    /// Write the emit input for `facts` (and the history `retired`) to `src`,
+    /// replacing what is there, emit it to `out` as a contributing head with
+    /// this layer's name, and sign it when a key is given. `src` is left in
+    /// place: the caller decides whether it is kept.
+    fn emit_layer(&self, src: &Path, out: &Path, facts: &[Fact], retired: &[Retired], input: &EmitInput<'_>) -> Result<WriteCost, String> {
+        let EmitInput { graphs, languages, base_uri, value_concepts, tier, withheld_targets, key } = *input;
+        let mut cost = WriteCost::default();
         let started = Instant::now();
-        let src = self.dir.join("src");
-        let _ = fs::remove_dir_all(&src);
-        fs::create_dir_all(src.join("graphs")).map_err(|e| io("cannot create", &src, e))?;
+        let _ = fs::remove_dir_all(src);
+        fs::create_dir_all(src.join("graphs")).map_err(|e| io("cannot create", src, e))?;
         let lang = languages.first().map(String::as_str).unwrap_or("en");
         // graph id → record id → (header, tiles), in a stable order.
         let mut by_graph: BTreeMap<&str, BTreeMap<&str, (&Header, Vec<Value>)>> = BTreeMap::new();
@@ -846,15 +909,31 @@ impl Memory {
                 ClusterConfig { text: Some(TextIndexConfig { all_string_nodes: true, ..Default::default() }), ..Default::default() },
             );
         }
-        let out = self.dir.join(format!("gen-{}", self.generation + 1));
-        let _ = fs::remove_dir_all(&out);
+        if !withheld_targets.is_empty() {
+            // Read by the emitter's link cut (every record's id and model is
+            // read before anything is written); a record of an excluded model
+            // is never emitted.
+            let stubs: Vec<Value> = withheld_targets
+                .iter()
+                .map(|(id, graph_id)| {
+                    json!({"resourceinstance": {"resourceinstanceid": id, "graph_id": graph_id, "name": "", "legacyid": null,
+                                               "descriptors": {lang: {"name": "", "description": "", "map_popup": ""}}},
+                           "tiles": []})
+                })
+                .collect();
+            let rdir = src.join("resources").join("withheld-link-targets");
+            fs::create_dir_all(&rdir).map_err(|e| io("cannot create", &rdir, e))?;
+            let path = rdir.join("targets.json");
+            fs::write(&path, json!({"business_data": {"resources": stubs}}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+        }
+        let _ = fs::remove_dir_all(out);
         ros_madair_emit::emit_parquet_composing(
             &src.to_string_lossy(),
             &out.to_string_lossy(),
             base_uri,
             &ros_madair_handlers::default_registry(),
             &text_by_graph,
-            None,
+            tier,
             provenance.as_ref(),
             None,
             ros_madair_format::ComposeMode::Contribute,
@@ -862,12 +941,12 @@ impl Memory {
         )
         .map_err(|e| format!("memory: emitting the overlay: {e}"))?;
         cost.emit_ms = started.elapsed().as_secs_f64() * 1e3;
-        if let Some(key) = &self.key {
+        if let Some(key) = key {
             let started = Instant::now();
-            ros_madair_emit::sign_head(&out, key).map_err(|e| format!("memory: signing the overlay: {e}"))?;
+            ros_madair_emit::sign_head(out, key).map_err(|e| format!("memory: signing the overlay: {e}"))?;
             cost.sign_ms = started.elapsed().as_secs_f64() * 1e3;
         }
-        Ok((Some(out), cost))
+        Ok(cost)
     }
 
     /// Throw a staged generation away (the stack would not open with it).
@@ -2514,6 +2593,10 @@ impl Session {
                 orphaned.len()
             );
         }
+        // The reader is still the base alone: the tier it declares is the
+        // tier the layer is emitted under from now on. A head emitted under
+        // another tier, or under none, is behind (the fingerprint says so).
+        mem.tier = self.stack_tier();
         let stale = mem.stale();
         self.memory = Some(mem);
         if stale {
@@ -2546,6 +2629,298 @@ impl Session {
         Ok(Header { name: e.name.clone(), description: e.description.clone(), created: false, legacy_id, geo_descriptor, render_summary, render_fields })
     }
 
+    /// The tier of the stack this session reads through, as an emit filter:
+    /// every model and field group some layer's tier excludes (the reader's
+    /// unions), under the name of the first layer that declares a tier.
+    /// `None` when no layer declares one. A memory layer is emitted under it
+    /// ([`Memory::stage`]), so what the layer's FILES hold is cut by the same
+    /// machinery that cut the tiered head, and the layer declares the same
+    /// exclusions. To be read while the reader is the base alone, or with the
+    /// session's own layer on it (which declares the same).
+    pub fn stack_tier(&self) -> Option<ros_madair_emit::TierFilter> {
+        let exclude_models = self.reader.excluded_models();
+        let exclude_nodegroups = self.reader.excluded_nodegroups().clone();
+        if exclude_models.is_empty() && exclude_nodegroups.is_empty() {
+            return None;
+        }
+        let name = self
+            .reader
+            .layer_trust()
+            .iter()
+            .filter_map(|t| serde_json::from_slice::<Value>(t.manifest_bytes()?).ok())
+            .find_map(|m| m["tier"]["name"].as_str().map(String::from))
+            .unwrap_or_else(|| "stack".to_string());
+        Some(ros_madair_emit::TierFilter { name, exclude_nodegroups, exclude_models, include_resources: None })
+    }
+
+    /// The concept each label value id stored in `facts` stands for: the
+    /// overlay carries no vocabulary, so the emitter is told (see
+    /// [`Memory::emit_layer`] and `ros_madair_emit`'s `restate.json`).
+    fn value_concepts_of(&self, facts: &[Fact]) -> BTreeMap<String, String> {
+        let mut value_concepts: BTreeMap<String, String> = BTreeMap::new();
+        if let Ok(values) = self.concept_values() {
+            fn ids<'v>(v: &'v Value, out: &mut Vec<&'v str>) {
+                match v {
+                    Value::String(id) => out.push(id),
+                    Value::Array(a) => a.iter().for_each(|x| ids(x, out)),
+                    _ => {}
+                }
+            }
+            for f in facts {
+                let mut held = Vec::new();
+                f.data.values().for_each(|v| ids(v, &mut held));
+                for id in held {
+                    if let Some(concept) = values.concept_of.get(id) {
+                        value_concepts.insert(id.to_string(), concept.clone());
+                    }
+                }
+            }
+        }
+        value_concepts
+    }
+
+    /// **Cut this session's memory layer for a tier**: emit to `out` a head
+    /// that can be handed to a reader under `tier`, holding nothing the tier
+    /// withholds in ANY of its files. `out` is one head directory and nothing
+    /// else: no journal, no emit input. The memory directory is not changed.
+    /// See `docs/design/memory-layer-tier.md`.
+    ///
+    /// - `tier`: the exclusions, as a tiered head declares them
+    ///   (`manifest.tier`). Those `below` declares are added.
+    /// - `below`: the layers the copy will be read over (the recipient's
+    ///   stack, e.g. the tiered head), or none. Given, each BASE record the
+    ///   layer touches is restated as THAT stack shows it (name, description,
+    ///   legacy id, pin, render columns), and a base record that stack does
+    ///   not show under the same model is left out with every fact about it
+    ///   (a tier's row cut is in no manifest; only the head shows it). Not
+    ///   given, the name, description and legacy id are kept as this session
+    ///   read them, less what the emitter's descriptor cut drops, and the pin
+    ///   and render columns are NOT restated.
+    /// - `key`: the key of whoever makes the cut. The copy is a NEW head with
+    ///   its own snapshot id: the owner's signature over the layer says
+    ///   nothing about it. Unsigned when `None`.
+    ///
+    /// What is cut, by the emitter's own tier machinery unless marked (here):
+    /// every fact of an excluded model, and every record this layer made
+    /// under one (here); every tile under an excluded field group or below
+    /// one, with its fact, note and reason; every link value in a kept field
+    /// whose target is a record of an excluded model, where "is" means: this
+    /// layer files it under one, this session's stack does, or (the
+    /// conservative reading, here) the target cannot be found at all; the
+    /// note and reason of a fact a link was cut from (here: they may name the
+    /// target); names and descriptions a model's descriptor template draws
+    /// from an excluded field; the retracted facts that fail any of the same
+    /// tests, whole. The head declares the exclusions (`manifest.tier`).
+    ///
+    /// What is NOT inspected: free text the owner wrote and the tier keeps (a
+    /// text field's value, a record's name, a note, a reason). A sentence can
+    /// say anything.
+    pub fn cut_memory(&self, tier: &ros_madair_emit::TierFilter, below: &[PathBuf], out: &Path, key: Option<&Path>) -> Result<Value, String> {
+        let mem = self.memory.as_ref().ok_or("no memory directory")?;
+        if out.exists() && fs::read_dir(out).map(|mut d| d.next().is_some()).unwrap_or(true) {
+            return Err(format!("memory: {} exists and is not an empty directory: a cut is written to a new directory", out.display()));
+        }
+        let recipient = match below {
+            [] => None,
+            dirs => {
+                let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+                Some(ros_madair_duck::DuckReader::open_layers_with_policy(&refs, self.policy()).map_err(|e| format!("memory: the layers the cut is for do not open: {e}"))?)
+            }
+        };
+        let mut tier = tier.clone();
+        // A row cut is taken from `below`, never from a list: the emitter's
+        // list would also drop the records this layer made.
+        tier.include_resources = None;
+        if let Some(r) = &recipient {
+            tier.exclude_models.extend(r.excluded_models());
+            tier.exclude_nodegroups.extend(r.excluded_nodegroups().iter().cloned());
+            if tier.name.is_empty() {
+                tier.name = r
+                    .layer_trust()
+                    .iter()
+                    .filter_map(|t| serde_json::from_slice::<Value>(t.manifest_bytes()?).ok())
+                    .find_map(|m| m["tier"]["name"].as_str().map(String::from))
+                    .unwrap_or_default();
+            }
+        }
+        if tier.exclude_models.is_empty() && tier.exclude_nodegroups.is_empty() {
+            return Err("memory: no exclusions were given and the layers the cut is for declare none: there is no tier to cut for".into());
+        }
+        if tier.name.is_empty() {
+            tier.name = "cut".into();
+        }
+        // The field cut as the emitter applies it: the listed groups and
+        // every group below one.
+        let mut groups = tier.exclude_nodegroups.clone();
+        loop {
+            let before = groups.len();
+            for ng in self.models.iter().flat_map(|m| m.graph.nodegroups_slice()) {
+                if ng.parentnodegroup_id.as_deref().is_some_and(|p| groups.contains(p)) {
+                    groups.insert(ng.nodegroupid.clone());
+                }
+            }
+            if groups.len() == before {
+                break;
+            }
+        }
+        let held = mem.facts.len();
+        let mut left_out: BTreeMap<&str, usize> = BTreeMap::new();
+        // Records of an excluded model that the emitter's link cut must know
+        // of: record id → the excluded model.
+        let mut withheld: BTreeMap<String, String> = BTreeMap::new();
+        let mut facts: Vec<Fact> = Vec::new();
+        for f in &mem.facts {
+            if tier.exclude_models.contains(&f.graph_id) {
+                withheld.insert(f.resource_id.clone(), f.graph_id.clone());
+                *left_out.entry("facts_of_a_withheld_model").or_default() += 1;
+            } else if groups.contains(&f.nodegroup_id) || f.parent_tile.as_ref().is_some_and(|p| mem.facts.iter().any(|x| &x.tile_id == p && groups.contains(&x.nodegroup_id))) {
+                *left_out.entry("facts_under_a_withheld_field_group").or_default() += 1;
+            } else {
+                facts.push(f.clone());
+            }
+        }
+        let mut retired: Vec<Retired> = mem.retired.iter().filter(|r| !tier.exclude_models.contains(&r.fact.graph_id) && !groups.contains(&r.fact.nodegroup_id)).cloned().collect();
+        *left_out.entry("retracted_facts").or_default() += mem.retired.len() - retired.len();
+        // The base records touched: restated as the recipient's stack shows
+        // them, or left out where it does not show them.
+        let base_ids: Vec<String> = {
+            let mut ids: Vec<String> = facts.iter().chain(retired.iter().map(|r| &r.fact)).filter(|f| !f.header.created).map(|f| f.resource_id.clone()).collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        let mut headers: HashMap<String, Header> = HashMap::new();
+        let mut not_shown: HashSet<String> = HashSet::new();
+        match &recipient {
+            Some(r) => {
+                for chunk in base_ids.chunks(500) {
+                    let mut rows = r.resource_entries(chunk).map_err(|e| e.to_string())?;
+                    let mut renders = r.render_summaries(chunk).map_err(|e| e.to_string())?;
+                    for id in chunk {
+                        let filed = facts.iter().chain(retired.iter().map(|r| &r.fact)).find(|f| &f.resource_id == id).map(|f| f.graph_id.as_str());
+                        match rows.remove(id) {
+                            Some((graph_id, legacy_id, name, description)) if Some(graph_id.as_str()) == filed => {
+                                let (geo_descriptor, render_summary, render_fields) = match renders.remove(id) {
+                                    Some((_, geo, summary, fields)) => (geo, summary, fields),
+                                    None => (None, None, None),
+                                };
+                                headers.insert(id.clone(), Header { name, description, created: false, legacy_id: legacy_id.filter(|l| !l.is_empty()), geo_descriptor, render_summary, render_fields });
+                            }
+                            _ => {
+                                not_shown.insert(id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            None => {
+                for f in facts.iter().chain(retired.iter().map(|r| &r.fact)).filter(|f| !f.header.created) {
+                    headers.insert(f.resource_id.clone(), Header { geo_descriptor: None, render_summary: None, render_fields: None, ..f.header.clone() });
+                }
+            }
+        }
+        let before = (facts.len(), retired.len());
+        facts.retain(|f| !not_shown.contains(&f.resource_id));
+        retired.retain(|r| !not_shown.contains(&r.fact.resource_id));
+        *left_out.entry("facts_of_a_record_the_recipient_is_not_shown").or_default() += before.0 - facts.len();
+        *left_out.entry("retracted_facts").or_default() += before.1 - retired.len();
+        for f in facts.iter_mut().chain(retired.iter_mut().map(|r| &mut r.fact)).filter(|f| !f.header.created) {
+            if let Some(h) = headers.get(&f.resource_id) {
+                f.header = h.clone();
+            }
+        }
+        // The link cut's targets. A record this layer makes under a kept
+        // model is a target the recipient is being handed; every other target
+        // is looked up in THIS session's stack, and one that is of an excluded
+        // model, or that cannot be found, is cut.
+        let made: HashSet<&str> = facts.iter().filter(|f| f.header.created).map(|f| f.resource_id.as_str()).collect();
+        let links_of = |f: &Fact| -> Vec<String> {
+            let mut out = Vec::new();
+            if let Some(m) = self.model_index(&f.graph_id) {
+                for (node_id, value) in &f.data {
+                    if self.models[m].fields.iter().any(|x| &x.node_id == node_id && x.datatype.starts_with("resource-instance")) {
+                        link_ids(value, &mut out);
+                    }
+                }
+            }
+            out
+        };
+        if !tier.exclude_models.is_empty() {
+            let any_withheld = tier.exclude_models.iter().min().cloned().unwrap_or_default();
+            let mut targets: Vec<String> = facts.iter().chain(retired.iter().map(|r| &r.fact)).flat_map(&links_of).filter(|id| !made.contains(id.as_str()) && !withheld.contains_key(id)).collect();
+            targets.sort();
+            targets.dedup();
+            for chunk in targets.chunks(500) {
+                let rows = self.reader.resource_entries(chunk).map_err(|e| e.to_string())?;
+                for id in chunk {
+                    match rows.get(id) {
+                        Some((graph_id, ..)) if !tier.exclude_models.contains(graph_id) => {}
+                        Some((graph_id, ..)) => {
+                            withheld.insert(id.clone(), graph_id.clone());
+                        }
+                        None => {
+                            withheld.insert(id.clone(), any_withheld.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // A fact a link is cut from loses its note and reason: either may
+        // name the target.
+        let mut links_cut = 0usize;
+        for f in &mut facts {
+            if links_of(f).iter().any(|id| withheld.contains_key(id)) {
+                links_cut += 1;
+                f.note = None;
+                f.because = None;
+            }
+        }
+        let kept_text = facts.iter().filter(|f| f.note.is_some() || f.because.is_some()).count();
+        let mut report = json!({
+            "tier": {"name": tier.name, "exclude_models": tier.exclude_models.iter().collect::<std::collections::BTreeSet<_>>(),
+                     "exclude_nodegroups": groups.iter().collect::<std::collections::BTreeSet<_>>()},
+            "facts_held": held,
+            "left_out": left_out.into_iter().filter(|(_, n)| *n > 0).collect::<BTreeMap<_, _>>(),
+            "facts_a_link_was_cut_from": links_cut,
+            "restated_from": if recipient.is_some() { "the layers the cut is for" } else { "nothing: no pin or render column is restated" },
+            "signed": key.is_some(),
+        });
+        if kept_text > 0 {
+            report["not_inspected"] = json!(format!(
+                "{kept_text} kept fact(s) carry a note or a reason, and kept text fields and record names are the owner's own words: none of it was read. Read it before handing the copy on."
+            ));
+        }
+        if facts.is_empty() {
+            report["layer"] = Value::Null;
+            report["nothing_left"] = json!("every fact was cut: there is no layer to hand on");
+            return Ok(report);
+        }
+        let graphs: HashMap<String, Value> = self
+            .models
+            .iter()
+            .filter(|m| !tier.exclude_models.contains(&m.graph_id))
+            .map(|m| (m.graph_id.clone(), serde_json::to_value(&m.graph).unwrap_or(Value::Null)))
+            .collect();
+        let base_uri = self.base_uri().unwrap_or_else(|| BASE_URI.to_string());
+        let value_concepts = self.value_concepts_of(&facts);
+        let withheld: Vec<(String, String)> = withheld.into_iter().collect();
+        let input = EmitInput { graphs: &graphs, languages: &self.languages, base_uri: &base_uri, value_concepts: &value_concepts, tier: Some(&tier), withheld_targets: &withheld, key };
+        // The emit input is written beside `out` and removed whatever happens:
+        // it holds what the cut leaves out.
+        let src = out.with_file_name(format!(".{}.cut-input-{}", out.file_name().and_then(|n| n.to_str()).unwrap_or("cut"), std::process::id()));
+        let emitted = mem.emit_layer(&src, out, &facts, &retired, &input);
+        let _ = fs::remove_dir_all(&src);
+        if let Err(e) = emitted {
+            let _ = fs::remove_dir_all(out);
+            return Err(e);
+        }
+        let written = ros_madair_duck::DuckReader::open_layers(&[out]).and_then(|r| Ok((r.layer_facts(0)?.len(), r.layer_retracted(0)?.len()))).map_err(|e| format!("memory: the cut does not open: {e}"))?;
+        report["layer"] = json!(out.display().to_string());
+        report["facts_written"] = json!(written.0);
+        report["retracted_facts_written"] = json!(written.1);
+        Ok(report)
+    }
+
     /// Re-emit the overlay with `add` and without `forget`, check that the
     /// stack OPENS with it under the server's policy, and only then journal
     /// the change and read through it. If the stack would not open (an
@@ -2575,27 +2950,7 @@ impl Session {
             lines.insert(0, Line::Graft(g));
         }
         let (facts, retired) = mem.after(&lines);
-        // The concept each stored label value id stands for: the overlay
-        // carries no vocabulary, so the emitter is told (see `stage`).
-        let mut value_concepts: BTreeMap<String, String> = BTreeMap::new();
-        if let Ok(values) = self.concept_values() {
-            fn ids<'v>(v: &'v Value, out: &mut Vec<&'v str>) {
-                match v {
-                    Value::String(id) => out.push(id),
-                    Value::Array(a) => a.iter().for_each(|x| ids(x, out)),
-                    _ => {}
-                }
-            }
-            for f in &facts {
-                let mut held = Vec::new();
-                f.data.values().for_each(|v| ids(v, &mut held));
-                for id in held {
-                    if let Some(concept) = values.concept_of.get(id) {
-                        value_concepts.insert(id.to_string(), concept.clone());
-                    }
-                }
-            }
-        }
+        let value_concepts = self.value_concepts_of(&facts);
         let (staged, cost) = mem.stage(&facts, &retired, &graphs, &self.languages, &base_uri, &value_concepts)?;
         let started = Instant::now();
         let reader = match self.open_with(staged.as_deref()) {

@@ -41,6 +41,8 @@ pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …]
        [--vectors-model <dir> [--vectors-threads <n>]]\n\
        [--memory <dir> [--memory-key <file>] [--memory-name <name>] [--memory-fields on|off]\n\
         [--memory-text-cap <chars> [--memory-name-cap <chars>]]]\n\
+       [--cut-memory-to <new dir> [--cut-for <tiered layer dir> …] [--cut-exclude-models <id,…>]\n\
+        [--cut-exclude-nodegroups <id,…>] [--cut-tier-name <name>] [--cut-key <file>]]\n\
        [--branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …]]\n\
        [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
@@ -68,6 +70,14 @@ structured field. A record's NAME has its own limit, --memory-name-cap (default 
 `graft`, which adds one of its branches to a model in the memory layer. Every branch is checked once against\n\
 the ontology (--ontology: RDFS/XML, base first) and one that fails is not offered; `overview` says why.\n\
 A memory whose journal names a graft is not attached unless the library still has that branch, unchanged.\n\
+--cut-memory-to <new dir> (with --memory) does not serve: it writes to <new dir> a copy of the memory layer CUT\n\
+FOR A TIER, prints what it left out, and exits. The copy is one head that holds nothing the tier withholds in any\n\
+of its files and declares the tier's exclusions; it carries no journal. It is the only form of a memory layer to\n\
+hand to a reader under that tier: a layer written over the full base holds whatever its writer read. The tier is\n\
+what the --cut-for layers declare (give the tiered head the copy will be read over: base records are then\n\
+restated as that head shows them, and facts about records it does not show are left out) plus\n\
+--cut-exclude-models / --cut-exclude-nodegroups. The copy is a new head: signed with --cut-key when given (the key\n\
+of whoever cuts), otherwise unsigned. Run it over the stack the memory was written over.\n\
 An MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr.";
 
 fn lists(v: &Value, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
@@ -276,6 +286,56 @@ pub fn base_form_hint(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> 
     }
 }
 
+/// `--cut-memory-to` and its companions: cut the memory layer for a tier
+/// instead of serving ([`crate::session::Session::cut_memory`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CutConfig {
+    /// The new directory the cut head is written to; `None` = serve.
+    pub out: Option<PathBuf>,
+    /// `--cut-for`: the layers the copy will be read over.
+    pub below: Vec<PathBuf>,
+    pub exclude_models: Vec<String>,
+    pub exclude_nodegroups: Vec<String>,
+    pub tier_name: Option<String>,
+    /// `--cut-key`: the key the copy is signed with.
+    pub key: Option<PathBuf>,
+}
+
+/// Read `--cut-memory-to` / `--cut-for` / `--cut-exclude-models` /
+/// `--cut-exclude-nodegroups` / `--cut-tier-name` / `--cut-key` out of the
+/// same arguments [`parse`] takes. Flags only: a cut is one deliberate run.
+pub fn cut(args: &[String]) -> Result<CutConfig, String> {
+    let mut c = CutConfig::default();
+    let mut memory = false;
+    let mut any = None;
+    let list = |v: String| -> Vec<String> { v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect() };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |flag: &str| it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        match a.as_str() {
+            "--memory" => memory = true,
+            "--cut-memory-to" => c.out = Some(value(a)?.into()),
+            "--cut-for" => c.below.push(value(a)?.into()),
+            "--cut-exclude-models" => c.exclude_models.extend(list(value(a)?)),
+            "--cut-exclude-nodegroups" => c.exclude_nodegroups.extend(list(value(a)?)),
+            "--cut-tier-name" => c.tier_name = Some(value(a)?),
+            "--cut-key" => c.key = Some(value(a)?.into()),
+            _ => continue,
+        }
+        if a.starts_with("--cut-") && a != "--cut-memory-to" {
+            any = Some(a.clone());
+        }
+    }
+    match (&c.out, any) {
+        (None, Some(flag)) => Err(format!("{flag} was given without --cut-memory-to")),
+        (Some(_), _) if !memory => Err("--cut-memory-to was given without --memory".into()),
+        (Some(_), _) if c.below.is_empty() && c.exclude_models.is_empty() && c.exclude_nodegroups.is_empty() => {
+            Err("--cut-memory-to needs a tier: --cut-for <tiered layer dir>, --cut-exclude-models or --cut-exclude-nodegroups".into())
+        }
+        _ => Ok(c),
+    }
+}
+
 /// Parse `args` (without the program name), falling back to `env`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
     let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) = (vec![], vec![], vec![]);
@@ -295,7 +355,8 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
             "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-name" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
-            | "--base-form-hint" | "--branches" | "--ontology" => {
+            | "--base-form-hint" | "--branches" | "--ontology" | "--cut-memory-to" | "--cut-for" | "--cut-exclude-models" | "--cut-exclude-nodegroups"
+            | "--cut-tier-name" | "--cut-key" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),
