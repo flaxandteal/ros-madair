@@ -37,7 +37,11 @@ The `hydrate_layers` / `with_layer` path opens layers through the ungated glob o
   `Failed`, not `Unsigned`.
 - **`TrustPolicy`** (`ros_madair_format::attest`, re-exported by `ros-madair-duck`):
   `allow_unsigned`, `pinned_signers: Option<Vec<SignerKey>>`, `allow_missing_manifest`,
-  `allow_slices`, `pinned_devices: Option<Vec<SignerKey>>`. `Failed` is refused by every
+  `allow_slices`, `pinned_devices: Option<Vec<SignerKey>>`, and (2026-12-03)
+  `allow_untiered_memory` (permissive: `true`, the reader reports the layer; both strict
+  constructors: `false`, the open is refused): whether a stack may hold a remembered layer that
+  does not declare the tier it is stacked with. That one judges a declaration, not integrity:
+  see `memory-layer-tier.md`. `Failed` is refused by every
   policy. Constructors: `permissive()` (= `Default`: today's behaviour), `strict(pinned)`,
   `strict_any_signer()`, and `.with_pinned_devices(keys)`.
 - **`DuckReader::open_layers_with_policy(dirs, &policy)`**; `open_layers` calls it with the

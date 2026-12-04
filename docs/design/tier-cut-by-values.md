@@ -8,7 +8,8 @@ everything else is read in the code or is reasoning, and says so. Against the re
 (the cut switched off, `rule-tests-before.log`): `t1`, `t2`, `t4`, `t5` and `t6` failed and `t3`
 passed. `t7`, and the remembered-link half of `t2`, were written after the reader's cut and
 were seen to fail only against the two smaller faults they then found (`stack.rs`, `facts.rs`);
-they were not run against the reader as it was. `t8` pins a gap that is still open. It closes the tier leak of
+they were not run against the reader as it was. `t8` pinned a gap this work left open; it is closed
+by `memory-layer-tier.md` (same day), and `t8` now asserts that. It closes the tier leak of
 `reclassify-kept-id.md` (test `k6`) by the owner's rule of 2026-12-03.*
 
 ## First: what this is and is not
@@ -212,16 +213,21 @@ refused.
 
 ## Not covered
 
-- **OPEN, pinned by `t8`, not the two-models fault: columns derived from a withheld field
-  group, in a layer written with a wider view.** A memory layer restates the entry row of each
-  record it touches, with the pin and render columns its writer's stack showed. A writer who
-  read the full base puts the pin (from the geometry) and the render field (`status`, the
-  VALUE) on that row; a reader whose tier withholds those field groups is handed them by
-  `DuckReader::render_summaries`. It happens with no full base in the stack: **the withheld
-  value is physically present in the memory layer itself**, in a column no nodegroup cut
-  reaches. The MCP tools show neither column. This is the standing gap that a memory layer is
-  never emitted with a tier, in its sharpest form; it applies to stacks with no split record
-  and so falls outside rule 6's licence to change. Not fixed here.
+- **CLOSED 2026-12-03 by `memory-layer-tier.md` (was OPEN, pinned by `t8`; not the two-models
+  fault): columns derived from a withheld field group, in a layer written with a wider view.**
+  A memory layer restates the entry row of each record it touches, with the pin and render
+  columns its writer's stack showed. A writer who read the full base puts the pin (from the
+  geometry) and the render field (`status`, the VALUE) on that row; a reader whose tier
+  withholds those field groups is handed them by `DuckReader::render_summaries`, with no full
+  base in the stack: **the withheld value is physically present in the memory layer itself**.
+  No reader's cut was added for it, on purpose: the values are in the files, so the layer is
+  not to be handed to a tiered reader at all. What was built instead: a cut that makes a copy
+  holding nothing withheld in any file (`Session::cut_memory`); a guard that reports, or under
+  a strict policy refuses, a remembered layer that does not declare the stack's tier; and a
+  tiered session's own layer is now emitted under its stack's tier. `t8` asserts all three,
+  and that the layer AS WRITTEN still holds the values and still yields them to a reader handed
+  it (present, reported). That note also audits every other file of a memory directory: the
+  entry row was the sharpest case, not the only one.
 - **By-place and by-id reads of the reader** (`ids_in_bbox`, `neighbours`, `geo_points`,
   `descriptors`, `resource_entries`, `render_summaries`) return what the layers hold for a
   record of a withheld model that is NOT split, and tile bounds of a withheld field group (in

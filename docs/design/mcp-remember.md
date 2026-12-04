@@ -4,6 +4,9 @@
 stack of memories"; reasons on retractions: "Retracting, and why"; a second write tool:
 "Grafting a branch").*
 
+*A memory layer and a TIER (what its files hold, the cut that may be handed to a tiered
+reader, the guard at open): `docs/design/memory-layer-tier.md`.*
+
 *Originally: Written as a design before the per-layer composition mode
 existed; **built the same day** once it had (`docs/design/layer-composition.md`, "As built"),
 and extended the next day with concepts, entries, nested field groups and geometry. The first
@@ -175,6 +178,16 @@ Consequences, stated plainly:
 - Like the names, they follow a base change at the next start, not before.
 - `restate.json` is a new optional INPUT of the emitter. No output file, column or
   `FORMAT_VERSION` changed; a data directory without it emits byte-for-byte as before.
+
+**The tier (2026-12-03, `docs/design/memory-layer-tier.md`).** "Through the tier, so nothing
+withheld is restated" holds for a session whose OWN stack is tiered, and only for it. A layer
+written over the full base restates the base's pin and render columns as its writer read them,
+and holds whatever else its writer wrote: **such a layer is never to be handed to a tiered
+reader**. What may be handed on is a copy cut for the tier (`ros-madair-mcp --cut-memory-to`,
+`Session::cut_memory`): one head, no journal, restated from the recipient's stack or not at
+all. A session whose stack declares a tier now emits its layer under that tier, so the layer
+declares the same exclusions; a reader reports (or, under a strict policy, refuses) a
+remembered layer that does not. That note has the audit of every file of a memory directory.
 
 ### What the read tools say about writing
 
@@ -550,7 +563,9 @@ the server keeps only fields and link targets the caller reads; and a live fact 
 `because` and its count when the fact it replaced is withheld (either place). A reason's own
 words are free text, like a note's: nothing checks what was written in one on a readable field.
 Reasons are **not searchable**, for the reasons notes are not. An emit that applies a tier
-writes no retracted rows at all.
+writes a retracted row only when the tier lets it through (its model and field group are not
+excluded and the value it held names no link the link cut removes), and otherwise leaves it out
+whole; until 2026-12-03 it wrote none (`memory-layer-tier.md`, "History").
 
 **A new record under a name another model has.** `{"new": {"model": "place", "name": "The
 Horse-Headed Man"}}` when a Person of that name exists (the name folded as `find` folds it; in
@@ -896,6 +911,8 @@ Through the ordinary stack: no read tool needs to know that a layer is a memory.
   are the ones seen (it replaces…)" is false.
 - The tier still applies to everything, the memory layer included: its exclusions are unioned
   from the stack, and `remember` refuses to write into an excluded model or nodegroup.
+  (As built, 2026-12-03: that is the READER's cut and the tool's check. What the layer's files
+  hold, and what may be handed to a tiered reader, is `memory-layer-tier.md`.)
 - BM25 under layers already adds up per-layer statistics (`N` is an upper bound). A memory
   layer adds a few documents: no visible effect on ranking.
 
