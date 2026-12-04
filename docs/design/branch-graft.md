@@ -13,6 +13,12 @@ literal classes (the CIDOC CRM primitive value classes among them) and the check
 own models against the ontology when the server starts. See "Literal classes", "The base's own
 models, checked at start" and "The real Cairn models".*
 
+*Changed on `chore/alizarin-154` (from `feat/multihop` `cea1754`, 4 Dec 2026): the pin moved to
+alizarin-core `=2.0.0-alpha.154`, which answers the hand-off
+(`docs/alizarin-handoff-branch-graft.md`). See "What alpha.154 changed" below; the sections it
+touches are rewritten in place. Format 8 still. **Every grafted field id changed with the pin:
+a memory layer that holds values under a graft made before it does not read under this one.***
+
 *Each claim is **[run]** (a test asserts it), **[by hand]** (run once, not in a test) or
 **[read]**. Choices that are really the owner's are marked **PROVISIONAL** and listed at the end.*
 
@@ -32,14 +38,12 @@ field of its own, or tell other readers about the new fields (see "What another 
 ```text
 ros-madair-mcp --layer <base> --graphs <dir> --memory <dir>
                --branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …]
-               [--crm-primitives on|off]
 ```
 
 | flag | environment | |
 |---|---|---|
 | `--branches <dir>` | `RM_MCP_BRANCHES` | the branch library: a directory of branch graph files |
 | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML: ALL of it, the base's own additions to a standard ontology included |
-| `--crm-primitives on\|off` (default `on`) | `RM_MCP_CRM_PRIMITIVES` | whether the six CIDOC CRM primitive value classes are added, as literal classes, to an ontology that defines the CRM namespace ("Literal classes") |
 
 - `--branches` without `--ontology` is an error at start (exit 2): nothing is offered that has
   not been checked. So is `--ontology` without `--branches`, and `--branches` without `--memory`
@@ -101,8 +105,9 @@ fails is **not offered**, and the reason is printed to stderr and listed in `ove
 | another entry has the same graph id, or the same name | `another library entry has the same graph id …`. **Neither** is offered, so which one a graft means never depends on file order |
 
 The edge check is alizarin's `OntologyValidator::validate_edge_multi(classes of the one end,
-property, classes of the other)`. alizarin passes an empty property and a node without a class;
-here both are refusals. alizarin reports a property the ontology does not have as "not valid
+property, classes of the other)`. That call passes an empty property and a node without a class;
+here both are refusals (alizarin's `strict_ontology`, which a graft is made with, refuses them
+too). alizarin reports a property the ontology does not have as "not valid
 for domain class … (declared domain: none)"; here it is said plainly: `the ontology has no
 property '…'`.
 
@@ -112,22 +117,23 @@ CIDOC CRM has six primitive value classes: `E59_Primitive_Value`, `E60_Number`,
 `E61_Time_Primitive`, `E62_String`, `E94_Space_Primitive`, `E95_Spacetime_Primitive`. The
 published CRM 7.1.3 RDFS does not declare them; a property that ranges over one (`P3_has_note`)
 has range `rdfs:Literal` there. Models type their value fields with them all the same (a note
-is an `E62_String` by `P3_has_note`), and by CRM that is right. alizarin's validator has no
-notion of a literal (`docs/alizarin-handoff-branch-graft.md`, item 11).
+is an `E62_String` by `P3_has_note`), and by CRM that is right. alizarin's validator knows a
+literal class from alpha.154 on (`docs/alizarin-handoff-branch-graft.md`, item 11).
 
 **How a class is marked literal: it is a subclass of `rdfs:Literal`**, directly or through other
 classes, in any RDFS file the server is given. `rdfs:Literal` itself is literal. Nothing else
 marks one. **[run]**
 
-**The CRM primitives** are declared that way in a file shipped in the crate and embedded in the
-binary (`crates/ros-madair-mcp/ontology/crm-primitives.rdfs`, `branch::CRM_PRIMITIVES`):
-`E59_Primitive_Value` under `rdfs:Literal`, the other five under `E59_Primitive_Value`. It is
-added to the files given **when, and only when, one of them defines a term in the namespace
-`http://www.cidoc-crm.org/cidoc-crm/`** (a triple whose subject is in it). For any other
-ontology nothing is added. `--crm-primitives off` adds nothing to a CRM ontology either; to use
-other declarations, turn it off and give your own file as one more `--ontology`. **[run:
-added to a CRM ontology; not added to the toy `urn:o/` ontology, which keeps its 7 classes;
-off, the old rejection returns]**
+**The CRM primitives** are declared that way by alizarin's validator itself: `E59_Primitive_Value`
+under `rdfs:Literal`, the other five under `E59_Primitive_Value`, **when, and only when, one of
+the files given defines a term in the namespace `http://www.cidoc-crm.org/cidoc-crm/`**. For any
+other ontology nothing is added. There is no switch (`--crm-primitives`, which this server had
+for a day, is gone: the rule is alizarin's now and cannot be turned off from here). The crate
+still embeds the same six declarations (`crates/ros-madair-mcp/ontology/crm-primitives.rdfs`,
+`branch::CRM_PRIMITIVES`), read under the same condition, only so that this server knows which
+classes are literal when it words a refusal; the file is not handed to the validator. **[run:
+six literal classes for a CRM ontology; none added to the toy `urn:o/` ontology, which keeps its
+7 classesoff, the old rejection returns]**
 
 **The rule**, in `Ontology::check` (`literal_rule`), put in front of alizarin's validator and
 applied to branches, to the attaching edge of a graft, and to the base's own models alike:
@@ -322,10 +328,10 @@ Each ends `Nothing was written`. `Being`, `Sign` and so on are the fixture's cla
 | an unknown model | `graft: no model 'beast'. Models: NPC, Place.` (a model a tier withholds is not in the list) |
 | an unknown attach point | `graft: model NPC has no node 'nowhere'. Attach at the model itself (leave "at" out) or at a field group, by its alias as `browse` lists it.` |
 | an attach point that holds a value | `graft: 'tie_kind' of model NPC holds a value (concept); a branch is attached to the model itself or to a field group.` |
-| the branch is already in the model, elsewhere or by another property | `graft: branch Sign is already in model NPC, attached at 'npc' by urn:o/has_sign. The same branch cannot also be attached at 'ties' by urn:o/has_sign: its fields would be the same ids under another shape. Write to the fields it already has.` |
-| a lower layer of the stack grafted it elsewhere or by another property | `graft: layer wren@unsigned, lower in this stack, grafted branch Sign into NPC at 'npc' by urn:o/has_sign. Grafted at 'ties' by urn:o/has_sign it would have the same field ids under another shape. Graft it there, or not at all.` |
+| the branch is already in the model, elsewhere or by another property | `graft: branch Sign is already in model NPC, attached at 'npc' by urn:o/has_sign. The same branch cannot also be attached at 'ties' by urn:o/has_sign: the second copy would be separate fields under the same names, and a branch is grafted into a model once. Write to the fields it already has.` At the same node by another property: `… cannot also be attached at 'npc' by urn:o/has_omen: one graft has one property.` |
+| a lower layer of the stack grafted it elsewhere or by another property | `graft: layer wren@unsigned, lower in this stack, grafted branch Sign into NPC at 'npc' by urn:o/has_sign. Grafted at 'ties' by urn:o/has_sign it would not be the same fields as that layer's. Graft it there, or not at all.` |
 | a lower layer grafted another version of the branch | `graft: layer wren@unsigned grafted ANOTHER VERSION of branch Sign into NPC (its file's SHA-256 was …; the library's is …): the two would share field ids and disagree on what they are.` |
-| a branch field name the model already uses | `graft: branch Sign names a field 'sign_meaning', and model Place already has a node of that name. A branch is grafted under its own names (alizarin would rename the newcomer to 'sign_meaning_n1', and then no other layer's graft of this branch would match it), so this graft is refused.` |
+| a branch field name the model already uses | `graft: branch Sign names a field 'sign_meaning', and model Place already has a node of that name. A branch is grafted under its own names (renamed to 'sign_meaning_n1', no other layer's graft of this branch would match it), so this graft is refused.` |
 | a model the tier withholds | `denied: model '<id>' is out of scope for this tier (excluded model).` (the reader's own words, as every tool says it) |
 | an attach point in a field group the tier withholds | `denied: 'secret_notes_group' is out of scope for this tier (nodegroup '<id>' was excluded at emit).` |
 | an argument the tool does not have (`suffix`, `prefix`) | `bad arguments for `graft`: unknown field …` |
@@ -347,67 +353,28 @@ A second copy of one branch in one model cannot be made at all: there is no suff
 
 ### How "already there" is recognised
 
-Not by copying alizarin's id derivation (the hand-off asks alizarin for a public function and a
-stability promise; neither exists yet). `branch::plan` RUNS the graft on a copy and reads the
-ids alizarin gave the appended nodes; if the model already holds nodes of those ids, the branch
-is there, and the edge into the grafted root says where and by which property. If alizarin's
-derivation changes with a pin, the guard follows it without an edit; stored layers would not,
-which is the hand-off's point.
+By alizarin's public `grafted_id(host graph id, item kind, id in the branch, attach node, suffix)`,
+which alpha.154 added with a statement that the derivation is stable and that changing it is a
+breaking change. `branch::plan` computes the id each branch node would get at the attach node
+asked for. If the model holds all of them, with this version's origin mark and one edge from the
+attach node by the property asked for, the graft is there. All of them by another property, or
+with another version's mark, or only some of them, is a refusal. The branch ELSEWHERE in the
+model is found by the branch's graph id on the grafted root's field group
+(`sourcebranch_graph_id`, new in alpha.154) or, for a graph grafted by an older alizarin, by the
+origin mark on its nodes. **[run: present, another property, another node; read, not run:
+another version's mark at the same node, a partial graft]**
 
-## What is recorded
+alizarin then makes the graft, with the validator, `strict_ontology` and `AliasClash::Refuse`,
+and is the check that counts: the refusals above it are this server's wording of the same rules,
+plus the one rule that is this server's own (a branch once per model).
 
-One line of `<memory>/journal.jsonl`, and nothing else **[run: the line has `op` and these ten
-values]**:
+| what stops a replay | the server says |
 
-```json
-{"op":"graft","branch":"Sign","branch_graph_id":"36e02de6-…","publication":"62f25072-…",
- "sha256":"7bb3e8e7…","graph_id":"c1000000-…","at_node":"c1f00000-…","at_alias":"npc",
- "property":"urn:o/has_sign","at":1796336941,"because":"…"}
-```
-
-| value | |
-|---|---|
-| `branch`, `at_alias` | names, for messages only |
-| `branch_graph_id` | which branch |
-| `publication` | alizarin's origin mark on every grafted node. A function of the graph id alone: it does not change when the branch does **[run]** |
-| `sha256` | SHA-256 of the branch FILE's bytes when grafted. This is the version |
-| `graph_id`, `at_node` | the host model and the node attached to |
-| `property` | the property on the edge from that node to the branch root |
-| `at`, `because` | when (seconds since 1970) and why |
-
-A graft is always made the same way (no suffix, no prefix, no cards or widgets created, the
-host's publication not re-stamped), so `(sha256, graph_id, at_node, property)` determine the
-grafted graph. **Two servers that share nothing but the base's graphs and the library produce
-the same model graph, every id. [run]**
-
-**Nothing is added to the head.** No manifest key, no file, no column; `FORMAT_VERSION` is 8.
-The layer is emitted from the grafted model graph as from any graph. **[run: the layer's
-manifest has no key the base's lacks other than `compose` and `provenance`, and names neither
-the branch nor a graft]**
-
-A server built before this change cannot read a journal that holds a graft line: it stops at
-that line with `unknown variant 'graft'`. It does not open the layer without the grafted
-fields. **[read]**
-
-## Replay
-
-At every start the server replays the journal's grafts, in order, over the model graphs it was
-handed, before anything else is read from the memory. The result is the same graph, to the
-byte, as when the graft was made, and equals the graph file the layer was emitted from; the
-head is not re-emitted. **[run, `reopening_replays_the_graft_or_says_why_it_cannot`]**
-
-If a graft cannot be replayed exactly, **the memory is not attached and the server does not
-start** (exit 1), saying which graft and why. **PROVISIONAL (4).** The model graphs are left
-as they were handed. Every message begins `the memory journal's graft 1 (branch Sign into model
-NPC, 2026-12-03T22:23:55Z) cannot be replayed:` and ends `The layer's facts under the grafted
-fields cannot be read without it, so the memory is not attached`. **[run, each row]**
-
-| When | The reason |
 |---|---|
 | no `--branches` | `this server was started without a branch library (--branches, with --ontology)` |
 | the library has no such branch | `the library at <dir> has no branch with graph id …` |
 | the branch is there and no longer passes the ontology | `the library at <dir> holds the branch (sign.json) but does not offer it: <why>` |
-| the branch file's content changed | `the branch file <path> has changed since it was grafted (its SHA-256 was … and is now …); a published branch must not change, and alizarin's publication id cannot tell the versions apart` |
+| the branch file's content changed | `the branch file <path> has changed since it was grafted (its SHA-256 was … and is now …); a published branch must not change under a graft made from it` |
 | the attaching edge is no longer valid | the refusal `graft` would give |
 | the model is not among the graphs handed over | `this server was given no model graph …` |
 | the model is withheld by a tier of this stack | `denied: model … is out of scope for this tier` **[read, not run]** |
@@ -521,8 +488,8 @@ not run.
 | Ontology given | Result |
 |---|---|
 | the CIDOC CRM 7.1.3 RDFS cairn-world ships, alone | **11 disagreements, 11 kinds**: grafting not offered. Each is a property of the world's own that the RDFS does not have, used once: `http://cairn-world.example/ns/` `allied_with` (Group), `hostile_to` (Group), `carries` (PC), `played_by` (PC), `connects` (Route), `holds_spell` (Item Type), `period_of` (Era), `played_out` (Session), `set_in` (Campaign), `starts_with` (Background), `wields` (Monster Type) |
-| that RDFS and the world's own terms, with `--crm-primitives off` | **58 disagreements, 3 kinds**: `E62_String` 50 nodes, `E60_Number` 7, `E94_Space_Primitive` 1. (77 classes, 321 properties.) This is the finding the previous version of this note reported |
-| that RDFS, the world's own terms, and the primitives (the default) | **all 225 nodes and 204 edges of the 21 models agree**; no node without a class, no edge without a property; 0.2 ms. (83 classes, 321 properties, 6 literal.) |
+| that RDFS and the world's own terms, before the primitives were literal classes (alpha.153, or this server's `--crm-primitives off` while it had one) | **58 disagreements, 3 kinds**: `E62_String` 50 nodes, `E60_Number` 7, `E94_Space_Primitive` 1. (77 classes, 321 properties.) Not reproducible on alpha.154, which always declares the six |
+| that RDFS and the world's own terms (alpha.154) | **all 225 nodes and 204 edges of the 21 models agree**; no node without a class, no edge without a property; 0.2 ms. (83 classes, 321 properties, 6 literal.) |
 
 **No node or edge of the Cairn models fails the rule** once the ontology is the whole of what
 they were built against. The models are right, as the owner said.
@@ -552,6 +519,37 @@ of them, `cairn:played_by`, has range `rdfs:Literal`, and the PC model's `player
   E53_Place to E73_Information_Object: …P129i_is_subject_of, …P67i_is_referred_to_by`;
 - grafting it into **NPC** (`E21_Person`) by `P128_carries` works; a value and a link are
   written to a real NPC and read back; the graft replays at the next start.
+
+## What alpha.154 changed (4 Dec 2026)
+
+alizarin answered all eleven items of the hand-off in 2.0.0-alpha.154. What that did here:
+
+| Hand-off item | In alizarin now | Here |
+|---|---|---|
+| 1. `AddSubgraph` ignored the validator | checks the attaching edge and the branch's inside | the graft is made WITH the validator; this server's check in front stays, for its wording |
+| 2. the same branch twice gave duplicate ids | refused at the same node; ids are salted by the attach node, so another node gives other ids | presence is recognised by `grafted_id`, not by running the graft; **a second copy at another node is still refused here**, as this server's own rule **(PROVISIONAL 17)** |
+| 3. missing class or property passed | refused with `strict_ontology` | set |
+| 4. a branch and a model of one name shared a graph id | a branch's id is in its own namespace | the library's check that a branch's graph id is not a model's stays (a file can carry any id) |
+| 5. the branch root kept its alias | prefixed and renamed like the rest | `AliasClash::Refuse` set; no prefix is ever used |
+| 6. the origin mark had no version | a branch's publication id changes with its content; the branch's graph id is on the grafted root's field group | used to find a branch elsewhere in a model. The journal still keeps and checks the file's SHA-256: a file says whatever publication id it was given, and only one published by alizarin 154 on is known to follow its content |
+| 7. no public id derivation | `grafted_id`, declared stable | used |
+| 11. no literal classes | built in | the switch is gone; the embedded file is read for wording only |
+
+Items 8, 9 and 10 change nothing here.
+
+**The break.** Every grafted id changed (the attach node is in it), and so did the graph id of a
+branch built from a skeleton recipe. The journal records a graft by branch graph id, file hash,
+model, attach node and property, so replay rebuilds the model graph with the new ids; but the
+values a layer already emitted sit under the old field-group ids and are not read. A layer
+grafted before this pin must be re-made, not replayed. Nothing released holds such a layer.
+A journal that names a skeleton-built branch by its old graph id is refused at start ("has no
+branch with graph id"), which is the right answer. **[read, not run: no test opens an
+alpha.153 memory under alpha.154]**
+
+**Not taken up yet:** `UpdateSubgraph`, which can now tell versions apart, as the way to move a
+graft to a new version of its branch; the "field F of branch B" query reference, which
+`grafted_id` and the root group's `sourcebranch_graph_id` make straightforward
+(`tests/branch_graft.rs`, the prototype in `q3`, already goes that way).
 
 ## Not built
 
@@ -609,6 +607,9 @@ of them, `cairn:played_by`, has range `rdfs:Literal`, and the PC model's `player
     fixture and on any head built before the rule.
 15. **The CRM primitives are added by namespace**: when any file given defines a term under
     `http://www.cidoc-crm.org/cidoc-crm/`. An ontology that only mentions CRM terms as a domain
-    or range does not count.
+    or range does not count. *(From alpha.154 this is alizarin's rule, not a choice made here.)*
 16. **`overview` carries the `base_ontology` line on every call** (84 bytes on Cairn) when the
     base agrees. It could be stderr only.
+17. **A branch is grafted into a model once.** From alpha.154 alizarin would accept the same
+    branch at a second node, as separate fields with other ids; with no alias prefix their names
+    would clash, so allowing it also means choosing how the second copy is named.

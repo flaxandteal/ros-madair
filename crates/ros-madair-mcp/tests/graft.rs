@@ -162,18 +162,9 @@ struct Setup<'a> {
 }
 
 fn open(setup: &Setup) -> Result<Session, String> {
-    open_with(setup, true)
-}
-
-/// `crm_primitives` false: as `--crm-primitives off`.
-fn open_with(setup: &Setup, crm_primitives: bool) -> Result<Session, String> {
     let mut s = Session::open(&Config { layers: setup.layers.clone(), graphs: setup.graphs.clone(), policy: TrustPolicy::permissive(), languages: vec![], expansion: Default::default() })?;
     if let Some((lib, ont)) = setup.library {
-        if crm_primitives {
-            s.attach_branches(lib, &[ont.to_path_buf()])?;
-        } else {
-            s.attach_branches_with(lib, &[ont.to_path_buf()], false)?;
-        }
+        s.attach_branches(lib, &[ont.to_path_buf()])?;
     }
     if let Some(dir) = setup.memory {
         s.attach_memory_named(dir, None, dir.file_name().and_then(|n| n.to_str()).map(|n| n.split('-').nth(4).unwrap_or(n)))?;
@@ -650,7 +641,8 @@ fn reopening_replays_the_graft_or_says_why_it_cannot() {
     };
     // No library.
     fails(&Setup { library: None, ..setup.clone() }, &["this server was started without a branch library"]);
-    // The branch file changed (a field added): the publication id is the same, the hash is not.
+    // The branch file changed (a field added): the graph id is the same; the hash is not, and
+    // (from alizarin 2.0.0-alpha.154) neither is the publication id.
     let (lib2, ont2) = library("replay-changed", ONT, &[]);
     let mut changed = sign_branch();
     let before: StaticGraph = serde_json::from_value(changed["graph"][0].clone()).unwrap();
@@ -659,7 +651,8 @@ fn reopening_replays_the_graft_or_says_why_it_cannot() {
     recipe.push(add(None, "sign_colour", "string", "1", Some("urn:o/Meaning"), "urn:o/has_meaning", json!(null)));
     changed = create(recipe);
     let after: StaticGraph = serde_json::from_value(changed["graph"][0].clone()).unwrap();
-    assert_eq!((&before.graphid, &before.publication.as_ref().unwrap()["publicationid"]), (&after.graphid, &after.publication.as_ref().unwrap()["publicationid"]), "alizarin cannot tell the versions apart");
+    assert_eq!(before.graphid, after.graphid);
+    assert_ne!(before.publication.as_ref().unwrap()["publicationid"], after.publication.as_ref().unwrap()["publicationid"], "alizarin tells the versions apart");
     std::fs::write(lib2.join("sign.json"), changed.to_string()).unwrap();
     fails(&Setup { library: Some((&lib2, &ont2)), ..setup.clone() }, &["has changed since it was grafted", "its SHA-256 was", "a published branch must not change"]);
     // The same graph, re-serialised with other whitespace, is also a changed file.
@@ -1018,7 +1011,7 @@ fn a_crm_primitive_is_valid_exactly_where_the_property_takes_a_literal() {
             assert!(library.ontology.has_class(&crm(c)) && library.ontology.is_literal(&crm(c)), "{c}");
         }
         assert!(!library.ontology.is_literal(&crm("E21_Person")));
-        assert_eq!(library.ontology.literal_said(), "6 literal classes (the CIDOC CRM primitive value classes were added)");
+        assert_eq!(library.ontology.literal_said(), "6 literal classes (the CIDOC CRM primitive value classes among them)");
         assert_eq!(library.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["Note"], "{:?}", library.rejected);
         assert!(library.base.agrees(), "{:?}", library.base);
     }
@@ -1052,21 +1045,9 @@ fn a_crm_primitive_is_valid_exactly_where_the_property_takes_a_literal() {
     let browse = ok(&s, "browse", json!({"model": "npc"}));
     let field = browse["fields"].as_array().unwrap().iter().find(|f| f["id"] == "note_text").expect("listed");
     assert_eq!((field["class"].as_str(), field["property"].as_str()), (Some(E62), Some(crm("P3_has_note").as_str())));
-    drop(s);
-
-    // With the extension off the old rejection returns: the published RDFS has no such class.
-    let s = open_with(&Setup { memory: None, ..setup.clone() }, false).unwrap();
+    // There is no switch: alizarin's validator has the six itself.
     let library = s.branches.as_ref().unwrap();
-    assert!(!library.ontology.has_class(E62) && !library.ontology.is_literal(E62));
-    assert_eq!(library.ontology.literal_said(), "0 literal classes");
-    assert!(library.branches.is_empty());
-    eprintln!("LITERAL|extension off|note.json|{}", not_offered(&s, "note.json"));
-    assert!(not_offered(&s, "note.json").contains(&format!("node 'note_text': the ontology has no class '{E62}'")), "{}", not_offered(&s, "note.json"));
-    assert!(not_offered(&s, "note.json").contains(&format!("edge 'note' -> 'note_text': the ontology has no class '{E62}'")), "{}", not_offered(&s, "note.json"));
-    drop(s);
-    // And the memory that grafted Note cannot be attached without it: the journal says why.
-    let e = open_with(&setup, false).err().expect("not attached");
-    assert!(e.contains("holds the branch (note.json) but does not offer it") && e.contains("the ontology has no class"), "{e}");
+    assert!(library.ontology.has_class(E62) && library.ontology.is_literal(E62));
 }
 
 #[test]
@@ -1344,9 +1325,9 @@ fn a_graft_into_the_real_cairn_models() {
     // The world's own terms, as RDFS (written beside the library, outside both repos).
     let extensions = out.join("cairn-extensions.rdfs");
     std::fs::write(&extensions, cairn_extensions_as_rdfs(&std::fs::read_to_string(cairn.join("worlds/cairn/ontology/extensions.csv")).unwrap())).unwrap();
-    let open_all = |setup: &Setup, crm_primitives: bool| -> Result<Session, String> {
+    let open_all = |setup: &Setup| -> Result<Session, String> {
         let mut s = Session::open(&Config { layers: setup.layers.clone(), graphs: setup.graphs.clone(), policy: TrustPolicy::permissive(), languages: vec![], expansion: Default::default() })?;
-        s.attach_branches_with(&lib, &[rdfs.clone(), extensions.clone()], crm_primitives)?;
+        s.attach_branches(&lib, &[rdfs.clone(), extensions.clone()])?;
         if let Some(dir) = setup.memory {
             s.attach_memory_named(dir, None, Some("cairn"))?;
         }
@@ -1363,20 +1344,7 @@ fn a_graft_into_the_real_cairn_models() {
     assert!(s.branches.as_ref().unwrap().base.disagreements.iter().all(|d| d.why.starts_with("the ontology has no property 'http://cairn-world.example/ns/")));
     drop(s);
 
-    // With the extension off, the old finding: the published RDFS has no E62_String, so the
-    // branch typed as the Cairn models are is not offered, and the Cairn models themselves
-    // disagree with the ontology.
-    let s = open_all(&Setup { memory: None, ..setup.clone() }, false).expect("the Cairn head opens");
-    let library = s.branches.as_ref().unwrap();
-    eprintln!("CAIRN|extension off|ontology|{} classes, {} properties, {}", library.ontology.classes(), library.ontology.property_count(), library.ontology.literal_said());
-    assert!(not_offered(&s, "omen.json").contains("the ontology has no class 'http://www.cidoc-crm.org/cidoc-crm/E62_String'"), "{}", not_offered(&s, "omen.json"));
-    for line in library.base.report() {
-        eprintln!("CAIRN|extension off|base|{line}");
-    }
-    assert!(!library.base.agrees() && library.base.disagreements.iter().any(|d| d.why.contains("E62_String")));
-    drop(s);
-
-    let mut s = open_all(&setup, true).expect("the Cairn head opens");
+    let mut s = open_all(&setup).expect("the Cairn head opens");
     let library = s.branches.as_ref().unwrap();
     eprintln!("CAIRN|ontology|{} classes, {} properties, {}", library.ontology.classes(), library.ontology.property_count(), library.ontology.literal_said());
     // The start-up check of every Cairn model against the RDFS, and its time.
@@ -1428,7 +1396,7 @@ fn a_graft_into_the_real_cairn_models() {
     assert_eq!((field["class"].as_str(), field["property"].as_str()), (Some(crm("E62_String").as_str()), Some(crm("P3_has_note").as_str())));
     // Reopened: both replayed.
     drop(s);
-    let s = open_all(&setup, true).expect("reopens");
+    let s = open_all(&setup).expect("reopens");
     assert_eq!(ok(&s, "get", json!({"id": who}))["record"]["sign"]["sign_meaning"], "a horse's head");
     assert_eq!(ok(&s, "get", json!({"id": who}))["record"]["omen"]["omen_text"], "three crows at dawn");
 }

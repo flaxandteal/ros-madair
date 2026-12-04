@@ -4,17 +4,17 @@
 //! what a stack does with values filed under the grafted fields.**
 //!
 //! **Since built (`docs/design/branch-graft.md`, `tests/graft.rs`):** the
-//! `graft` tool makes the refusals the `GAP` comments below ask for, in Rós
-//! Madair, before it calls `AddSubgraph`. These tests drive alizarin and the
-//! reader DIRECTLY, not through that tool, so every assertion here still
-//! holds and none was changed: they pin what alizarin itself does, which is
-//! why the guards exist. When a pin moves and alizarin makes a refusal of its
-//! own, the matching guard in `src/branch.rs` can go.
+//! `graft` tool. These tests drive alizarin and the reader DIRECTLY, not
+//! through that tool: they pin what alizarin itself does.
 //!
-//! Nothing here is a feature. Each test asserts what alizarin-core
-//! `=2.0.0-alpha.153` and Rós Madair do now, prints what it saw on lines
-//! starting `SPIKE|`, and says `GAP` in a comment where today's behaviour falls
-//! short of the idea. A pin that moves means the note is out of date.
+//! **Moved to alizarin-core `=2.0.0-alpha.154` (4 Dec 2026).** The spike was
+//! written against alpha.153, and every `GAP` it found in alizarin was handed
+//! off (`docs/alizarin-handoff-branch-graft.md`) and answered in 154. Where a
+//! pin moved, the comment says `WAS A GAP` and the assertion now pins the
+//! fix. The gaps that are Rós Madair's own (the query side, in `q3`) stand.
+//!
+//! Nothing here is a feature. Each test asserts what alizarin-core and Rós
+//! Madair do now and prints what it saw on lines starting `SPIKE|`.
 //!
 //! The branch is the owner's example, a *sign*:
 //!
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 
 use alizarin_core::graph::StaticGraph;
 use alizarin_core::graph_mutator::{
-    apply_mutations, apply_mutations_create_from_json, generate_uuid_v5, AddSubgraphParams, GraphMutation, MutatorOptions,
+    apply_mutations, apply_mutations_create_from_json, generate_uuid_v5, AddSubgraphParams, AliasClash, GraftedItem, GraphMutation, MutatorOptions,
 };
 use alizarin_core::OntologyValidator;
 use ros_madair_duck::{DuckReader, OntologyExpansion, TrustPolicy};
@@ -209,9 +209,10 @@ fn by_alias(g: &StaticGraph, alias: &str) -> String {
     g.find_node_by_alias(alias).unwrap_or_else(|| panic!("no node {alias}")).nodeid.clone()
 }
 
-/// What a grafted node's id is made from.
-fn grafted_id(host: &str, branch_node: &str, suffix: &str) -> String {
-    generate_uuid_v5(("graph", Some(host)), &format!("subgraph-node-{branch_node}-{suffix}"))
+/// The id a branch NODE has once grafted: alizarin's own, public derivation
+/// (the host's graph id, the node's id in the branch, the attach node, the suffix).
+fn grafted_id(host: &str, branch_node: &str, attach: &str, suffix: Option<&str>) -> String {
+    alizarin_core::graph_mutator::grafted_id(host, GraftedItem::Node, branch_node, attach, suffix)
 }
 
 // ---------------------------------------------------------------------------
@@ -225,10 +226,12 @@ fn q1_ids_of_a_graft() {
     let (branch_a, branch_b) = (sign_branch(true), sign_branch(true));
     let (host_a, host_b) = (skeleton_host("Being", BEING, true), skeleton_host("Being", BEING, true));
     assert_eq!(serde_json::to_value(&branch_a).unwrap(), serde_json::to_value(&branch_b).unwrap(), "the branch recipe is deterministic");
-    // A branch made with alizarin: its graph id is a function of its NAME
-    // alone, its node ids of graph id + alias. (A branch exported from Arches
-    // has whatever ids Arches gave it; then the FILE is the shared input.)
-    assert_eq!(branch_a.graphid, generate_uuid_v5(("skeleton", None), "Sign"));
+    // A branch made with alizarin: its graph id is a function of its NAME and
+    // of its being a branch, its node ids of graph id + alias. (A branch
+    // exported from Arches has whatever ids Arches gave it; then the FILE is
+    // the shared input.) WAS A GAP: a model of the same name had the same id.
+    assert_eq!(branch_a.graphid, generate_uuid_v5(("branch", None), "Sign"));
+    assert_ne!(branch_a.graphid, skeleton_host("Sign", SIGN, false).graphid, "a model named Sign is another graph");
     assert_eq!(by_alias(&branch_a, "sign_meaning"), generate_uuid_v5(("graph", Some(&branch_a.graphid)), "node-sign_meaning"));
 
     let a = graft(&host_a, &branch_a, "being", None, None).expect("graft A");
@@ -243,26 +246,25 @@ fn q1_ids_of_a_graft() {
     note(t, "two parties, same branch, same host, same attach point: whole graphs equal", true);
 
     // What the ids are made from: the HOST's graph id, the id the thing has
-    // IN THE BRANCH, and the alias_suffix. Not the alias, the attach point,
-    // the branch's graph id or publication, the clock, or anything random.
+    // IN THE BRANCH, the ATTACH NODE and the alias_suffix. Not the alias, the
+    // branch's graph id or publication, the clock, or anything random.
     let host = host_a.graphid.clone();
-    let v5 = |kind: &str, old: &str, suffix: &str| generate_uuid_v5(("graph", Some(&host)), &format!("subgraph-{kind}-{old}-{suffix}"));
+    let being = by_alias(&a, "being");
+    let made = |item: GraftedItem, old: &str| alizarin_core::graph_mutator::grafted_id(&host, item, old, &being, None);
     for n in branch_a.nodes_slice() {
         let alias = n.alias.clone().unwrap();
-        assert_eq!(by_alias(&a, &alias), grafted_id(&host, &n.nodeid, ""), "{alias}");
+        assert_eq!(by_alias(&a, &alias), grafted_id(&host, &n.nodeid, &being, None), "{alias}");
     }
     for e in branch_a.edges_slice() {
-        assert!(ia.edges.contains(&v5("edge", &e.edgeid, "")), "edge {}", e.edgeid);
+        assert!(ia.edges.contains(&made(GraftedItem::Edge, &e.edgeid)), "edge {}", e.edgeid);
     }
     for c in branch_a.cards_slice() {
-        assert!(ia.cards.contains(&v5("card", &c.cardid, "")), "card {}", c.cardid);
+        assert!(ia.cards.contains(&made(GraftedItem::Card, &c.cardid)), "card {}", c.cardid);
     }
     let (root, meaning, sightings, sighting_note) = (by_alias(&a, "sign"), by_alias(&a, "sign_meaning"), by_alias(&a, "sign_sightings"), by_alias(&a, "sighting_note"));
     // The one edge that is not the branch's: host node -> grafted root. Its
-    // id is made from the attach node's id and the root's NEW id.
-    let being = by_alias(&a, "being");
-    let connect = generate_uuid_v5(("graph", Some(&host)), &format!("subgraph-connect-{being}-{root}-"));
-    assert!(ia.edges.contains(&connect));
+    // id is made the same way, from the branch root's id.
+    assert!(ia.edges.contains(&made(GraftedItem::ConnectingEdge, &by_alias(&branch_a, "sign"))));
     // Field groups: a nodegroup's id is its grouping node's NEW id. The
     // branch root becomes a group of its own in the host, holding the
     // fields that sat directly under it; its cardinality is the branch's.
@@ -275,23 +277,25 @@ fn q1_ids_of_a_graft() {
     assert_eq!(group(&a, &sightings), (Some("n".into()), Some(root.clone())));
     let _ = (meaning, sighting_note);
 
-    // A different attach point: the SAME node, nodegroup and card ids. Only
-    // the connecting edge and the root group's parent differ.
-    // GAP: two layers that graft the branch at different places in one model
-    // write under the same field ids with different shapes above them.
+    // A different attach point: OTHER ids throughout, the same aliases.
+    // WAS A GAP: the ids were the same, so two layers that grafted the branch
+    // at different places wrote under one set of field ids with different
+    // shapes above them. Now they are two sets of fields.
     let at_body = graft(&host_a, &branch_a, "body", None, None).expect("graft at body");
     let ibody = added(&host_a, &at_body);
-    assert_eq!((&ibody.nodes, &ibody.nodegroups, &ibody.cards, &ibody.widgets), (&ia.nodes, &ia.nodegroups, &ia.cards, &ia.widgets));
-    assert_eq!((ibody.edges.difference(&ia.edges).count(), ia.edges.difference(&ibody.edges).count()), (1, 1));
-    assert_eq!(group(&at_body, &root).1, Some(by_alias(&host_a, "body")));
-    note(t, "attach at `body` instead of the root", "same node, nodegroup, card and widget ids; one edge id differs; the root group's parent differs");
+    assert_eq!(ibody.nodes.keys().filter(|k| ia.nodes.contains_key(*k)).count(), 0);
+    assert_eq!((ibody.nodegroups.intersection(&ia.nodegroups).count(), ibody.edges.intersection(&ia.edges).count(), ibody.cards.intersection(&ia.cards).count()), (0, 0, 0));
+    assert_eq!(ibody.nodes.values().collect::<BTreeSet<_>>(), ia.nodes.values().collect::<BTreeSet<_>>());
+    assert_eq!(group(&at_body, &by_alias(&at_body, "sign")).1, Some(by_alias(&host_a, "body")));
+    note(t, "attach at `body` instead of the root", "no id in common; the same aliases; the root group's parent is `body`");
 
-    // alias_prefix: other aliases, the SAME ids. The kept root is not prefixed.
+    // alias_prefix: other aliases, the SAME ids. WAS A GAP: the kept root was
+    // not prefixed.
     let prefixed = graft(&host_a, &branch_a, "being", Some("omen"), None).expect("prefix");
     let ip = added(&host_a, &prefixed);
     note(t, "alias_prefix `omen`: aliases", format!("{:?}", ip.nodes.values().collect::<BTreeSet<_>>()));
     assert!(ip.nodes.keys().eq(ia.nodes.keys()));
-    assert_eq!(ip.nodes.values().cloned().collect::<BTreeSet<_>>(), ["omen_sighting_note", "omen_sign_meaning", "omen_sign_sightings", "sign"].map(String::from).into_iter().collect());
+    assert_eq!(ip.nodes.values().cloned().collect::<BTreeSet<_>>(), ["omen_sighting_note", "omen_sign", "omen_sign_meaning", "omen_sign_sightings"].map(String::from).into_iter().collect());
 
     // alias_suffix: other ids, the SAME aliases (it is a salt for the ids;
     // an alias only changes when it clashes).
@@ -299,7 +303,7 @@ fn q1_ids_of_a_graft() {
     let is = added(&host_a, &suffixed);
     assert_eq!(is.nodes.keys().filter(|k| ia.nodes.contains_key(*k)).count(), 0);
     assert_eq!(is.nodes.values().collect::<BTreeSet<_>>(), ia.nodes.values().collect::<BTreeSet<_>>());
-    assert_eq!(by_alias(&suffixed, "sign_meaning"), grafted_id(&host, &by_alias(&branch_a, "sign_meaning"), "2"));
+    assert_eq!(by_alias(&suffixed, "sign_meaning"), grafted_id(&host, &by_alias(&branch_a, "sign_meaning"), &being, Some("2")));
     note(t, "alias_suffix `2`", "every id differs; the aliases do not");
 
     // Different prior mutations: no effect on the ids. An alias the host
@@ -312,22 +316,27 @@ fn q1_ids_of_a_graft() {
     note(t, "the host already has an alias `sign_meaning`: grafted aliases", format!("{:?}", ic.nodes.values().collect::<BTreeSet<_>>()));
     assert!(ic.nodes.keys().eq(ia.nodes.keys()));
     assert_eq!(ic.nodes[&by_alias(&a, "sign_meaning")], "sign_meaning_n1");
+    // Asked to (`AliasClash::Refuse`), alizarin refuses instead, naming the alias.
+    let refuse = MutatorOptions { alias_clash: AliasClash::Refuse, ..cards.clone() };
+    let refused = mutate_with(&clash, vec![graft_mutation(&branch_a, "being", HAS_SIGN, None, None)], refuse).expect_err("refused");
+    note(t, "the same, with alias_clash = Refuse", format!("REFUSED: {refused}"));
+    assert!(refused.contains("sign_meaning"), "{refused}");
 
-    // The same branch twice into one model, no suffix.
-    // GAP: accepted, and the graph then holds each grafted node id TWICE
-    // (once per alias): 11 nodes, 7 distinct ids. Nothing refuses it.
-    let twice = mutate_with(&host_a, vec![graft_mutation(&branch_a, "being", HAS_SIGN, None, None), graft_mutation(&branch_a, "being", HAS_SIGN, None, None)], cards.clone()).expect("accepted today");
-    let all: Vec<&String> = twice.nodes_slice().iter().map(|n| &n.nodeid).collect();
+    // The same branch twice into one model at one node, no suffix.
+    // WAS A GAP: accepted, and the graph then held each grafted node id
+    // twice (11 nodes, 7 distinct ids). Now refused.
+    let twice = mutate_with(&host_a, vec![graft_mutation(&branch_a, "being", HAS_SIGN, None, None), graft_mutation(&branch_a, "being", HAS_SIGN, None, None)], cards.clone()).expect_err("refused");
+    note(t, "grafted twice, no suffix", format!("REFUSED: {twice}"));
+    assert!(twice.contains("already grafted") && twice.contains("alias_suffix"), "{twice}");
     let aliases = |g: &StaticGraph| g.nodes_slice().iter().filter_map(|n| n.alias.clone()).filter(|x| x.contains("sign") || x.contains("sighting")).collect::<Vec<_>>();
-    note(t, "grafted twice, no suffix", format!("ACCEPTED: {} nodes, {} distinct ids; aliases {:?}", all.len(), all.iter().collect::<BTreeSet<_>>().len(), aliases(&twice)));
-    assert_eq!((all.len(), all.iter().collect::<BTreeSet<_>>().len()), (11, 7));
     // With a suffix on the second: distinct ids, clashing aliases get `_n1`.
-    // GAP: the kept root is not renamed, so two nodes are aliased `sign`.
+    // WAS A GAP: the kept root was not renamed, so two nodes were aliased `sign`.
     let twice_suffixed = mutate_with(&host_a, vec![graft_mutation(&branch_a, "being", HAS_SIGN, None, None), graft_mutation(&branch_a, "being", HAS_SIGN, None, Some("2"))], cards.clone()).expect("twice, suffixed");
     let i2 = added(&host_a, &twice_suffixed);
     note(t, "grafted twice, the second with suffix `2`: aliases", format!("{:?}", aliases(&twice_suffixed)));
     assert_eq!(i2.nodes.len(), 8);
-    assert_eq!(i2.nodes.values().filter(|x| *x == "sign").count(), 2);
+    assert_eq!(i2.nodes.keys().collect::<BTreeSet<_>>().len(), 8);
+    assert_eq!((i2.nodes.values().filter(|x| *x == "sign").count(), i2.nodes.values().filter(|x| *x == "sign_n1").count()), (1, 1));
     assert_eq!(i2.nodes.values().filter(|x| *x == "sign_meaning_n1").count(), 1);
 
     // Another host model: no id in common. The aliases are the same.
@@ -350,13 +359,14 @@ fn q2_origin_class_and_property() {
     let g = graft(&host, &branch, "being", None, None).expect("graft");
     let new = added(&host, &g);
     let publication = branch.publication.as_ref().and_then(|p| p["publicationid"].as_str()).expect("published").to_string();
-    // The origin mark is the branch's PUBLICATION id, which alizarin derives
-    // from the branch's graph id alone.
-    assert_eq!(publication, generate_uuid_v5(("publication", Some(&branch.graphid)), &branch.graphid));
-    // GAP: so a changed branch has the same mark. The origin says which
-    // branch, never which version of it.
+    // The origin mark is the branch's PUBLICATION id. WAS A GAP: alizarin
+    // derived it from the branch's graph id alone, so a changed branch had the
+    // same mark. Now it is made from the graph id and the branch's content.
+    assert_ne!(publication, generate_uuid_v5(("publication", Some(&branch.graphid)), &branch.graphid));
     let branch_v2 = mutate_with(&branch, vec![m(add(None, "sign_colour", "string", "1", Some(MEANING), HAS_MEANING))], options(false, None)).unwrap();
-    assert_eq!(branch_v2.publication.as_ref().unwrap()["publicationid"], json!(publication));
+    assert_eq!(branch_v2.graphid, branch.graphid);
+    assert_ne!(branch_v2.publication.as_ref().unwrap()["publicationid"], json!(publication), "another version, another mark");
+    assert_eq!(sign_branch(false).publication.as_ref().unwrap()["publicationid"], json!(publication), "the same content, the same mark");
 
     // Every grafted node carries it, the kept root too; no host node does.
     for n in g.nodes_slice() {
@@ -369,14 +379,17 @@ fn q2_origin_class_and_property() {
     std::fs::write(dir.join("being.json"), json!({"graph": [doc.clone()]}).to_string()).unwrap();
     let loaded = load_graphs(&[dir.clone()]).expect("load");
     assert_eq!(loaded[0].nodes_slice().iter().filter(|n| n.sourcebranchpublication_id.as_deref() == Some(publication.as_str())).count(), 4);
-    // GAP: nothing else records the origin. Not the nodegroups, edges or
-    // cards; the branch's GRAPH id is nowhere in the host; neither is the
-    // attach point as such, the prefix or the suffix that was used.
-    assert!(!doc.to_string().contains(&branch.graphid));
+    // WAS A GAP: the branch's GRAPH id was nowhere in the host. It is now on
+    // the grafted root's field group, and only there.
+    let from_branch: Vec<&str> = g.nodegroups_slice().iter().filter(|x| x.sourcebranch_graph_id.as_deref() == Some(branch.graphid.as_str())).map(|x| x.nodegroupid.as_str()).collect();
+    assert_eq!(from_branch, vec![by_alias(&g, "sign").as_str()]);
+    assert_eq!(g.nodegroups_slice().iter().filter(|x| x.sourcebranch_graph_id.is_some()).count(), 1);
+    // Still not recorded: the attach point as such, the prefix or the suffix
+    // that was used; and the publication mark is on nodes only.
     for part in ["nodegroups", "edges", "cards"] {
         assert!(!doc[part].to_string().contains(&publication), "{part}");
     }
-    note(t, "origin", "on the 4 grafted nodes only (the branch's publication id); survives a graph file; the branch's graph id is nowhere");
+    note(t, "origin", "the branch's publication id on the 4 grafted nodes; its graph id on the grafted root's field group; both survive a graph file");
 
     // A branch that was never published is refused.
     let mut raw = serde_json::to_value(&branch).unwrap();
@@ -408,12 +421,14 @@ fn q2_origin_class_and_property() {
     note(t, "classes and properties", "every grafted node's class and parentproperty and every branch edge's property are the branch's; the attaching property is on the new edge");
 
     // VALIDATION. `has_sign` runs Being -> Sign in the ontology.
-    // GAP: AddSubgraph checks NOTHING against the ontology, with a validator
-    // supplied or not. `apply_add_subgraph` is not even handed the options.
+    // WAS A GAP: AddSubgraph checked nothing against the ontology. With a
+    // validator it now checks the attaching edge and the branch's inside; a
+    // MISSING property or class is refused only when `strict_ontology` is set.
     let spot = skeleton_host("Spot", PLACE_C, false);
-    let checked = |host: &StaticGraph, target: &str, property: &str, branch: &StaticGraph| {
-        mutate_with(host, vec![graft_mutation(branch, target, property, None, None)], options(false, Some(validator())))
+    let checked_with = |host: &StaticGraph, target: &str, property: &str, branch: &StaticGraph, strict: bool| {
+        mutate_with(host, vec![graft_mutation(branch, target, property, None, None)], MutatorOptions { strict_ontology: strict, ..options(false, Some(validator())) })
     };
+    let checked = |host: &StaticGraph, target: &str, property: &str, branch: &StaticGraph| checked_with(host, target, property, branch, false);
     let odd = create(
         vec![
             json!({"CreateGraph": {"name": "Odd", "is_resource": false, "root_alias": "odd", "root_ontology_class": "urn:o/NoSuchClass"}}),
@@ -421,32 +436,43 @@ fn q2_origin_class_and_property() {
         ],
         false,
     );
-    for (what, result) in [
-        ("has_sign from a Being (valid)", checked(&host, "being", HAS_SIGN, &branch)),
-        ("has_sign from a Place (wrong domain)", checked(&spot, "spot", HAS_SIGN, &branch)),
-        ("a property the ontology does not have", checked(&host, "being", "urn:o/no_such_property", &branch)),
-        ("no property at all", checked(&host, "being", "", &branch)),
-        ("a branch whose classes and properties the ontology does not have", checked(&host, "being", HAS_SIGN, &odd)),
+    for (what, result, accepted) in [
+        ("has_sign from a Being (valid)", checked(&host, "being", HAS_SIGN, &branch), true),
+        ("has_sign from a Being (valid), strict", checked_with(&host, "being", HAS_SIGN, &branch, true), true),
+        ("has_sign from a Place (wrong domain)", checked(&spot, "spot", HAS_SIGN, &branch), false),
+        ("a property the ontology does not have", checked(&host, "being", "urn:o/no_such_property", &branch), false),
+        ("no property at all", checked(&host, "being", "", &branch), true),
+        ("no property at all, strict", checked_with(&host, "being", "", &branch, true), false),
+        ("a branch whose classes and properties the ontology does not have", checked(&host, "being", HAS_SIGN, &odd), false),
     ] {
-        note(t, &format!("AddSubgraph, validator on: {what}"), if result.is_ok() { "ACCEPTED" } else { "REFUSED" });
-        assert!(result.is_ok(), "{what}: AddSubgraph validates nothing today");
+        note(t, &format!("AddSubgraph, validator on: {what}"), match &result {
+            Ok(_) => "ACCEPTED".to_string(),
+            Err(e) => format!("REFUSED: {e}"),
+        });
+        assert_eq!(result.is_ok(), accepted, "{what}: {:?}", result.as_ref().err());
     }
     let no_property = checked(&host, "being", "", &branch).unwrap();
-    assert_eq!(edge_into(&no_property, "sign"), vec![None], "an empty property is an edge with none");
+    assert_eq!(edge_into(&no_property, "sign"), vec![None], "not strict: an empty property is an edge with none");
 
     // The same statements made with AddNode ARE checked, when a class AND a
     // property are given and the parent has a class.
     let add_checked = |host: &StaticGraph, class: Option<&str>, property: &str| {
         mutate_with(host, vec![m(add(None, "a_sign", "semantic", "n", class, property))], options(false, Some(validator())))
     };
+    let add_strict = |host: &StaticGraph, class: Option<&str>, property: &str| {
+        mutate_with(host, vec![m(add(None, "a_sign", "semantic", "n", class, property))], MutatorOptions { strict_ontology: true, ..options(false, Some(validator())) })
+    };
     for (what, result, expect) in [
         ("Sign via has_sign under a Being", add_checked(&host, Some(SIGN), HAS_SIGN), None),
         ("Sign via has_sign under a Place", add_checked(&spot, Some(SIGN), HAS_SIGN), Some("not valid for domain class")),
         ("an unknown class", add_checked(&host, Some("urn:o/NoSuchClass"), HAS_SIGN), Some("Unknown ontology class")),
         ("an unknown property", add_checked(&host, Some(SIGN), "urn:o/no_such_property"), Some("not valid for domain class")),
-        // GAP: a class with no property, and a property with no class, pass.
+        // Not strict: a class with no property, and a property with no class, pass.
         ("a class and no property", add_checked(&host, Some(SIGN), ""), None),
         ("no class and an unknown property", add_checked(&host, None, "urn:o/no_such_property"), None),
+        // WAS A GAP: nothing refused them. `strict_ontology` does.
+        ("a class and no property, strict", add_strict(&host, Some(SIGN), ""), Some("strict")),
+        ("no class and an unknown property, strict", add_strict(&host, None, "urn:o/no_such_property"), Some("strict")),
     ] {
         note(t, &format!("AddNode, validator on: {what}"), match &result {
             Ok(_) => "ACCEPTED".to_string(),
@@ -458,7 +484,7 @@ fn q2_origin_class_and_property() {
         }
     }
 
-    // What a caller can do today: ask the validator itself before grafting.
+    // The validator asked directly, as a caller had to before alpha.154.
     // It answers the attaching edge correctly, and waves through a host node
     // that has no class (the fixture world's models have none).
     let v = validator();
@@ -596,7 +622,7 @@ fn world_with_signs(tag: &str, place_prefix: Option<&str>) -> World {
     let npc_s = graft(&npc0, &branch, "npc", None, None).expect("graft into NPC");
     let place_s = graft(&place0, &branch, "place", place_prefix, None).expect("graft into Place");
     // By the id the branch field has in each host, whatever it is called there.
-    let field = |g: &StaticGraph, alias: &str| grafted_id(&g.graphid, &by_alias(&branch, alias), "");
+    let field = |g: &StaticGraph, alias: &str| grafted_id(&g.graphid, &by_alias(&branch, alias), &g.get_root().nodeid, None);
     let sign = |g: &StaticGraph, record: &str, n: u8, meaning: &str| a_tile(&tid(n), record, &field(g, "sign"), None, json!({field(g, "sign_meaning"): text(meaning)}));
     let (ov, ov_graphs) = overlay(
         tag,
@@ -616,21 +642,26 @@ fn world_with_signs(tag: &str, place_prefix: Option<&str>) -> World {
 }
 
 /// PROTOTYPE, test only: every record with a value in a field OF THE BRANCH,
-/// whatever model hosts it and whatever it is called there. From the
-/// published branch and the model graphs alone: the field's id in a host is
-/// `v5(host graph id, branch node id, suffix)`, checked against the origin
-/// mark; then one ordinary alias query per host, united. Nothing is read from
-/// the head that is not read today.
+/// whatever model hosts it, wherever it is attached and whatever it is called
+/// there. From the published branch and the model graphs alone: a host's
+/// grafted root is the field group that names the branch's graph id; the node
+/// above it is the attach node; the field's id is alizarin's `grafted_id` of
+/// (host graph, branch node, attach node), checked against the origin mark;
+/// then one ordinary alias query per graft, united. Nothing is read from the
+/// head that is not read today.
 fn records_with_branch_field(duck: &DuckReader, branch: &StaticGraph, branch_alias: &str, hosts: &[StaticGraph]) -> (Vec<String>, Vec<String>) {
     let publication = branch.publication.as_ref().unwrap()["publicationid"].as_str().unwrap().to_string();
     let field = by_alias(branch, branch_alias);
     let (mut all, mut called) = (BTreeSet::new(), Vec::new());
     for g in hosts {
-        let id = grafted_id(&g.graphid, &field, "");
-        let Some(node) = g.nodes_slice().iter().find(|n| n.nodeid == id && n.sourcebranchpublication_id.as_deref() == Some(publication.as_str())) else { continue };
-        let alias = node.alias.clone().unwrap();
-        all.extend(ids(duck, g.graphid.as_str(), g, &[], has(&alias)).unwrap());
-        called.push(alias);
+        for root in g.nodegroups_slice().iter().filter(|x| x.sourcebranch_graph_id.as_deref() == Some(branch.graphid.as_str())) {
+            let Some(attach) = g.edges_slice().iter().find(|e| e.rangenode_id == root.nodegroupid).map(|e| e.domainnode_id.clone()) else { continue };
+            let id = grafted_id(&g.graphid, &field, &attach, None);
+            let Some(node) = g.nodes_slice().iter().find(|n| n.nodeid == id && n.sourcebranchpublication_id.as_deref() == Some(publication.as_str())) else { continue };
+            let alias = node.alias.clone().unwrap();
+            all.extend(ids(duck, g.graphid.as_str(), g, &[], has(&alias)).unwrap());
+            called.push(alias);
+        }
     }
     (all.into_iter().collect(), called)
 }

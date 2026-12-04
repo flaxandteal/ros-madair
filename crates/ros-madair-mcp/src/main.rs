@@ -79,7 +79,7 @@ fn main() {
     };
     if let Some(dir) = &library.dir {
         // Before the memory: its journal's grafts are replayed against the library.
-        match session.attach_branches_with(dir, &library.ontology, !library.no_crm_primitives) {
+        match session.attach_branches(dir, &library.ontology) {
             Ok(lib) => {
                 eprintln!(
                     "ros-madair-mcp: branches: {} ({} offered, {} not; ontology: {} classes, {} properties, {})",

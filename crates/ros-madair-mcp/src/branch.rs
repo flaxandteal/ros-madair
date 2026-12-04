@@ -24,14 +24,16 @@
 //! # Literal classes, and the base's own models
 //!
 //! A class is LITERAL (a value, not an entity) when it is a subclass of
-//! `rdfs:Literal`. alizarin's validator has no notion of it
-//! (`docs/alizarin-handoff-branch-graft.md`, item 11), so [`Ontology::check`]
-//! puts one rule in front of it: a literal class is valid only under a
-//! property whose range is literal, only a literal class is valid there, and
-//! a literal class has no properties of its own. The six CIDOC CRM primitive
-//! value classes, which the published CRM RDFS leaves out, are declared that
-//! way in an embedded file ([`CRM_PRIMITIVES`]) added when the ontology given
-//! defines the CRM namespace. Delete the rule when alizarin has it.
+//! `rdfs:Literal`. alizarin's validator (alizarin-core 2.0.0-alpha.154 on)
+//! knows this, and declares the six CIDOC CRM primitive value classes, which
+//! the published CRM RDFS leaves out, whenever the ontology loaded defines a
+//! term of the CRM namespace; there is no switch for it. [`Ontology::check`]
+//! still puts the rule in its own words in front of the validator (a literal
+//! class is valid only under a property whose range is literal, only a
+//! literal class is valid there, and a literal class has no properties of its
+//! own), so that a refusal says which of the three it is. To know which
+//! classes are literal it reads the same six from an embedded file
+//! ([`CRM_PRIMITIVES`]) under the same condition alizarin uses.
 //!
 //! The head does not name or sign an ontology, so "the base's ontology" is
 //! the one the operator supplies. The only tie between the two is
@@ -39,25 +41,30 @@
 //! is checked by the rule a graft is. Where they disagree, NOTHING is grafted
 //! ([`BaseCheck::agrees`]); the server otherwise runs as it did.
 //!
-//! # What alizarin does not check, and this module does
+//! # What alizarin checks, and what this module adds
 //!
-//! `GraphMutation::AddSubgraph` (alizarin-core `=2.0.0-alpha.153`) checks
-//! nothing against an ontology, grafts the same branch twice into a graph
-//! with duplicate node ids, and renames a clashing alias to `…_n1`
-//! (`docs/alizarin-handoff-branch-graft.md`). [`plan`] is the one place a
-//! graft is decided, for the tool and for replay alike; it refuses:
+//! From alizarin-core 2.0.0-alpha.154 `GraphMutation::AddSubgraph`, given a
+//! validator, checks the attaching edge and every edge inside the branch;
+//! with `strict_ontology` it refuses a missing class or property; it refuses
+//! the same branch a second time at the same node; and with
+//! `AliasClash::Refuse` it refuses an alias the model already uses instead of
+//! renaming it `…_n1`. [`plan`] is the one place a graft is decided, for the
+//! tool and for replay alike, and it asks alizarin for all four. In front of
+//! them it keeps its own refusals where they say more than alizarin's:
 //!
-//! - an empty property; an attach node with no class; an attaching edge that
-//!   alizarin's `validate_edge_multi(host classes, property, root classes)`
-//!   refuses. The refusal names the property's declared domain and range and
-//!   the properties that WOULD be valid between the two;
-//! - a branch already in the model at another node or by another property
-//!   (the same ids under another shape), or only partly there;
-//! - a branch alias the model already uses (no `_n1` rename).
+//! - an empty property; an attach node with no class; an attaching edge the
+//!   ontology refuses. The refusal names the property's declared domain and
+//!   range and the properties that WOULD be valid between the two;
+//! - a branch already in the model: at this node by another property, in
+//!   another version, only partly, or at another node. The last is this
+//!   server's rule, not alizarin's: ids are salted by the attach node, so
+//!   alizarin would accept a second copy elsewhere as separate fields;
+//! - a branch alias the model already uses, naming every one.
 //!
 //! A graft is always made with **no id suffix and no alias prefix**, so two
 //! layers that graft the same branch file into the same model at the same
-//! node hold the same field ids, and their values read as one field.
+//! node hold the same field ids ([`alizarin_core::grafted_id`], whose
+//! derivation alizarin states is stable), and their values read as one field.
 //!
 //! # The journal, and replay
 //!
@@ -68,9 +75,10 @@
 //! unchanged**. At every start the server replays the journal's grafts over
 //! the model graphs it was handed ([`Session::replay_grafts`]) and refuses to
 //! attach the memory, saying why, when one cannot be replayed exactly: no
-//! library, the branch gone or no longer offered, its file changed (the hash;
-//! alizarin's publication id does not change with content), the model or the
-//! attach node gone, the edge no longer valid.
+//! library, the branch gone or no longer offered, its file changed (the hash:
+//! a publication id made by alizarin 154 on changes with the content, but a
+//! file says whatever id it was given), the model or the attach node gone,
+//! the edge no longer valid.
 //!
 //! # What another reader sees
 //!
@@ -88,7 +96,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use alizarin_core::graph::{StaticGraph, StaticNode};
-use alizarin_core::graph_mutator::{apply_mutations, AddSubgraphParams, GraphMutation, MutatorOptions};
+use alizarin_core::graph_mutator::{apply_mutations, grafted_id, AddSubgraphParams, AliasClash, GraftedItem, GraphMutation, MutatorOptions};
 use alizarin_core::ontology::{OntologyValidationDetail, OntologyValidator};
 use rio_api::model::{Subject, Term};
 use rio_api::parser::TriplesParser;
@@ -106,11 +114,12 @@ const RDFS_RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
 const RDFS_SUBCLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 
-/// The CIDOC CRM namespace: an ontology that defines a term in it gets
-/// [`CRM_PRIMITIVES`].
+/// The CIDOC CRM namespace: for an ontology that defines a term in it the
+/// six primitive value classes are literal classes (alizarin declares them).
 pub const CRM_NAMESPACE: &str = "http://www.cidoc-crm.org/cidoc-crm/";
 /// The six CRM primitive value classes as subclasses of `rdfs:Literal`
-/// (RDFS/XML), embedded so that the binary depends on no path.
+/// (RDFS/XML), as alizarin declares them: read here only so that this module
+/// knows which classes are literal. It is not handed to the validator.
 pub const CRM_PRIMITIVES: &str = include_str!("../ontology/crm-primitives.rdfs");
 
 /// Valid properties a refusal names at most.
@@ -137,14 +146,15 @@ fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
 /// The ontology grafts are validated against: alizarin's validator over the
 /// RDFS files the server was given, each property's DECLARED domain and range
 /// (the validator keeps them private; a refusal names them), and the classes
-/// that are literal (alizarin has no such notion).
+/// that are literal (for the wording of a refusal).
 pub struct Ontology {
     validator: OntologyValidator,
     /// property → (declared domains, declared ranges)
     properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
     /// `rdfs:Literal` and every class below it.
     literal: BTreeSet<String>,
-    /// Whether [`CRM_PRIMITIVES`] was added.
+    /// Whether the ontology defines the CRM namespace, and so has the six
+    /// CRM primitive value classes.
     crm_primitives: bool,
 }
 
@@ -188,25 +198,19 @@ impl Declared {
 }
 
 impl Ontology {
-    /// [`from_rdfs_xml_with`](Self::from_rdfs_xml_with), the CRM primitives added where they apply.
+    /// The ontology of these RDFS/XML files, base first. Where one of them
+    /// defines a term of the CRM namespace the six CRM primitive value
+    /// classes are literal classes: alizarin's validator declares them.
     pub fn from_rdfs_xml(files: &[&str]) -> Result<Ontology, String> {
-        Ontology::from_rdfs_xml_with(files, true)
-    }
-
-    /// `crm_primitives`: add [`CRM_PRIMITIVES`] when (and only when) one of
-    /// `files` defines a term of the CRM namespace.
-    pub fn from_rdfs_xml_with(files: &[&str], crm_primitives: bool) -> Result<Ontology, String> {
         let mut declared = Declared::default();
         for xml in files {
             declared.read(xml)?;
         }
-        let mut files = files.to_vec();
-        let crm_primitives = crm_primitives && declared.crm;
+        let crm_primitives = declared.crm;
         if crm_primitives {
             declared.read(CRM_PRIMITIVES)?;
-            files.push(CRM_PRIMITIVES);
         }
-        let validator = OntologyValidator::from_rdfs_xml(&files).map_err(|e| e.to_string())?;
+        let validator = OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?;
         let mut literal = BTreeSet::from([RDFS_LITERAL.to_string()]);
         loop {
             let before = literal.len();
@@ -223,13 +227,13 @@ impl Ontology {
     }
 
     /// Read RDFS/XML files, base first (a later file may extend an earlier).
-    pub fn load(files: &[PathBuf], crm_primitives: bool) -> Result<Ontology, String> {
+    pub fn load(files: &[PathBuf]) -> Result<Ontology, String> {
         let texts: Vec<String> = files
             .iter()
             .map(|f| std::fs::read_to_string(f).map_err(|e| format!("reading the ontology {}: {e}", f.display())))
             .collect::<Result<_, _>>()?;
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-        Ontology::from_rdfs_xml_with(&refs, crm_primitives)
+        Ontology::from_rdfs_xml(&refs)
     }
 
     /// Whether `class` is a value class: `rdfs:Literal` or a class below it.
@@ -237,13 +241,13 @@ impl Ontology {
         self.literal.contains(class)
     }
 
-    /// "6 literal classes (the CIDOC CRM primitives, added)", for the start-up line.
+    /// "6 literal classes (the CIDOC CRM primitive value classes among them)", for the start-up line.
     pub fn literal_said(&self) -> String {
         let declared = self.literal.len() - 1;
         format!(
             "{declared} literal class{}{}",
             if declared == 1 { "" } else { "es" },
-            if self.crm_primitives { " (the CIDOC CRM primitive value classes were added)" } else { "" }
+            if self.crm_primitives { " (the CIDOC CRM primitive value classes among them)" } else { "" }
         )
     }
 
@@ -877,9 +881,90 @@ pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, branch: &Branc
             ontology.valid_said(&host_classes, &branch.root_classes)
         ));
     }
-    // What alizarin would add. Its ids depend on the host's graph id and the
-    // branch alone, so this is also how an earlier graft is recognised.
-    let before = host.nodes_slice().len();
+    let branch_nodes = branch.graph.nodes_slice();
+    let branch_root = root_of(&branch.graph);
+    let host_nodes = host.nodes_slice();
+    let node_of = |id: &str| host_nodes.iter().find(|n| n.nodeid == id);
+    let said_of = |id: &str| node_of(id).map(alias_or_id).unwrap_or(id).to_string();
+    // Where a node comes into the host: (the node above it, the property).
+    let into = |id: &str| -> Vec<(&str, Option<&str>)> {
+        host.edges_slice().iter().filter(|e| e.rangenode_id == id).map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref())).collect()
+    };
+    // The ids this graft gives: the host's graph id, the branch node and the
+    // attach node, no suffix. So an earlier graft HERE is known by its ids.
+    let id_here = |n: &StaticNode| grafted_id(&host.graphid, GraftedItem::Node, &n.nodeid, &at_node.nodeid, None);
+    let new_root = id_here(branch_root);
+    let here: Vec<&StaticNode> = branch_nodes.iter().filter_map(|n| node_of(&id_here(n))).collect();
+    if !here.is_empty() {
+        if here.len() != branch_nodes.len() {
+            return Err(format!(
+                "model {model} already holds {} of the {} nodes a graft of branch {name} at '{at_said}' would add, and not as a whole graft of this branch. The model graph must be repaired first",
+                here.len(),
+                branch_nodes.len()
+            ));
+        }
+        if let Some(other) = here.iter().find(|n| n.sourcebranchpublication_id.as_deref() != Some(branch.publication.as_str())) {
+            return Err(format!(
+                "ANOTHER VERSION of branch {name} is already grafted at '{at_said}' of model {model} (its origin mark there is {}; the library's publication is {}): the two would share field ids and disagree on what they are",
+                other.sourcebranchpublication_id.as_deref().unwrap_or("none"),
+                branch.publication
+            ));
+        }
+        return match into(&new_root).as_slice() {
+            [(node, by)] if *node == at_node.nodeid && *by == Some(property) => Ok(Planned::Present),
+            [(node, by)] if *node == at_node.nodeid => Err(format!(
+                "branch {name} is already in model {model}, attached at '{at_said}' by {}. The same branch cannot also be attached at '{at_said}' by {property}: one graft has one property. Write to the fields it already has",
+                by.unwrap_or("no property")
+            )),
+            _ => Err(format!("model {model} holds the nodes of branch {name} for '{at_said}' but not its one edge from '{at_said}'. The model graph must be repaired first")),
+        };
+    }
+    // The branch somewhere else in the model. alizarin gives a graft at
+    // another node other ids, so it would accept this; the copies would be
+    // separate fields under the same names, and this server grafts a branch
+    // into a model once. Known by the origin mark of this version, or by the
+    // branch's graph id on the grafted root's field group (any version).
+    let elsewhere: Option<&StaticNode> = host
+        .nodegroups_slice()
+        .iter()
+        .find(|g| g.sourcebranch_graph_id.as_deref() == Some(branch.graph_id.as_str()))
+        .and_then(|g| node_of(&g.nodegroupid))
+        .or_else(|| host_nodes.iter().find(|n| n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str())));
+    if let Some(found) = elsewhere {
+        // Up to the graft's root: the first node whose parent is not of the branch.
+        let marked = |id: &str| node_of(id).is_some_and(|n| n.sourcebranchpublication_id.is_some() && n.sourcebranchpublication_id == found.sourcebranchpublication_id);
+        let (mut root, mut steps) = (found.nodeid.as_str(), 0);
+        let (there, by) = loop {
+            match into(root).as_slice() {
+                [(above, _)] if marked(above) && steps < host_nodes.len() => {
+                    root = above;
+                    steps += 1;
+                }
+                [(above, by)] => break (said_of(above), by.unwrap_or("no property").to_string()),
+                _ => break ("an unknown node".to_string(), "no property".to_string()),
+            }
+        };
+        return Err(format!(
+            "branch {name} is already in model {model}, attached at '{there}' by {by}. The same branch cannot also be attached at '{at_said}' by {property}: the second copy would be separate fields under the same names, and a branch is grafted into a model once. Write to the fields it already has"
+        ));
+    }
+    // No rename: a field must be called in every layer what the branch calls it.
+    let taken: HashSet<&str> = host_nodes.iter().filter_map(|n| n.alias.as_deref()).collect();
+    let mut clashes: Vec<&str> = branch_nodes.iter().filter_map(|n| n.alias.as_deref()).filter(|a| taken.contains(a)).collect();
+    clashes.sort_unstable();
+    if !clashes.is_empty() {
+        return Err(format!(
+            "branch {name} names {} '{}', and model {model} already has {} of that name. A branch is grafted under its own names (renamed to '{}_n1', no other layer's graft of this branch would match it), so this graft is refused",
+            if clashes.len() == 1 { "a field" } else { "fields" },
+            clashes.join("', '"),
+            if clashes.len() == 1 { "a node" } else { "nodes" },
+            clashes[0]
+        ));
+    }
+    // alizarin makes the graft and is the check that counts: the attaching
+    // edge and the branch's inside against the ontology, nothing unclassed,
+    // no second copy here, no renamed alias.
+    let before = host_nodes.len();
     let mutation = GraphMutation::AddSubgraph(AddSubgraphParams {
         subgraph: branch.graph.clone(),
         target_node_id: at_node.nodeid.clone(),
@@ -888,66 +973,25 @@ pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, branch: &Branc
         alias_prefix: None,
         name_prefix: None,
     });
-    let options = MutatorOptions { autocreate_card: false, autocreate_widget: false, ontology_validator: None, skip_publication: true, ..Default::default() };
+    let options = MutatorOptions {
+        autocreate_card: false,
+        autocreate_widget: false,
+        ontology_validator: Some(ontology.validator.clone()),
+        strict_ontology: true,
+        alias_clash: AliasClash::Refuse,
+        skip_publication: true,
+        ..Default::default()
+    };
     let mut grafted = apply_mutations(host, vec![mutation], options).map_err(|e| format!("alizarin refused the graft of branch {name} into {model}: {e}"))?;
     grafted.build_indices();
-    let added: Vec<&StaticNode> = grafted.nodes_slice()[before..].iter().collect();
-    let branch_nodes = branch.graph.nodes_slice();
-    if added.len() != branch_nodes.len() {
-        return Err(format!("alizarin added {} nodes for the {} of branch {name}: not grafted", added.len(), branch_nodes.len()));
-    }
-    let root_at = branch_nodes.iter().position(|n| n.nodeid == root_of(&branch.graph).nodeid).unwrap_or(0);
-    let new_root = added[root_at].nodeid.clone();
-    let new_ids: HashSet<&str> = added.iter().map(|n| n.nodeid.as_str()).collect();
-    let already: Vec<&StaticNode> = host.nodes_slice().iter().filter(|n| new_ids.contains(n.nodeid.as_str())).collect();
-    if !already.is_empty() {
-        // The branch (or something with its ids) is in the model already.
-        let whole = already.len() == added.len() && already.iter().all(|n| n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str()));
-        let joined: Vec<(&str, Option<&str>)> =
-            host.edges_slice().iter().filter(|e| e.rangenode_id == new_root).map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref())).collect();
-        return match (whole, joined.as_slice()) {
-            (true, [(node, by)]) if *node == at_node.nodeid && *by == Some(property) => Ok(Planned::Present),
-            (true, [(node, by)]) => {
-                let there = host.nodes_slice().iter().find(|n| n.nodeid == *node).map(alias_or_id).unwrap_or(node);
-                Err(format!(
-                    "branch {name} is already in model {model}, attached at '{there}' by {}. The same branch cannot also be attached at '{at_said}' by {property}: its fields would be the same ids under another shape. Write to the fields it already has",
-                    by.unwrap_or("no property")
-                ))
-            }
-            _ => Err(format!(
-                "model {model} already holds {} of the {} nodes a graft of branch {name} would add, and not as a whole graft of this branch: grafting again would repeat their ids. The model graph must be repaired first",
-                already.len(),
-                added.len()
-            )),
-        };
-    }
-    if let Some(n) = host.nodes_slice().iter().find(|n| n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str())) {
+    let added = &grafted.nodes_slice()[before..];
+    if added.len() != branch_nodes.len() || !added.iter().any(|n| n.nodeid == new_root) {
         return Err(format!(
-            "model {model} already carries branch {name} under other ids (node '{}' has its origin mark): it was grafted with an id suffix, which this server never does, so a second copy is refused",
-            alias_or_id(n)
+            "alizarin added {} nodes for the {} of branch {name}, {} the root id this server computed for it: not grafted",
+            added.len(),
+            branch_nodes.len(),
+            if added.iter().any(|n| n.nodeid == new_root) { "with" } else { "without" }
         ));
-    }
-    // No rename: a field must be called in every layer what the branch calls it.
-    let taken: HashSet<&str> = host.nodes_slice().iter().filter_map(|n| n.alias.as_deref()).collect();
-    let mut clashes: Vec<&str> = branch_nodes.iter().filter_map(|n| n.alias.as_deref()).filter(|a| taken.contains(a)).collect();
-    clashes.sort_unstable();
-    if !clashes.is_empty() {
-        return Err(format!(
-            "branch {name} names {} '{}', and model {model} already has {} of that name. A branch is grafted under its own names (alizarin would rename the newcomer to '{}_n1', and then no other layer's graft of this branch would match it), so this graft is refused",
-            if clashes.len() == 1 { "a field" } else { "fields" },
-            clashes.join("', '"),
-            if clashes.len() == 1 { "a node" } else { "nodes" },
-            clashes[0]
-        ));
-    }
-    for (new, old) in added.iter().zip(branch_nodes) {
-        if new.alias != old.alias {
-            return Err(format!("alizarin renamed '{}' to '{}' while grafting branch {name}: not grafted", old.alias.clone().unwrap_or_default(), new.alias.clone().unwrap_or_default()));
-        }
-    }
-    let mut seen = HashSet::new();
-    if let Some(n) = grafted.nodes_slice().iter().find(|n| !seen.insert(n.nodeid.as_str())) {
-        return Err(format!("the graft of branch {name} would leave node id {} in model {model} twice: not grafted", n.nodeid));
     }
     Ok(Planned::Apply(Box::new(grafted)))
 }
@@ -989,23 +1033,19 @@ impl Session {
     /// `ontology` (RDFS/XML files, base first). Before the memory is
     /// attached: the memory's journal is replayed against it. Returns the
     /// rejected entries (also in `overview`).
+    ///
+    /// The base's own models are checked against the ontology here
+    /// ([`check_base`]); where they disagree the library is still attached (a
+    /// journal's grafts are replayed against it, each checked as it was when
+    /// made) and nothing new is grafted.
     pub fn attach_branches(&mut self, dir: &Path, ontology: &[PathBuf]) -> Result<&Library, String> {
-        self.attach_branches_with(dir, ontology, true)
-    }
-
-    /// [`attach_branches`](Self::attach_branches); `crm_primitives` false is
-    /// `--crm-primitives off`. The base's own models are checked against the
-    /// ontology here ([`check_base`]); where they disagree the library is
-    /// still attached (a journal's grafts are replayed against it, each
-    /// checked as it was when made) and nothing new is grafted.
-    pub fn attach_branches_with(&mut self, dir: &Path, ontology: &[PathBuf], crm_primitives: bool) -> Result<&Library, String> {
         if self.memory.is_some() {
             return Err("the branch library must be attached before the memory directory (its journal's grafts are replayed against the library)".into());
         }
         if ontology.is_empty() {
             return Err("a branch library needs the base's ontology (--ontology <rdfs file>): a branch is offered only once every class and property in it has been checked, and a graft only when its attaching property has".into());
         }
-        let ontology = Ontology::load(ontology, crm_primitives)?;
+        let ontology = Ontology::load(ontology)?;
         let models: Vec<(String, String)> = self.models.iter().map(|m| (m.graph_id.clone(), m.name.clone())).collect();
         let mut library = Library::load(dir, ontology, &models)?;
         let base: Vec<(&str, &StaticGraph, bool)> = self.models.iter().enumerate().map(|(m, x)| (x.name.as_str(), &x.graph, self.denied_model(m).is_some())).collect();
@@ -1068,7 +1108,7 @@ impl Session {
             };
             if branch.sha256 != g.sha256 {
                 return Err(fail(format!(
-                    "the branch file {} has changed since it was grafted (its SHA-256 was {} and is now {}); a published branch must not change, and alizarin's publication id cannot tell the versions apart",
+                    "the branch file {} has changed since it was grafted (its SHA-256 was {} and is now {}); a published branch must not change under a graft made from it",
                     branch.file.display(),
                     g.sha256,
                     branch.sha256
@@ -1239,7 +1279,7 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             }
             if g.at_node != at.nodeid || g.property != property.trim() {
                 return Err(refuse(format!(
-                    "layer {label}, lower in this stack, grafted branch {} into {} at '{}' by {}. Grafted at '{}' by {} it would have the same field ids under another shape. Graft it there, or not at all",
+                    "layer {label}, lower in this stack, grafted branch {} into {} at '{}' by {}. Grafted at '{}' by {} it would not be the same fields as that layer's. Graft it there, or not at all",
                     branch.name,
                     model.name,
                     g.at_alias.as_deref().unwrap_or(&g.at_node),
