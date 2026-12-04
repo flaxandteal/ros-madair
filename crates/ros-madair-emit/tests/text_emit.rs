@@ -40,7 +40,10 @@ const RESOURCES: usize = 600;
 /// delivers them): checked file by file on the concept-labels corpus when this
 /// was taken. What the pin protects now: with the feature off, a later change
 /// that moves this output has to be noticed and explained here.
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "4903e8e9fb0f22ca";
+// Re-taken for alizarin 2.0.0-alpha.154 (was `4903e8e9fb0f22ca`): compared file by file with the head the
+// alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "b1c1d48a9efab7d9";
 
 const WORDS: &[&str] = &[
     "abhainn", "Áth", "baile", "Béal", "caisleán", "droichead", "éan", "fada", "gleann",

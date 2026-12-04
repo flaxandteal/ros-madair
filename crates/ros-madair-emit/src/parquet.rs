@@ -2948,6 +2948,7 @@ mod tests {
             parentnodegroup_id: parent.map(String::from),
             legacygroupid: None,
             grouping_node_id: None,
+            sourcebranch_graph_id: None,
         }
     }
 
@@ -3011,6 +3012,7 @@ mod tests {
                 sort_order: None,
                 pref_label: std::collections::BTreeMap::new(),
                 alt_labels: HashMap::new(),
+                hidden_labels: HashMap::new(),
                 broader: broader.iter().map(|s| s.to_string()).collect(),
                 narrower: narrower.iter().map(|s| s.to_string()).collect(),
                 scope_note: HashMap::new(),

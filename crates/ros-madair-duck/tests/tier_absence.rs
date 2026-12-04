@@ -925,9 +925,17 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 ///   5,563-concept AAT head, old loader against the SKOS path: every other file
 ///   is byte-identical and no other label row differs.
 ///
-/// The value below is the two together. It was taken from this test on the
-/// merged tree and was NOT itself compared with either parent file by file.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "536821bff1dac9f5";
+/// The value of the two together, taken from this test on the merged tree and
+/// NOT itself compared with either parent file by file, was `536821bff1dac9f5`.
+///
+/// Re-taken a fifth time for the move to alizarin 2.0.0-alpha.154. The head
+/// this test emits was compared file by file with the one the alpha.153 build
+/// emitted from the same corpus: EVERY data file is byte-identical. Only
+/// `manifest.json` differs, and in it only `handlers` (the `reference`
+/// handler's provider version, `alizarin-clm-core` alpha.153 to alpha.154) and
+/// the `snapshot_id` made from it. So a head re-emitted after any alizarin
+/// bump has a new snapshot id though its data is the same.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "7ee50c2613c27e35";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

@@ -95,7 +95,10 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 /// delivers them): checked file by file on the concept-labels corpus when this
 /// was taken. What the pin protects now: with the feature off, a later change
 /// that moves this output has to be noticed and explained here.
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "ade894f166c33731";
+// Re-taken for alizarin 2.0.0-alpha.154 (was `ade894f166c33731`): compared file by file with the head the
+// alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "a589614fc3d66408";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -917,7 +920,10 @@ fn no_catalogue_no_labels_file() {
 /// except `concept_labels.parquet` (and so the manifest), where exactly three
 /// rows differ — the `collection` rows of those three collections, whose
 /// language is now `en` where the old form's bare `name` gave an empty one.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "7be602b35ccccb67";
+// Re-taken for alizarin 2.0.0-alpha.154 (was `7be602b35ccccb67`): compared file by file with the head the
+// alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "66f8700e61f7f5b5";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {
