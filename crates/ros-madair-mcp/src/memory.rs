@@ -29,8 +29,9 @@
 //! It **adds**. A remembered tile of a list-valued field group sits beside
 //! the base's tiles; a remembered tile of a single-valued field group stands
 //! in for the base's (`"replace": true` is required to say so; on a
-//! list-valued group the same flag replaces the layer's OWN earlier tiles of
-//! that group on the record, and the answer says what it did, by field name,
+//! list-valued group the same flag REMOVES the layer's OWN earlier tiles of
+//! that group on the record, for every group the fact sets, and the answer
+//! says what went, by what each entry said (`"replace"`, `"removed"`),
 //! including that the base's entries stay).
 //!
 //! It **changes one entry** of a list-valued group and leaves the rest:
@@ -74,6 +75,23 @@
 //! `remember … "list"`); by default a live fact that replaced something
 //! carries one short marker, `"replaces_earlier": N`, and its `"because"`
 //! (see [`crate::stack::HISTORY_BY_DEFAULT`]).
+//!
+//! A `"because"` is the reason an EARLIER fact was wrong: on a fact that
+//! replaces nothing it is not kept, and the answer says so, per fact and
+//! once for the call (`"reasons_not_kept"`).
+//!
+//! # A made record's name and description (2026-12-04)
+//!
+//! `{"new": {"model", "name", "description"?}}` gives a record its name and
+//! description: they are carried in each fact's [`Header`] and emitted as the
+//! record's entry row. Where the model also has a FIELD for one of them
+//! ([`record_field`]) the two are one thing. A fact that sets the field
+//! states the record's name or description; what the record was made with is
+//! the field's value until then, so setting the field to something else is a
+//! replacement like any other (`"replace": true`, the earlier text kept as
+//! history with the reason); and the header follows the field
+//! ([`Session::settle_made`]), also for a journal written before this, in
+//! which a correction sat beside the first text and never replaced it.
 //!
 //! # What is written, and in what form
 //!
@@ -1291,6 +1309,62 @@ pub fn is_name_field(model: &crate::session::Model, field: &crate::session::Fiel
     templates.any(|t| t.split('<').skip(1).filter_map(|rest| rest.split_once('>')).any(|(name, _)| name == field.name))
 }
 
+/// The field of `model` that holds, as ONE value, a record's NAME (`kind` =
+/// `"name"`) or DESCRIPTION (`"description"`): the index into its fields.
+///
+/// A record made in a memory layer is given both in `"new"`, and they go to
+/// its entry row (what `get` puts on top and `find` matches). Where the model
+/// also has a FIELD for one of them, the two are one thing said twice: the
+/// field's value is the record's name or description, and correcting one
+/// corrects the other (see `plan_fact` and [`Session::settle_made`]).
+///
+/// Told as [`is_name_field`] tells a name field, and narrower: a `string`
+/// field of a single-valued, top-level field group; where the model has a
+/// descriptor function, the one whose template for `kind` is exactly
+/// `<Node Name>` (a template that composes several fields has no ONE field);
+/// where it has none, the field whose alias is exactly `kind`. `None`: the
+/// model has no such field, and the name or description is on the entry row
+/// only.
+pub fn record_field(model: &crate::session::Model, kind: &str) -> Option<usize> {
+    let one_value = |f: &crate::session::Field| {
+        f.datatype == "string"
+            && f.nodegroup.as_deref().and_then(|ng| model.graph.get_nodegroup_by_id(ng)).is_some_and(|n| {
+                n.cardinality.as_deref() != Some("n") && n.parentnodegroup_id.as_deref().is_none_or(str::is_empty)
+            })
+    };
+    let templates: Vec<&str> = model
+        .graph
+        .functions_x_graphs
+        .iter()
+        .flatten()
+        .filter_map(|f| f.config.get("descriptor_types")?.get(kind)?.get("string_template")?.as_str())
+        .collect();
+    match templates[..] {
+        [] => model.fields.iter().position(|f| f.alias == kind && one_value(f)),
+        [template] => {
+            let name = template.trim().strip_prefix('<')?.strip_suffix('>')?;
+            if name.contains(['<', '>']) {
+                return None;
+            }
+            model.fields.iter().position(|f| f.name == name && one_value(f))
+        }
+        _ => None,
+    }
+}
+
+/// A text as a `string` tile stores it, in the server's first language.
+fn text_stored(s: &Session, text: &str) -> Value {
+    let lang = s.languages.first().map(String::as_str).unwrap_or("en");
+    json!({lang: {"value": text, "direction": "ltr"}})
+}
+
+/// The text a stored `string` value shows.
+fn text_shown(s: &Session, v: &Value) -> Option<String> {
+    let mut out = Vec::new();
+    crate::entity::strings_in(v, &s.languages, &mut out);
+    out.into_iter().next()
+}
+
 /// The EXPERIMENTAL text cap (`--memory-text-cap`), as `remember` applies it.
 ///
 /// **Capped at `text`:** the value given in `"set"` for a `string` field that
@@ -1437,10 +1511,22 @@ pub fn field_list(s: &Session) -> Value {
     })
 }
 
-/// One fact, planned: its tiles, the remembered tiles it replaces, and what
-/// the answer says of it.
-/// The last: whether it replaced something and gave no reason.
-type Planned = (Vec<Fact>, Vec<Forgotten>, Value, bool);
+/// One fact, planned.
+struct Planned {
+    /// Its tiles.
+    facts: Vec<Fact>,
+    /// The remembered tiles it replaces.
+    forget: Vec<Forgotten>,
+    /// What the answer says of it.
+    said: Value,
+    /// It replaced something and gave no reason.
+    no_reason: bool,
+    /// It gave a reason and replaced nothing: the reason is not kept.
+    reason_dropped: bool,
+    /// Entries of the layer's own that `"replace": true` removed from a
+    /// list-valued field.
+    removed: usize,
+}
 /// One field group of a fact: `(nodegroup, node id → value, alias → shown)`.
 type Group = (String, Map<String, Value>, Map<String, Value>);
 
@@ -1609,23 +1695,72 @@ pub(crate) fn show(s: &Session, field: &crate::session::Field, v: &Value) -> Val
 /// Entries of one field group listed in a refusal, at most this many.
 const ENTRIES_NAMED: usize = 8;
 
+/// What the entry `t` says: field alias → the value as an answer shows it.
+fn entry_fields(s: &Session, model: &crate::session::Model, t: &Seen) -> Map<String, Value> {
+    let mut fields = Map::new();
+    for field in model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(t.nodegroup.as_str()) && f.datatype != "semantic") {
+        if let Some(v) = t.data.get(&field.node_id).filter(|v| !v.is_null()) {
+            if s.denied(field).is_none() {
+                fields.insert(field.reference.clone(), show(s, field, v));
+            }
+        }
+    }
+    fields
+}
+
+/// Shown fields in a sentence: `refers_to: The Sunken Chapel, Old Marta`.
+fn plainly(fields: &Map<String, Value>) -> String {
+    fn words(v: &Value) -> String {
+        match v {
+            Value::String(t) => t.clone(),
+            Value::Array(a) => a.iter().map(words).collect::<Vec<_>>().join(", "),
+            Value::Object(o) => match o.get("name").or_else(|| o.get("id")).and_then(Value::as_str) {
+                Some(name) => name.to_string(),
+                None => v.to_string(),
+            },
+            other => other.to_string(),
+        }
+    }
+    fields.iter().map(|(k, v)| format!("{k}: {}", words(v))).collect::<Vec<_>>().join(", ")
+}
+
+/// What the entry no longer names once `new` stands where `old` did, for the
+/// fields of group `ng` that hold a LIST in one entry (several links or
+/// terms): field alias → the values that went, as an answer shows them. A
+/// value set for such a field takes the place of the whole list, so changing
+/// one entry can drop items the caller did not mention. `named`: what the
+/// caller picked the entry by (node id → stored value); those it named
+/// itself, and they are not listed.
+fn no_longer_said(s: &Session, model: &crate::session::Model, ng: &str, old: &Map<String, Value>, new: &Map<String, Value>, named: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for field in model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(ng) && s.denied(f).is_none()) {
+        let keys = |v: &Value| {
+            let mut ids = Vec::new();
+            match field.datatype.as_str() {
+                "resource-instance-list" => link_ids(v, &mut ids),
+                _ => concept_ids(s, v, &mut ids),
+            }
+            ids
+        };
+        if !matches!(field.datatype.as_str(), "resource-instance-list" | "concept-list" | "reference") {
+            continue;
+        }
+        let (Some(was), Some(now)) = (old.get(&field.node_id), new.get(&field.node_id)) else { continue };
+        let mut kept = keys(now);
+        if let Some(n) = named.get(&field.node_id) {
+            kept.extend(keys(n));
+        }
+        let gone: Vec<Value> = was.as_array().into_iter().flatten().filter(|item| keys(item).iter().any(|k| !kept.contains(k))).cloned().collect();
+        if !gone.is_empty() {
+            out.insert(field.reference.clone(), show(s, field, &Value::Array(gone)));
+        }
+    }
+    out
+}
+
 /// The entries `tiles` as a refusal lists them: tile id and what each says.
 fn entries_said(s: &Session, model: &crate::session::Model, tiles: &[&Seen]) -> String {
-    let mut list: Vec<Value> = tiles
-        .iter()
-        .take(ENTRIES_NAMED)
-        .map(|t| {
-            let mut fields = Map::new();
-            for field in model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(t.nodegroup.as_str()) && f.datatype != "semantic") {
-                if let Some(v) = t.data.get(&field.node_id).filter(|v| !v.is_null()) {
-                    if s.denied(field).is_none() {
-                        fields.insert(field.reference.clone(), show(s, field, v));
-                    }
-                }
-            }
-            json!({"tile": t.id, "fields": fields})
-        })
-        .collect();
+    let mut list: Vec<Value> = tiles.iter().take(ENTRIES_NAMED).map(|t| json!({"tile": t.id, "fields": entry_fields(s, model, t)})).collect();
     if tiles.len() > ENTRIES_NAMED {
         list.push(json!(format!("… (+{} more)", tiles.len() - ENTRIES_NAMED)));
     }
@@ -1959,7 +2094,11 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     }
     // Why it replaces what it replaces, if it says.
     let why = reason(&format!("{at}.because"), fact.because.as_ref())?;
-    // The record.
+    // The record. `existed`: it was there before this fact (a base record,
+    // or one this layer made earlier); `described`: the description `"new"`
+    // gives it.
+    let mut existed = true;
+    let mut described: Option<String> = None;
     let (id, m, header, is_new) = match &fact.about {
         About::Record(about) => match crate::scene::subject_of(s, about)? {
             Ok((id, _)) => {
@@ -1970,6 +2109,11 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                 // was captured (from the base, before the layer touched the
                 // record); the name and description are read afresh.
                 let header = match mem.facts.iter().chain(so_far.iter()).rev().find(|f| f.resource_id == id) {
+                    // A record this layer made: its name and description are
+                    // the layer's own, as last stated (an earlier fact of
+                    // this call may have corrected one; the entry read here
+                    // is from before the call).
+                    Some(f) if f.header.created => f.header.clone(),
                     Some(f) => Header { name: e.name.clone(), description: e.description.clone(), ..f.header.clone() },
                     None => s.entry_header(&id, e)?,
                 };
@@ -2043,11 +2187,15 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                 }
             }
             let description = new.description.as_ref().map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
-            // A record remembered before keeps the name it was given then
-            // (the id folds case and spacing; the name does not change with
-            // how it is typed the second time).
-            let header = match mem.facts.iter().chain(so_far.iter()).find(|f| f.resource_id == id) {
-                Some(f) => Header { description: description.or_else(|| f.header.description.clone()), ..f.header.clone() },
+            existed = mine;
+            described = description.clone();
+            // A record remembered before keeps the name it has (the id folds
+            // case and spacing; the name does not change with how it is typed
+            // the second time) and its description: one given again here is a
+            // CORRECTION of it, made below like any other, not put in its
+            // place without a word.
+            let header = match mem.facts.iter().chain(so_far.iter()).rev().find(|f| f.resource_id == id) {
+                Some(f) => f.header.clone(),
                 None => Header { name: Some(name.to_string()), description, created: true, legacy_id: None, geo_descriptor: None, render_summary: None, render_fields: None },
             };
             (id, m, header, true)
@@ -2093,6 +2241,99 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
             }
         }
     }
+    // A record this layer MADE: the name and description it was given are
+    // the values of the model's name and description fields, where it has
+    // them ([`record_field`]). So a fact that sets one of those fields states
+    // the record's name or description, and one given when the record was
+    // made is an earlier VALUE of the field: replaced like any other, with
+    // the flag, the reason and the history (below, where the tiles are made).
+    let header_was = header.clone();
+    let mut header = header;
+    // What the answer says of a description that could not be kept.
+    let mut description_said: Option<String> = None;
+    // Other records that have the name this fact gives the record.
+    let mut same_name: Vec<Value> = Vec::new();
+    if header.created && !pending {
+        let of = |kind: &str| record_field(model, kind).filter(|f| s.denied(&model.fields[*f]).is_none());
+        let (name_field, description_field) = (of("name"), of("description"));
+        let set_text = |groups: &[Group], f: usize| groups.iter().find_map(|g| g.1.get(&model.fields[f].node_id)).and_then(|v| text_shown(s, v));
+        if let Some(given) = &described {
+            match description_field {
+                Some(f) => match set_text(&groups, f) {
+                    Some(set) if set != *given => {
+                        return Err(format!(
+                            "{at}: two descriptions were given for this record: one in \"new\" and another as '{}' in \"set\". They are one thing (the record's description): give it once. Nothing was written",
+                            model.fields[f].reference
+                        ))
+                    }
+                    Some(_) => {}
+                    // Given again, and not what the record says: set as the
+                    // field, so that it replaces as any value does.
+                    None if existed && header.description.as_deref() != Some(given.as_str()) => {
+                        let field = &model.fields[f];
+                        let ng = field.nodegroup.clone().unwrap_or_default();
+                        let (stored, shown) = (text_stored(s, given), json!(given));
+                        match groups.iter_mut().find(|g| g.0 == ng) {
+                            Some(g) => {
+                                g.1.insert(field.node_id.clone(), stored);
+                                g.2.insert(field.reference.clone(), shown);
+                            }
+                            None => {
+                                let (mut data, mut said) = (Map::new(), Map::new());
+                                data.insert(field.node_id.clone(), stored);
+                                said.insert(field.reference.clone(), shown);
+                                groups.push((ng, data, said));
+                            }
+                        }
+                    }
+                    None => {}
+                },
+                // The model has no field for it: the description is on the
+                // entry row alone, and one given again takes its place there.
+                // There is no field to file the earlier one under as history.
+                None if existed && header.description.as_deref() != Some(given.as_str()) => {
+                    if header.description.is_some() {
+                        description_said = Some(format!(
+                            "replaced: the description this record had is NOT kept as history (a {} has no description field to file it under); if it matters, say it in a note or a text field",
+                            model.name
+                        ));
+                    }
+                    header.description = Some(given.clone());
+                }
+                None => {}
+            }
+        }
+        if let (false, Some(f)) = (existed, name_field) {
+            if let Some(set) = set_text(&groups, f).filter(|set| Some(set.as_str()) != header.name.as_deref()) {
+                return Err(format!(
+                    "{at}: two names were given for this record: '{}' in \"new\" and '{set}' as '{}' in \"set\". They are one thing (the record's name): give it once. Nothing was written",
+                    header.name.as_deref().unwrap_or_default(),
+                    model.fields[f].reference
+                ));
+            }
+        }
+        if let Some(set) = name_field.and_then(|f| set_text(&groups, f)) {
+            // A record renamed onto a name another record has: nothing is
+            // refused (two things may share a name), and it is said, since a
+            // name then no longer picks either. `lookup` names only what the
+            // tier lets the caller read.
+            if existed && header.name.as_deref() != Some(set.as_str()) {
+                same_name = lookup(s, std::slice::from_ref(&set), None, 5)?
+                    .candidates
+                    .iter()
+                    .filter(|c| c.id != id && c.exact && c.how <= crate::entity::How::Alias)
+                    .map(|c| c.to_json(s))
+                    .collect();
+            }
+            header.name = Some(set);
+        }
+        if let Some(set) = description_field.and_then(|f| set_text(&groups, f)) {
+            header.description = Some(set);
+        }
+    }
+    // When the record was first remembered (for a value it was made with).
+    let first_at = mem.facts.iter().chain(so_far.iter()).chain(mem.retired.iter().map(|r| &r.fact)).filter(|f| f.resource_id == id).map(|f| f.at).min().unwrap_or_else(now);
+    let group_count = groups.len();
     let target = Target { s, mem, m, id: &id, header: &header, note: fact.note.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()), at: &at };
     let existing = if is_new { Vec::new() } else { s.reader.resource_tiles(&id).map_err(|e| e.to_string())? };
     let seen_now = |made: &[Fact]| entries_seen(mem, &id, &existing, &so_far.iter().chain(made.iter()).collect::<Vec<_>>());
@@ -2103,6 +2344,8 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     }
     let seen = seen_now(&[]);
     let mut changed: Option<Seen> = None;
+    // What the caller picked the entry by: node id → stored value.
+    let mut entry_named: Map<String, Value> = Map::new();
     if let Some(old) = &fact.replaces {
         changed = Some(match seen.iter().find(|t| t.id == *old) {
             Some(t) => t.clone(),
@@ -2142,6 +2385,9 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
             }
         }
         if !pending {
+            for (f, stored) in &checks {
+                entry_named.insert(model.fields[*f].node_id.clone(), stored.clone());
+            }
             let ng = model.fields[checks[0].0].nodegroup.clone().unwrap_or_default();
             if checks.iter().any(|(f, _)| model.fields[*f].nodegroup.as_deref() != Some(ng.as_str())) {
                 return Err(format!("{at}: \"entry\" names fields of different field groups; an entry is ONE group's (here '{}')", target.group_name(&ng)));
@@ -2198,6 +2444,10 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     // Whether any tile of this fact took the place of something: an earlier
     // fact of the layer's own, or a value of a lower layer.
     let mut replaced_any = false;
+    // Whether a tile of it says again exactly what was already there.
+    let mut restated_any = false;
+    // Entries of the layer's own that `"replace": true` removed from a list.
+    let mut removed_any = 0usize;
     for (ng, data, shown) in groups {
         let (single, parent_ng) = target.shape(&ng);
         let seen = seen_now(&made);
@@ -2238,14 +2488,21 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         let mut supersedes = false;
         let mut sortorder = 0;
         let mut replaces_here = false;
+        let mut restated_here = false;
+        // The entries `"replace": true` removed from a list, as the answer lists them.
+        let mut removed: Vec<Value> = Vec::new();
+        // The entry this tile takes the place of, as it was.
+        let mut stood: Option<Map<String, Value>> = None;
         let tile_id = match hit.filter(|_| !single) {
             // An entry of a list-valued group is CHANGED: the fields not set
             // here are kept as the entry has them.
             Some(old) => {
                 carry(&old.data, &mut data, Some(&mut shown), &mut carried);
+                stood = Some(old.data.clone());
                 if old.own && !old.supersedes {
                     // One of the layer's own: forgotten in favour of this.
                     let new_id = mem.tile_id(&id, &ng, parent.as_deref(), Some(&data));
+                    restated_here = new_id == old.id;
                     if new_id != old.id {
                         replaces_here = true;
                         forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: Some(new_id.clone()) });
@@ -2278,13 +2535,30 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     // it on this record are replaced; the base's cannot be
                     // retracted (an entry that stands in for one of the
                     // base's is left as it is).
-                    let own: Vec<String> = seen.iter().filter(under_same).filter(|t| t.own && !t.supersedes && t.id != tile_id).map(|t| t.id.clone()).collect();
+                    let gone: Vec<&Seen> = seen.iter().filter(under_same).filter(|t| t.own && !t.supersedes && t.id != tile_id).collect();
+                    let own: Vec<String> = gone.iter().map(|t| t.id.clone()).collect();
                     let base = seen.iter().filter(under_same).filter(|t| !t.own || t.supersedes).count();
+                    // A caller must never lose entries without being told
+                    // which: what each removed entry said, and the two ways
+                    // to keep them.
+                    removed = gone.iter().map(|t| json!({"tile": t.id, "fields": entry_fields(s, model, t)})).collect();
+                    let mut what: Vec<String> = gone.iter().take(ENTRIES_NAMED).map(|t| plainly(&entry_fields(s, model, t))).collect();
+                    if gone.len() > ENTRIES_NAMED {
+                        what.push(format!("… (+{} more)", gone.len() - ENTRIES_NAMED));
+                    }
+                    let lost = |o: usize, kept: String| {
+                        format!(
+                            "'{names}' holds a list, and \"replace\": true REMOVED your {o} earlier entr{} of it on this record ({}): only what this fact sets is left of yours{kept}. What was removed is kept as history and listed under \"removed\". If you meant to ADD to the list, remember it again WITHOUT \"replace\" (a list gains a value beside what is there); to change ONE entry and keep the others, name it with \"entry\": {{FIELD: the value it has now}} or \"replaces\": TILE_ID.{}",
+                            if o == 1 { "y" } else { "ies" },
+                            what.join("; "),
+                            if group_count > 1 { " \"replace\": true applies to EVERY field a fact sets: to replace a single-valued field and add to a list, send them as two facts." } else { "" }
+                        )
+                    };
                     replace_said = Some(match (own.len(), base) {
                         (0, 0) => format!("nothing to replace: '{names}' holds a list and had no entry on this record; yours was added"),
                         (0, b) => format!("NOT applied: '{names}' holds a list, and the {b} entr{} already there {} the base's, which cannot be retracted; yours was added beside {}", if b == 1 { "y" } else { "ies" }, if b == 1 { "is" } else { "are" }, if b == 1 { "it" } else { "them" }),
-                        (o, 0) => format!("'{names}' holds a list: your {o} earlier entr{} here {} replaced (see \"replaced\")", if o == 1 { "y" } else { "ies" }, if o == 1 { "was" } else { "were" }),
-                        (o, b) => format!("'{names}' holds a list: your {o} earlier entr{} here {} replaced (see \"replaced\"); the base's {b} cannot be retracted and still stand{} beside yours", if o == 1 { "y" } else { "ies" }, if o == 1 { "was" } else { "were" }, if b == 1 { "s" } else { "" }),
+                        (o, 0) => lost(o, String::new()),
+                        (o, b) => lost(o, format!("; the base's {b} cannot be retracted and still stand{} beside it", if b == 1 { "s" } else { "" })),
                     });
                     for t in own {
                         if !forget.iter().any(|f| f.tile_id == t) {
@@ -2295,10 +2569,30 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                 }
                 if single {
                     let held = seen.iter().find(under_same);
-                    if held.is_some() && !replace {
-                        return Err(format!(
-                            "{at}: [{names}] is single-valued and this record already has a value. Pass \"replace\": true to have the remembered value stand in for it in your view (the base keeps its own; forgetting the fact brings it back)"
-                        ));
+                    // The name or description the record was MADE with, where
+                    // this group is the field for it and holds no tile yet:
+                    // the value the field has (node id → stored, alias → shown).
+                    let (mut made_with, mut made_shown) = (Map::new(), Map::new());
+                    if held.is_none() && existed && header_was.created && parent.is_none() {
+                        for (kind, was) in [("name", &header_was.name), ("description", &header_was.description)] {
+                            let field = record_field(model, kind).map(|f| &model.fields[f]).filter(|f| f.nodegroup.as_deref() == Some(ng.as_str()) && s.denied(f).is_none());
+                            if let (Some(field), Some(was)) = (field, was.as_deref().filter(|w| !w.trim().is_empty())) {
+                                made_with.insert(field.node_id.clone(), text_stored(s, was));
+                                made_shown.insert(field.reference.clone(), json!(was));
+                            }
+                        }
+                    }
+                    if let (Some(old), false) = (held, replace) {
+                        // Whose value is there decides what replacing it means.
+                        return Err(if old.own && !old.supersedes {
+                            format!(
+                                "{at}: [{names}] is single-valued and this record already has a value (one you remembered). Pass \"replace\": true to put yours in its place; the earlier one is then kept as history, and \"because\" says why it was wrong"
+                            )
+                        } else {
+                            format!(
+                                "{at}: [{names}] is single-valued and this record already has a value. Pass \"replace\": true to have the remembered value stand in for it in your view (the base keeps its own; forgetting the fact brings it back)"
+                            )
+                        });
                     }
                     match held {
                         // A single-valued group is one tile, and the
@@ -2309,6 +2603,8 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                             carry(&old.data, &mut data, None, &mut carried);
                             // Said again exactly as it stands, it replaces nothing.
                             replaces_here = old.data != data;
+                            restated_here = !replaces_here;
+                            stood = Some(old.data.clone());
                             // One of the layer's own under ANOTHER id (it was
                             // moved here with a parent entry that changed):
                             // nothing merges two tiles of one layer, so the
@@ -2317,6 +2613,33 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                                 forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: Some(tile_id.clone()) });
                             }
                         }
+                        // A value the record was made with stands there.
+                        None if !made_with.is_empty() => {
+                            let differs = made_with.iter().any(|(node, was)| data.get(node).is_some_and(|now| text_shown(s, now) != text_shown(s, was)));
+                            if differs {
+                                if !replace {
+                                    return Err(format!(
+                                        "{at}: [{names}] is single-valued and this record already has a value (the one it was given when it was made). Pass \"replace\": true to put yours in its place; the earlier one is then kept as history, and \"because\" says why it was wrong"
+                                    ));
+                                }
+                                // The earlier value as the fact it always
+                                // was, journalled just before the one that
+                                // takes its place: it is then retracted, and
+                                // read as history, like any other.
+                                let mut earlier = target.fact(tile_id.clone(), &ng, None, made_with.clone(), made_shown.clone());
+                                earlier.header = header_was.clone();
+                                earlier.note = None;
+                                earlier.at = first_at;
+                                made.push(earlier);
+                                replaces_here = true;
+                                replace_said = Some(format!(
+                                    "'{names}': the value given when the record was made is replaced by yours; it is kept as history (`get` with \"history\": true)"
+                                ));
+                            } else {
+                                restated_here = made_with.keys().any(|node| data.contains_key(node));
+                            }
+                            carry(&made_with, &mut data, None, &mut carried);
+                        }
                         None if fact.replace => replace_said = Some(format!("nothing to replace: '{names}' had no value on this record")),
                         None => {}
                     }
@@ -2324,6 +2647,11 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                 tile_id
             }
         };
+        // Said again exactly as it stands, under an instruction to change it.
+        if restated_here && replace_said.is_none() && (fact.replace || hit.is_some()) {
+            replace_said = Some(format!("nothing replaced: '{names}' already says exactly this on this record"));
+        }
+        let gone_unsaid = stood.as_ref().map(|was| no_longer_said(s, model, &ng, was, &data, &entry_named)).unwrap_or_default();
         // The grid (what `grid_box` reads) holds ONE footprint per record per
         // layer: a second geometry beside the first would leave one of them
         // out of it, so a record's geometry is replaced, not added to.
@@ -2357,6 +2685,15 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         if let Some(said) = stands_in {
             tile["stands_in_for"] = json!(said);
         }
+        if !removed.is_empty() {
+            removed_any += removed.len();
+            tile["removed"] = Value::Array(removed);
+        }
+        if !gone_unsaid.is_empty() {
+            // The value set took the place of the whole list the entry held.
+            tile["no_longer_says"] = Value::Object(gone_unsaid);
+        }
+        restated_any |= restated_here;
         tiles.push(tile);
         let mut planned = target.fact(tile_id, &ng, parent, data, shown);
         planned.supersedes = supersedes;
@@ -2409,13 +2746,36 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         (Some(w), true) => {
             said.insert("because".into(), json!(w));
         }
-        // An instruction is honoured or flagged, never dropped.
+        // An instruction is honoured or flagged, never dropped: a reason is
+        // kept with a fact that replaces or retracts another, and this one
+        // does neither. The answer says which of the two it was, so that a
+        // caller can tell a correction that did not take from a first
+        // statement.
+        (Some(_), false) if restated_any => {
+            said.insert("because".into(), json!("NOT kept: this fact says again exactly what was already there, so nothing was replaced and there is nothing to give a reason for. If it says where or how you learnt it, send it as \"note\""));
+        }
         (Some(_), false) => {
-            said.insert("because".into(), json!("NOT kept: this fact replaces nothing, so there is nothing to give a reason for (where you learnt it goes in \"note\")"));
+            said.insert("because".into(), json!("NOT kept: nothing was replaced. This is a first statement or an addition, not a correction, and a \"because\" is the reason an EARLIER fact was wrong. If it says where or how you learnt it, send it as \"note\"; if you meant to correct an earlier fact, name it (\"replaces\": TILE_ID or \"entry\") and give the reason again"));
         }
         (None, _) => {}
     }
-    Ok(Some((made, forget, Value::Object(said), replaced_any && why.is_none())))
+    if let Some(d) = description_said {
+        said.insert("description".into(), json!(d));
+    }
+    if !same_name.is_empty() {
+        said.insert(
+            "same_name".into(),
+            json!({"records": same_name, "note": "the record now has the name of these: a name alone no longer picks one of them, so use their ids. If it IS one of these, do not keep two records of one thing: remember what you know about the existing one and forget this one's facts"}),
+        );
+    }
+    Ok(Some(Planned {
+        facts: made,
+        forget,
+        said: Value::Object(said),
+        no_reason: replaced_any && why.is_none(),
+        reason_dropped: why.is_some() && !replaced_any,
+        removed: removed_any,
+    }))
 }
 
 /// The `remember` tool.
@@ -2449,6 +2809,11 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         }
         // Retractions that came without a reason: said in the answer.
         let mut unreasoned = 0usize;
+        // Reasons that came with nothing to be the reason for (the facts'
+        // indexes), and entries `"replace": true` removed from list fields:
+        // both said once for the call, besides under each fact.
+        let mut unkept: Vec<usize> = Vec::new();
+        let mut removed = 0usize;
         for (n, item) in req.forget.iter().enumerate() {
             let (id, because) = match item {
                 ForgetIn::Tile(id) => (id, call_why.clone()),
@@ -2465,11 +2830,15 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         let mut pending = false;
         for (i, fact) in req.facts.iter().enumerate() {
             match plan_fact(s, mem, i, fact, &mut resolver, &plan.facts)? {
-                Some((facts, forget, said, no_reason)) => {
-                    plan.facts.extend(facts);
-                    plan.forget.extend(forget);
-                    plan.said.push(said);
-                    unreasoned += no_reason as usize;
+                Some(planned) => {
+                    plan.facts.extend(planned.facts);
+                    plan.forget.extend(planned.forget);
+                    plan.said.push(planned.said);
+                    unreasoned += planned.no_reason as usize;
+                    removed += planned.removed;
+                    if planned.reason_dropped {
+                        unkept.push(i);
+                    }
                 }
                 None => pending = true,
             }
@@ -2498,9 +2867,9 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
             }));
         }
         plan.forget = full;
-        (plan, resolver.log, beneath, unreasoned)
+        (plan, resolver.log, beneath, unreasoned, unkept, removed)
     };
-    let (plan, log, beneath, unreasoned) = plan;
+    let (plan, log, beneath, unreasoned, unkept, removed) = plan;
     let mut out = Map::new();
     if !plan.said.is_empty() {
         out.insert("remembered".into(), Value::Array(plan.said));
@@ -2515,6 +2884,27 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
                 "{unreasoned} fact{} here {} retracted or replaced without a \"because\". What was believed before is kept as history (`remember` {{\"list\": true, \"history\": true}}), but not WHY it changed. Next time say why in a sentence: \"because\" beside \"forget\", or inside the fact that replaces.",
                 if unreasoned == 1 { "" } else { "s" },
                 if unreasoned == 1 { "was" } else { "were" }
+            )),
+        );
+    }
+    if !unkept.is_empty() {
+        out.insert(
+            "reasons_not_kept".into(),
+            json!(format!(
+                "{} fact{} here ({}) gave a \"because\" and replaced nothing: a first statement, an addition, or the same thing said again. The reason was NOT kept: a \"because\" is kept only with a fact that replaces or retracts another. Where or how you learnt something goes in \"note\"; if you meant to correct an earlier fact, name it (\"replaces\": TILE_ID, \"entry\", or \"replace\": true on a single-valued field) and give the reason again.",
+                unkept.len(),
+                if unkept.len() == 1 { "" } else { "s" },
+                unkept.iter().map(|i| format!("facts[{i}]")).collect::<Vec<_>>().join(", ")
+            )),
+        );
+    }
+    if removed > 0 {
+        out.insert(
+            "removed".into(),
+            json!(format!(
+                "{removed} earlier entr{} of yours {} REMOVED by \"replace\": true on a field that holds a list (see \"removed\" and \"replace\" under the facts for what each said). They are kept as history and are no longer in your layer. To add to a list leave \"replace\" out; to change one entry name it with \"entry\" or \"replaces\".",
+                if removed == 1 { "y" } else { "ies" },
+                if removed == 1 { "was" } else { "were" }
             )),
         );
     }
@@ -2597,6 +2987,9 @@ impl Session {
         // tier the layer is emitted under from now on. A head emitted under
         // another tier, or under none, is behind (the fingerprint says so).
         mem.tier = self.stack_tier();
+        // The records this layer made: their names and descriptions follow
+        // the fields that hold them (also in a journal written before they did).
+        self.settle_made(&mut mem.facts, &mut mem.retired);
         let stale = mem.stale();
         self.memory = Some(mem);
         if stale {
@@ -2627,6 +3020,84 @@ impl Session {
             None => (None, None, None),
         };
         Ok(Header { name: e.name.clone(), description: e.description.clone(), created: false, legacy_id, geo_descriptor, render_summary, render_fields })
+    }
+
+    /// **A record this layer made says what its fields say.** The name and
+    /// description given in `"new"` go to the record's entry row (each fact
+    /// carries them in its header); where the model has a FIELD for one
+    /// ([`record_field`]) the field's value is the same thing, and this is
+    /// where the two are kept as one, for the live facts of every made record:
+    ///
+    /// - the name / description on the row is the field's live value. With
+    ///   no live value: the name stays as last stated (a record keeps a
+    ///   name); the description stays as it was made while the field never
+    ///   held one, and is gone once a value of the field was retracted
+    ///   (forgetting the description forgets it);
+    /// - **a journal written before 2026-12-04** could not replace what a
+    ///   record was made with: a later value of the field was written BESIDE
+    ///   it and the row kept the first text (the fact's header still says the
+    ///   first text, which is how it is told). The first text is then given
+    ///   its place in the history: retracted when the field's first value was
+    ///   remembered, replaced by it, with no reason (none was kept).
+    ///
+    /// Derived from the journal's replay and the models at every start and
+    /// every write, never journalled: the same journal gives the same result.
+    pub(crate) fn settle_made(&self, facts: &mut [Fact], retired: &mut Vec<Retired>) {
+        let mut made: Vec<(String, String)> = facts.iter().filter(|f| f.header.created).map(|f| (f.resource_id.clone(), f.graph_id.clone())).collect();
+        made.sort();
+        made.dedup();
+        for (id, graph_id) in made {
+            let Some(m) = self.model_index(&graph_id) else { continue };
+            let model = &self.models[m];
+            let first_at = facts.iter().chain(retired.iter().map(|r| &r.fact)).filter(|f| f.resource_id == id).map(|f| f.at).min().unwrap_or(0);
+            for is_name in [true, false] {
+                let Some(field) = record_field(model, if is_name { "name" } else { "description" }).map(|f| &model.fields[f]) else { continue };
+                let node = field.node_id.as_str();
+                let text = |fact: &Fact| fact.data.get(node).and_then(|v| text_shown(self, v));
+                let stated = |h: &Header| if is_name { h.name.clone() } else { h.description.clone() };
+                // What the record was made with, where a journal of before
+                // the fix left it beside the field's value.
+                let mut known: Vec<String> = retired.iter().filter(|r| r.fact.resource_id == id).filter_map(|r| text(&r.fact)).collect();
+                let mut earlier: Vec<Retired> = Vec::new();
+                {
+                    let mut holders: Vec<&Fact> = retired.iter().map(|r| &r.fact).chain(facts.iter()).filter(|f| f.resource_id == id && f.data.contains_key(node)).collect();
+                    holders.sort_by_key(|f| f.at);
+                    for held in holders {
+                        let (Some(own), Some(was)) = (text(held), stated(&held.header)) else { continue };
+                        if was.trim().is_empty() || was.trim() == own.trim() || known.contains(&was) {
+                            continue;
+                        }
+                        known.push(was.clone());
+                        let (mut data, mut shown) = (Map::new(), Map::new());
+                        data.insert(node.to_string(), text_stored(self, &was));
+                        shown.insert(field.reference.clone(), json!(was));
+                        earlier.push(Retired {
+                            fact: Fact { data, shown, note: None, because: None, at: first_at, supersedes: false, scaffold: false, ..held.clone() },
+                            retracted_at: held.at,
+                            because: None,
+                            replaced_by: Some(held.tile_id.clone()),
+                        });
+                    }
+                }
+                for r in earlier {
+                    let at = retired.iter().position(|x| x.retracted_at >= r.retracted_at).unwrap_or(retired.len());
+                    retired.insert(at, r);
+                }
+                let live = facts.iter().rev().filter(|f| f.resource_id == id).find_map(&text);
+                let value = match live {
+                    Some(text) => Some(text),
+                    None if !is_name && retired.iter().any(|r| r.fact.resource_id == id && r.fact.data.contains_key(node)) => None,
+                    None => continue,
+                };
+                for f in facts.iter_mut().filter(|f| f.resource_id == id) {
+                    if is_name {
+                        f.header.name = value.clone();
+                    } else {
+                        f.header.description = value.clone();
+                    }
+                }
+            }
+        }
     }
 
     /// The tier of the stack this session reads through, as an emit filter:
@@ -2949,7 +3420,8 @@ impl Session {
         if let Some(g) = graft {
             lines.insert(0, Line::Graft(g));
         }
-        let (facts, retired) = mem.after(&lines);
+        let (mut facts, mut retired) = mem.after(&lines);
+        self.settle_made(&mut facts, &mut retired);
         let value_concepts = self.value_concepts_of(&facts);
         let (staged, cost) = mem.stage(&facts, &retired, &graphs, &self.languages, &base_uri, &value_concepts)?;
         let started = Instant::now();

@@ -585,7 +585,8 @@ fn replace_on_a_list_field_replaces_ones_own_entries_and_says_what_it_did() {
     // A second move: one's own Greywatch goes, the base's Marrow Ford stays.
     let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Hollowmere"}, "replace": true}]}));
     let said = v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap();
-    assert!(said.contains("your 1 earlier entry here was replaced") && said.contains("the base's 1 cannot be retracted"), "{said}");
+    assert!(said.contains("REMOVED your 1 earlier entry") && said.contains("lives_in: Greywatch") && said.contains("the base's 1 cannot be retracted"), "{said}");
+    assert_eq!(v["remembered"][0]["tiles"][0]["removed"][0]["tile"], first["tile"], "{v}");
     assert_eq!(v["remembered"][0]["replaced"], json!([first["tile"]]), "{v}");
     assert_eq!(v["memory"]["facts"], 1, "{v}");
     assert_eq!(homes(&s), ["Hollowmere", "Marrow Ford"]);
@@ -599,7 +600,7 @@ fn replace_on_a_list_field_replaces_ones_own_entries_and_says_what_it_did() {
     // A dry run says the same and writes nothing.
     let before = journal_len(&s);
     let v = remember(&mut s, json!({"facts": [{"about": person(4), "set": {"lives_in": "Greywatch"}, "replace": true}], "dry_run": true}));
-    assert!(v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap().contains("your 2 earlier entries here were replaced"), "{v}");
+    assert!(v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap().contains("REMOVED your 2 earlier entries"), "{v}");
     assert_eq!(journal_len(&s), before);
     assert_eq!(homes(&s).len(), 3);
 }

@@ -2,7 +2,8 @@
 
 *2026-12-01, extended 2026-12-02 and 2026-12-03 (labels, notes and times in a stack: "Reading a
 stack of memories"; reasons on retractions: "Retracting, and why"; a second write tool:
-"Grafting a branch").*
+"Grafting a branch"), corrected 2026-12-04 ("Corrections: three faults a long session
+exposed").*
 
 *A memory layer and a TIER (what its files hold, the cut that may be handed to a tiered
 reader, the guard at open): `docs/design/memory-layer-tier.md`.*
@@ -43,9 +44,11 @@ it is an unknown tool.
 `set` is always a map (one field is a map of one); fields of one field group become ONE tile
 (one entry), fields of several groups one tile per group. The answer lists, per fact, the record
 and each tile's id and fields (with `under`, `carried_over`, `replace`, `stands_in_for`,
-`under_new_entry`, `because` where they apply), `no_reason` when something was retracted or
-replaced without a `because`, then `memory: {facts, ms: {validate, emit, sign?, reload},
-unsigned?}`.
+`under_new_entry`, `because` where they apply; since 2026-12-04 also `removed` and
+`no_longer_says`, below), `no_reason` when something was retracted or replaced without a
+`because`, `reasons_not_kept` when a `because` came on facts that replaced nothing, `removed`
+when `"replace": true` took entries out of a list field, then `memory: {facts, ms: {validate,
+emit, sign?, reload}, unsigned?}`.
 
 ### What is written, and in what form
 
@@ -111,9 +114,60 @@ and what kind) holds several.
     **No tombstone and no format change is involved**: this is alizarin's own rule (tiles of one
     id collapse to the topmost) as the contributing mode already implements it.
 - **Single-valued groups** are as before: `"replace": true`, one tile per group (per parent
-  entry when nested), the other fields carried over.
-- **`"replace": true` on a list-valued group** replaces the layer's own plain entries of it (not
-  the ones standing in for base entries, and never the base's), and says so.
+  entry when nested), the other fields carried over. Over a value of the layer's OWN the refusal
+  without the flag now says so (the earlier value is kept as history; nothing of the base is
+  involved).
+- **`"replace": true` on a list-valued group** REMOVES the layer's own plain entries of it (not
+  the ones standing in for base entries, and never the base's) and leaves what the fact sets.
+  The flag is the fact's: **it applies to every field group the fact sets**, so one fact that
+  corrects a single-valued field and also sets a list field removes the layer's earlier entries
+  of that list. Since 2026-12-04 the answer says what went: the tile's `"replace"` gives the
+  count and what each removed entry said, by name, and the two ways to keep them (send it again
+  without `"replace"`; or name one entry with `"entry"` / `"replaces"`); `"removed"` on the tile
+  lists them as `{"tile", "fields"}`; and the call's answer says `"removed"` once, with the
+  count. The removed entries are history, with the fact's `because`.
+- **A value set for a field that holds a LIST in one entry** (several links or terms in one
+  tile: `resource-instance-list`, `concept-list`, `reference`) takes the place of the whole
+  list. Where an entry is changed (`"entry"`, `"replaces"`, or `"replace": true` on a
+  single-valued group) and the new value drops items the old one held, the tile says
+  `"no_longer_says": {field: what went}`. Items the caller itself named in `"entry"` are not
+  repeated there.
+
+### A made record's name and description (2026-12-04)
+
+`{"new": {"model", "name", "description"?}}` gives a record its name and description. They go
+to the record's entry row (what `get` and `scene` put on top and `find` matches; each fact
+carries them in its journal header). Where the model ALSO has a field for one of them
+(`memory::record_field`: a `string` field of a single-valued, top-level group; the one the
+model's descriptor template for `name` / `description` is exactly `<Node Name>`, or, in a model
+with no descriptor function, the field whose alias is exactly `name` / `description`) **the
+field's value and the row's are one thing**:
+
+- A fact that sets the field states the record's name or description: the row follows
+  (`Session::settle_made`, at every write and every start), for facts later in the same call
+  too.
+- What the record was made with is the field's VALUE until a fact sets it. Setting the field to
+  something else is therefore a replacement like any other: refused without `"replace": true`
+  (the record has a value), and with it the earlier text is journalled as the fact it always
+  was, immediately before the fact that takes its place, so it is retracted, kept as history
+  with the `because`, and the live fact says `"replaces_earlier"`. Said again as it stands, it
+  replaces nothing.
+- A description given AGAIN in `"new"` for a record that exists, and not what it says, is the
+  same correction and goes the same way (it was put in the row's place without a word). In a
+  model with no description field it still takes the row's place, and the answer says that the
+  earlier one is not kept (`"description"` on the fact).
+- Two different descriptions (in `"new"` and as the field in `"set"`), or two different names,
+  for a record made in that same fact are refused: neither is dropped for the other.
+- Forgetting the field's live value: the description is then GONE from the record (it does not
+  go back to an earlier text); the name stays as last stated (a record keeps a name) until the
+  record has no fact left.
+- A record renamed onto a name another record has is not refused (two things may share a
+  name); the answer says `"same_name"` with those records.
+- The record's id does not change with its name (it was made from the first one).
+
+What this does not do: make a value given in `"new"` a fact of its own. Until it is corrected
+it has no tile id, so it is not in `"list"`, and it cannot be forgotten, only replaced. See
+"Corrections", below, for the choice.
 
 What this does NOT do: remove a base entry, or blank one field of one. See "Refusals".
 
@@ -275,7 +329,8 @@ Every refusal leaves nothing written (a call is all or nothing) and names the fa
 | a link to a record this stack does not let the caller read, or of a model the field does not allow; more than one on `resource-instance` | absent and excluded are worded alike, so a refusal is no oracle |
 | a malformed or oversized geometry | see "Geometry" |
 | a second geometry in a LIST-valued geometry group that already has one | the grid holds one footprint per record per layer (the emitter takes the first geometry it meets), so a second would leave one of them out of `grid_box`. Change the one there with `"replaces"` |
-| a single-valued group that already has a value, without `"replace": true` | the caller must say that the base's value is to be stood in for |
+| a single-valued group that already has a value, without `"replace": true` | the caller must say that the base's value is to be stood in for, or that its own earlier value (also the name or description a record was made with) is to be replaced |
+| two different descriptions, or two different names, for a record made in the same fact (`"new"` and the field in `"set"`) | they are one thing; neither is dropped for the other |
 | `"entry"` matching no entry, or several | nothing is changed on a guess; the entries are listed |
 | `"entry"` naming a geometry field, or fields of two groups | an entry is one group's, and is not picked by a shape |
 | `"replaces"` / `"under"` naming a tile that is not an entry of this record (or, for `under`, not of the parent group) | |
@@ -488,7 +543,10 @@ It is **optional**. When a retraction or a replacement comes without one, the an
 `no_reason` (how many, and how to give it); the tool description asks for it. Refused: more
 than 200 characters (`memory::BECAUSE_CHARS`; whitespace is collapsed to one line; the
 experimental text cap does not apply to it); a call-level `because` with no `forget`. A
-`because` in a fact that replaces nothing is not kept, and the answer says so. A tile that
+`because` in a fact that replaces nothing is not kept, and the answer says so: under the fact
+(`"because": "NOT kept: …"`, telling a first statement or an addition from the same thing said
+again) and, since 2026-12-04, once for the call (`"reasons_not_kept"`: how many, which facts,
+and that where something was learnt goes in `"note"`). A tile that
 goes because the entry it sat under was forgotten takes that entry's reason.
 
 **The journal.** A `forget` line is now `{"op": "forget", "tile_id", "at", "because"?,
@@ -610,6 +668,121 @@ rebuilt from the journal as it was).
 - `because` is not asked for when a fact is merely added, and a write does not return the
   record's earlier remembered facts.
 - Not in an offline slice, not over HTTP (as for the rest of the store).
+
+### Corrections: three faults a long session exposed (2026-12-04)
+
+`bench/mcp-scene/long-session/RESULTS.md` ("What the consolidation pass did") reported three
+faults of `remember`. Each was traced to the calls that showed it in that experiment's
+transcripts, reproduced in `crates/ros-madair-mcp/tests/corrections.rs` on a fixture shaped
+like that session's models (`tests/support/notes_world.rs`: every model has a single-valued
+`name` and `description`; a Document's `refers_to` is a list-valued group whose one entry
+holds a list of links), and fixed in `memory.rs`. No file of a head changed: no column, no
+manifest key, `FORMAT_VERSION` still 8, and the journal has no new key or line kind.
+
+**1. A description given when a record is made could not be replaced.** Accurate, in every
+run of arms B and C. The calls: a record made with `"description"` in `"new"`; later
+`{"about": ID, "set": {"description": "…"}, "replace": true, "because": "…"}`.
+
+- *Cause.* The name and description of `"new"` were record PROPERTIES: kept only in the
+  journal header of each of the record's facts and emitted as the entry row. The `description`
+  FIELD of the model was a different thing with no value, so the correction was a first value
+  of an empty field: `"nothing to replace: 'description' had no value on this record"`, the
+  reason answered `"NOT kept"`, a tile written beside. Nothing ever updated the header from the
+  field, so `get` and `scene` kept the first text on top (it is the row's `description`) with
+  the correction under `fields`, and the text index kept matching the first text. The NAME had
+  the same fault (`"set": {"name": …}` wrote a tile and renamed nothing; no run tried it). A
+  description given again in `"new"` replaced the header's without a word and without history.
+- *Fix.* "A made record's name and description", above.
+- *Journals written before the fix* hold the first text in the headers only, the later one in
+  a tile, and no reason (it was never journalled). `settle_made` recognises the shape (a fact
+  holding the field whose own header states another text) and gives the first text its place
+  in the history: retracted when the field's first value was remembered, replaced by it, no
+  reason. Derived at every start; the journal is not rewritten. Run by hand on a COPY of run
+  c3's memory directory: the record "Hearsay: Hroth set the fire at Hollowmere" reads the
+  withdrawal on top and in the field, the hearsay in `"history"`; the layer's history went from
+  65 retracted facts (the server the experiment ran) to 79, the 14 more being first
+  descriptions, none with a reason; the journal still has its 214 lines. The six layers of
+  arms B and C hold 69 such descriptions (10, 10, 8, 15, 12, 14: a live `description` tile
+  beside a different first text, counted in their journals). One edge: where such a journal
+  also FORGOT the later value, the record showed its first text again; it now shows none (the
+  first text is history, replaced by the value that was then forgotten). No run did this.
+- *Before* (the test at commit `9c53372`, and the transcripts): `"replace": "nothing to replace:
+  'description' had no value on this record"`, `"because": "NOT kept: this fact replaces
+  nothing, …"`, and `get` answering `"description": <the first text>` with the correction
+  under `"record"`.
+
+**2. `"replace": true` on a list field dropped the layer's own earlier links.** Accurate as to
+what happened, and the tool did what this document said. Both cases (run c3, consolidation
+passes 4 and 7) are one call shape: ONE fact that corrects `description` and also sets
+`refers_to`, with `"replace": true`. The flag applies to every field group of the fact, and on
+a list-valued group it replaces the layer's own entries: the earlier `refers_to` entry (one
+tile holding two or three links) went. The answer said `"your 1 earlier entry here was
+replaced (see "replaced")"` and a tile id: not what the entry held, nor that a list had lost
+links. No other call shape lost entries in the six runs (every answer with `"replaced"` was
+checked against the journal).
+
+- *Fix: the answer and the description, not the meaning.* See "Entries", above (`"replace"`
+  with count, names and the two alternatives; `"removed"` on the tile and on the call). The
+  tool description now says REMOVES, that the flag covers every field of the fact, and to send
+  two facts.
+- *Found beside it and fixed the same way:* a value set for a list held in ONE entry replaces
+  the whole list, so `"entry": {"refers_to": "A"}, "set": {"refers_to": "C"}` on an entry
+  holding A and B dropped B without a word. Now `"no_longer_says"`.
+
+**3. Reasons not kept ("replaces nothing").** The count is right (34 in the 27 passes; 62
+over all six runs' calls) and "silently" is not: every one was answered `"because": "NOT kept:
+this fact replaces nothing, …"`. Of the 62, 58 are fault 1 (a `description` set on a record
+this layer had made with one; one of them a dry run: with fault 1 fixed these ARE replacements
+and keep their reason), 2 are a first value sent with `"replace": true` (`status`,
+`location`), 2 are an entry named with `"entry"` and set to what it already said. Of the 34 in
+the passes, 32 are fault 1 and 2 the restated entries.
+
+- *Decided by this document:* "A `because` in a fact that replaces nothing is not kept, and the
+  answer says so" stands. A reason is the reason an EARLIER fact was wrong; the stores, the
+  marker (`replaces_earlier` with `because`) and the tier's cut of a reason (a live fact loses
+  its `because` when the fact it replaced is withheld) all read it that way.
+- *Fix.* The answer is harder to miss and says which case it is: see "Retracting, and why".
+  Nothing of an unkept reason is stored, on the fact or in the journal.
+
+**Choices made here that are the owner's (PROVISIONAL).**
+
+1. *A value given in `"new"` is still not a fact of its own.* It becomes one when it is first
+   corrected. The alternative is to write the name and description of every new record as
+   tiles of the model's fields when the record is made: they would then be listed, forgettable
+   and found by a filter on the field from the start, at the price of one or two more facts
+   per new record (every count in an answer and in the benches moves). Not taken because it
+   changes every creation, not only corrections.
+2. *An unkept reason stays unkept* (fault 3). The alternative, a reason kept with whatever fact
+   it came with, changes what `because` means on a live fact for every reader and for the
+   tier's cut; it loses no text, which the present rule does when the caller does not send it
+   again as a `note`.
+3. *`"replace": true` still applies to every field of a fact* (fault 2). The alternative is to
+   leave a list-valued group alone when the same fact also sets a single-valued one, or to
+   refuse that mix; either would have prevented both losses, and either changes what the flag
+   is documented to do.
+4. *Setting a made record's description (or name) to another text without `"replace": true` is
+   now refused*, where before it was written beside the first text. This is the rule every
+   single-valued field has.
+
+**Found nearby, not changed.**
+
+- *A BASE record's name or description corrected by its field* (`"replace": true`) shows in
+  the field, in queries and under `remembered`, but the entry row is restated from the base
+  ("Entry rows"), so `get` and `scene` keep the base's text on top and `find` still matches
+  it. Run by hand on the fixture. The same look as fault 1, another cause: the row of a base
+  record is the base's by design. Whether a remembered stand-in should also restate the row is
+  a decision about canon, not a repair.
+- *`forget` of a value given in `"new"`:* not possible before a first correction (choice 1).
+  After one, forgetting the live value removes the description.
+- *A correction in a grafted field* and *a correction under a tiered session* (the experiment's
+  runs were tiered: the player's head) behave as any other; both are now pinned
+  (`tests/graft.rs`, `a_valid_graft_and_writes_to_its_fields`; `tests/corrections.rs`,
+  `a_correction_under_a_tiered_session_…`). Neither failed before the fix except through
+  fault 1.
+- *A fact that stands in for a BASE entry and says exactly what the base says* is counted as a
+  replacement and keeps a `because` (the base's value is not compared).
+- A made record whose model composes its name from several fields (a descriptor template with
+  more than one placeholder) has no ONE name field: its name is corrected by none of this.
 
 ### What leans on the PROVISIONAL composition mode
 

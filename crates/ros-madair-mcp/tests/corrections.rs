@@ -155,9 +155,14 @@ fn a_description_given_when_a_record_is_made_is_replaced_like_any_other_value() 
     let was: Vec<&Value> = g["remembered"]["history"].as_array().unwrap().iter().map(|h| &h["was"]["description"]).collect();
     assert_eq!(was, [&json!(HEARSAY), &json!(WITHDRAWN)], "{g}");
 
-    // Said again as it stands, it replaces nothing and needs no flag.
-    let v = remember(&mut s, json!({"facts": [{"about": id, "set": {"description": CONFIRMED}}]}));
+    // Said again as it stands (the flag is needed, as for any value that is
+    // there), it replaces nothing, and the answer says so.
+    let e = refused(&mut s, json!({"facts": [{"about": id, "set": {"description": CONFIRMED}}]}));
+    assert!(e.contains("one you remembered") && e.contains("kept as history") && !e.contains("the base keeps its own"), "{e}");
+    let v = remember(&mut s, json!({"facts": [{"about": id, "set": {"description": CONFIRMED}, "replace": true}]}));
     assert!(v["remembered"][0].get("replaced").is_none() && v.get("no_reason").is_none(), "{v}");
+    assert!(v["remembered"][0]["tiles"][0]["replace"].as_str().unwrap().contains("already says exactly this"), "{v}");
+    assert_eq!(fact_of(&ok(&s, "get", json!({"id": id})), "description")["replaces_earlier"], 2);
 
     // FORGET: the description is then gone from the record, not back to an
     // earlier text; the three texts are history.
@@ -198,7 +203,9 @@ fn the_name_of_a_made_record_and_a_description_given_again_in_new_are_corrected_
         assert_eq!(fact_of(&g, "name")["replaces_earlier"], 1, "{when}: {g}");
         let f = ok(&s, "find", json!({"name": "Prior Osric"}));
         assert_eq!((&f["status"], &f["candidates"][0]["id"]), (&json!("unique"), &json!(id)), "{when}: {f}");
-        assert!(!found(&s, "Brother Osric").contains(&id), "{when}: the old name names nothing");
+        // The old name is no record's name any more ("Osric" still finds the record, as a word of its name).
+        let f = ok(&s, "find", json!({"name": "Brother Osric"}));
+        assert!(f["status"] != "unique" && f["candidates"].as_array().unwrap().iter().all(|c| c["name"] != "Brother Osric"), "{when}: {f}");
         // The record is the one record under its new name: by name, and in the list.
         let l = remember(&mut s, json!({"list": true}));
         assert!(l["facts"].as_array().unwrap().iter().all(|f| f["about"]["name"] == "Prior Osric"), "{when}: {l}");
@@ -207,6 +214,10 @@ fn the_name_of_a_made_record_and_a_description_given_again_in_new_are_corrected_
     }
     let v = remember(&mut s, json!({"facts": [{"about": "Prior Osric", "set": {"epithet": "Osric of the Ossuary"}}]}));
     assert_eq!(id_of(&v), id, "{v}");
+    // Renamed onto a name another record has: done, and said (a name then picks neither).
+    let v = remember(&mut s, json!({"facts": [{"about": id, "set": {"name": "Hroth"}, "replace": true, "because": "the monk was Hroth all along"}]}));
+    assert_eq!(v["remembered"][0]["same_name"]["records"][0]["id"], npc(2), "{v}");
+    assert_eq!(ok(&s, "find", json!({"name": "Hroth"}))["status"], "candidates");
 
     // A DESCRIPTION GIVEN AGAIN IN "new" is a correction of the first: it is
     // not put in its place without a word.
@@ -352,16 +363,19 @@ fn replace_on_a_list_field_says_what_it_removed_and_offers_the_one_entry_form() 
     };
     assert_eq!(links(&s), ["Brother Alder", "Old Marta", "Sister Alda"]);
 
-    // One entry may itself hold a list. Changing the entry puts the new value
-    // in place of the WHOLE list it held: what it no longer says is named.
+    // One entry may itself hold a list. A value set for it takes the place of
+    // the WHOLE list: what the entry drops besides the item the caller named
+    // is said ("no_longer_says"), here Old Marta.
     let v = remember(&mut s, json!({"facts": [{"about": id, "entry": {"refers_to": "Sister Alda"}, "set": {"refers_to": "Hroth"}, "because": "it was Hroth she named"}]}));
-    let gone = &v["remembered"][0]["tiles"][0]["no_longer_says"];
-    let names: Vec<&str> = gone["refers_to"].as_array().unwrap_or_else(|| panic!("{v}")).iter().map(|x| x["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Sister Alda", "Old Marta"], "{v}");
+    assert_eq!(v["remembered"][0]["tiles"][0]["no_longer_says"], json!({"refers_to": {"id": npc(3), "name": "Old Marta"}}), "{v}");
     assert_eq!(links(&s), ["Brother Alder", "Hroth"]);
-    // An entry of the BASE changed the same way says the same.
+    // Named by its tile id, the caller named none of what it held: all of it is said.
+    let alder = ok(&s, "get", json!({"id": id}))["remembered"]["facts"].as_array().unwrap().iter().find(|f| f["fields"]["refers_to"]["name"] == "Brother Alder").unwrap()["tile"].clone();
+    let v = remember(&mut s, json!({"facts": [{"about": id, "replaces": alder, "set": {"refers_to": "Sister Alda"}, "because": "it was Alda after all"}]}));
+    assert_eq!(v["remembered"][0]["tiles"][0]["no_longer_says"]["refers_to"]["name"], "Brother Alder", "{v}");
+    // An entry of the BASE changed by naming the one link it holds drops nothing unsaid.
     let v = remember(&mut s, json!({"facts": [{"about": doc(1), "entry": {"refers_to": "Old Marta"}, "set": {"refers_to": "Hroth"}, "because": "the stick was Hroth's"}]}));
-    assert_eq!(v["remembered"][0]["tiles"][0]["no_longer_says"]["refers_to"]["name"], "Old Marta", "{v}");
+    assert!(v["remembered"][0]["tiles"][0].get("no_longer_says").is_none() && v["remembered"][0]["tiles"][0].get("stands_in_for").is_some(), "{v}");
 
     // The tool's own description says what the flag does to a list.
     let tools = tool_list_for(&s);

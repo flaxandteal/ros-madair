@@ -462,6 +462,20 @@ fn a_valid_graft_and_writes_to_its_fields() {
         assert!(allowed.contains(&key.as_str()), "manifest key '{key}' is new");
     }
     assert!(!manifest.to_string().contains(&branch.graphid) && !manifest.to_string().contains("graft"), "the head names no graft");
+
+    // A value in a grafted field is corrected as any other (2026-12-04,
+    // `mcp-remember.md`, "Corrections"): the new value shown, the old kept as
+    // history with the reason, the marker on the live fact; and what was
+    // remembered under the entry stays under it.
+    let fixed = write(&mut s, "remember", json!({"facts": [{"about": npc(4), "set": {"sign_meaning": "a black hound"}, "replace": true, "because": "it was the hound she bore"}]}));
+    assert_eq!(fixed["remembered"][0]["because"], "it was the hound she bore", "{fixed}");
+    assert_eq!(fixed["remembered"][0]["tiles"][0]["carried_over"], json!(["sign_kind", "sign_seen_at"]), "{fixed}");
+    let got = ok(&s, "get", json!({"id": npc(4), "history": true}));
+    assert_eq!(got["record"]["sign"]["sign_meaning"], "a black hound");
+    assert_eq!(got["record"]["sign"]["sign_sightings"], json!([{"sighting_note": "over the mill door"}]));
+    let live = got["remembered"]["facts"].as_array().unwrap().iter().find(|f| f["fields"].get("sign_meaning").is_some()).unwrap();
+    assert_eq!((&live["replaces_earlier"], &live["because"]), (&json!(1), &json!("it was the hound she bore")), "{got}");
+    assert!(got["remembered"]["history"].as_array().unwrap().iter().any(|h| h["was"]["sign_meaning"] == "a horse's head" && h["how"] == "replaced" && h["because"] == "it was the hound she bore"), "{got}");
 }
 
 // ---------------------------------------------------------------------------
