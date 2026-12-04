@@ -363,6 +363,41 @@ impl LinkCut {
         self.targets.contains(id)
     }
 
+    /// Whether the cut would remove anything from `data` (node id → value),
+    /// the data of ONE tile of a record of the model `model` describes: a
+    /// value under a closed field, or a link value naming a cut target. For a
+    /// value that is not in a record the emit stages (a remembered layer's
+    /// retracted fact) and so cannot be edited by [`apply`](Self::apply).
+    pub(crate) fn cuts(
+        &self,
+        model: &ModelLinkCut,
+        data: &serde_json::Map<String, serde_json::Value>,
+        graph: &StaticGraph,
+        registry: &ExtensionTypeRegistry,
+    ) -> bool {
+        data.iter().any(|(node_id, value)| {
+            let Some(field) = model.fields.get(node_id) else {
+                return false;
+            };
+            if value.is_null() {
+                return false;
+            }
+            if field.closed {
+                return true;
+            }
+            if !field.link {
+                return false;
+            }
+            let Some(node) = graph.get_node_by_id(node_id) else {
+                return false;
+            };
+            datatype_index_spec(&node.datatype, value, serde_json::to_value(&node.config).ok().as_ref(), Some(registry))
+                .keys
+                .iter()
+                .any(|k| self.is_cut(k))
+        })
+    }
+
     /// Apply the cut to `r`, a record of the model `model` describes: its link
     /// values, the tiles the cut empties, its cache and its descriptors.
     pub(crate) fn apply(

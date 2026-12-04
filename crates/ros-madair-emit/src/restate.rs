@@ -41,6 +41,14 @@
 //! The same values are written on the record's `grid_*.parquet` rows when the
 //! overlay has any (it has them only when it holds a geometry for the record).
 //! A record with no entry here is emitted as it always was.
+//!
+//! **Under a tier the caller vouches for every value here.** The emitter
+//! writes a restated value as given; it cannot tell which field a pin or a
+//! render column was computed from, so its tier cut does not reach them. An
+//! emit that applies a tier must therefore be handed only what a reader under
+//! that tier is already shown: the MCP server restates from its own stack when
+//! that stack is tiered, and from the RECIPIENT's stack (or nothing) when it
+//! cuts a layer for a tier (`docs/design/memory-layer-tier.md`).
 
 use std::collections::HashMap;
 use std::path::Path;

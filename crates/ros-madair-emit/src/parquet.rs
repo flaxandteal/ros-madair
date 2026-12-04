@@ -2769,9 +2769,27 @@ fn emit_parquet_staged(
     }
     // What a remembered layer says of its own facts (`memory_facts.parquet`):
     // written only when the data directory carries the input, from the tiles
-    // still staged (and, with no tier, the retracted facts it lists as
-    // history). A `*.parquet` in `out`, so the manifest below lists it.
-    crate::facts::emit_step(&stage.conn, data_dir, out, tier.is_some())?;
+    // still staged, and the retracted facts it lists as history: as given,
+    // or under a tier those the tier lets through (model, field group, link
+    // cut). A `*.parquet` in `out`, so the manifest below lists it.
+    let tier_keeps_retracted = |graph_id: &str, nodegroup_id: &str, data: &serde_json::Map<String, serde_json::Value>| -> bool {
+        let Some(t) = tier else {
+            return true;
+        };
+        let Some(&gi) = by_graph.get(graph_id) else {
+            // A model this input does not carry cannot be judged against the tier.
+            return false;
+        };
+        !t.exclude_models.contains(graph_id)
+            && !exclude_ngs.contains(nodegroup_id)
+            && !link_cut.cuts(&link_models[gi], data, &models[gi].graph, registry)
+    };
+    crate::facts::emit_step(
+        &stage.conn,
+        data_dir,
+        out,
+        tier.is_some().then_some(&tier_keeps_retracted as &dyn Fn(&str, &str, &serde_json::Map<String, serde_json::Value>) -> bool),
+    )?;
     // Close the stage before the caller removes its directory.
     drop(stage);
     let _ = fs::remove_dir_all(scratch);

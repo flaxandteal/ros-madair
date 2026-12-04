@@ -28,9 +28,15 @@
 //! the head (that is what retracting it means), so no query, facet or text
 //! search can meet it; its row carries the value it held (`was`, the tile's
 //! data as JSON text) and is told from a live row by `retracted_at` not being
-//! NULL. Retracted rows are written as given, and therefore **not at all when
-//! the emit applies a tier**: nothing staged could vouch that a retracted
-//! value is one the tier lets through.
+//! NULL. With no tier, retracted rows are written as given. **When the emit
+//! applies a tier** nothing staged vouches for a retracted value, so each row
+//! is judged by the tier itself and written only when all of these hold: its
+//! model is one of the input's and not excluded; its field group is not
+//! excluded (the APPLIED list, descendants included); and the value it held
+//! names no link the tier's link cut would remove (a closed field, or a
+//! target known to be a record of an excluded model). A row that fails is
+//! left out WHOLE, with its note and its reason: a retracted value is never
+//! edited. (`docs/design/memory-layer-tier.md`.)
 //!
 //! **Signed like every store.** The file is a `*.parquet` in the head
 //! directory, written before the manifest, so `hash_parquet_artifacts` lists
@@ -102,10 +108,16 @@ struct FactsIn {
 /// The emit's step, run while the stage still holds the tiles and before the
 /// manifest is written: remove a store an earlier emit left in `out`, then,
 /// if the data directory carries the input, write the rows whose tile this
-/// emit staged, and (unless `tiered`: the emit applies a tier) the retracted
-/// rows as given. Present and not of the documented shape: the emit fails,
+/// emit staged, and the retracted rows: as given, or, when the emit applies a
+/// tier, those `tier_keeps(graph id, nodegroup id, data)` lets through (see
+/// the module docs). Present and not of the documented shape: the emit fails,
 /// naming the file. Returns the rows written (`None`: no input).
-pub(crate) fn emit_step(conn: &Connection, data_dir: &Path, out: &Path, tiered: bool) -> Result<Option<usize>, EmitError> {
+pub(crate) fn emit_step(
+    conn: &Connection,
+    data_dir: &Path,
+    out: &Path,
+    tier_keeps: Option<&dyn Fn(&str, &str, &serde_json::Map<String, serde_json::Value>) -> bool>,
+) -> Result<Option<usize>, EmitError> {
     let target = out.join(MEMORY_FACTS_FILE);
     let _ = std::fs::remove_file(&target);
     let path = data_dir.join(MEMORY_FACTS_INPUT);
@@ -131,9 +143,13 @@ pub(crate) fn emit_step(conn: &Connection, data_dir: &Path, out: &Path, tiered: 
         }
         app.flush().map_err(|e| format!("duckdb memory facts: {e}"))?;
     }
-    if !tiered {
+    {
         let mut app = conn.appender("memory_retracted_in").map_err(|e| format!("duckdb memory facts: {e}"))?;
+        // `seq` is the place in the INPUT, kept also where a tier leaves rows out.
         for (seq, r) in input.retracted.iter().enumerate() {
+            if tier_keeps.is_some_and(|keeps| !keeps(&r.graph, &r.nodegroup, &r.data)) {
+                continue;
+            }
             let was = serde_json::Value::Object(r.data.clone()).to_string();
             app.append_row(duckdb::params![
                 r.resource, r.tile, r.nodegroup, r.at as i64, r.note, r.new_record, r.stands_in, r.because, r.retracted_at as i64,

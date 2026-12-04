@@ -213,7 +213,7 @@ fn retracted(out: &Path) -> Vec<Gone> {
 }
 
 #[test]
-fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_drops_them() {
+fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_keeps_only_what_it_lets_through() {
     let gone = "d6900000-0000-4000-8000-000000000001";
     let mut input = facts();
     input["facts"][2]["because"] = json!("recounted");
@@ -259,12 +259,21 @@ fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_dro
         assert_eq!(same["sha256"], a["sha256"], "{}", a["path"]);
     }
     assert_eq!(manifest(&out)["format_version"], manifest(&plain)["format_version"]);
-    // With a tier, no retracted row is written at all (nothing staged can
-    // vouch that a retracted value is one the tier lets through).
+    // With a tier, a retracted row is written only when the tier lets it
+    // through: the one under the excluded field group is left out WHOLE (its
+    // value, its note, its reason); the one under a kept group is written as
+    // given, with the place it had in the input (`seq`).
+    // (`docs/design/memory-layer-tier.md`; until 2026-12-03 a tiered emit
+    // wrote no retracted row.)
     let tiered = scratch("gone-tier-out");
     let tier = ros_madair_emit::TierFilter { name: "public".into(), exclude_nodegroups: HashSet::from([NG_B.to_string()]), ..Default::default() };
     emit(&dir, &tiered, Some(&tier)).unwrap();
-    assert!(retracted(&tiered).is_empty());
+    assert_eq!(retracted(&tiered), [(tile_id(R1, 1), Some(json!({N_A: 3}).to_string()), 60, None, Some(tile_id(R1, 1)), Some(GRAPH.to_string()), 1)]);
+    // A tier that excludes the model: none.
+    let no_model = scratch("gone-tier-model-out");
+    let tier_m = ros_madair_emit::TierFilter { name: "public".into(), exclude_models: HashSet::from([GRAPH.to_string()]), ..Default::default() };
+    emit(&dir, &no_model, Some(&tier_m)).unwrap();
+    assert!(!no_model.join(ros_madair_emit::MEMORY_FACTS_FILE).is_file() || retracted(&no_model).is_empty());
     let bytes = std::fs::read(tiered.join(ros_madair_emit::MEMORY_FACTS_FILE)).unwrap();
     assert!(!bytes.windows(21).any(|w| w == b"it was the inn's sign") && !bytes.windows(4).any(|w| w == b"4242"), "a retracted value or its reason under a tier");
 }
