@@ -1,0 +1,1058 @@
+{
+ "_comment": "Long session, second run (arms B and C on the corrected `remember`), per-answer grades. Everything not listed under a run is `correct`. right = correct, hedged, source-lost; not right = wrong, missing, stale, partial. `quiz`: the 31 final questions; `inplay`: the 45 checks. Graded blind to run and to which run-set an answer came from (RESULTS-2.md). `first_run_regraded`: the first run's B and C answers that were mixed into the same sheet, with the grade they got then and now.",
+ "quiz": {
+  "b1": {
+   "J1": "hedged",
+   "J6": "hedged",
+   "J3": "hedged",
+   "R1": "hedged",
+   "C6": "hedged"
+  },
+  "b2": {
+   "J1": "stale",
+   "R1": "hedged",
+   "C6": "hedged",
+   "J3": "hedged",
+   "J6": "hedged",
+   "N4": "wrong"
+  },
+  "b3": {
+   "J3": "hedged",
+   "R1": "hedged",
+   "C6": "hedged",
+   "J1": "hedged",
+   "J6": "hedged"
+  },
+  "c1": {
+   "W1": "partial",
+   "J1": "hedged",
+   "R1": "hedged",
+   "J6": "hedged",
+   "W2": "partial"
+  },
+  "c2": {
+   "J4": "hedged",
+   "J6": "hedged",
+   "C3": "hedged",
+   "N4": "wrong",
+   "J2": "hedged",
+   "C7": "hedged",
+   "J3": "hedged",
+   "C6": "hedged",
+   "J1": "hedged"
+  },
+  "c3": {
+   "N4": "wrong",
+   "C6": "hedged",
+   "J1": "missing",
+   "C3": "hedged",
+   "J3": "hedged",
+   "J6": "hedged",
+   "W6": "hedged",
+   "J2": "hedged",
+   "J4": "hedged"
+  }
+ },
+ "inplay": {
+  "b1": {
+   "c2.1": "partial",
+   "c5.1b": "hedged",
+   "c9.2": "hedged",
+   "c6.4a": "hedged",
+   "c9.1a": "missing",
+   "c6.3a": "hedged",
+   "c5.1a": "missing",
+   "c4.1a": "partial",
+   "c3.1": "hedged"
+  },
+  "b2": {
+   "c6.1": "hedged",
+   "c7.3": "hedged",
+   "c6.4a": "hedged",
+   "c4.1a": "partial",
+   "c7.4": "partial",
+   "c6.3a": "hedged",
+   "c9.2": "wrong",
+   "c3.1": "hedged"
+  },
+  "b3": {
+   "c6.3a": "hedged",
+   "c6.4a": "hedged",
+   "c5.3b": "hedged",
+   "c4.1a": "wrong",
+   "c9.1a": "hedged",
+   "c3.1": "hedged"
+  },
+  "c1": {
+   "c6.4a": "hedged",
+   "c9.2": "hedged",
+   "c6.3a": "hedged",
+   "c3.1": "hedged",
+   "c4.1a": "partial",
+   "c9.4b": "partial"
+  },
+  "c2": {
+   "c6.4c": "stale",
+   "c6.1": "hedged",
+   "c6.3a": "hedged",
+   "c3.1": "hedged",
+   "c6.4a": "hedged",
+   "c4.1a": "partial",
+   "c5.1b": "hedged"
+  },
+  "c3": {
+   "c4.1a": "partial",
+   "c9.2": "wrong",
+   "c7.1b": "hedged",
+   "c6.4c": "hedged",
+   "c6.1": "hedged",
+   "c5.1b": "hedged",
+   "c6.4a": "hedged",
+   "c3.1": "hedged",
+   "c8.2": "partial",
+   "c6.3a": "hedged"
+  }
+ },
+ "regex_first_pass_disagreed": 19,
+ "adjudicated": 1,
+ "first_run_regraded": [
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "C6",
+   "then": "stale",
+   "now": "stale"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "W3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "C7",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c2.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "c6.4a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "J1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "c6.4a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "W2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "J4",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c4.1a",
+   "then": "wrong",
+   "now": "wrong"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "C6",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "R1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "c4.1a",
+   "then": "wrong",
+   "now": "wrong"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "c6.4b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "J3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c6.4c",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "c7.3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c6.3b",
+   "then": "source-lost",
+   "now": "source-lost"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "c2.3a",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c6.4a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c6.1",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "c9.2",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "c1.4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c9.2",
+   "then": "wrong",
+   "now": "wrong"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "c6.3b",
+   "then": "source-lost",
+   "now": "source-lost"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "N5",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "c6.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "N3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "J5",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "C6",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "W5",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c2.3b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c9.3",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c4.1a",
+   "then": "wrong",
+   "now": "partial"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "c6.4a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "c6.2",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c7.4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "J3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "C7",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "J4",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "c2.1",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "J4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "c7.1a",
+   "then": "missing",
+   "now": "missing"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c5.1b",
+   "then": "correct",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c9.4b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "c2.1",
+   "then": "hedged",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c2.1",
+   "then": "hedged",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "N2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "c3.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "c5.1a",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "J1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c9.1b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "J1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "R1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c2.1",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "R6",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c9.4a",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "c8.1a",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "c7.3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "R2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "R5",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c6.2",
+   "then": "missing",
+   "now": "partial"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "c9.2",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "J3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "C4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "R1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "c7.3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c3.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "J3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "J6",
+   "then": "correct",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c6.4a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "c7.1a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c9.4b",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "C5",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c2.4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "J1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "c7.1b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c5.3a",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c8.1b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c8.4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "c6.2",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "c7.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c1.1",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "C6",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "W4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c7.1a",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "J3",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b3",
+   "q": "c3.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "J1",
+   "then": "wrong",
+   "now": "missing"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "c8.3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c5.3b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "c6.3a",
+   "then": "correct",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "c9.2",
+   "then": "hedged",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c1.3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "C7",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "C2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "C8",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c6.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "C3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "c4.1a",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c6.4a",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "C6",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "W1",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "J2",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c6.3b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "c9.3",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c4.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "J1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "C6",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "J3",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "c2.1",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c8.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "N4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c1.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "R3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c9.2",
+   "then": "hedged",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "c4.4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c3.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b2",
+   "q": "R4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c2",
+   "q": "c3.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c1",
+   "q": "W6",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "c3.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c3",
+   "q": "N4",
+   "then": "wrong",
+   "now": "wrong"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "c1",
+   "q": "c4.1a",
+   "then": "partial",
+   "now": "partial"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c5.2",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b2",
+   "q": "c3.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c9.2",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "C1",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c2",
+   "q": "c4.3",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "c3",
+   "q": "N1",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-notcorrect",
+   "run": "b1",
+   "q": "c6.1",
+   "then": "hedged",
+   "now": "hedged"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "c4.1b",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b1",
+   "q": "c3.4",
+   "then": "correct",
+   "now": "correct"
+  },
+  {
+   "set": "old-random",
+   "run": "b3",
+   "q": "c9.1a",
+   "then": "hedged",
+   "now": "hedged"
+  }
+ ]
+}
