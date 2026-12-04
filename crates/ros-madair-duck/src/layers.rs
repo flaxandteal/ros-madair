@@ -107,6 +107,36 @@
 //! the free functions over bare directories (`hydrate_layers`, …) read no
 //! manifest.
 //!
+//! # A remembered layer that does not declare the stack's tier
+//!
+//! A remembered layer (the MCP server's `remember`: a head that lists
+//! `memory_facts.parquet`) is written by a reader of some stack. Written over
+//! a FULL base it can hold, in its own files, values a tier withholds: tiles
+//! under a withheld field group, records of a withheld model, and entry-row
+//! columns derived from either (the map pin, the render columns, a name). A
+//! tier is absence, so such a layer must not be HANDED to a tiered reader; a
+//! copy cut for the tier is (`docs/design/memory-layer-tier.md`). A layer
+//! written under a tier, and a cut copy, DECLARE the tier's exclusions in
+//! their own manifest, as a tiered head does.
+//!
+//! At open ([`tier_gaps`]): every remembered layer whose manifest does not
+//! declare every model and field group that some OTHER layer of the stack
+//! excludes is a [`TierGap`]. Under a policy with
+//! `allow_untiered_memory` (the permissive default) the stack opens and
+//! [`DuckReader::tier_gaps`] lists them; otherwise (`strict`,
+//! `strict_any_signer`) the open is refused, naming the layer.
+//!
+//! What this is: a check of a DECLARATION. It catches the honest mistake
+//! (a layer written over the full base, stacked on a tiered head as it is).
+//! What it is not: it does not read the layer's files, so a layer that
+//! declares the exclusions and holds withheld values anyway (hand-made, or
+//! emitted by an emitter that does not cut) passes; a layer no manifest says
+//! is remembered (no `memory_facts.parquet`, or no manifest at all) is not
+//! judged; and no head records which base it was written over, so a layer
+//! written over ANOTHER base with the same exclusions passes. By then the
+//! files are in the reader's hands either way: this is honest reading, not
+//! protection.
+//!
 //! # Multi-writer nodegroups
 //!
 //! Where two layers hold a tile for one `(resource, nodegroup)` pair, the
@@ -328,6 +358,104 @@ pub(crate) fn register_link_cut(conn: &Connection) -> Result<bool, DuckError> {
         ))?;
     }
     Ok(true)
+}
+
+/// A REMEMBERED layer of the stack that does not declare every exclusion the
+/// stack's other layers declare (see the module docs, "A remembered layer
+/// that does not declare the stack's tier").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TierGap {
+    /// The remembered layer, as the caller named it (a path or a base URL).
+    pub layer: String,
+    /// Its place in the stack, base first.
+    pub rank: usize,
+    /// The models another layer's tier excludes and this layer's does not.
+    pub models: Vec<String>,
+    /// The field groups (nodegroups) another layer's tier excludes and this
+    /// layer's does not.
+    pub nodegroups: Vec<String>,
+    /// The layers that declare them.
+    pub declared_by: Vec<String>,
+}
+
+impl std::fmt::Display for TierGap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "layer {}: a remembered layer that does not declare the tier it is stacked with ({} model(s) [{}] and {} \
+             field group(s) [{}] that {} withhold(s)). It was not written under this tier or cut for it, so its files \
+             may hold what the tier withholds. Hand a tiered reader a copy cut for the tier \
+             (`ros-madair-mcp --cut-memory-to`), not the layer",
+            self.layer,
+            self.models.len(),
+            self.models.join(", "),
+            self.nodegroups.len(),
+            self.nodegroups.join(", "),
+            self.declared_by.join(", "),
+        )
+    }
+}
+
+/// The remembered layers of a stack that do not declare what the other layers'
+/// tiers exclude. `layers`: per layer, base first, its label and the manifest
+/// that was judged for it (a slice layer: its carried SOURCE manifest); a layer
+/// with no manifest declares nothing and is never taken for a remembered one.
+///
+/// A layer is REMEMBERED when its manifest lists
+/// [`ros_madair_format::MEMORY_FACTS_FILE`]: every head the MCP server's
+/// `remember` emits does. Nothing else on disk says so, and nothing on disk
+/// says which base a remembered layer was written over.
+pub(crate) fn tier_gaps(layers: &[(String, Option<&ros_madair_format::Manifest>)]) -> Vec<TierGap> {
+    let declared = |m: Option<&ros_madair_format::Manifest>| -> (HashSet<String>, HashSet<String>) {
+        match m.and_then(|m| m.tier.as_ref()) {
+            Some(t) => (t.exclude_models.iter().cloned().collect(), t.exclude_nodegroups.iter().cloned().collect()),
+            None => Default::default(),
+        }
+    };
+    let mut out = Vec::new();
+    for (rank, (label, manifest)) in layers.iter().enumerate() {
+        let remembered = manifest
+            .is_some_and(|m| m.artifacts.iter().any(|a| a.path == ros_madair_format::MEMORY_FACTS_FILE));
+        if !remembered {
+            continue;
+        }
+        let (own_models, own_groups) = declared(*manifest);
+        let (mut models, mut nodegroups, mut declared_by) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
+        for (other, (other_label, other_manifest)) in layers.iter().enumerate() {
+            if other == rank {
+                continue;
+            }
+            let (m, g) = declared(*other_manifest);
+            let (m, g): (Vec<_>, Vec<_>) =
+                (m.difference(&own_models).cloned().collect(), g.difference(&own_groups).cloned().collect());
+            if !m.is_empty() || !g.is_empty() {
+                declared_by.push(format!("layer {other_label}"));
+                models.extend(m);
+                nodegroups.extend(g);
+            }
+        }
+        if !declared_by.is_empty() {
+            out.push(TierGap {
+                layer: label.clone(),
+                rank,
+                models: models.into_iter().collect(),
+                nodegroups: nodegroups.into_iter().collect(),
+                declared_by,
+            });
+        }
+    }
+    out
+}
+
+/// The policy's word on `gaps`: a refusal naming the first when it does not
+/// accept one.
+pub(crate) fn admit_tier_gaps(policy: &ros_madair_format::attest::TrustPolicy, gaps: &[TierGap]) -> Result<(), DuckError> {
+    match gaps.first() {
+        Some(gap) if !policy.allow_untiered_memory => Err(DuckError::Compile(format!(
+            "{gap} — the trust policy refuses a remembered layer that does not declare the stack's tier"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// The union of `manifest.tier.exclude_models` over `manifests`.
@@ -581,6 +709,16 @@ impl DuckReader {
             return Ok(Some(text));
         }
         Ok(ros_madair_handlers::linkcut::cut_render_summary(&text, &|id| cut.contains(id)))
+    }
+
+    /// The remembered layers of the stack that do not declare every exclusion
+    /// the other layers' tiers declare (the module docs, "A remembered layer
+    /// that does not declare the stack's tier"). Empty for a stack with none,
+    /// and for a glob-opened reader, which reads no manifest. A stack opened
+    /// under a policy without `allow_untiered_memory` never has any: it was
+    /// refused.
+    pub fn tier_gaps(&self) -> &[TierGap] {
+        &self.tier_gaps
     }
 
     /// The models some layer's tier excludes (`manifest.tier.exclude_models`,

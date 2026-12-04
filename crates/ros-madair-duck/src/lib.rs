@@ -67,7 +67,7 @@ mod summary;
 mod around;
 pub use around::{IncomingLink, IncomingLinks};
 mod layers;
-pub use layers::MultiWriter;
+pub use layers::{MultiWriter, TierGap};
 pub use summary::{
     FanStats, FieldBand, ModelSummary, PathShape, Reach, ShapeStep, SummaryAnswer, SummaryRow,
 };
@@ -745,6 +745,9 @@ pub struct DuckReader {
     /// lists one (local layers only). Read on demand by
     /// [`layer_facts`](Self::layer_facts).
     fact_files: Vec<Option<facts::LayerFactFiles>>,
+    /// The remembered layers that do not declare the stack's tier
+    /// ([`tier_gaps`](Self::tier_gaps)); filled by the layered openers.
+    tier_gaps: Vec<layers::TierGap>,
     /// Whether an `edges` view is registered (sibling `edges_*.parquet` next to
     /// the tiles glob) — drives `Expr::OnLink` path predicates. Absent for a head
     /// with no links; an OnLink then errors rather than mis-compiling.
@@ -962,6 +965,7 @@ impl DuckReader {
             has_concept_labels: false,
             term_vector_files: Vec::new(),
             fact_files: Vec::new(),
+            tier_gaps: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1068,6 +1072,7 @@ impl DuckReader {
             has_concept_labels,
             term_vector_files: Vec::new(),
             fact_files: Vec::new(),
+            tier_gaps: Vec::new(),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1127,6 +1132,10 @@ impl DuckReader {
             .iter()
             .map(|base| fetch_remote_head(&conn, base, policy))
             .collect::<Result<Vec<_>, _>>()?;
+        layers::admit_tier_gaps(
+            policy,
+            &layers::tier_gaps(&heads.iter().map(|h| (h.trust.source.clone(), Some(&h.manifest))).collect::<Vec<_>>()),
+        )?;
         Self::from_remote_heads(conn, spatial, &heads)
     }
 
@@ -1289,6 +1298,9 @@ impl DuckReader {
             has_concept_labels,
             term_vector_files: Vec::new(),
             fact_files: Vec::new(),
+            tier_gaps: layers::tier_gaps(
+                &heads.iter().map(|h| (h.trust.source.clone(), Some(&h.manifest))).collect::<Vec<_>>(),
+            ),
             has_edges,
             has_concept_index,
             has_ordered,
@@ -1887,6 +1899,9 @@ impl DuckReader {
         let mut layer_compose: Vec<ros_madair_format::LayerCompose> = Vec::new();
         // Each layer's manifest (a slice layer: its SOURCE's), for `date_coverage`.
         let mut layer_manifests: Vec<ros_madair_format::Manifest> = Vec::new();
+        // Per entry of `stack`, the manifest judged for it (a slice layer: its
+        // carried source manifest), for the remembered-layer tier check.
+        let mut guard_manifests: Vec<Option<ros_madair_format::Manifest>> = Vec::new();
         // The directories actually read, in stack order: a head is itself; a slice
         // ROOT expands to its `layer-<i>` directories.
         let mut stack: Vec<std::path::PathBuf> = Vec::with_capacity(dirs.len());
@@ -1911,6 +1926,7 @@ impl DuckReader {
                         check.manifest.as_ref().map(|m| m.compose_decl()).unwrap_or_default(),
                     );
                     layer_manifests.extend(check.manifest.clone());
+                    guard_manifests.push(check.manifest.clone());
                     entry_layers.push(facet::EntryLayerSource::head(check.manifest.as_ref()));
                     layer_trust.push(LayerTrust::of(label, &check));
                     stack.push(dir.to_path_buf());
@@ -1953,6 +1969,7 @@ impl DuckReader {
                         .unwrap_or_default()
                 }));
                 layer_manifests.extend(check.source_manifests.get(i).and_then(|m| m.clone()));
+                guard_manifests.push(check.source_manifests.get(i).and_then(|m| m.clone()));
                 layer_trust.push(LayerTrust {
                     source: path.display().to_string(),
                     slice_root: Some(root.display().to_string()),
@@ -1967,6 +1984,12 @@ impl DuckReader {
                 stack.push(path);
             }
         }
+        // A remembered layer that does not declare the stack's tier (`layers`):
+        // refused or reported, as the policy says. Before anything is read.
+        let tier_gaps = layers::tier_gaps(
+            &layer_trust.iter().map(|t| t.source.clone()).zip(guard_manifests.iter().map(Option::as_ref)).collect::<Vec<_>>(),
+        );
+        layers::admit_tier_gaps(policy, &tier_gaps)?;
         let stack: Vec<&Path> = stack.iter().map(|p| p.as_path()).collect();
         let dirs: &[&Path] = &stack;
         let conn = new_connection()?;
@@ -2187,6 +2210,7 @@ impl DuckReader {
                 .zip(&layer_trust)
                 .map(|(d, t)| if t.slice_root.is_some() { None } else { facts::in_dir(d, t.manifest_bytes()) })
                 .collect(),
+            tier_gaps,
             has_edges,
             has_concept_index,
             has_ordered,
@@ -3055,6 +3079,10 @@ fn open_specs(
                 heads.push(fetch_remote_head(&conn, u, policy)?);
             }
         }
+        layers::admit_tier_gaps(
+            policy,
+            &layers::tier_gaps(&heads.iter().map(|h| (h.trust.source.clone(), Some(&h.manifest))).collect::<Vec<_>>()),
+        )?;
         let composed = DuckReader::from_remote_heads(conn, spatial, &heads)?;
         let mut each = Vec::with_capacity(heads.len());
         for head in &heads {

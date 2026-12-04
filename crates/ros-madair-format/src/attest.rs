@@ -871,6 +871,7 @@ fn judge(
 /// | [`allow_missing_manifest`](Self::allow_missing_manifest) | `true` | `false` |
 /// | [`allow_slices`](Self::allow_slices) | `true` | `true` |
 /// | [`pinned_devices`](Self::pinned_devices) | `None` (any device key) | `Some([])` — no slice until [`with_pinned_devices`](Self::with_pinned_devices) |
+/// | [`allow_untiered_memory`](Self::allow_untiered_memory) | `true` (the stack opens; the reader REPORTS it) | `false` (the open is refused) |
 ///
 /// An offline SLICE ([`HeadTrust::Slice`]) is judged on both halves: the device
 /// key against `pinned_devices`, and every recorded source as a head would be —
@@ -900,6 +901,16 @@ pub struct TrustPolicy {
     /// that signed it is in this set. `None` accepts any device key;
     /// `Some(vec![])` accepts no slice.
     pub pinned_devices: Option<Vec<SignerKey>>,
+    /// Accept a stack in which a REMEMBERED layer (a head that lists
+    /// `memory_facts.parquet`) does not declare every tier exclusion the other
+    /// layers of the stack declare. Such a layer was not written under, or cut
+    /// for, the tier the stack is read under, so its files may HOLD values the
+    /// tier withholds (`docs/design/memory-layer-tier.md`). `true`: the stack
+    /// opens and the reader lists the layer (`DuckReader::tier_gaps`); `false`:
+    /// the open is refused, naming the layer and what it does not declare.
+    /// This judges a DECLARATION, not the files: it is not an integrity check
+    /// and not protection.
+    pub allow_untiered_memory: bool,
 }
 
 impl Default for TrustPolicy {
@@ -919,6 +930,7 @@ impl TrustPolicy {
             allow_missing_manifest: true,
             allow_slices: true,
             pinned_devices: None,
+            allow_untiered_memory: true,
         }
     }
 
@@ -939,6 +951,7 @@ impl TrustPolicy {
             allow_missing_manifest: false,
             allow_slices: true,
             pinned_devices: Some(Vec::new()),
+            allow_untiered_memory: false,
         }
     }
 
@@ -953,6 +966,7 @@ impl TrustPolicy {
             allow_missing_manifest: false,
             allow_slices: true,
             pinned_devices: None,
+            allow_untiered_memory: false,
         }
     }
 
