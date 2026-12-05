@@ -159,6 +159,16 @@ When what you learn fits NO field a model has, `graft` can add a published branc
 layer (the record keeps its model and its id); `overview` lists the branches under \"memory\".\"branches\". Look \
 for a fitting field first.";
 
+/// And when the server has the ontology (`--ontology`), with a library or
+/// without one: `extend`, and where it stands beside `graft`.
+const EXTEND_INSTRUCTIONS: &str = "\n\
+When what you learn fits no field, `extend` adds ONE field (or one field group) to a model in your layer: you \
+state its ontology class and the ontology property from the node it goes under. ORDER OF PREFERENCE: (1) a field \
+the model already has; (2) a published branch (`graft`), where the server offers branches: a branch is reusable \
+and can be grafted into more than one model; (3) `extend`, for a single node that neither covers. Put the new \
+field where the ontology says it belongs (a postcode under the model's place group, not flat on the model): \
+`overview` \"map\" shows each model's groups with their classes, and `extend` without \"at\" finds the node.";
+
 /// The instructions for `session`: [`instructions`], plus the paragraph on
 /// `remember` when it has a memory directory.
 pub fn instructions_for(session: &Session) -> String {
@@ -173,6 +183,9 @@ pub fn instructions_for(session: &Session) -> String {
         }
         if session.grafting_offered() {
             text.push_str(GRAFT_INSTRUCTIONS);
+        }
+        if session.extending_offered() {
+            text.push_str(EXTEND_INSTRUCTIONS);
         }
         if let Some(cap) = crate::memory::TextCap::of(session) {
             text.push_str(&format!(
@@ -276,6 +289,27 @@ pub fn tool_list_for(session: &Session) -> Value {
             }},
         }));
     }
+    if session.memory.is_some() && session.extending_offered() {
+        let tools = list["tools"].as_array_mut().unwrap();
+        let branches = if session.grafting_offered() { "a published branch (`graft`), which is reusable and can be grafted into more than one model" } else { "a published branch (`graft`; this server offers none)" };
+        tools.push(json!({
+            "name": "extend",
+            "description": format!("Add ONE field, or one field group, to a model, in YOUR memory layer, when what you have learnt fits no field the model has. ORDER OF PREFERENCE: first a field the model already has (`overview` lists the fields; `browse` describes them); then {branches}; only then `extend`, for a single node. Give \"into\" (the model), \"name\" (the field's label, e.g. \"Nickname\"), \"class\" (the ontology class of the new node) and \"property\" (the ontology property that runs from the node it goes under to the new node): both may be short (\"E41\", \"E41 Appellation\", \"P1\") or a full IRI. \"type\": text, number, date, bool, link (with \"to\": the model or models it points at) or group (a field group: it holds no value, and later `extend` calls put fields under it with \"at\"); a vocabulary term field is not offered (it needs a vocabulary). \"many\": true where a record holds several. \"at\": the alias of the node to put it under, the model itself or a field group (`overview` \"map\" shows each model's groups with their classes); nest it where the ontology says it belongs, not flat on the model. Leave \"at\" out and the server finds the node the property and class are valid under: one is used and the answer says which; several are listed for you to choose from. \"because\": one sentence (at most {BECAUSE} characters) on why the model needs it. Everything is checked against the ontology and anything wrong is REFUSED with the reason, never adjusted: the refusal names the property's declared domain and range, the properties that would be valid there, and the nodes of the model under which this property and class would be valid. An alias the model already uses is refused. A value field added under a field group (and not \"many\") becomes one more field of that group's entries; under the model itself, or with \"many\", it is a field group of its own. An extension cannot be undone or changed. Then set the field with `remember`. \"dry_run\": true checks without writing.", BECAUSE = crate::memory::BECAUSE_CHARS),
+            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["into", "name", "class", "property", "type"], "properties": {
+                "into": {"type": "string", "description": "The model to extend, by name or id."},
+                "at": {"type": "string", "description": "The alias of the node to put the field under: the model's own (its root), or a field group. Leave out to let the server find the one valid node."},
+                "name": {"type": "string", "description": "The field's label, e.g. \"Nickname\"."},
+                "alias": {"type": "string", "description": "The field's alias (lower case, digits, '_'); made from the name when left out."},
+                "class": {"type": "string", "description": "The ontology class of the new node: a full IRI or a short form (\"E41\", \"E41 Appellation\")."},
+                "property": {"type": "string", "description": "The ontology property from the parent node to the new node: a full IRI or a short form (\"P1\", \"P1 is identified by\")."},
+                "type": {"type": "string", "enum": ["text", "number", "date", "bool", "link", "group"], "description": "What it holds. group: a field group, holding no value itself."},
+                "to": {"description": "For a link: the model, or the models, it points at.", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                "many": {"type": "boolean", "description": "Whether a record (or an entry of the parent group) holds several."},
+                "because": {"type": "string", "description": "Why the model needs this field, in a sentence."},
+                "dry_run": {"type": "boolean", "description": "Check and say what would be added; write nothing."},
+            }},
+        }));
+    }
     list
 }
 
@@ -289,6 +323,14 @@ pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value,
         let req: crate::branch::GraftRequest =
             serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `graft`: {e}"))?;
         return crate::branch::graft(session, &req);
+    }
+    if name == "extend" {
+        if session.memory.is_none() || session.ontology.is_none() {
+            return Err("unknown tool 'extend': this server was started without a memory directory and the ontology (--memory, --ontology)".into());
+        }
+        let req: crate::extend::ExtendRequest =
+            serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `extend`: {e}"))?;
+        return crate::extend::extend(session, &req);
     }
     if name != "remember" {
         return call(session, name, args);
@@ -329,10 +371,15 @@ FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"
     } else {
         ("", "")
     };
+    let overview_map = if ontology {
+        " \"map\" is the short structural summary to keep in mind: per model its class, its classed field groups, and its links by ontology property."
+    } else {
+        " \"map\" is the short structural summary to keep in mind: per model, its links to other models."
+    };
     json!({"tools": [
         {
             "name": "overview",
-            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; whether full-text search is available; and \"source\" in full. A model's \"dates_not_indexed\" lists date fields some of whose values no date condition can match. Reads no records."),
+            "description": format!("Start here, once. Lists the kinds of record (models) with their names, ids,{overview_classes} and record counts; the links between models with link counts; the vocabularies with sizes; whether full-text search is available; and \"source\" in full.{overview_map} A model's \"dates_not_indexed\" lists date fields some of whose values no date condition can match. Reads no records."),
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
@@ -602,6 +649,7 @@ fn overview(s: &Session) -> Result<Value, String> {
     if stacked {
         out["counts"] = json!("of the layers composed: a record or link held by more than one layer is counted once");
     }
+    out["map"] = crate::map::map(s);
     out["semantic"] = s.semantic.status_json();
     if let Some(languages) = s.base_form_hint() {
         // Why the instructions ask for dictionary forms: what the head's
@@ -643,6 +691,28 @@ fn overview(s: &Session) -> Result<Value, String> {
         }
         if let Some(library) = &s.branches {
             m["branches"] = library.overview_json(s.memory_fields);
+        } else if let Some(checked) = &s.ontology {
+            // No library: the base against the ontology is said here.
+            m["base_ontology"] = checked.base.overview_json();
+            if !checked.base.agrees() {
+                m["extending"] = json!("NOT OFFERED: the models this server reads disagree with the ontology it was given (--ontology), so that ontology is not taken to be the one the base was built against, and no field is added on the strength of it.");
+            }
+        }
+        if mem.extensions().next().is_some() {
+            // The single nodes this layer added (`extend`): in a model's
+            // field list above they read like any other field.
+            m["extended"] = Value::Array(
+                mem.extensions()
+                    .filter_map(|x| {
+                        let model = s.model_index(&x.graph_id).filter(|i| s.denied_model(*i).is_none())?;
+                        let mut o = json!({"field": x.alias, "into": s.models[model].name, "at": x.at_alias.clone().unwrap_or_else(|| x.at_node.clone()), "class": x.class, "property": x.property, "when": crate::memory::iso_utc(x.at)});
+                        if let Some(b) = &x.because {
+                            o["because"] = json!(b);
+                        }
+                        Some(o)
+                    })
+                    .collect(),
+            );
         }
         if !mem.grafts().is_empty() {
             // What this layer added to the models: in a model's field list

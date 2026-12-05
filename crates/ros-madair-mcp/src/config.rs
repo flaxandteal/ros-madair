@@ -22,7 +22,7 @@
 //! | `--memory-text-cap <chars>` | `RM_MCP_MEMORY_TEXT_CAP` | EXPERIMENTAL. With `--memory`: `remember` refuses free text longer than this (a string field's value, a `note`, a new record's `description`). Default: no cap. Read by [`memory`] |
 //! | `--memory-name-cap <chars>` | `RM_MCP_MEMORY_NAME_CAP` | EXPERIMENTAL. The separate limit for a record's NAME while the text cap is on (default 60). Read by [`memory`] |
 //! | `--branches <dir>` | `RM_MCP_BRANCHES` | with `--memory`: the branch library the base publishes, a directory of branch graph files (`*.json`, one branch each). The server gains the `graft` tool. Needs `--ontology`. Read by [`branches`] |
-//! | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML. Its class and property hierarchy and its declared inverses are added to the expansion (a class or property in a query also matches what the ontology places beneath it), with or without a branch library; every branch of the library, and every graft, is validated against it. Read by [`branches`] |
+//! | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML. Its class and property hierarchy and its declared inverses are added to the expansion (a class or property in a query also matches what the ontology places beneath it), with or without a branch library; every branch of the library, and every graft, is validated against it. With `--memory` the server gains the `extend` tool (one field or field group added to a model in the memory layer, checked against the ontology), with or without a library. Read by [`branches`] |
 //! | `--base-form-hint on\|off\|auto` | `RM_MCP_BASE_FORM_HINT` | ask the calling model to send the dictionary form of a name beside the form it wrote. `auto` (default): only when the head's labels or strings are in a language that inflects (see `lang`). Read by [`base_form_hint`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
@@ -71,9 +71,12 @@ structured field. A record's NAME has its own limit, --memory-name-cap (default 
 the ontology (--ontology: RDFS/XML, base first) and one that fails is not offered; `overview` says why.\n\
 --ontology alone (no library) is allowed: the ontology's class and property hierarchy then widens what a\n\
 class or property in a query matches (a class also matches the classes beneath it); --expansion adds to it.\n\
+With --memory, --ontology (a library or none) also gives `extend`: it adds ONE field or field group to a\n\
+model in the memory layer, for what fits no field and no branch, checked against the ontology. A memory whose\n\
+journal names an extension is not attached without the ontology, or when the ids it replays to have changed.\n\
 A memory whose journal names a graft is not attached unless the library still has that branch, unchanged.\n\
 The ontology must be the one the base was built against: at start the base's own models are checked against\n\
-it, and where they disagree NOTHING is grafted (`overview` and stderr say what disagrees). A class is a\n\
+it, and where they disagree NOTHING is grafted or extended (`overview` and stderr say what disagrees). A class is a\n\
 LITERAL (a value: valid only under a property whose range is rdfs:Literal) when it is a subclass of\n\
 rdfs:Literal. When the ontology defines the CIDOC CRM namespace, the six CRM primitive value classes\n\
 (E62_String …) the published RDFS leaves out are literal classes: alizarin declares them, with no switch.\n\

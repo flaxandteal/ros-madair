@@ -19,6 +19,16 @@ alizarin-core `=2.0.0-alpha.154`, which answers the hand-off
 touches are rewritten in place. Format 8 still. **Every grafted field id changed with the pin:
 a memory layer that holds values under a graft made before it does not read under this one.***
 
+*Added on `feat/extend-node` (from `feat/onto-expansion` `281b092`, 5 Dec 2026): `extend`, which
+adds ONE field or field group to a model where no published branch fits, is described in
+`extend-node.md`. It changed three things here and nothing in what `graft` does: the session now
+holds the ontology and the base check (`Session::ontology`), with or without a library, and the
+library refers to the same ones; the journal's grafts are replayed in journal order together with
+its extensions (`Session::replay_schema`, in place of `replay_grafts`), since an extension may sit
+under a grafted group and a branch under an extended one; and
+`"source"."schema_not_in_use"` also lists a lower layer's extensions. The order of preference an
+agent is told: a field the model has, then a branch (`graft`), then `extend`.*
+
 *Each claim is **[run]** (a test asserts it), **[by hand]** (run once, not in a test) or
 **[read]**. Choices that are really the owner's are marked **PROVISIONAL** and listed at the end.*
 

@@ -218,7 +218,8 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
 }
 
 /// [`handle_line`] for a session that may be written to: a `tools/call` of
-/// `remember` (or of `graft`, where there is a branch library) on a server
+/// `remember` (or of `graft`, where there is a branch library, or of `extend`,
+/// where there is the ontology) on a server
 /// with a memory directory runs here; everything else
 /// (and `remember` on a read-only server, which is then an unknown tool) goes
 /// through [`handle_line`] unchanged.
@@ -230,6 +231,8 @@ pub fn handle_line_mut(session: &mut Session, line: &str) -> Option<Value> {
                 Some("remember") => "remember",
                 // Present only with a branch library; without one it is an unknown tool.
                 Some("graft") if session.branches.is_some() => "graft",
+                // Present only with the ontology.
+                Some("extend") if session.ontology.is_some() => "extend",
                 _ => "",
             };
             if msg["method"] == "tools/call" && !tool.is_empty() && !msg["id"].is_null() {

@@ -19,6 +19,7 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mut loaded: Option<ros_madair_mcp::branch::Ontology> = None;
     if !library.ontology.is_empty() {
         // The ontology's own hierarchy: a class or property in a query also
         // reaches what the ontology places beneath it. `--expansion` adds to it.
@@ -32,6 +33,7 @@ fn main() {
                     derived.inverse_properties.len()
                 );
                 ros_madair_mcp::branch::extend_expansion(&mut config.expansion, derived);
+                loaded = Some(ontology);
             }
             Err(message) => {
                 eprintln!("ros-madair-mcp: cannot read the ontology: {message}");
@@ -97,6 +99,31 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some(ontology) = loaded {
+        // Before the memory (and the library): the journal's grafts and
+        // extensions are replayed against it. With a memory directory and no
+        // library the server has `extend` and not `graft`.
+        match session.attach_ontology(ontology) {
+            Ok(checked) => {
+                if library.dir.is_none() {
+                    eprintln!(
+                        "ros-madair-mcp: ontology: {} classes, {} properties, {} (no branch library: `extend` is offered with a memory directory, `graft` is not)",
+                        checked.ontology.classes(),
+                        checked.ontology.property_count(),
+                        checked.ontology.literal_said()
+                    );
+                    // The base's own models against the ontology: everything, for the operator.
+                    for line in checked.base.report() {
+                        eprintln!("ros-madair-mcp: ontology: {line}");
+                    }
+                }
+            }
+            Err(message) => {
+                eprintln!("ros-madair-mcp: cannot attach the ontology: {message}");
+                std::process::exit(1);
+            }
+        }
+    }
     if let Some(dir) = &library.dir {
         // Before the memory: its journal's grafts are replayed against the library.
         match session.attach_branches(dir, &library.ontology) {

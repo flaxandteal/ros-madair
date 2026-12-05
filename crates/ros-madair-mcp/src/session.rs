@@ -251,6 +251,12 @@ pub struct Session {
     /// ([`attach_branches`](Self::attach_branches)): what `graft` offers and
     /// what the memory journal's grafts are replayed against.
     pub branches: Option<crate::branch::Library>,
+    /// The ontology the server was given, with the base's own models checked
+    /// against it ([`attach_ontology`](Self::attach_ontology)): what `graft`
+    /// and `extend` are decided by. Present with or without a library.
+    pub ontology: Option<crate::branch::Checked>,
+    /// The extensions the other layers' journals name ([`Self::layer_extensions`]).
+    pub(crate) layer_extensions: OnceCell<Vec<crate::extend::LayerExtend>>,
     /// The grafts the other layers' journals name ([`Self::layer_grafts`]).
     pub(crate) layer_grafts: OnceCell<Vec<crate::branch::LayerGraft>>,
     /// The stack's layers by label, and what the remembered ones hold
@@ -486,6 +492,8 @@ impl Session {
             policy: config.policy.clone(),
             memory: None,
             branches: None,
+            ontology: None,
+            layer_extensions: OnceCell::new(),
             layer_grafts: OnceCell::new(),
             stack: Default::default(),
             overlay_on: false,

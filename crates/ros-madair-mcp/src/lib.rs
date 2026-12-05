@@ -21,6 +21,12 @@
 //! published branch added to a model in that layer, checked against the
 //! base's ontology (`docs/design/branch-graft.md`).
 //!
+//! Started with a memory directory and the ontology (a library or none), it
+//! has [`extend`] (`extend`): one field or field group added to a model in
+//! that layer, for what fits no field and no branch
+//! (`docs/design/extend-node.md`). `overview` carries a short structural
+//! [`map`] of the models and branches.
+//!
 //! See `docs/design/llm-query-resolution.md`.
 
 pub mod branch;
@@ -28,8 +34,10 @@ pub mod config;
 pub mod describe;
 pub mod entity;
 pub mod explain;
+pub mod extend;
 pub mod fields;
 pub mod lang;
+pub mod map;
 pub mod memory;
 pub mod stack;
 pub mod protocol;

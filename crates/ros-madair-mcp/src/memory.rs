@@ -356,6 +356,59 @@ enum Line {
     /// holds no value: it is the schema change the facts after it are filed
     /// under, replayed over the handed model graphs at every start.
     Graft(Graft),
+    /// One node added to a model ([`crate::extend`]). Like a graft it holds no
+    /// value and is replayed, in journal order with the grafts.
+    Extend(Extend),
+}
+
+/// A change this layer made to a model: what is replayed over the handed
+/// model graphs at every start, in journal order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SchemaChange {
+    Graft(Graft),
+    Extend(Extend),
+}
+
+/// One node `extend` added to a model, as the journal keeps it: the values it
+/// replays from, and the ids it was given.
+///
+/// alizarin's `AddNode` derives the node id from the model's graph id and the
+/// alias alone, and a field group the node owns has the node's id. The two
+/// ids are journalled all the same: replay makes the node again and refuses
+/// to attach the memory when the ids are not these.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Extend {
+    /// The host model.
+    pub graph_id: String,
+    /// The id of the node it is attached under (the model root, a field
+    /// group, a grafted or an extended group), and its alias (for messages).
+    pub at_node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_alias: Option<String>,
+    pub alias: String,
+    /// The field's label.
+    pub name: String,
+    /// The ontology class, in full.
+    pub class: String,
+    /// The ontology property from the parent node, in full.
+    pub property: String,
+    /// The alizarin datatype (`string`, `number`, `edtf`, `boolean`,
+    /// `resource-instance`, `semantic`).
+    pub datatype: String,
+    /// Whether a record (or an entry of the parent group) holds several.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub many: bool,
+    /// A link field: the graph ids of the models it may point at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
+    /// The ids alizarin gave: the node, and the field group it is in.
+    pub node_id: String,
+    pub nodegroup_id: String,
+    /// Seconds since 1970 when it was added.
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
 }
 
 /// One graft, as the journal keeps it: the values it replays from.
@@ -393,11 +446,24 @@ pub struct Graft {
 /// The grafts a journal names, in order. Lines that are not grafts are not
 /// parsed; a line that says it is one and cannot be read is an error.
 pub fn journal_grafts(journal: &Path) -> Result<Vec<Graft>, String> {
+    Ok(journal_schema(journal)?
+        .into_iter()
+        .filter_map(|c| match c {
+            SchemaChange::Graft(g) => Some(g),
+            SchemaChange::Extend(_) => None,
+        })
+        .collect())
+}
+
+/// The grafts and extensions a journal names, in order. Other lines are not
+/// parsed; a line that says it is one of the two and cannot be read is an error.
+pub fn journal_schema(journal: &Path) -> Result<Vec<SchemaChange>, String> {
     let Ok(text) = fs::read_to_string(journal) else { return Ok(Vec::new()) };
     let mut out = Vec::new();
-    for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"op\":\"graft\"")) {
+    for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"op\":\"graft\"") || l.contains("\"op\":\"extend\"")) {
         match serde_json::from_str::<Line>(line) {
-            Ok(Line::Graft(g)) => out.push(g),
+            Ok(Line::Graft(g)) => out.push(SchemaChange::Graft(g)),
+            Ok(Line::Extend(x)) => out.push(SchemaChange::Extend(x)),
             Ok(_) => {}
             Err(e) => return Err(format!("{} line {}: {e}", journal.display(), n + 1)),
         }
@@ -431,8 +497,8 @@ fn apply(facts: &mut Vec<Fact>, retired: &mut Vec<Retired>, line: Line) {
                 }
             }
         }
-        // A graft holds no fact: `Memory::grafts` keeps it.
-        Line::Graft(_) => {}
+        // A graft or an extension holds no fact: `Memory::schema` keeps it.
+        Line::Graft(_) | Line::Extend(_) => {}
     }
 }
 
@@ -457,6 +523,9 @@ pub struct Memory {
     retired: Vec<Retired>,
     /// The branches this layer grafted into models, in journal order.
     grafts: Vec<Graft>,
+    /// The grafts and the extensions (`extend`), in journal order: what is
+    /// replayed over the handed model graphs.
+    schema: Vec<SchemaChange>,
     generation: u64,
     /// The tier the layer is emitted under: the exclusions of the stack the
     /// session reads through ([`Session::stack_tier`]). `None`: no layer of
@@ -564,13 +633,19 @@ impl Memory {
         let mut facts: Vec<Fact> = Vec::new();
         let mut retired: Vec<Retired> = Vec::new();
         let mut grafts: Vec<Graft> = Vec::new();
+        let mut schema: Vec<SchemaChange> = Vec::new();
         let journal = dir.join("journal.jsonl");
         if let Ok(text) = fs::read_to_string(&journal) {
             for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
                 let line: Line = serde_json::from_str(line)
                     .map_err(|e| format!("memory: {} line {}: {e}", journal.display(), n + 1))?;
-                if let Line::Graft(g) = &line {
-                    grafts.push(g.clone());
+                match &line {
+                    Line::Graft(g) => {
+                        grafts.push(g.clone());
+                        schema.push(SchemaChange::Graft(g.clone()));
+                    }
+                    Line::Extend(x) => schema.push(SchemaChange::Extend(x.clone())),
+                    _ => {}
                 }
                 apply(&mut facts, &mut retired, line);
             }
@@ -580,7 +655,7 @@ impl Memory {
             .ok()
             .and_then(|g| g.trim().strip_prefix("gen-").and_then(|n| n.parse().ok()))
             .unwrap_or(0);
-        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, retired, grafts, generation, tier: None, _lock: lock })
+        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, retired, grafts, schema, generation, tier: None, _lock: lock })
     }
 
     pub fn dir(&self) -> &Path {
@@ -615,6 +690,19 @@ impl Memory {
     /// The branches this layer grafted into models, in journal order.
     pub fn grafts(&self) -> &[Graft] {
         &self.grafts
+    }
+
+    /// The grafts and the extensions of this layer, in journal order.
+    pub fn schema(&self) -> &[SchemaChange] {
+        &self.schema
+    }
+
+    /// The nodes this layer added to models with `extend`, in journal order.
+    pub fn extensions(&self) -> impl Iterator<Item = &Extend> {
+        self.schema.iter().filter_map(|c| match c {
+            SchemaChange::Extend(x) => Some(x),
+            SchemaChange::Graft(_) => None,
+        })
     }
 
     /// How many earlier facts the live fact `tile_id` of record `id` took the
@@ -659,6 +747,13 @@ impl Memory {
         if !self.grafts.is_empty() {
             text.push_str("|grafts=");
             text.push_str(&serde_json::to_string(&self.grafts).unwrap_or_default());
+        }
+        // And the extensions, with the grafts they are interleaved with
+        // (nothing added while there is none, so a layer that only grafted
+        // has the fingerprint it had).
+        if self.extensions().next().is_some() {
+            text.push_str("|schema=");
+            text.push_str(&serde_json::to_string(&self.schema).unwrap_or_default());
         }
         // And the tier the head was emitted under (nothing added without one,
         // so an untiered layer's fingerprint is what it was): the same journal
@@ -990,10 +1085,16 @@ impl Memory {
         }
         self.facts = facts;
         self.retired = retired;
-        self.grafts.extend(lines.iter().filter_map(|l| match l {
-            Line::Graft(g) => Some(g.clone()),
-            _ => None,
-        }));
+        for l in lines {
+            match l {
+                Line::Graft(g) => {
+                    self.grafts.push(g.clone());
+                    self.schema.push(SchemaChange::Graft(g.clone()));
+                }
+                Line::Extend(x) => self.schema.push(SchemaChange::Extend(x.clone())),
+                _ => {}
+            }
+        }
         let old = self.generation;
         match staged {
             Some(_) => {
@@ -2953,11 +3054,12 @@ impl Session {
     /// name ([`Memory::open_named`]).
     pub fn attach_memory_named(&mut self, dir: &Path, key: Option<&Path>, name: Option<&str>) -> Result<(), String> {
         let mut mem = Memory::open_named(dir, key, name)?;
-        // The journal's grafts first: the facts after them are filed under
-        // the fields they add. A graft that cannot be replayed exactly is
-        // the reason the memory is not attached (see `crate::branch`).
-        let grafts = mem.grafts.clone();
-        self.replay_grafts(&grafts)?;
+        // The journal's grafts and extensions first, in journal order: the
+        // facts after them are filed under the fields they add. One that
+        // cannot be replayed exactly is the reason the memory is not attached
+        // (see `crate::branch` and `crate::extend`).
+        let schema = mem.schema.clone();
+        self.replay_schema(&schema)?;
         // The reader is the base alone at this point: refresh what the
         // overlay restates of it.
         let touched: Vec<String> = mem.facts.iter().filter(|f| !f.header.created).map(|f| f.resource_id.clone()).collect();
@@ -3399,14 +3501,14 @@ impl Session {
     /// pinned signers) nothing is written and the session is as it was.
     /// Returns the cost and the milliseconds the reopen took.
     pub(crate) fn write_memory(&mut self, add: Vec<Fact>, forget: &[Forgotten]) -> Result<(WriteCost, f64), String> {
-        self.write_memory_grafting(add, forget, None)
+        self.write_memory_changing(add, forget, None)
     }
 
-    /// [`write_memory`](Self::write_memory), journalling `graft` first. The
-    /// session's model must already BE the grafted one (the overlay is
-    /// emitted from the session's model graphs); the caller puts the old
-    /// model back if this fails.
-    pub(crate) fn write_memory_grafting(&mut self, add: Vec<Fact>, forget: &[Forgotten], graft: Option<Graft>) -> Result<(WriteCost, f64), String> {
+    /// [`write_memory`](Self::write_memory), journalling `change` (a graft or
+    /// an extension) first. The session's model must already BE the changed
+    /// one (the overlay is emitted from the session's model graphs); the
+    /// caller puts the old model back if this fails.
+    pub(crate) fn write_memory_changing(&mut self, add: Vec<Fact>, forget: &[Forgotten], change: Option<SchemaChange>) -> Result<(WriteCost, f64), String> {
         let graphs: HashMap<String, Value> = self
             .models
             .iter()
@@ -3417,8 +3519,10 @@ impl Session {
         let base_uri = self.base_uri().unwrap_or_else(|| BASE_URI.to_string());
         let mem = self.memory.as_ref().ok_or("no memory directory")?;
         let mut lines = Memory::lines(&add, forget);
-        if let Some(g) = graft {
-            lines.insert(0, Line::Graft(g));
+        match change {
+            Some(SchemaChange::Graft(g)) => lines.insert(0, Line::Graft(g)),
+            Some(SchemaChange::Extend(x)) => lines.insert(0, Line::Extend(x)),
+            None => {}
         }
         let (mut facts, mut retired) = mem.after(&lines);
         self.settle_made(&mut facts, &mut retired);

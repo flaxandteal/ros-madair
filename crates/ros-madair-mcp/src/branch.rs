@@ -106,7 +106,9 @@ use sha2::{Digest, Sha256};
 
 use ros_madair_duck::OntologyExpansion;
 
-use crate::memory::Graft;
+use std::rc::Rc;
+
+use crate::memory::{Graft, SchemaChange};
 use crate::session::{Model, Session};
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -127,7 +129,7 @@ pub const CRM_NAMESPACE: &str = "http://www.cidoc-crm.org/cidoc-crm/";
 pub const CRM_PRIMITIVES: &str = include_str!("../ontology/crm-primitives.rdfs");
 
 /// Valid properties a refusal names at most.
-const PROPERTIES_NAMED: usize = 12;
+pub(crate) const PROPERTIES_NAMED: usize = 12;
 /// Problems of one branch a rejection names at most.
 const PROBLEMS_NAMED: usize = 4;
 /// Disagreements between the base's models and the ontology `overview` lists at most.
@@ -138,7 +140,7 @@ pub fn short(uri: &str) -> &str {
     uri.rsplit(['/', '#']).next().filter(|s| !s.is_empty()).unwrap_or(uri)
 }
 
-fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
+pub(crate) fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
     let list: Vec<&str> = uris.into_iter().map(|u| short(u)).collect();
     if list.is_empty() {
         "none".to_string()
@@ -428,8 +430,33 @@ impl Ontology {
         self.properties.keys().filter(|p| self.check(domain, p, range).is_ok()).map(String::as_str).collect()
     }
 
+    /// The validator, for a mutation alizarin checks.
+    pub(crate) fn validator(&self) -> &OntologyValidator {
+        &self.validator
+    }
+
+    /// Every class the files name: declared, a superclass, or a domain or
+    /// range (the literal classes among them).
+    pub fn class_names(&self) -> BTreeSet<&str> {
+        let mut classes: BTreeSet<&str> = self.literal.iter().map(String::as_str).collect();
+        for (c, ps) in &self.class_parents {
+            classes.insert(c);
+            classes.extend(ps.iter().map(String::as_str));
+        }
+        for (domains, ranges) in self.properties.values() {
+            classes.extend(domains.iter().chain(ranges).map(String::as_str));
+        }
+        classes.retain(|c| self.has_class(c));
+        classes
+    }
+
+    /// Every property the files declare.
+    pub fn property_names(&self) -> impl Iterator<Item = &str> {
+        self.properties.keys().map(String::as_str)
+    }
+
     /// "'p' is declared from A to B", for a refusal.
-    fn declared_said(&self, property: &str) -> String {
+    pub(crate) fn declared_said(&self, property: &str) -> String {
         match self.declared(property) {
             Some((domains, ranges)) => format!("'{}' is declared from {} to {}", short(property), shorts(domains), shorts(ranges)),
             None => format!("the ontology has no property '{property}'"),
@@ -477,9 +504,18 @@ pub struct Rejected {
     pub why: String,
 }
 
+/// The ontology the server was given, and the base's own models checked
+/// against it ([`check_base`]). The session holds it whether or not a branch
+/// library is attached: `graft` and `extend` are both decided by it.
+pub struct Checked {
+    pub ontology: Rc<Ontology>,
+    pub base: BaseCheck,
+}
+
 pub struct Library {
     pub dir: PathBuf,
-    pub ontology: Ontology,
+    /// The session's ontology ([`Checked`]).
+    pub ontology: Rc<Ontology>,
     pub branches: Vec<Branch>,
     pub rejected: Vec<Rejected>,
     /// The base's own models against the ontology ([`check_base`]).
@@ -545,6 +581,15 @@ impl BaseCheck {
         )
     }
 
+    /// The same, for `extend`.
+    pub(crate) fn extend_refusal(&self) -> String {
+        format!(
+            "extending is NOT OFFERED: the models this server reads disagree with the ontology it was given (--ontology) in {} places ({} kinds), so that ontology is not taken to be the one the base was built against, and no field is added on the strength of it. `overview` lists them under \"memory\".\"base_ontology\"",
+            self.failing(),
+            self.disagreements.len()
+        )
+    }
+
     /// Everything, for the operator (stderr at start).
     pub fn report(&self) -> Vec<String> {
         let mut out = vec![format!(
@@ -565,7 +610,7 @@ impl BaseCheck {
 
     /// For `overview`: one line when the base agrees; when it does not, the
     /// count and the first few disagreements the caller's tier lets it see.
-    fn overview_json(&self) -> Value {
+    pub(crate) fn overview_json(&self) -> Value {
         if self.agrees() {
             return json!(format!("{} agree with the ontology this server was given{}", self.checked_said(), self.unchecked_said()));
         }
@@ -656,7 +701,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn classes_of(node: &StaticNode) -> Vec<String> {
+pub(crate) fn classes_of(node: &StaticNode) -> Vec<String> {
     ros_madair_handlers::ontology::node_classes(node)
 }
 
@@ -737,7 +782,7 @@ impl Library {
     /// `_` is skipped, as for model graphs). `models`: `(graph id, name)` of
     /// the models the server holds; a branch of one of those ids is not
     /// offered.
-    pub fn load(dir: &Path, ontology: Ontology, models: &[(String, String)]) -> Result<Library, String> {
+    pub fn load(dir: &Path, ontology: Rc<Ontology>, models: &[(String, String)]) -> Result<Library, String> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
             .map_err(|e| format!("reading the branch library {}: {e}", dir.display()))?
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -893,7 +938,7 @@ impl Library {
     }
 }
 
-fn short_type(datatype: &str) -> &str {
+pub(crate) fn short_type(datatype: &str) -> &str {
     match datatype {
         "string" => "text",
         "boolean" => "bool",
@@ -947,7 +992,7 @@ pub enum Planned {
     Apply(Box<StaticGraph>),
 }
 
-fn alias_or_id(node: &StaticNode) -> &str {
+pub(crate) fn alias_or_id(node: &StaticNode) -> &str {
     node.alias.as_deref().filter(|a| !a.is_empty()).unwrap_or(&node.nodeid)
 }
 
@@ -1131,30 +1176,59 @@ pub struct LayerGraft {
     pub graft: Graft,
 }
 
-const NOT_WRITTEN: &str = "Nothing was written";
+pub(crate) const NOT_WRITTEN: &str = "Nothing was written";
 
 impl Session {
-    /// Attach the branch library at `dir`, checked against the ontology in
-    /// `ontology` (RDFS/XML files, base first). Before the memory is
-    /// attached: the memory's journal is replayed against it. Returns the
-    /// rejected entries (also in `overview`).
+    /// Take `ontology` as the one the base was built against, and check the
+    /// base's own models against it ([`check_base`]). Before the memory is
+    /// attached: the memory journal's grafts and extensions are replayed
+    /// against it. A server given `--ontology` and no `--branches` has this
+    /// and no library: `extend` is offered, `graft` is not.
+    pub fn attach_ontology(&mut self, ontology: Ontology) -> Result<&Checked, String> {
+        if self.memory.is_some() {
+            return Err("the ontology must be attached before the memory directory (its journal's grafts and extensions are replayed against it)".into());
+        }
+        if self.branches.is_some() {
+            return Err("the ontology must be attached before the branch library (its branches were checked against the ontology it was attached with)".into());
+        }
+        let base: Vec<(&str, &StaticGraph, bool)> = self.models.iter().enumerate().map(|(m, x)| (x.name.as_str(), &x.graph, self.denied_model(m).is_some())).collect();
+        let base = check_base(&ontology, &base, self.reader.excluded_nodegroups());
+        self.ontology = Some(Checked { ontology: Rc::new(ontology), base });
+        Ok(self.ontology.as_ref().unwrap())
+    }
+
+    /// [`attach_ontology`](Self::attach_ontology) from RDFS/XML files, base first.
+    pub fn attach_ontology_files(&mut self, files: &[PathBuf]) -> Result<&Checked, String> {
+        if files.is_empty() {
+            return Err("no ontology file was given (--ontology <rdfs file>)".into());
+        }
+        self.attach_ontology(Ontology::load(files)?)
+    }
+
+    /// Attach the branch library at `dir`, checked against the session's
+    /// ontology; where none is attached yet, the one in `ontology` (RDFS/XML
+    /// files, base first) is attached first. Before the memory is attached:
+    /// the memory's journal is replayed against it. Returns the library (its
+    /// rejected entries are also in `overview`).
     ///
-    /// The base's own models are checked against the ontology here
-    /// ([`check_base`]); where they disagree the library is still attached (a
-    /// journal's grafts are replayed against it, each checked as it was when
-    /// made) and nothing new is grafted.
+    /// The base's own models are checked against the ontology when it is
+    /// attached ([`check_base`]); where they disagree the library is still
+    /// attached (a journal's grafts are replayed against it, each checked as
+    /// it was when made) and nothing new is grafted.
     pub fn attach_branches(&mut self, dir: &Path, ontology: &[PathBuf]) -> Result<&Library, String> {
         if self.memory.is_some() {
             return Err("the branch library must be attached before the memory directory (its journal's grafts are replayed against the library)".into());
         }
-        if ontology.is_empty() {
-            return Err("a branch library needs the base's ontology (--ontology <rdfs file>): a branch is offered only once every class and property in it has been checked, and a graft only when its attaching property has".into());
+        if self.ontology.is_none() {
+            if ontology.is_empty() {
+                return Err("a branch library needs the base's ontology (--ontology <rdfs file>): a branch is offered only once every class and property in it has been checked, and a graft only when its attaching property has".into());
+            }
+            self.attach_ontology(Ontology::load(ontology)?)?;
         }
-        let ontology = Ontology::load(ontology)?;
+        let checked = self.ontology.as_ref().unwrap();
         let models: Vec<(String, String)> = self.models.iter().map(|m| (m.graph_id.clone(), m.name.clone())).collect();
-        let mut library = Library::load(dir, ontology, &models)?;
-        let base: Vec<(&str, &StaticGraph, bool)> = self.models.iter().enumerate().map(|(m, x)| (x.name.as_str(), &x.graph, self.denied_model(m).is_some())).collect();
-        library.base = check_base(&library.ontology, &base, self.reader.excluded_nodegroups());
+        let mut library = Library::load(dir, checked.ontology.clone(), &models)?;
+        library.base = checked.base.clone();
         self.branches = Some(library);
         Ok(self.branches.as_ref().unwrap())
     }
@@ -1165,6 +1239,12 @@ impl Session {
         self.branches.as_ref().is_some_and(|l| l.base.agrees())
     }
 
+    /// Whether `extend` is offered: the server has the ontology and the
+    /// base's own models agree with it. No branch library is needed.
+    pub fn extending_offered(&self) -> bool {
+        self.ontology.as_ref().is_some_and(|c| c.base.agrees())
+    }
+
     /// Put `graph` in place of model `m`'s graph and describe the model
     /// afresh. The caller reinstalls the reader (text flags, scopes).
     pub(crate) fn replace_model(&mut self, m: usize, graph: StaticGraph) -> Model {
@@ -1173,70 +1253,88 @@ impl Session {
         std::mem::replace(&mut self.models[m], new)
     }
 
-    /// Replay the memory journal's grafts over the handed model graphs, in
-    /// journal order. An error is the reason the memory cannot be attached:
-    /// a layer whose facts sit under grafted fields must not be opened
-    /// without them.
-    pub(crate) fn replay_grafts(&mut self, grafts: &[Graft]) -> Result<(), String> {
+    /// Replay the memory journal's grafts and extensions over the handed
+    /// model graphs, in journal order (an extension may sit under a grafted
+    /// group, and a branch under an extended one). An error is the reason
+    /// the memory cannot be attached: a layer whose facts sit under added
+    /// fields must not be opened without them.
+    pub(crate) fn replay_schema(&mut self, changes: &[SchemaChange]) -> Result<(), String> {
         // All or nothing: a session whose memory was not attached reads the
         // model graphs it was handed.
         let mut undo: Vec<(usize, Model)> = Vec::new();
-        let done = self.replay_onto(grafts, &mut undo);
+        let done = self.replay_onto(changes, &mut undo);
         if done.is_err() {
             for (m, old) in undo.into_iter().rev() {
                 self.models[m] = old;
             }
-        } else if !grafts.is_empty() {
+        } else if !changes.is_empty() {
             self.models_changed();
         }
         done
     }
 
-    fn replay_onto(&mut self, grafts: &[Graft], undo: &mut Vec<(usize, Model)>) -> Result<(), String> {
-        for (n, g) in grafts.iter().enumerate() {
-            let said = format!(
-                "the memory journal's graft {} (branch {} into model {}, {})",
-                n + 1,
-                g.branch,
-                self.model_index(&g.graph_id).map(|m| self.models[m].name.clone()).unwrap_or_else(|| g.graph_id.clone()),
-                crate::memory::iso_utc(g.at)
-            );
-            let fail = |why: String| format!("{said} cannot be replayed: {why}. The layer's facts under the grafted fields cannot be read without it, so the memory is not attached");
-            let Some(library) = &self.branches else {
-                return Err(fail("this server was started without a branch library (--branches, with --ontology)".into()));
-            };
-            let Some(branch) = library.branches.iter().find(|b| b.graph_id == g.branch_graph_id) else {
-                return Err(fail(match library.rejected.iter().find(|r| r.graph_id.as_deref() == Some(g.branch_graph_id.as_str())) {
-                    Some(r) => format!("the library at {} holds the branch ({}) but does not offer it: {}", library.dir.display(), r.file, r.why),
-                    None => format!("the library at {} has no branch with graph id {}", library.dir.display(), g.branch_graph_id),
-                }));
-            };
-            if branch.sha256 != g.sha256 {
-                return Err(fail(format!(
-                    "the branch file {} has changed since it was grafted (its SHA-256 was {} and is now {}); a published branch must not change under a graft made from it",
-                    branch.file.display(),
-                    g.sha256,
-                    branch.sha256
-                )));
-            }
-            if branch.publication != g.publication {
-                return Err(fail(format!("the branch's publication id was {} and is now {}", g.publication, branch.publication)));
-            }
-            let Some(m) = self.model_index(&g.graph_id) else {
-                return Err(fail(format!("this server was given no model graph {}", g.graph_id)));
-            };
-            if let Some(denied) = self.denied_model(m) {
-                return Err(fail(denied));
-            }
-            match plan(&library.ontology, &self.models[m].graph, &self.models[m].name, branch, &g.at_node, &g.property).map_err(fail)? {
-                Planned::Present => {}
-                Planned::Apply(graph) => {
-                    let old = self.replace_model(m, *graph);
-                    undo.push((m, old));
+    fn replay_onto(&mut self, changes: &[SchemaChange], undo: &mut Vec<(usize, Model)>) -> Result<(), String> {
+        let (mut grafts, mut extensions) = (0, 0);
+        for change in changes {
+            let (m, graph) = match change {
+                SchemaChange::Graft(g) => {
+                    grafts += 1;
+                    self.replay_graft(grafts, g)?
                 }
+                SchemaChange::Extend(x) => {
+                    extensions += 1;
+                    self.replay_extension(extensions, x)?
+                }
+            };
+            if let Some(graph) = graph {
+                let old = self.replace_model(m, *graph);
+                undo.push((m, old));
             }
         }
         Ok(())
+    }
+
+    /// One graft of the journal, the `n`th: the model it is into, and the
+    /// grafted graph (`None` when the model already carries it).
+    fn replay_graft(&self, n: usize, g: &Graft) -> Result<(usize, Option<Box<StaticGraph>>), String> {
+        let said = format!(
+            "the memory journal's graft {} (branch {} into model {}, {})",
+            n,
+            g.branch,
+            self.model_index(&g.graph_id).map(|m| self.models[m].name.clone()).unwrap_or_else(|| g.graph_id.clone()),
+            crate::memory::iso_utc(g.at)
+        );
+        let fail = |why: String| format!("{said} cannot be replayed: {why}. The layer's facts under the grafted fields cannot be read without it, so the memory is not attached");
+        let Some(library) = &self.branches else {
+            return Err(fail("this server was started without a branch library (--branches, with --ontology)".into()));
+        };
+        let Some(branch) = library.branches.iter().find(|b| b.graph_id == g.branch_graph_id) else {
+            return Err(fail(match library.rejected.iter().find(|r| r.graph_id.as_deref() == Some(g.branch_graph_id.as_str())) {
+                Some(r) => format!("the library at {} holds the branch ({}) but does not offer it: {}", library.dir.display(), r.file, r.why),
+                None => format!("the library at {} has no branch with graph id {}", library.dir.display(), g.branch_graph_id),
+            }));
+        };
+        if branch.sha256 != g.sha256 {
+            return Err(fail(format!(
+                "the branch file {} has changed since it was grafted (its SHA-256 was {} and is now {}); a published branch must not change under a graft made from it",
+                branch.file.display(),
+                g.sha256,
+                branch.sha256
+            )));
+        }
+        if branch.publication != g.publication {
+            return Err(fail(format!("the branch's publication id was {} and is now {}", g.publication, branch.publication)));
+        }
+        let Some(m) = self.model_index(&g.graph_id) else {
+            return Err(fail(format!("this server was given no model graph {}", g.graph_id)));
+        };
+        if let Some(denied) = self.denied_model(m) {
+            return Err(fail(denied));
+        }
+        match plan(&library.ontology, &self.models[m].graph, &self.models[m].name, branch, &g.at_node, &g.property).map_err(fail)? {
+            Planned::Present => Ok((m, None)),
+            Planned::Apply(graph) => Ok((m, Some(graph))),
+        }
     }
 
     /// The grafts the OTHER layers of the stack made, by their journals: a
@@ -1287,6 +1385,18 @@ impl Session {
             }
             per_layer.entry(lg.layer).or_default().entry("grafts").or_insert_with(|| json!([])).as_array_mut().unwrap().push(o);
         }
+        // The single nodes a layer added (`extend`), likewise.
+        for lx in self.layer_extensions() {
+            let x = &lx.extend;
+            let Some(m) = self.model_index(&x.graph_id).filter(|m| self.denied_model(*m).is_none()) else { continue };
+            let model = &self.models[m];
+            let carried = model.graph.nodes_slice().iter().any(|n| n.nodeid == x.node_id);
+            let mut o = json!({"field": x.alias, "into": model.name, "at": x.at_alias.clone().unwrap_or_else(|| x.at_node.clone()), "class": x.class, "property": x.property, "in_use": carried});
+            if !carried {
+                o["note"] = json!("the model graph this server reads does not carry this field, and values the layer holds under it are not shown. `extend` with the same alias, parent, class, property and type adds it here");
+            }
+            per_layer.entry(lx.layer).or_default().entry("extensions").or_insert_with(|| json!([])).as_array_mut().unwrap().push(o);
+        }
         for (layer, (facts, groups)) in self.stack.unknown_groups() {
             let o = per_layer.entry(*layer).or_default();
             o.insert("values_not_shown".into(), json!(facts));
@@ -1295,7 +1405,10 @@ impl Session {
         // Only what is missing is worth a line in every overview.
         let list: Vec<Value> = per_layer
             .into_iter()
-            .filter(|(_, o)| o.contains_key("values_not_shown") || o.get("grafts").and_then(Value::as_array).is_some_and(|a| a.iter().any(|g| g["in_use"] == false)))
+            .filter(|(_, o)| {
+                o.contains_key("values_not_shown")
+                    || ["grafts", "extensions"].iter().any(|k| o.get(*k).and_then(Value::as_array).is_some_and(|a| a.iter().any(|g| g["in_use"] == false)))
+            })
             .map(|(layer, mut o)| {
                 o.insert("layer".into(), json!(self.layer_label(layer)));
                 Value::Object(o)
@@ -1306,7 +1419,7 @@ impl Session {
         }
         Some(json!({
             "layers": list,
-            "means": "these layers were written under a model extended beyond the model graphs this server was given (a branch was grafted). \"values_not_shown\": remembered values of the layer that sit under field groups no model graph here has; they are in the layer and are NOT shown by get, scene, query or browse (`find` may still match their text). To read them, give this server the layer's model graphs, or attach it as the memory with the branch library its journal names.",
+            "means": "these layers were written under a model extended beyond the model graphs this server was given (a branch was grafted, or a field added with `extend`). \"values_not_shown\": remembered values of the layer that sit under field groups no model graph here has; they are in the layer and are NOT shown by get, scene, query or browse (`find` may still match their text). To read them, give this server the layer's model graphs, or attach it as the memory with the branch library its journal names.",
         }))
     }
 }
@@ -1455,7 +1568,7 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
     // model goes in first and comes out again if the write fails.
     let old = graph.map(|graph| s.replace_model(m, *graph));
     s.models_changed();
-    let (cost, reload_ms) = match s.write_memory_grafting(Vec::new(), &[], Some(line)) {
+    let (cost, reload_ms) = match s.write_memory_changing(Vec::new(), &[], Some(SchemaChange::Graft(line))) {
         Ok(done) => done,
         Err(e) => {
             if let Some(old) = old {
