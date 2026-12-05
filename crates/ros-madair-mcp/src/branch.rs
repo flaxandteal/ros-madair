@@ -104,6 +104,8 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use ros_madair_duck::OntologyExpansion;
+
 use crate::memory::Graft;
 use crate::session::{Model, Session};
 
@@ -112,6 +114,8 @@ const RDF_PROPERTY: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"
 const RDFS_DOMAIN: &str = "http://www.w3.org/2000/01/rdf-schema#domain";
 const RDFS_RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
 const RDFS_SUBCLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+const RDFS_SUBPROPERTY_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subPropertyOf";
+const OWL_INVERSE_OF: &str = "http://www.w3.org/2002/07/owl#inverseOf";
 const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 
 /// The CIDOC CRM namespace: for an ontology that defines a term in it the
@@ -156,6 +160,57 @@ pub struct Ontology {
     /// Whether the ontology defines the CRM namespace, and so has the six
     /// CRM primitive value classes.
     crm_primitives: bool,
+    /// class → its direct superclasses, as declared.
+    class_parents: BTreeMap<String, BTreeSet<String>>,
+    /// property → its direct super-properties, as declared.
+    property_parents: BTreeMap<String, BTreeSet<String>>,
+    /// `owl:inverseOf` pairs, as declared.
+    inverses: Vec<(String, String)>,
+}
+
+/// Each term with everything beneath it, from the direct parents declared.
+fn beneath(
+    terms: &BTreeSet<&str>,
+    parents: &BTreeMap<String, BTreeSet<String>>,
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (child, ps) in parents {
+        for p in ps {
+            children.entry(p.as_str()).or_default().push(child.as_str());
+        }
+    }
+    terms
+        .iter()
+        .map(|&t| {
+            let mut seen: BTreeSet<&str> = BTreeSet::new();
+            let mut todo: Vec<&str> = children.get(t).cloned().unwrap_or_default();
+            while let Some(c) = todo.pop() {
+                if c != t && seen.insert(c) {
+                    todo.extend(children.get(c).into_iter().flatten().copied());
+                }
+            }
+            (t.to_string(), seen.into_iter().map(String::from).collect())
+        })
+        .collect()
+}
+
+/// Add `more` to `into`: lists are united, an inverse already given is kept.
+pub fn extend_expansion(into: &mut OntologyExpansion, more: OntologyExpansion) {
+    for (from, to) in [(more.sub_classes, &mut into.sub_classes), (more.sub_properties, &mut into.sub_properties)] {
+        for (k, list) in from {
+            let have = to.entry(k).or_default();
+            for x in list {
+                if !have.contains(&x) {
+                    have.push(x);
+                }
+            }
+        }
+    }
+    for (p, q) in more.inverse_properties {
+        if !into.inverse_properties.contains_key(&p) && !into.inverse_properties.contains_key(&q) {
+            into.inverse_properties.insert(p, q);
+        }
+    }
 }
 
 /// What this module reads from the RDFS itself, beside alizarin.
@@ -164,6 +219,10 @@ struct Declared {
     properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
     /// class → its direct superclasses
     parents: BTreeMap<String, BTreeSet<String>>,
+    /// property → its direct super-properties
+    property_parents: BTreeMap<String, BTreeSet<String>>,
+    /// `owl:inverseOf` pairs
+    inverses: Vec<(String, String)>,
     /// Whether a term of the CRM namespace is defined.
     crm: bool,
 }
@@ -188,6 +247,10 @@ impl Declared {
                         RDFS_SUBCLASS_OF => {
                             self.parents.entry(s.iri.to_string()).or_default().insert(o.iri.to_string());
                         }
+                        RDFS_SUBPROPERTY_OF => {
+                            self.property_parents.entry(s.iri.to_string()).or_default().insert(o.iri.to_string());
+                        }
+                        OWL_INVERSE_OF => self.inverses.push((s.iri.to_string(), o.iri.to_string())),
                         _ => {}
                     }
                 }
@@ -223,7 +286,49 @@ impl Ontology {
                 break;
             }
         }
-        Ok(Ontology { validator, properties: declared.properties, literal, crm_primitives })
+        Ok(Ontology {
+            validator,
+            properties: declared.properties,
+            literal,
+            crm_primitives,
+            class_parents: declared.parents,
+            property_parents: declared.property_parents,
+            inverses: declared.inverses,
+        })
+    }
+
+    /// The ontology's hierarchy as the lists the query side reads
+    /// ([`OntologyExpansion`]): every class with ALL the classes beneath it,
+    /// every property with all its sub-properties (both closed transitively;
+    /// a term with nothing beneath it has an empty list, so the lists also
+    /// say which terms the ontology has), and the declared inverses. A
+    /// property the files do not place under another (an extension term
+    /// with no `rdfs:subPropertyOf`) is reached by its own name only.
+    pub fn expansion(&self) -> OntologyExpansion {
+        let mut classes: BTreeSet<&str> = BTreeSet::new();
+        for (c, ps) in &self.class_parents {
+            classes.insert(c);
+            classes.extend(ps.iter().map(String::as_str));
+        }
+        let mut properties: BTreeSet<&str> = self.properties.keys().map(String::as_str).collect();
+        for (domains, ranges) in self.properties.values() {
+            classes.extend(domains.iter().chain(ranges).map(String::as_str));
+        }
+        for (p, ps) in &self.property_parents {
+            properties.insert(p);
+            properties.extend(ps.iter().map(String::as_str));
+        }
+        let mut inverse_properties: std::collections::HashMap<String, String> = Default::default();
+        for (p, q) in &self.inverses {
+            if p != q && !inverse_properties.contains_key(p) && !inverse_properties.contains_key(q) {
+                inverse_properties.insert(p.clone(), q.clone());
+            }
+        }
+        OntologyExpansion {
+            sub_classes: beneath(&classes, &self.class_parents),
+            sub_properties: beneath(&properties, &self.property_parents),
+            inverse_properties,
+        }
     }
 
     /// Read RDFS/XML files, base first (a later file may extend an earlier).

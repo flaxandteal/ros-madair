@@ -28,8 +28,9 @@ pub struct Config {
     pub policy: TrustPolicy,
     /// Preferred display languages, best first.
     pub languages: Vec<String>,
-    /// Caller-supplied sub-class / sub-property / inverse lists. Empty = exact
-    /// matching only; nothing is ever inferred.
+    /// Sub-class / sub-property / inverse lists: those of `--expansion`, and,
+    /// where `--ontology` was given, the ontology's own hierarchy. Empty =
+    /// exact matching only.
     pub expansion: OntologyExpansion,
 }
 

@@ -255,3 +255,110 @@ fn models_by_id_slug_name_class_and_guess() {
     assert_eq!(log.pending[0].status.as_str(), "unmatched");
     assert_eq!(log.pending[0].candidates.len(), 3);
 }
+
+
+/// The fixture's classes under a small hierarchy, as `Ontology::expansion` would give it.
+fn hierarchy() -> OntologyExpansion {
+    let rdfs = format!(
+        r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#">
+  <rdfs:Class rdf:about="{CRM}E1_CRM_Entity"/>
+  <rdfs:Class rdf:about="{CRM}E77_Persistent_Item"><rdfs:subClassOf rdf:resource="{CRM}E1_CRM_Entity"/></rdfs:Class>
+  <rdfs:Class rdf:about="{CRM}E53_Place"><rdfs:subClassOf rdf:resource="{CRM}E1_CRM_Entity"/></rdfs:Class>
+  <rdfs:Class rdf:about="{CRM}E27_Site"><rdfs:subClassOf rdf:resource="{CRM}E77_Persistent_Item"/></rdfs:Class>
+  <rdfs:Class rdf:about="{CRM}E55_Type"><rdfs:subClassOf rdf:resource="{CRM}E1_CRM_Entity"/></rdfs:Class>
+  <rdfs:Class rdf:about="{CRM}E57_Material"><rdfs:subClassOf rdf:resource="{CRM}E55_Type"/></rdfs:Class>
+  <rdfs:Class rdf:about="{CRM}E58_Measurement_Unit"><rdfs:subClassOf rdf:resource="{CRM}E55_Type"/></rdfs:Class>
+  <rdf:Property rdf:about="{CRM}P2_has_type"/>
+  <rdf:Property rdf:about="{CRM}P45_consists_of"><rdfs:subPropertyOf rdf:resource="{CRM}P2_has_type"/></rdf:Property>
+  <rdf:Property rdf:about="{CRM}P89_falls_within"><owl:inverseOf rdf:resource="{CRM}P89i_contains"/></rdf:Property>
+  <rdf:Property rdf:about="{CRM}P89i_contains"><owl:inverseOf rdf:resource="{CRM}P89_falls_within"/></rdf:Property>
+</rdf:RDF>"#
+    );
+    ros_madair_mcp::branch::Ontology::from_rdfs_xml(&[&rdfs]).unwrap().expansion()
+}
+
+fn model_with(slot: Value, expansion: &OntologyExpansion) -> (Result<(ModelRef, Vec<usize>), String>, Log) {
+    let models = models();
+    let slot: ModelSlot = serde_json::from_value(slot).unwrap();
+    let mut log = Log::default();
+    let out = match resolve_model(&models, &slot, "model", &Params::default(), expansion, &mut log) {
+        Ok(Pick::Done(p)) => Ok((p.reference, p.models)),
+        Ok(Pick::Pending) => Err("pending".into()),
+        Err(e) => Err(e),
+    };
+    (out, log)
+}
+
+#[test]
+fn an_ontology_gives_the_lists_closed_downwards_with_its_inverses() {
+    let x = hierarchy();
+    let under = |c: &str| x.sub_classes[&format!("{CRM}{c}")].iter().map(|s| s.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(under("E55_Type"), ["E57_Material", "E58_Measurement_Unit"]);
+    // Transitive: E27 is under E77 is under E1.
+    assert!(under("E1_CRM_Entity").contains(&"E27_Site".to_string()));
+    // A leaf is known, with nothing beneath it.
+    assert!(under("E27_Site").is_empty());
+    assert_eq!(x.sub_properties[&format!("{CRM}P2_has_type")], [format!("{CRM}P45_consists_of")]);
+    // An inverse declared from both sides is one pair, read both ways.
+    assert_eq!(x.inverse_properties.len(), 1);
+    assert_eq!(x.inverses_of(&format!("{CRM}P89i_contains")), [format!("{CRM}P89_falls_within")]);
+}
+
+#[test]
+fn with_the_ontology_a_class_reaches_the_classes_beneath_it() {
+    let x = hierarchy();
+    // The field classed E57 is found under E55, with no hand-written map.
+    let (out, _) = field_with(SITE, json!({"guess": "material", "class": "E55_Type"}), Want::Concept, &x, &HashSet::new());
+    assert_eq!(out.unwrap(), "material");
+    // A class no model carries, given exactly: the models of the classes beneath it.
+    let (out, log) = model_with(json!({"class": format!("{CRM}E1_CRM_Entity")}), &x);
+    let (reference, which) = out.unwrap();
+    assert_eq!(reference, ModelRef::Class(format!("{CRM}E1_CRM_Entity")));
+    assert!(which.len() >= 2, "{which:?}");
+    assert!(log.notes.is_empty());
+    // With the ontology a short form of one of its classes is read; the reference is the full IRI.
+    let (out, _) = model_with(json!({"class": "E53"}), &x);
+    assert_eq!(out.unwrap().0, ModelRef::Class(format!("{CRM}E53_Place")));
+    // Beside a guess, a broader class the models do not carry themselves still constrains.
+    let (out, _) = model_with(json!({"guess": "parish", "class": "E1"}), &x);
+    assert_eq!(out.unwrap().0, ModelRef::Id(G_PARISH.into()));
+    // A property under the one given is evidence for the field that carries it.
+    let (out, _) = field_with(SITE, json!({"guess": "material", "property": "P2_has_type"}), Want::Concept, &x, &HashSet::new());
+    assert_eq!(out.unwrap(), "material");
+}
+
+#[test]
+fn a_narrower_class_than_any_model_carries_falls_back_to_the_nearest_broader_one_and_says_so() {
+    // Give Parish's class a sub-class nobody carries.
+    let mut x = hierarchy();
+    let narrow = format!("{CRM}E53x_Hamlet");
+    x.sub_classes.insert(narrow.clone(), vec![]);
+    x.sub_classes.get_mut(&format!("{CRM}E53_Place")).unwrap().push(narrow.clone());
+    x.sub_classes.get_mut(&format!("{CRM}E1_CRM_Entity")).unwrap().push(narrow.clone());
+    let (out, log) = model_with(json!({"class": narrow}), &x);
+    let (reference, which) = out.unwrap();
+    assert_eq!(reference, ModelRef::Class(format!("{CRM}E53_Place")), "the class a model does carry");
+    assert_eq!(which.len(), 1);
+    assert!(log.notes[0].contains("MAY be"), "{:?}", log.notes);
+    let (out, log) = model_with(json!({"guess": "parish", "class": narrow}), &x);
+    assert_eq!(out.unwrap().0, ModelRef::Id(G_PARISH.into()));
+    assert!(log.notes.iter().any(|n| n.contains("broader")), "{:?}", log.notes);
+    // Without the ontology nothing of the kind happens.
+    let (out, _) = model_with(json!({"class": narrow}), &OntologyExpansion::default());
+    assert!(out.unwrap_err().contains("matched as written"));
+}
+
+#[test]
+fn the_models_of_the_nearest_broader_class_are_where_a_class_search_looks_next() {
+    let models = models();
+    let mut x = hierarchy();
+    // Make Site's class a kind of Place, so Parish (E53) is the broader model of Site (E27).
+    x.sub_classes.get_mut(&format!("{CRM}E53_Place")).unwrap().push(format!("{CRM}E27_Site"));
+    let (wider, classes) = ros_madair_mcp::fields::broader_models(&models, &x, &[SITE]);
+    assert_eq!(wider, [PARISH_M]);
+    assert_eq!(classes, [format!("{CRM}E53_Place")]);
+    // Nothing is above Parish among the classes models carry; and nothing at all without the lists.
+    assert!(ros_madair_mcp::fields::broader_models(&models, &x, &[PARISH_M]).0.is_empty());
+    assert!(ros_madair_mcp::fields::broader_models(&models, &OntologyExpansion::default(), &[SITE]).0.is_empty());
+}

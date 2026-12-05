@@ -22,7 +22,7 @@
 //! | `--memory-text-cap <chars>` | `RM_MCP_MEMORY_TEXT_CAP` | EXPERIMENTAL. With `--memory`: `remember` refuses free text longer than this (a string field's value, a `note`, a new record's `description`). Default: no cap. Read by [`memory`] |
 //! | `--memory-name-cap <chars>` | `RM_MCP_MEMORY_NAME_CAP` | EXPERIMENTAL. The separate limit for a record's NAME while the text cap is on (default 60). Read by [`memory`] |
 //! | `--branches <dir>` | `RM_MCP_BRANCHES` | with `--memory`: the branch library the base publishes, a directory of branch graph files (`*.json`, one branch each). The server gains the `graft` tool. Needs `--ontology`. Read by [`branches`] |
-//! | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML: every branch of the library, and every graft, is validated against it. Read by [`branches`] |
+//! | `--ontology <file>` (repeat, base first) | `RM_MCP_ONTOLOGY` (`:`-separated) | the base's ontology as RDFS/XML. Its class and property hierarchy and its declared inverses are added to the expansion (a class or property in a query also matches what the ontology places beneath it), with or without a branch library; every branch of the library, and every graft, is validated against it. Read by [`branches`] |
 //! | `--base-form-hint on\|off\|auto` | `RM_MCP_BASE_FORM_HINT` | ask the calling model to send the dictionary form of a name beside the form it wrote. `auto` (default): only when the head's labels or strings are in a language that inflects (see `lang`). Read by [`base_form_hint`] |
 //!
 //! Flags win over the environment. Without `--strict` the reader's permissive
@@ -43,7 +43,7 @@ pub const USAGE: &str = "usage: ros-madair-mcp --layer <dir> [--layer <dir> …]
         [--memory-text-cap <chars> [--memory-name-cap <chars>]]]\n\
        [--cut-memory-to <new dir> [--cut-for <tiered layer dir> …] [--cut-exclude-models <id,…>]\n\
         [--cut-exclude-nodegroups <id,…>] [--cut-tier-name <name>] [--cut-key <file>]]\n\
-       [--branches <dir> --ontology <rdfs file> [--ontology <rdfs file> …]]\n\
+       [--ontology <rdfs file> [--ontology <rdfs file> …]] [--branches <dir>]\n\
        [--full-source] [--base-form-hint on|off|auto]\n\
 env:   RM_MCP_LAYERS, RM_MCP_GRAPHS (':'-separated), RM_MCP_STRICT=1, RM_MCP_SIGNERS (','-separated),\n\
        RM_MCP_LANG, RM_MCP_EXPANSION, RM_MCP_VECTORS_MODEL, RM_MCP_VECTORS_THREADS,\n\
@@ -69,6 +69,8 @@ structured field. A record's NAME has its own limit, --memory-name-cap (default 
 --branches <dir> (with --memory and --ontology) is the branch library the base publishes: the server gains\n\
 `graft`, which adds one of its branches to a model in the memory layer. Every branch is checked once against\n\
 the ontology (--ontology: RDFS/XML, base first) and one that fails is not offered; `overview` says why.\n\
+--ontology alone (no library) is allowed: the ontology's class and property hierarchy then widens what a\n\
+class or property in a query matches (a class also matches the classes beneath it); --expansion adds to it.\n\
 A memory whose journal names a graft is not attached unless the library still has that branch, unchanged.\n\
 The ontology must be the one the base was built against: at start the base's own models are checked against\n\
 it, and where they disagree NOTHING is grafted (`overview` and stderr say what disagrees). A class is a\n\
@@ -259,7 +261,6 @@ pub fn branches(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result
     }
     memory |= env("RM_MCP_MEMORY").is_some_and(|m| !m.trim().is_empty());
     match (&dir, ontology.is_empty()) {
-        (None, false) => return Err("--ontology was given without --branches".into()),
         (Some(_), true) => return Err("--branches was given without --ontology: a branch is offered only when every class and property in it has been checked against the base's ontology".into()),
         _ => {}
     }
@@ -458,6 +459,9 @@ mod tests {
     fn branch_options_flag_and_environment() {
         let none = |_: &str| None;
         assert_eq!(branches(&args(&["--memory", "/m"]), &none).unwrap(), BranchConfig::default());
+        // An ontology without a library is allowed: it widens class and property matching.
+        let alone = branches(&args(&["--ontology", "/o"]), &none).unwrap();
+        assert_eq!((alone.dir, alone.ontology), (None, vec![PathBuf::from("/o")]));
         let b = branches(&args(&["--memory", "/m", "--branches", "/b", "--ontology", "/o1", "--ontology", "/o2"]), &none).unwrap();
         assert_eq!((b.dir, b.ontology), (Some(PathBuf::from("/b")), vec![PathBuf::from("/o1"), PathBuf::from("/o2")]));
         let env = |k: &str| match k {
@@ -472,7 +476,6 @@ mod tests {
         assert_eq!(branches(&args(&["--branches", "/b"]), &env).unwrap().dir, Some(PathBuf::from("/b")));
         for bad in [
             &["--memory", "/m", "--branches", "/b"][..],
-            &["--memory", "/m", "--ontology", "/o"],
             &["--branches", "/b", "--ontology", "/o"],
             &["--memory", "/m", "--branches"],
         ] {

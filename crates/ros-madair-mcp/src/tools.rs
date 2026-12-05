@@ -80,7 +80,7 @@ fn slot_schema(what: &str, ontology: bool) -> Value {
                 "under": {"description": "A broader term or a path 'a > b' it falls under; a list gives alternatives.",
                           "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                 "kind": {"enum": ["name", "description"], "description": "'description' matches scope notes instead of names; the result is always a list to choose from."},
-                "class": {"type": "string", "description": "Ontology class the candidate MUST carry (model: its root class; field: the field's own class). Full IRI, local name, prefixed name, bare code (E53) or label (Place)."},
+                "class": {"type": "string", "description": "Ontology class the candidate MUST carry (model: its root class; field: the field's own class). Full IRI, local name, prefixed name, bare code (E53) or label (Place). Where the server has the ontology, a class beneath the one you give also counts (E39 Actor finds people and groups), and when no model is of that class or beneath it the nearest broader one is tried and the answer says so."},
                 "domain_class": {"type": "string", "description": "Field guesses only: class the field's parent node must carry."},
                 "property": {"type": "string", "description": "Field guesses only: ontology property (P45, 'consists of', schema:name). Strong evidence, not a filter."}
             }, "required": ["guess"]},

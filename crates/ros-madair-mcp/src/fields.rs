@@ -181,6 +181,74 @@ fn settle_term(
     Some(found.into_iter().map(String::from).collect())
 }
 
+/// Every term an expansion's lists know (their keys and members). Where the
+/// server was given the ontology these are ALL its classes (or properties),
+/// carried by a model or not.
+fn known_terms(lists: &std::collections::HashMap<String, Vec<String>>) -> Vec<&str> {
+    let mut out: Vec<&str> = lists.iter().flat_map(|(k, v)| std::iter::once(k.as_str()).chain(v.iter().map(String::as_str))).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// [`settle_term`] among `stored`; when that finds nothing, among the terms
+/// the expansion knows (a class of the ontology that nothing here carries
+/// itself, such as a broader one).
+fn settle_known(
+    given: &str,
+    stored: &[&str],
+    lists: &std::collections::HashMap<String, Vec<String>>,
+    slot: &str,
+    what: &str,
+    log: &mut Log,
+) -> Option<Vec<String>> {
+    let found = settle_term(given, stored, slot, what, log)?;
+    if !found.is_empty() || lists.is_empty() {
+        return Some(found);
+    }
+    settle_term(given, &known_terms(lists), slot, what, log)
+}
+
+/// The classes among `carried` that are ABOVE `wanted` in the expansion's
+/// lists, nearest only: a class is dropped when another of them lies beneath
+/// it. A record of such a class MAY be a `wanted` (an E5 Event may be an E7
+/// Activity); it is not said to be one.
+fn nearest_broader(expansion: &OntologyExpansion, wanted: &str, carried: &[&str]) -> Vec<String> {
+    let above: Vec<&str> = {
+        let mut a: Vec<&str> = carried
+            .iter()
+            .copied()
+            .filter(|c| *c != wanted && expansion.sub_classes.get(*c).is_some_and(|subs| subs.iter().any(|s| s == wanted)))
+            .collect();
+        a.sort_unstable();
+        a.dedup();
+        a
+    };
+    above
+        .iter()
+        .filter(|a| !above.iter().any(|b| b != *a && expansion.sub_classes.get(**a).is_some_and(|subs| subs.iter().any(|s| s == b))))
+        .map(|a| a.to_string())
+        .collect()
+}
+
+/// The models of the nearest class ABOVE those `picked` carry (and not among
+/// `picked`), with those classes: where a search within a class found nothing,
+/// the next place to look. Empty without an ontology's lists.
+pub fn broader_models(models: &[Model], expansion: &OntologyExpansion, picked: &[usize]) -> (Vec<usize>, Vec<String>) {
+    let stored: Vec<&str> = models.iter().flat_map(|m| m.classes.iter().map(String::as_str)).collect();
+    let mut classes: Vec<String> = picked
+        .iter()
+        .flat_map(|&m| models[m].classes.iter())
+        .flat_map(|c| nearest_broader(expansion, c, &stored))
+        .collect();
+    classes.sort_unstable();
+    classes.dedup();
+    let which = (0..models.len())
+        .filter(|m| !picked.contains(m) && models[*m].classes.iter().any(|c| classes.contains(c)))
+        .collect();
+    (which, classes)
+}
+
 pub fn resolve_model(
     models: &[Model],
     slot: &ModelSlot,
@@ -214,15 +282,56 @@ pub fn resolve_model_with(
     let semantic = semantic.filter(|s| s.is_active());
     let spec = match slot {
         Slot::Exact(ModelRef::Class(class)) => {
-            let which: Vec<usize> = (0..models.len())
-                .filter(|&m| models[m].classes.iter().any(|s| expansion.class_matches(class, s)))
-                .collect();
+            let carrying = |c: &str| -> Vec<usize> {
+                (0..models.len()).filter(|&m| models[m].classes.iter().any(|s| expansion.class_matches(c, s))).collect()
+            };
+            let mut have: Vec<&str> = models.iter().flat_map(|m| m.classes.iter().map(String::as_str)).collect();
+            have.sort_unstable();
+            have.dedup();
+            let mut reference = class.clone();
+            let mut which = carrying(class);
+            // With the ontology in hand: a short form of one of ITS classes, and,
+            // failing a model of that class or beneath it, the nearest class above.
+            let known = known_terms(&expansion.sub_classes);
+            if which.is_empty() && !known.is_empty() {
+                if !class.contains("://") {
+                    let found = distinct_matches(class, known.iter().copied());
+                    match found.len() {
+                        0 => {}
+                        1 => {
+                            reference = found[0].to_string();
+                            which = carrying(&reference);
+                        }
+                        n => {
+                            return Err(format!(
+                                "{slot_path}: '{class}' names {n} classes of the ontology ({}); give the full IRI",
+                                found.join(", ")
+                            ))
+                        }
+                    }
+                }
+                if which.is_empty() {
+                    let near = nearest_broader(expansion, &reference, &have);
+                    if let [one] = near.as_slice() {
+                        log.notes.push(format!(
+                            "{slot_path}: no model is of class {} or of a class beneath it. The nearest class a model carries is the broader {}: its records MAY be {}, they are not said to be.",
+                            readable(&reference),
+                            readable(one),
+                            readable(&reference)
+                        ));
+                        reference = one.clone();
+                        which = carrying(&reference);
+                    }
+                }
+            }
             if which.is_empty() {
-                let mut have: Vec<&str> = models.iter().flat_map(|m| m.classes.iter().map(String::as_str)).collect();
-                have.sort_unstable();
-                have.dedup();
                 return Err(format!(
-                    "{slot_path}: no model declares class '{class}' (an exact class reference is matched as written). Classes declared: {}",
+                    "{slot_path}: no model declares class '{class}' ({}). Classes declared: {}",
+                    if known.is_empty() {
+                        "an exact class reference is matched as written"
+                    } else {
+                        "nor a class the ontology places beneath it, nor a single nearest class above it"
+                    },
                     if have.is_empty() { "none".to_string() } else { have.join(", ") }
                 ));
             }
@@ -231,7 +340,7 @@ pub fn resolve_model_with(
             }
             return Ok(Pick::Done(ModelPick {
                 models: which,
-                reference: ModelRef::Class(class.clone()),
+                reference: ModelRef::Class(reference),
             }));
         }
         Slot::Exact(ModelRef::Id(s)) => {
@@ -292,17 +401,35 @@ pub fn resolve_model_with(
     let mut allowed: Vec<bool> = vec![true; models.len()];
     if let Some(class) = &spec.class {
         let stored: Vec<&str> = models.iter().flat_map(|m| m.classes.iter().map(String::as_str)).collect();
-        let Some(found) = settle_term(class, &stored, &format!("{slot_path}.class"), "classes", log) else {
+        let Some(found) = settle_known(class, &stored, &expansion.sub_classes, &format!("{slot_path}.class"), "classes", log) else {
             return Ok(Pick::Pending);
         };
-        if found.is_empty() {
+        let fits = |m: usize, wanted: &[String]| models[m].classes.iter().any(|s| wanted.iter().any(|w| expansion.class_matches(w, s)));
+        // No model of the class or beneath it: the nearest broader class a model carries.
+        let broader: Vec<String> = if !found.is_empty() && !(0..models.len()).any(|m| fits(m, &found)) {
+            let mut near: Vec<String> = found.iter().flat_map(|w| nearest_broader(expansion, w, &stored)).collect();
+            near.sort_unstable();
+            near.dedup();
+            near
+        } else {
+            Vec::new()
+        };
+        if !broader.is_empty() {
+            log.notes.push(format!(
+                "{slot_path}.class: no model is of class {} or of a class beneath it; models of the broader {} were considered: their records MAY be of that class, they are not said to be.",
+                found.iter().map(|c| readable(c)).collect::<Vec<_>>().join(" / "),
+                broader.iter().map(|c| readable(c)).collect::<Vec<_>>().join(" / ")
+            ));
+        }
+        let found = if broader.is_empty() { found } else { broader };
+        if found.is_empty() || !(0..models.len()).any(|m| fits(m, &found)) {
             let mut have: Vec<&str> = stored.clone();
             have.sort_unstable();
             have.dedup();
             log.pending.push(
                 SlotReport::new(&format!("{slot_path}.class"), SlotStatus::Unmatched)
                     .guess(&[class.clone()], &[])
-                    .note("no model carries this class (a class beside a guess is a hard constraint). The classes models carry are listed.")
+                    .note("no model carries this class, or one the ontology (if the server has it) places beneath it (a class beside a guess is a hard constraint). The classes models carry are listed.")
                     .candidates(
                         have.iter()
                             .map(|iri| CandidateOut {
@@ -316,10 +443,7 @@ pub fn resolve_model_with(
             return Ok(Pick::Pending);
         }
         for (m, ok) in allowed.iter_mut().enumerate() {
-            *ok = models[m]
-                .classes
-                .iter()
-                .any(|s| found.iter().any(|w| expansion.class_matches(w, s)));
+            *ok = fits(m, &found);
         }
     }
     let items: Vec<Item> = models
@@ -697,7 +821,7 @@ pub fn resolve_field_with(
             .filter_map(field_at)
             .flat_map(|f| get(f).iter().map(String::as_str))
             .collect();
-        let Some(found) = settle_term(given, &stored, &format!("{slot_path}.{sub_slot}"), what, log) else {
+        let Some(found) = settle_known(given, &stored, &expansion.sub_classes, &format!("{slot_path}.{sub_slot}"), what, log) else {
             return Ok(Pick::Pending);
         };
         if found.is_empty() {
@@ -832,7 +956,7 @@ pub fn resolve_field_with(
             .filter_map(field_at)
             .flat_map(|f| f.properties.iter().map(String::as_str))
             .collect();
-        let Some(found) = settle_term(given, &stored, &format!("{slot_path}.property"), "properties", log) else {
+        let Some(found) = settle_known(given, &stored, &expansion.sub_properties, &format!("{slot_path}.property"), "properties", log) else {
             return Ok(Pick::Pending);
         };
         match found.into_iter().next() {

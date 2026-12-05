@@ -755,6 +755,24 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
     };
     // With a context record, rank everything gathered before cutting to the limit.
     let mut found = lookup(s, &names, only.as_deref(), if req.near.is_some() { MAX_FOUND } else { limit })?;
+    // A class filter that found nothing: look once among the models of the
+    // nearest broader class (an E5 Event may be the E7 Activity meant), and say so.
+    if let (true, Some(picked), Some(crate::request::Slot::Exact(ros_madair_query::ModelRef::Class(class)))) =
+        (found.candidates.is_empty(), only.as_deref(), req.model.as_ref())
+    {
+        let (wider, classes) = crate::fields::broader_models(&s.models, &s.expansion, picked);
+        let wider: Vec<usize> = wider.into_iter().filter(|m| s.denied_model(*m).is_none()).collect();
+        if !wider.is_empty() {
+            let again = lookup(s, &names, Some(&wider), if req.near.is_some() { MAX_FOUND } else { limit })?;
+            if !again.candidates.is_empty() {
+                log.notes.push(format!(
+                    "model: no record of class '{class}' (or of a class beneath it) was found by that name. These are of the broader {}: a record of it MAY be what you mean, it is not said to be of class '{class}'.",
+                    classes.iter().map(|c| ros_madair_resolve::onto::readable(c)).collect::<Vec<_>>().join(" / ")
+                ));
+                found = again;
+            }
+        }
+    }
     let mut near_note: Option<Value> = None;
     let mut linked: HashSet<String> = HashSet::new();
     if let Some(near) = req.near.as_deref().map(str::trim).filter(|n| !n.is_empty()) {

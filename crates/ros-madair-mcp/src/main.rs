@@ -5,13 +5,40 @@ use ros_madair_mcp::{config, protocol, session::Session};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let config = match config::parse(&args, &|k| std::env::var(k).ok()) {
+    let mut config = match config::parse(&args, &|k| std::env::var(k).ok()) {
         Ok(c) => c,
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);
         }
     };
+    let library = match config::branches(&args, &|k| std::env::var(k).ok()) {
+        Ok(b) => b,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    if !library.ontology.is_empty() {
+        // The ontology's own hierarchy: a class or property in a query also
+        // reaches what the ontology places beneath it. `--expansion` adds to it.
+        match ros_madair_mcp::branch::Ontology::load(&library.ontology) {
+            Ok(ontology) => {
+                let derived = ontology.expansion();
+                eprintln!(
+                    "ros-madair-mcp: ontology hierarchy: {} classes, {} properties, {} inverse pairs (a class or property in a query also matches those beneath it)",
+                    derived.sub_classes.len(),
+                    derived.sub_properties.len(),
+                    derived.inverse_properties.len()
+                );
+                ros_madair_mcp::branch::extend_expansion(&mut config.expansion, derived);
+            }
+            Err(message) => {
+                eprintln!("ros-madair-mcp: cannot read the ontology: {message}");
+                std::process::exit(1);
+            }
+        }
+    }
     let vectors = match config::vectors(&args, &|k| std::env::var(k).ok()) {
         Ok(v) => v,
         Err(message) => {
@@ -65,13 +92,6 @@ fn main() {
     }
     let memory = match config::memory(&args, &|k| std::env::var(k).ok()) {
         Ok(m) => m,
-        Err(message) => {
-            eprintln!("{message}");
-            std::process::exit(2);
-        }
-    };
-    let library = match config::branches(&args, &|k| std::env::var(k).ok()) {
-        Ok(b) => b,
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);
