@@ -1058,6 +1058,52 @@ pub(crate) fn alias_or_id(node: &StaticNode) -> &str {
     node.alias.as_deref().filter(|a| !a.is_empty()).unwrap_or(&node.nodeid)
 }
 
+/// A refusal, in the reader's words, for the first link field of `nodes`
+/// that points at a model whose class is not the field's class or beneath it.
+///
+/// It is alizarin's rule (from 2.0.0-alpha.156), which alizarin words with the
+/// model's graph id; here the models are named, each with its class, and so
+/// are the models the field COULD point at. As alizarin does, a field or a
+/// model with no class is passed. A model the tier withholds, or one these
+/// layers do not have, is left to the caller and to alizarin: it is not named.
+pub(crate) fn link_class_refusal<'a>(ontology: &Ontology, s: &Session, nodes: impl IntoIterator<Item = &'a StaticNode>) -> Option<String> {
+    nodes
+        .into_iter()
+        .filter(|n| matches!(n.datatype.as_str(), "resource-instance" | "resource-instance-list"))
+        .find_map(|n| link_class_refusal_of(ontology, s, alias_or_id(n), &classes_of(n), &ros_madair_handlers::ontology::link_declared_targets(n)))
+}
+
+/// [`link_class_refusal`] for one link field, by its alias, classes and the
+/// graph ids of the models it points at.
+pub(crate) fn link_class_refusal_of(ontology: &Ontology, s: &Session, alias: &str, classes: &[String], targets: &[&str]) -> Option<String> {
+    if classes.is_empty() {
+        return None;
+    }
+    let validator = ontology.validator();
+    let fits = |i: usize| {
+        let roots = classes_of(s.models[i].graph.get_root());
+        roots.is_empty() || roots.iter().any(|root| classes.iter().any(|class| validator.is_class_or_beneath(root, class)))
+    };
+    let readable = |i: &usize| s.denied_model(*i).is_none();
+    let wrong: Vec<String> = targets
+        .iter()
+        .filter_map(|id| s.models.iter().position(|m| m.graph_id == *id))
+        .filter(readable)
+        .filter(|i| !fits(*i))
+        .map(|i| format!("{} ({})", s.models[i].name, shorts(&classes_of(s.models[i].graph.get_root())).replace('_', " ")))
+        .collect();
+    if wrong.is_empty() {
+        return None;
+    }
+    let could: Vec<&str> = (0..s.models.len()).filter(readable).filter(|i| fits(*i)).map(|i| s.models[i].name.as_str()).collect();
+    Some(format!(
+        "link '{alias}' is classed {}, so the records it points at must be of that class or one beneath it. Not so: {}. Models it could point at: {}",
+        shorts(classes).replace('_', " "),
+        wrong.join(", "),
+        if could.is_empty() { "none".to_string() } else { could.join(", ") }
+    ))
+}
+
 /// Decide one graft of `branch` into `host` at node `at` by `property`: the
 /// one statement of what is refused, for the tool and for replay.
 ///
@@ -1549,6 +1595,9 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             }
         };
         let property = req.property.clone().unwrap_or_default();
+        if let Some(why) = link_class_refusal(&library.ontology, s, branch.graph.nodes_slice()) {
+            return Err(refuse(format!("branch {}: {why}", branch.name)));
+        }
         let planned = plan(&library.ontology, &Targets::of(s), &model.graph, &model.name, branch, &at.nodeid, &property).map_err(&refuse)?;
         // What the layers below say they did with this branch in this model.
         let mut also: Vec<String> = Vec::new();

@@ -729,13 +729,17 @@ fn the_tier_holds_for_extend_and_for_the_map() {
     assert!(map["branches_note"].as_str().unwrap().contains("a branch can be grafted (`graft`) into any model whose class its attaching property allows"));
     assert!(map["read"].as_str().unwrap().len() < 300);
     // A link is refused when a model it points at is not of the field's class or
-    // beneath it (alizarin, from 2.0.0-alpha.156): Event, Group and Rule are not places.
+    // beneath it: Event, Group and Rule are not places. The rule is alizarin's (from
+    // 2.0.0-alpha.156); the words are ours, with the models named and the ones that fit.
     // Nothing is written, and the map is as it was. (That a link names three target
     // models at most and counts the rest is tested beside the map itself.)
     let haunts = |to: Value| json!({"into": "person", "at": "person", "name": "Haunts", "class": "E53", "property": "P74", "type": "link", "to": to});
     let e = call_mut(&mut whole, "extend", haunts(json!(["Place", "Event", "Group", "Rule"]))).unwrap_err();
     eprintln!("REFUSED|{e}");
-    assert!(e.contains("whose class isn't the node's class or beneath it"), "{e}");
+    assert_eq!(
+        e,
+        "extend: link 'haunts' is classed E53 Place, so the records it points at must be of that class or one beneath it. Not so: Event (E5 Event), Group (E74 Group), Rule (E29 Design or Procedure). Models it could point at: Place. Nothing was written"
+    );
     assert_eq!(journal(&mem_full).len(), 0);
     assert_eq!(ok(&whole, "overview", json!({}))["map"], map);
     // The same field to a place alone is taken.

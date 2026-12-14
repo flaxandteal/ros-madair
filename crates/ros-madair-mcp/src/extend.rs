@@ -561,6 +561,12 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
         let class = settle(&req.class, ontology.class_names(), "class", "classes").map_err(&refuse)?;
         let property = settle(&req.property, ontology.property_names(), "property", "properties").map_err(&refuse)?;
 
+        // A link's class is what its records are: checked here, where the models have names.
+        let targets: Vec<&str> = to.iter().map(String::as_str).collect();
+        if let Some(why) = crate::branch::link_class_refusal_of(ontology, s, &alias, std::slice::from_ref(&class), &targets) {
+            return Err(refuse(why));
+        }
+
         // Where it goes.
         let root = model.graph.get_root();
         let (parent, chosen): (&StaticNode, Option<String>) = match req.at.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
