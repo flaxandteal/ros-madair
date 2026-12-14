@@ -838,13 +838,18 @@ fn a_tier_holds_for_a_graft_and_after_it() {
         add(None, "rumour_text", "string", "1", Some(&crm("E62_String")), &crm("P3_has_note"), json!(null)),
         add(None, "rumour_from", "resource-instance", "1", Some(&crm("E21_Person")), &crm("P14_carried_out_by"), json!({"graphs": [{"graphid": G_PERSON}, {"graphid": G_INFORMANT}]})),
     ]);
-    let (lib, ont) = library("tier", CRM_ONT, &[("rumour.json", rumour)]);
+    // A branch whose link is classed a person, yet may point at a Place.
+    let sighting = create(vec![
+        json!({"CreateGraph": {"name": "Sighting", "is_resource": false, "root_alias": "sighting", "root_ontology_class": crm("E13_Attribute_Assignment")}}),
+        add(None, "seen_by", "resource-instance", "1", Some(&crm("E21_Person")), &crm("P14_carried_out_by"), json!({"graphs": [{"graphid": G_PERSON}, {"graphid": scene_world::G_PLACE}]})),
+    ]);
+    let (lib, ont) = library("tier", CRM_ONT, &[("rumour.json", rumour), ("sighting.json", sighting)]);
     let by = crm("P140i_was_attributed_by");
     let (full_head, graphs) = full().clone();
     let (tier, _) = player().clone();
     let mem = fixture::scratch("graft-mem-tier");
     let mut s = open(&Setup { layers: vec![full_head, tier], graphs: vec![graphs], library: Some((&lib, &ont)), memory: Some(&mem) }).unwrap();
-    assert_eq!(s.branches.as_ref().unwrap().branches.len(), 1, "{:?}", s.branches.as_ref().unwrap().rejected);
+    assert_eq!(s.branches.as_ref().unwrap().branches.len(), 2, "{:?}", s.branches.as_ref().unwrap().rejected);
     let journal_len = || journal(&mem).len();
 
     // Into a withheld model: refused in the reader's own words.
@@ -858,6 +863,13 @@ fn a_tier_holds_for_a_graft_and_after_it() {
     // A refusal that lists the models does not list the withheld one.
     let e = call_mut(&mut s, "graft", json!({"branch": "Rumour", "into": "nobody", "property": by})).unwrap_err();
     assert!(e.contains("Models: Person, Place, Event, Group, Rule") && !e.contains("Informant"), "{e}");
+    // A branch with a link to a model that is not of the link's class: refused with the
+    // models named, and the withheld Informant (a person too) is not among those it could point at.
+    let e = call_mut(&mut s, "graft", json!({"branch": "Sighting", "into": "person", "property": by})).unwrap_err();
+    assert_eq!(
+        e,
+        "graft: branch Sighting: link 'seen_by' is classed E21 Person, so the records it points at must be of that class or one beneath it. Not so: Place (E53 Place). Models it could point at: Person. Nothing was written"
+    );
     assert_eq!(journal_len(), 0);
 
     let before_browse = ok(&s, "browse", json!({"model": "person"}));
