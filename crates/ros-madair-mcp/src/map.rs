@@ -121,12 +121,7 @@ impl Walk<'_> {
                     // The property as `overview` "relationships" reads it: the
                     // node's own, the edge's, then the link config's.
                     let property = ros_madair_handlers::ontology::link_properties(self.graph, node).into_iter().find(|p| !p.trim().is_empty()).unwrap_or_default();
-                    let mut targets: Vec<String> = ros_madair_handlers::ontology::link_declared_targets(node).into_iter().filter_map(|g| (self.model_name)(g)).collect();
-                    if targets.len() > TARGETS_NAMED {
-                        let more = targets.len() - TARGETS_NAMED;
-                        targets.truncate(TARGETS_NAMED);
-                        targets.push(format!("+{more}"));
-                    }
+                    let targets: Vec<String> = ros_madair_handlers::ontology::link_declared_targets(node).into_iter().filter_map(|g| (self.model_name)(g)).collect();
                     let at = match self.links.iter().position(|(p, _)| *p == property) {
                         Some(i) => i,
                         None => {
@@ -135,7 +130,7 @@ impl Walk<'_> {
                         }
                     };
                     let carried = &mut self.links[at].1;
-                    let targets = if targets.is_empty() { "?".to_string() } else { targets.join("|") };
+                    let targets = targets_said(targets);
                     match carried.to.iter_mut().find(|(t, _)| *t == targets) {
                         Some((_, fields)) => fields.push(alias.to_string()),
                         None => carried.to.push((targets, vec![alias.to_string()])),
@@ -151,6 +146,20 @@ impl Walk<'_> {
 /// How a link property is shown: its readable name (`P74 has current or
 /// former residence`) the first time the map names it, its code alone
 /// (`P74`) after that. A property with no code is always shown whole.
+/// The target models of one link: [`TARGETS_NAMED`] named at most, the rest
+/// counted; `?` when none can be named.
+fn targets_said(mut targets: Vec<String>) -> String {
+    if targets.is_empty() {
+        return "?".to_string();
+    }
+    if targets.len() > TARGETS_NAMED {
+        let more = targets.len() - TARGETS_NAMED;
+        targets.truncate(TARGETS_NAMED);
+        targets.push(format!("+{more}"));
+    }
+    targets.join("|")
+}
+
 fn property_said(property: &str, named: &mut HashSet<String>) -> String {
     if property.is_empty() {
         return "(no property)".to_string();
@@ -223,4 +232,22 @@ pub fn map(s: &Session) -> Value {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(names: &[&str]) -> String {
+        targets_said(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    #[test]
+    fn a_link_names_three_target_models_at_most_and_counts_the_rest() {
+        assert_eq!(said(&[]), "?");
+        assert_eq!(said(&["Place"]), "Place");
+        assert_eq!(said(&["Place", "Event", "Group"]), "Place|Event|Group");
+        assert_eq!(said(&["Place", "Event", "Group", "Rule"]), "Place|Event|Group|+1");
+        assert_eq!(said(&["Place", "Event", "Group", "Rule", "Person"]), "Place|Event|Group|+2");
+    }
 }

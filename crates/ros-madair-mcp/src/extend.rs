@@ -59,7 +59,7 @@ use ros_madair_resolve::onto::{distinct_matches, readable};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::branch::{alias_or_id, classes_of, short, short_type, shorts, Ontology, NOT_WRITTEN, PROPERTIES_NAMED};
+use crate::branch::{alias_or_id, classes_of, short, short_type, shorts, Ontology, Targets, NOT_WRITTEN, PROPERTIES_NAMED};
 use crate::memory::{Extend, SchemaChange};
 use crate::session::Session;
 
@@ -292,7 +292,7 @@ pub fn node_id_for(graph_id: &str, alias: &str) -> String {
 /// Decide one extension of `host`: the one statement of what is refused, for
 /// the tool and for replay. `exact`: replay, where a node of this alias that
 /// IS this extension (a handed graph that already carries it) is accepted.
-pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, def: &Definition, exact: bool) -> Result<Planned, String> {
+pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &str, def: &Definition, exact: bool) -> Result<Planned, String> {
     let alias = &def.alias;
     let root = host.get_root();
     let Some(parent) = (if def.at_node == root.nodeid { Some(root) } else { host.nodes_slice().iter().find(|n| n.nodeid == def.at_node) }) else {
@@ -368,13 +368,16 @@ pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, def: &Definiti
         config,
         options: NodeOptions { hascustomalias: Some(true), ..Default::default() },
     });
+    let (target_graphs, target_concepts) = targets.given();
     let options = MutatorOptions {
         autocreate_card: false,
         autocreate_widget: false,
-        ontology_validator: Some(ontology.validator().clone()),
-        strict_ontology: true,
+        ontology_validator: Some(ontology.validator()),
+        strict_ontology: targets.strict(),
         alias_clash: AliasClash::Refuse,
         skip_publication: true,
+        target_graphs,
+        target_concepts,
         ..Default::default()
     };
     let mut extended = apply_mutations(host, vec![mutation], options).map_err(|e| format!("alizarin refused to add '{alias}' to {model}: {e}"))?;
@@ -467,7 +470,7 @@ impl Session {
             return Err(fail(denied));
         }
         let model = &self.models[m];
-        let (graph, node, group) = match plan(&checked.ontology, &model.graph, &model.name, &Definition::of(x), true).map_err(fail)? {
+        let (graph, node, group) = match plan(&checked.ontology, &Targets::as_made(), &model.graph, &model.name, &Definition::of(x), true).map_err(fail)? {
             Planned::Present(node, group) => (None, node, group),
             Planned::Apply(graph, node, group) => (Some(graph), node, group),
         };
@@ -609,7 +612,7 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             }
         };
         let def = Definition { at_node: parent.nodeid.clone(), alias: alias.clone(), name: name.clone(), class: class.clone(), property: property.clone(), datatype: datatype.to_string(), many: req.many, to: to.clone() };
-        let planned = plan(ontology, &model.graph, &model.name, &def, false).map_err(|why| {
+        let planned = plan(ontology, &Targets::of(s), &model.graph, &model.name, &def, false).map_err(|why| {
             // A refusal of the edge also says where in this model it WOULD be valid.
             if model.graph.nodes_slice().iter().any(|n| n.alias.as_deref() == Some(alias.as_str())) || ontology.check(&classes_of(parent), &property, std::slice::from_ref(&class)).is_ok() {
                 refuse(why)

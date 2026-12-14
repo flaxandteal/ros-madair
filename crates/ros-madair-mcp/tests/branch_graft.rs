@@ -148,7 +148,7 @@ fn skeleton_host(name: &str, class: &str, cards: bool) -> StaticGraph {
 }
 
 fn options(cards: bool, validator: Option<OntologyValidator>) -> MutatorOptions {
-    MutatorOptions { autocreate_card: cards, autocreate_widget: cards, ontology_validator: validator, ..Default::default() }
+    MutatorOptions { autocreate_card: cards, autocreate_widget: cards, ontology_validator: validator.map(std::sync::Arc::new), ..Default::default() }
 }
 
 fn mutate_with(g: &StaticGraph, ms: Vec<GraphMutation>, options: MutatorOptions) -> Result<StaticGraph, String> {

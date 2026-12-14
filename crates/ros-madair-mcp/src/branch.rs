@@ -107,6 +107,7 @@ use sha2::{Digest, Sha256};
 use ros_madair_duck::OntologyExpansion;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::memory::{Graft, SchemaChange};
 use crate::session::{Model, Session};
@@ -153,8 +154,69 @@ pub(crate) fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
 /// RDFS files the server was given, each property's DECLARED domain and range
 /// (the validator keeps them private; a refusal names them), and the classes
 /// that are literal (for the wording of a refusal).
+/// What a link or a term field may point at, as this session knows it: its models,
+/// and the term lists its vocabulary names. From alizarin alpha.155 (the realign
+/// hand-off, item 4) a strict mutation refuses a field that points at anything
+/// else, so `graft` and `extend` give alizarin what the session holds.
+///
+/// A REPLAY of a journal line gives nothing and is not strict
+/// ([`Targets::as_made`]): the line was checked against the targets when it was
+/// made, and the base may have drifted since (a model reclassed, a term list
+/// gone). The replay must still read the layer's facts, as it did before
+/// alizarin checked targets. All that strict adds besides is the refusal of a
+/// blank class or property, which a line that was made under strict cannot have.
+#[derive(Clone)]
+pub struct Targets {
+    graphs: Vec<Arc<StaticGraph>>,
+    concepts: Option<Arc<alizarin_core::rdm_cache::RdmCache>>,
+    strict: bool,
+}
+
+impl Targets {
+    /// Read from the session as it stands now (not from its cached vocabulary:
+    /// a replay runs while layers are still being attached).
+    pub fn of(s: &Session) -> Self {
+        use alizarin_core::rdm_cache::{RdmCache, RdmCollection};
+        let graphs = s.models.iter().map(|m| Arc::new(m.graph.clone())).collect();
+        let mut ids = BTreeSet::new();
+        if let Ok(rows) = s.reader.vocabulary() {
+            for l in &rows.labels {
+                if l.kind == "collection" {
+                    ids.insert(l.concept_id.clone());
+                }
+                if let Some(c) = &l.collection_id {
+                    ids.insert(c.clone());
+                }
+            }
+        }
+        let concepts = (!ids.is_empty()).then(|| {
+            let mut cache = RdmCache::new();
+            for id in ids {
+                cache.add_collection(RdmCollection::new(id));
+            }
+            Arc::new(cache)
+        });
+        Targets { graphs, concepts, strict: true }
+    }
+
+    /// For replaying a journal line: no targets, not strict (see the type).
+    pub fn as_made() -> Self {
+        Targets { graphs: Vec::new(), concepts: None, strict: false }
+    }
+
+    pub(crate) fn strict(&self) -> bool {
+        self.strict
+    }
+
+    /// The two fields of alizarin's options this fills.
+    pub(crate) fn given(&self) -> (Vec<Arc<StaticGraph>>, Option<Arc<alizarin_core::rdm_cache::RdmCache>>) {
+        (self.graphs.clone(), self.concepts.clone())
+    }
+}
+
 pub struct Ontology {
-    validator: OntologyValidator,
+    /// Shared: alizarin's mutator takes it by `Arc` (from alpha.155), so a checked mutation does not copy it.
+    validator: Arc<OntologyValidator>,
     /// property → (declared domains, declared ranges)
     properties: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
     /// `rdfs:Literal` and every class below it.
@@ -275,7 +337,7 @@ impl Ontology {
         if crm_primitives {
             declared.read(CRM_PRIMITIVES)?;
         }
-        let validator = OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?;
+        let validator = Arc::new(OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?);
         let mut literal = BTreeSet::from([RDFS_LITERAL.to_string()]);
         loop {
             let before = literal.len();
@@ -430,9 +492,9 @@ impl Ontology {
         self.properties.keys().filter(|p| self.check(domain, p, range).is_ok()).map(String::as_str).collect()
     }
 
-    /// The validator, for a mutation alizarin checks.
-    pub(crate) fn validator(&self) -> &OntologyValidator {
-        &self.validator
+    /// The validator, for a mutation alizarin checks (shared, not copied).
+    pub(crate) fn validator(&self) -> Arc<OntologyValidator> {
+        Arc::clone(&self.validator)
     }
 
     /// Every class the files name: declared, a superclass, or a domain or
@@ -1002,7 +1064,7 @@ pub(crate) fn alias_or_id(node: &StaticNode) -> &str {
 /// The ids a graft gives are learnt by RUNNING alizarin's graft, not by
 /// copying its derivation: the grafted nodes are the ones it appends, in the
 /// branch's node order.
-pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, branch: &Branch, at: &str, property: &str) -> Result<Planned, String> {
+pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &str, branch: &Branch, at: &str, property: &str) -> Result<Planned, String> {
     let name = &branch.name;
     let at_node = host.nodes_slice().iter().find(|n| n.nodeid == at).ok_or_else(|| format!("model {model} has no node {at} to attach branch {name} to"))?;
     let at_said = alias_or_id(at_node).to_string();
@@ -1123,13 +1185,16 @@ pub fn plan(ontology: &Ontology, host: &StaticGraph, model: &str, branch: &Branc
         alias_prefix: None,
         name_prefix: None,
     });
+    let (target_graphs, target_concepts) = targets.given();
     let options = MutatorOptions {
         autocreate_card: false,
         autocreate_widget: false,
-        ontology_validator: Some(ontology.validator.clone()),
-        strict_ontology: true,
+        ontology_validator: Some(ontology.validator()),
+        strict_ontology: targets.strict(),
         alias_clash: AliasClash::Refuse,
         skip_publication: true,
+        target_graphs,
+        target_concepts,
         ..Default::default()
     };
     let mut grafted = apply_mutations(host, vec![mutation], options).map_err(|e| format!("alizarin refused the graft of branch {name} into {model}: {e}"))?;
@@ -1331,7 +1396,7 @@ impl Session {
         if let Some(denied) = self.denied_model(m) {
             return Err(fail(denied));
         }
-        match plan(&library.ontology, &self.models[m].graph, &self.models[m].name, branch, &g.at_node, &g.property).map_err(fail)? {
+        match plan(&library.ontology, &Targets::as_made(), &self.models[m].graph, &self.models[m].name, branch, &g.at_node, &g.property).map_err(fail)? {
             Planned::Present => Ok((m, None)),
             Planned::Apply(graph) => Ok((m, Some(graph))),
         }
@@ -1484,7 +1549,7 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             }
         };
         let property = req.property.clone().unwrap_or_default();
-        let planned = plan(&library.ontology, &model.graph, &model.name, branch, &at.nodeid, &property).map_err(&refuse)?;
+        let planned = plan(&library.ontology, &Targets::of(s), &model.graph, &model.name, branch, &at.nodeid, &property).map_err(&refuse)?;
         // What the layers below say they did with this branch in this model.
         let mut also: Vec<String> = Vec::new();
         for lg in s.layer_grafts().iter().filter(|lg| lg.graft.graph_id == model.graph_id && lg.graft.branch_graph_id == branch.graph_id) {

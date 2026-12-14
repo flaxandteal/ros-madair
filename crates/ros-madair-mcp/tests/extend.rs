@@ -518,7 +518,8 @@ fn a_group_and_the_fields_under_it() {
     assert!(field_ids(&browse).contains(&"source_name") && field_ids(&browse).contains(&"retelling_said"));
     // An entry written before the inner group was added shows it empty.
     let alder = ok(&s, "get", json!({"id": npc(1)}));
-    assert_eq!(alder["record"]["repute"][0]["repute_source"], json!({}));
+    // (From alizarin alpha.155 an empty field group is left out of the tree, as Arches leaves it out; it was `{}`.)
+    assert_eq!(alder["record"]["repute"][0]["repute_source"], Value::Null);
     let then = npc_graph(&s);
     drop(s);
     let s = open(&Setup { layers: vec![head().0.clone()], graphs: vec![graphs], ontology: Some(&ont), library: None, memory: Some(&mem) }).expect("reopens");
@@ -727,10 +728,20 @@ fn the_tier_holds_for_extend_and_for_the_map() {
     assert_eq!(map["branches"]["Address"], "E41 Appellation");
     assert!(map["branches_note"].as_str().unwrap().contains("a branch can be grafted (`graft`) into any model whose class its attaching property allows"));
     assert!(map["read"].as_str().unwrap().len() < 300);
-    // A link names three target models at most and counts the rest.
-    write(&mut whole, "extend", json!({"into": "person", "at": "person", "name": "Haunts", "class": "E53", "property": "P74", "type": "link", "to": ["Place", "Event", "Group", "Rule"]}));
+    // A link is refused when a model it points at is not of the field's class or
+    // beneath it (alizarin, from 2.0.0-alpha.156): Event, Group and Rule are not places.
+    // Nothing is written, and the map is as it was. (That a link names three target
+    // models at most and counts the rest is tested beside the map itself.)
+    let haunts = |to: Value| json!({"into": "person", "at": "person", "name": "Haunts", "class": "E53", "property": "P74", "type": "link", "to": to});
+    let e = call_mut(&mut whole, "extend", haunts(json!(["Place", "Event", "Group", "Rule"]))).unwrap_err();
+    eprintln!("REFUSED|{e}");
+    assert!(e.contains("whose class isn't the node's class or beneath it"), "{e}");
+    assert_eq!(journal(&mem_full).len(), 0);
+    assert_eq!(ok(&whole, "overview", json!({}))["map"], map);
+    // The same field to a place alone is taken.
+    write(&mut whole, "extend", haunts(json!(["Place"])));
     let map = ok(&whole, "overview", json!({}))["map"].clone();
-    assert!(map["models"]["Person"].as_str().unwrap().contains("P74 > Place|Event|Group|+1 (haunts), Place (lives_in)"), "{}", map["models"]["Person"]);
+    assert!(map["models"]["Person"].as_str().unwrap().contains("P74 > Place (haunts, lives_in)"), "{}", map["models"]["Person"]);
     drop(whole);
 
     // Under the player's tier.

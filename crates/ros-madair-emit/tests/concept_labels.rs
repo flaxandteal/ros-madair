@@ -98,7 +98,10 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 // Re-taken for alizarin 2.0.0-alpha.154 (was `ade894f166c33731`): compared file by file with the head the
 // alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "a589614fc3d66408";
+// Re-taken for alizarin 2.0.0-alpha.156 (was `a589614fc3d66408`): compared file by file with the head the
+// alpha.154 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "4d313b67a18608cd";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -923,7 +926,10 @@ fn no_catalogue_no_labels_file() {
 // Re-taken for alizarin 2.0.0-alpha.154 (was `7be602b35ccccb67`): compared file by file with the head the
 // alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "66f8700e61f7f5b5";
+// Re-taken for alizarin 2.0.0-alpha.156 (was `66f8700e61f7f5b5`): compared file by file with the head the
+// alpha.154 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "ffd9d3b40a91ce62";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {
