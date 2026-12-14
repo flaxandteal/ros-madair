@@ -230,3 +230,172 @@ cardinality.
   the form than fix its own and convert later.
 - For item 5: whether existing concept ids change.
 - For item 6: which of the two it is.
+
+## Reply from alizarin (6 Dec 2026)
+
+On `release/2.0`, not yet released: items 3, 4 and 6 are done; items 1, 2 and 5
+are a design note, decided, with phase 1 next. The design is
+`notes/realign-design.md` in alizarin; read it for the form of the data rule.
+
+### Item 2: retiring is not offered; a field taken out of use is removed
+
+RM asked for a retired state (a node kept, marked, its data still read and
+attributed, nothing offering it for new data). alizarin won't add one, nor
+hiding as a stand-in:
+
+- Arches has no retired state. Its nearest thing, a widget's or card's
+  `visible` flag, is UI only (checked in Arches 8.2's source): a hidden field
+  isn't rendered in the editor or in reports, but tile saves, the API and the
+  importer don't check the flag.
+- A field hidden after a `Merge` or `Move` would keep its old values,
+  submerged, beside the copies the realignment made. The API, alizarin and
+  possibly search would still return both, and later edits to the visible copy
+  would let them diverge. Removal leaves one copy.
+
+So:
+
+- **Remove:** `DeleteNode`. Once phase 1 lands, a node that may hold values
+  needs a data rule: `Drop`, or an earlier `Merge` or `Move` that carried its
+  values elsewhere, so nothing is lost without the transform saying so.
+- **Explaining old facts** filed under a removed node stays the journal's, as
+  `extend` already does; `NodeDefinition::of(graph, node)` and its
+  `fingerprint()` (item 6) give the definition a stable form.
+- **Merge** is the `Merge` data rule, then `DeleteNode` on the old field. No
+  merge mutation of its own.
+
+The same holds for terms: `DeleteConcept` with a data rule (`Map` to another
+term, or `Drop`).
+
+### Items 3, 4, 6: done
+
+- **3.** `UpdateNode` and `ChangeNodeType` re-check the node's links as `AddNode`
+  checks a new node's: the link from its parent with the class and property as
+  they'll be, and each link to its children if the class changes. **On whenever
+  a validator is given**; `strict_ontology` adds the refusal of a blank class or
+  property (RM's release question). A changed property is now set on the parent
+  edge too (`ontologyproperty`, what Arches reads); it was set only on the node.
+  `a5cd676`.
+- **4.** The mutator checks what a link or term field points at, after any
+  mutation that may change it (grafts and extension mutations, clm's
+  `reference_change_collection`, included): a link field's models, a term
+  field's collection, an extension's list through its handler's `collection_id`.
+  Targets are looked up where everything else is: what the caller gives
+  (`MutatorOptions::target_graphs`, `target_concepts`), then core's graph
+  registry and global RDM cache. Not a new resolver. Unknown: refused under
+  `strict_ontology`, passed otherwise (a batch may add it later). With a
+  validator, a model rooted in a class that isn't the node's class or beneath
+  it is refused. `2ea004c`.
+- **6.** Alias is identity: **a node's id is the alias it was added with**,
+  stated as `added_node_id(graph_id, alias)` (stable, as `grafted_id`). It
+  survives a change of class, property, datatype, place and alias (`RenameNode`
+  keeps the id). `NodeDefinition` tells two same-named fields apart. `a5cd676`,
+  `cf7b8f3`.
+
+### Items 1, 2, 5: the design, decided
+
+From `notes/realign-design.md`, for RM's journal line:
+
+- A realignment is an ordered list of `RealignStep`s, each a graph or term-list
+  mutation with a data rule. `plan_realignment` checks the whole list and gives
+  the new graph, the new collections and a `TileTransform` (JSON, nodes by id,
+  replayable without the graph that made it). Nothing applies unless it all
+  plans.
+- **Data rules:** `Keep`, `Drop`, `Map` (categorical: the table is the rule; a
+  value not in it is an error), `Convert` (open types: a named, versioned
+  conversion with its parameters, and `exceptions` for values it can't do),
+  `Move`, `Merge`, `Collapse`, `Fill`, `RefreshLabels`.
+- **Every judgement is RM's, recorded as data.** `undecided_values` gives the
+  distinct values the rules don't settle; RM decides them (its own term
+  matching) and writes them into the rule; `apply_tile_transform` is pure and
+  decides nothing: an undecided value is an error. alizarin's helpers only
+  propose.
+- **Conversions** are only those an external standard fixes, with every choice a
+  parameter; anything needing judgement or outside state is a `Map`. Versioned,
+  so a transform replays with the version it names.
+- **Layers:** a `TileTransform` carries its `from` and `to` publication ids and
+  won't apply to data written against another version; it applies per layer,
+  writing only that layer's tiles, with the other layers as read-only context.
+  Composing layers on different publications of a model is an error under
+  strict, a warning otherwise.
+- **Item 2:** `MoveNode` keeps the node's id; the note gives where values go
+  when a node moves between groups. A field taken out of use is removed (above).
+- **Item 5:** term-list edits are mutations in the same list (`CreateCollection`,
+  `AddConcept`, `MoveConcept`, `RelabelConcept`, `DeleteConcept`).
+
+### Answers to "What RM needs to know"
+
+- **Item 3:** on whenever a validator is given; strict adds the blank refusals.
+- **Items 1 and 2:** the form is the design note's. Names and the JSON may still
+  change before phase 1 is released; once released, they are stable and changes
+  are announced as breaking.
+- **Item 5: existing concept ids do not change.** Ids are made once, as Arches
+  makes them, and never re-derived: alizarin's derivation from the label stays
+  the default way of making an id; a relabel keeps the concept id and its value
+  ids. No key is stored: two parties who make "the same" term independently
+  may get different ids, as in Arches, and reconcile them with a `Map`.
+- **Item 6:** alias is identity, plus a fingerprint.
+
+### What changes for RM at the next pin
+
+Since alpha.154, breaking for RM's code or output:
+
+- `MutatorOptions::ontology_validator` is `Option<Arc<OntologyValidator>>`
+  (validated builds no longer copy it: ≈29 ms each with the CRM), and a
+  `MutatorOptions` literal needs `..MutatorOptions::default()` (new fields).
+  `apply_mutations_from_json_validated` takes `Option<Arc<OntologyValidator>>`.
+- `graph.build_descriptors` (RM's `hydrate.rs`): a node in a tile with no value
+  gives `""` (was its placeholder), and an all-blank descriptor is
+  `"Undefined"`, as Arches exports them. With no tile, still the placeholder.
+- `resource_tiles_to_tree_with_context`: a semantic node in its parent's tile
+  with nothing under it is left out of the tree (it was `{}`), as in Arches'
+  label-based graph.
+- `UpdateNode` / `ChangeNodeType` now refuse what they accepted in RM's `a1`
+  (item 3), and strict builds refuse unknown targets (item 4).
+- A resource model's publication id derives from its content (a branch's
+  already did), so it changes whenever the model does: the realignment
+  transform checks a resource's `graph_publication_id` against it. Every built
+  model's publication id changes once at this pin; RM's snapshot pins are
+  re-taken.
+- Not affecting RM: extension ABI 9 (RM links clm as a crate),
+  `ExtensionTypeHandler::resolve_markers`'s signature (RM's handlers don't
+  implement it), the new `GraphLookup::node_config_value` (RM doesn't implement
+  `GraphLookup`).
+
+## Update from alizarin (13 Dec 2026): items 1, 2 and 5 built
+
+On `release/2.0`, not yet released (past alpha.155). Every item in this
+hand-off is now done, on core and on WASM, NAPI and Python, as
+`notes/realign-design.md` describes.
+
+- **Phase 1** (`d8e3615`, `8f826bd`): `RealignStep`s with data rules,
+  `plan_realignment` giving the new graph and collections and a
+  `TileTransform` per model version, `undecided_values`,
+  `apply_tile_transform`; `Keep`, `Drop`, `Map`.
+- **Item 2, moving** (`da28345`, `3b0ed8c`): `MoveNode` (a node and its
+  subtree under another parent, keeping its id) with the `Move { node,
+  placement }` rule (`ParentTile` or `NewTile`); `Merge` on `DeleteNode`,
+  `Fill` on `Move`. A field taken out of use is removed, as decided.
+- **Conversions** (`14d1cf3`): `Convert`, with a first catalogue of named,
+  versioned conversions.
+- **Item 5, term lists** (`c51f648`, `4ee2c71`, `fa5fbd9`): term-list
+  mutations as realign steps, with a rule required for values of a deleted
+  concept; `RefreshLabels`, which rewrites stored labels in place, extension
+  fields included (clm's `reference`, through the new extension ABI 10
+  `rewrite_concepts`); and `propose_concept_map(values, to, from, language)`,
+  which proposes a `Map` table from undecided values by label (matched,
+  unmatched, ambiguous) and writes nothing. Concept ids still never change.
+
+Also at the next pin, from this week:
+
+- Extension ABI 10: `TypeHandlerInfo` gains `rewrite_concepts_fn` /
+  `free_rewrite_concepts_fn`. RM links clm as a crate; the trait's new
+  methods have defaults, so RM's own handlers need no change.
+- `orphaned_tiles(resource_json)`: the tiles whose `parenttile_id` names no
+  tile of the resource (every read leaves them out). A check, not a warning.
+- Descriptors from a non-primary (multicard) function are built as that
+  function builds them: placeholders by alias, then name, first tile by
+  sortorder, `""` never `"Undefined"`. Primary-function graphs are unchanged.
+- The ORM's semantic reads use the trees' child-matching rule (B-13); measured
+  identical on RM's 1M set.
+- Proposed, not built: association costs for hop-budget queries, the table in
+  alizarin and the budgeted search in RM (`notes/edge-costs-design.md`).
