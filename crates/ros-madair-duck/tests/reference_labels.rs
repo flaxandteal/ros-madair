@@ -68,7 +68,7 @@ fn a_reference_field_hydrates_to_its_label() {
         .collect();
 
     let graph = reference_graph();
-    let tree = hydrate_tiles_with_labels(&[licence_tile()], RID, &graph, &labels, &["en"])
+    let tree = hydrate_tiles_with_labels(vec![licence_tile()], RID, &graph, &labels, &["en"])
         .expect("hydrate");
 
     assert_eq!(
@@ -84,7 +84,7 @@ fn a_reference_field_hydrates_to_its_label() {
 fn without_the_label_map_the_reference_stays_a_uuid() {
     let graph = reference_graph();
     let empty = HashMap::new();
-    let tree = hydrate_tiles_with_labels(&[licence_tile()], RID, &graph, &empty, &["en"])
+    let tree = hydrate_tiles_with_labels(vec![licence_tile()], RID, &graph, &empty, &["en"])
         .expect("hydrate");
     assert_eq!(
         tree["licence"], LICENCE_UUID,
@@ -122,7 +122,7 @@ fn the_language_chain_threads_through_hydrate() {
     .expect("tile");
 
     let empty = HashMap::new();
-    let tree = hydrate_tiles_with_labels(&[tile], RID, &graph, &empty, &["gd", "ga", "en"])
+    let tree = hydrate_tiles_with_labels(vec![tile], RID, &graph, &empty, &["gd", "ga", "en"])
         .expect("hydrate");
     assert_eq!(
         tree["title"], "Dia dhuit",

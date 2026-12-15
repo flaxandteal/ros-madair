@@ -929,7 +929,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             let of_group: Vec<&StaticTile> = grouped.iter().filter(|t| t.nodegroup_id == *ng).collect();
             for t in of_group.iter().take(MAX_TARGETS) {
                 let one = std::slice::from_ref(*t);
-                let mut tree = ros_madair_duck::hydrate_tiles_with_labels(one, &x.id, &model.graph, s.labels()?, &langs)
+                let mut tree = ros_madair_duck::hydrate_tiles_with_labels(one.to_vec(), &x.id, &model.graph, s.labels()?, &langs)
                     .map_err(|e| format!("hydrate: {e}"))?;
                 crate::tools::drop_nulls(&mut tree);
                 let mut values: Vec<(String, Vec<Value>)> = Vec::new();
@@ -955,7 +955,9 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 groups.insert(key.clone(), Value::Array(list));
             }
         }
-        let mut tree = ros_madair_duck::hydrate_tiles_with_labels(&rest, &x.id, &model.graph, s.labels()?, &langs)
+        // Read from the tiles before the tree builder takes them.
+        let shown_links = if paired.is_empty() { out_links[i].clone() } else { outgoing(s, model, &rest) };
+        let mut tree = ros_madair_duck::hydrate_tiles_with_labels(rest, &x.id, &model.graph, s.labels()?, &langs)
             .map_err(|e| format!("hydrate: {e}"))?;
         crate::tools::drop_nulls(&mut tree);
         let mut fields: Vec<(String, Vec<Value>)> = Vec::new();
@@ -1000,7 +1002,6 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         }
         let none = Vec::new();
         // The links of a paired group are in its entries, beside what they go with.
-        let shown_links = if paired.is_empty() { out_links[i].clone() } else { outgoing(s, model, &rest) };
         let (links, linked_from) =
             links_json(s, &x.id, x.model, &shown_links, in_groups.get(&x.id).unwrap_or(&none), &entries, false, &no_skip);
         if !links.is_empty() {

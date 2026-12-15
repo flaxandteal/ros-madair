@@ -1671,7 +1671,9 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
         tiles.retain(|t| groups.contains(&t.nodegroup_id));
     }
     let langs: Vec<&str> = s.languages.iter().map(String::as_str).collect();
-    let mut tree = ros_madair_duck::hydrate_tiles_with_labels(&tiles, &req.id, &model.graph, s.labels()?, &langs)
+    // Read from the tiles before the tree builder takes them.
+    let (links, mut link_names) = links_of(model, &tiles);
+    let mut tree = ros_madair_duck::hydrate_tiles_with_labels(tiles, &req.id, &model.graph, s.labels()?, &langs)
         .map_err(|e| format!("hydrate: {e}"))?;
     // Already said above as `id` and `model`; and no nulls in an answer.
     if let Some(o) = tree.as_object_mut() {
@@ -1685,7 +1687,6 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
             tree = json!({});
         }
     }
-    let (links, mut link_names) = links_of(model, &tiles);
     let unnamed: Vec<String> = links
         .iter()
         .filter(|(alias, _)| wanted_aliases.is_empty() || wanted_aliases.contains(alias.as_str()))
