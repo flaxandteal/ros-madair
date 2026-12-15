@@ -43,10 +43,10 @@ const RESOURCES: usize = 600;
 // Re-taken for alizarin 2.0.0-alpha.154 (was `4903e8e9fb0f22ca`): compared file by file with the head the
 // alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-// Re-taken for alizarin 2.0.0-alpha.156 (was `b1c1d48a9efab7d9`): compared file by file with the head the
-// alpha.154 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// Re-taken for alizarin 2.0.0-alpha.157 (was `55b0e4fee89081fa`): compared file by file with the head the
+// alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "55b0e4fee89081fa";
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "0c061afc5e4949c6";
 
 const WORDS: &[&str] = &[
     "abhainn", "Áth", "baile", "Béal", "caisleán", "droichead", "éan", "fada", "gleann",

@@ -354,10 +354,10 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 // Re-taken for alizarin 2.0.0-alpha.154 (was `c8a566cbe254cd4e`): compared file by file with the head the
 // alpha.153 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-// Re-taken for alizarin 2.0.0-alpha.156 (was `88b2310983670e9f`): compared file by file with the head the
-// alpha.154 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// Re-taken for alizarin 2.0.0-alpha.157 (was `fc84d1be8cdf6754`): compared file by file with the head the
+// alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "fc84d1be8cdf6754";
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "db3ddeab18d94ee9";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

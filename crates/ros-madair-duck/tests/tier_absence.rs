@@ -935,10 +935,10 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 /// handler's provider version, `alizarin-clm-core` alpha.153 to alpha.154) and
 /// the `snapshot_id` made from it. So a head re-emitted after any alizarin
 /// bump has a new snapshot id though its data is the same.
-// Re-taken for alizarin 2.0.0-alpha.156 (was `7ee50c2613c27e35`): compared file by file with the head the
-// alpha.154 build emitted, every data file is byte-identical; only the manifest's `handlers`
+// Re-taken for alizarin 2.0.0-alpha.157 (was `38d0dc572b62ab1c`): compared file by file with the head the
+// alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "38d0dc572b62ab1c";
+const SNAPSHOT_UNTIERED_BEFORE: &str = "892c6680d1b48461";
 
 #[test]
 fn untiered_bytes_are_unchanged() {
