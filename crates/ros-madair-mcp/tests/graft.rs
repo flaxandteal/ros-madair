@@ -1220,6 +1220,98 @@ fn the_base_is_checked_against_the_ontology_when_the_server_starts() {
     assert!(e.contains("NOT OFFERED") && e.contains("in 1 places (1 kinds)"), "{e}");
 }
 
+/// The scene world's graphs, each published as `{graph id}-v1`, then edited.
+fn published_scene_graphs(tag: &str, edit: &dyn Fn(&str, &mut Value)) -> PathBuf {
+    let dir = fixture::scratch(&format!("graft-drift-graphs-{tag}"));
+    for (id, mut doc) in scene_world::graphs() {
+        let g = &mut doc["graph"][0];
+        g["publication"] = json!({"publicationid": format!("{id}-v1")});
+        edit(id, g);
+        std::fs::write(dir.join(format!("{id}.json")), doc.to_string()).unwrap();
+    }
+    dir
+}
+
+/// A grafted branch whose link points at a model that has changed since: `overview` says so,
+/// naming the branch. Under a tier, a withheld model is neither kept in the line nor named.
+#[test]
+fn overview_says_where_a_grafted_branch_no_longer_fits_models_that_changed() {
+    use scene_world::{full, informant, person, player, G_INFORMANT, G_PERSON};
+    let crm = |l: &str| format!("{}{l}", fixture::CRM);
+    let rumour = create(vec![
+        json!({"CreateGraph": {"name": "Rumour", "is_resource": false, "root_alias": "rumour", "root_ontology_class": crm("E13_Attribute_Assignment")}}),
+        add(None, "rumour_text", "string", "1", Some(&crm("E62_String")), &crm("P3_has_note"), json!(null)),
+        add(None, "rumour_from", "resource-instance", "1", Some(&crm("E21_Person")), &crm("P14_carried_out_by"), json!({"graphs": [{"graphid": G_PERSON}, {"graphid": G_INFORMANT}]})),
+    ]);
+    let (lib, ont) = library("drift", CRM_ONT, &[("rumour.json", rumour)]);
+    let by = crm("P140i_was_attributed_by");
+    let informant_changed = |reclassed: bool| {
+        move |id: &str, g: &mut Value| {
+            if id == G_INFORMANT {
+                g["publication"]["publicationid"] = json!(format!("{id}-v2"));
+                if reclassed {
+                    g["root"]["ontologyclass"] = json!([format!("{}E53_Place", fixture::CRM)]);
+                    g["nodes"][0]["ontologyclass"] = json!([format!("{}E53_Place", fixture::CRM)]);
+                }
+            }
+        }
+    };
+    let drift_of = |s: &Session| ok(s, "overview", json!({}))["source"]["schema_drift"].clone();
+
+    // The full head: the line keeps the host's publication id and both targets'.
+    let mem = fixture::scratch("graft-mem-drift-full");
+    let over = |graphs: PathBuf| Setup { layers: vec![full().0.clone()], graphs: vec![graphs], library: Some((&lib, &ont)), memory: Some(&mem) };
+    let mut s = open(&over(published_scene_graphs("made", &|_, _| {}))).unwrap();
+    write(&mut s, "graft", json!({"branch": "Rumour", "into": "person", "property": by}));
+    write(&mut s, "remember", json!({"facts": [{"about": person(2), "set": {"rumour_text": "trades with the reeve", "rumour_from": informant(1)}}]}));
+    let line = journal(&mem).into_iter().find(|l| l["op"] == "graft").unwrap();
+    assert_eq!(line["models_as_made"], json!({G_PERSON: format!("{G_PERSON}-v1"), G_INFORMANT: format!("{G_INFORMANT}-v1")}));
+    assert!(drift_of(&s).is_null());
+    drop(s);
+    // Informant published again, a person still: nothing to say.
+    let s = open(&over(published_scene_graphs("same-class", &informant_changed(false)))).unwrap();
+    assert!(drift_of(&s).is_null());
+    drop(s);
+    // Informant published again as a place: the memory attaches, the value is read, and it is said.
+    let s = open(&over(published_scene_graphs("reclassed", &informant_changed(true)))).expect("attached");
+    assert!(ok(&s, "get", json!({"id": person(2)}))["record"].to_string().contains("trades with the reeve"));
+    let drift = drift_of(&s);
+    eprintln!("DRIFT|graft|{drift}");
+    assert_eq!(
+        drift["fields"],
+        json!([{
+            "branch": "Rumour", "into": "Person", "layers": ["memory"], "models_changed": ["Informant"],
+            "no_longer_fits": ["link 'rumour_from' is classed E21 Person, so the records it points at must be of that class or one beneath it. Not so: Informant (E53 Place). Models it could point at: Person"],
+        }])
+    );
+    drop(s);
+
+    // Under the player's tier: Informant is withheld, so its publication id is not kept...
+    let (tier, _) = player().clone();
+    let mem = fixture::scratch("graft-mem-drift-tier");
+    let over = |graphs: PathBuf| Setup { layers: vec![full().0.clone(), tier.clone()], graphs: vec![graphs], library: Some((&lib, &ont)), memory: Some(&mem) };
+    let mut s = open(&over(published_scene_graphs("tier-made", &|_, _| {}))).unwrap();
+    write(&mut s, "graft", json!({"branch": "Rumour", "into": "person", "property": by}));
+    let line = journal(&mem).into_iter().find(|l| l["op"] == "graft").unwrap();
+    assert_eq!(line["models_as_made"], json!({G_PERSON: format!("{G_PERSON}-v1")}));
+    assert!(!line.to_string().contains(G_INFORMANT), "{line}");
+    drop(s);
+    // ... and when it changes, nothing in overview speaks of it.
+    let s = open(&over(published_scene_graphs("tier-reclassed", &informant_changed(true)))).expect("attached");
+    let overview = ok(&s, "overview", json!({}));
+    assert!(overview["source"].get("schema_drift").is_none(), "{overview}");
+    // (`source.excluded_models` has the withheld model's graph id, as it always did: not its name.)
+    assert!(!overview.to_string().to_lowercase().contains("informant"), "{overview}");
+    // The full line read under the tier (the memory made on the full head, opened by a player) names no withheld model either.
+    let mem_full = fixture::scratch("graft-mem-drift-full");
+    let s = open(&Setup { layers: vec![full().0.clone(), tier.clone()], graphs: vec![published_scene_graphs("tier-full-line", &informant_changed(true))], library: Some((&lib, &ont)), memory: Some(&mem_full) });
+    let s = s.expect("attached");
+    let overview = ok(&s, "overview", json!({}));
+    eprintln!("DRIFT|full line under the tier|{}", overview["source"]["schema_drift"]);
+    assert!(overview["source"].get("schema_drift").is_none(), "{overview}");
+    assert!(!overview.to_string().to_lowercase().contains("informant"), "{overview}");
+}
+
 #[test]
 fn the_base_check_names_nothing_a_tier_withholds() {
     use scene_world::{full, player, WITHHELD};

@@ -12,30 +12,32 @@
 //! 1. the trigger: a model whose publication id is not the one recorded, or
 //!    that this server was not given. A publication id changes with ANY change
 //!    to the model, so by itself this says only where to look;
-//! 2. the diagnosis, over the lines so chosen: whether the edge the field
-//!    hangs by is still valid from its parent, and whether each link still
-//!    points at models of its class. A line that still fits is not reported.
+//! 2. the diagnosis, over the lines so chosen: whether each link still
+//!    points at models this server has, of its class. A line that still fits
+//!    is not reported.
 //!
-//! Known gaps, left as they are: a line journalled before the ids were kept is
-//! never looked at; nothing is reported or repaired beyond this.
+//! The edge a line HANGS BY is not looked at here, because it cannot have
+//! drifted in a memory that attached: replay checks it against the host as it
+//! is now, and a host whose node no longer allows the edge stops the memory
+//! attaching (`tests/extend.rs`, section 9, pins this). Only what a link
+//! points at is replayed "as made".
+//!
+//! Known gaps, left as they are: a line journalled before the ids were kept,
+//! or over a model with no publication id, is never looked at; a model changed
+//! without a new publication id is not seen; nothing is repaired.
 
 use std::collections::BTreeMap;
 
 use alizarin_core::{StaticGraph, StaticNode};
 use serde_json::{json, Value};
 
-use crate::branch::{alias_or_id, classes_of, link_class_refusal_of, short};
+use crate::branch::{alias_or_id, classes_of, link_class_refusal_of};
 use crate::memory::SchemaChange;
 use crate::session::Session;
 
 /// A model's publication id, when it has one.
 pub(crate) fn publication_of(graph: &StaticGraph) -> Option<String> {
     graph.publication.as_ref()?.get("publicationid")?.as_str().filter(|p| !p.is_empty()).map(String::from)
-}
-
-fn parent_of<'a>(graph: &'a StaticGraph, node: &str) -> Option<&'a StaticNode> {
-    let edge = graph.edges_slice().iter().find(|e| e.rangenode_id == node)?;
-    graph.nodes_slice().iter().find(|n| n.nodeid == edge.domainnode_id)
 }
 
 impl Session {
@@ -85,17 +87,6 @@ impl Session {
         let mut broken: Vec<String> = missing.iter().map(|id| format!("this server was given no graph for model {id}, which it points at")).collect();
         match self.ontology.as_ref().map(|c| &*c.ontology) {
             Some(ontology) => {
-                // The edge the line hangs by: from the node it was attached to.
-                let (at, property) = match change {
-                    SchemaChange::Graft(g) => (&g.at_node, &g.property),
-                    SchemaChange::Extend(x) => (&x.at_node, &x.property),
-                };
-                for n in nodes.iter().filter(|n| parent_of(graph, &n.nodeid).is_some_and(|p| p.nodeid == *at)) {
-                    let parent = parent_of(graph, &n.nodeid)?;
-                    if let Err(why) = ontology.check(&classes_of(parent), property, &classes_of(n)) {
-                        broken.push(format!("'{}' under '{}' by {}: {why}", alias_or_id(n), alias_or_id(parent), short(property)));
-                    }
-                }
                 for n in nodes.iter().filter(|n| matches!(n.datatype.as_str(), "resource-instance" | "resource-instance-list")) {
                     let targets = ros_madair_handlers::ontology::link_declared_targets(n);
                     broken.extend(link_class_refusal_of(ontology, self, alias_or_id(n), &classes_of(n), &targets));
@@ -124,10 +115,15 @@ impl Session {
     /// and a withheld model is neither compared nor named.
     pub fn schema_drift(&self) -> Option<Value> {
         let mut list: Vec<Value> = Vec::new();
+        // One entry per field, with every layer whose journal has the line.
         let mut see = |layer: Value, change: &SchemaChange| {
-            if let Some(mut o) = self.drift_of(change) {
-                o["layer"] = layer;
-                list.push(o);
+            let Some(mut o) = self.drift_of(change) else { return };
+            match list.iter_mut().find(|have| have.as_object().is_some_and(|h| o.as_object().is_some_and(|o| o.iter().all(|(k, v)| h.get(k) == Some(v))))) {
+                Some(have) => have["layers"].as_array_mut().expect("set below").push(layer),
+                None => {
+                    o["layers"] = json!([layer]);
+                    list.push(o);
+                }
             }
         };
         for lg in self.layer_grafts() {
@@ -146,7 +142,7 @@ impl Session {
         }
         Some(json!({
             "fields": list,
-            "means": "these were added (a grafted branch, or a field from `extend`) when the models they lean on were another version; \"models_changed\" names the models that have changed since. \"no_longer_fits\" says what the ontology no longer allows. Their values are kept and still shown; nothing was changed. A field that still fits its changed models is not listed.",
+            "means": "these were added (a grafted branch, or a field from `extend`) when the models they lean on were another version; \"models_changed\" names the models that have changed since. \"no_longer_fits\" says what no longer holds. \"layers\": whose journal has the line. Their values are kept and still shown; nothing was changed. A field that still fits its changed models is not listed.",
         }))
     }
 }
