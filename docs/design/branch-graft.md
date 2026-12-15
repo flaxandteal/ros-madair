@@ -590,7 +590,10 @@ graft to a new version of its branch; the "field F of branch B" query reference,
 3. **A graft asked for where the handed model graph already carries it is journalled**, so the
    layer names what it relies on. The alternative (record nothing) leaves a layer whose facts
    sit under fields its own journal does not account for.
-4. **A journal that cannot be replayed stops the server.** The alternative is to start
+4. **A journal that cannot be replayed stops the server.** (From 2026-12-15 an attaching edge
+   or a link target that the ontology no longer allows is not such a case: a replay is
+   structural, and `overview` reports the field under `source.schema_drift`. A missing
+   library, a changed branch file, a missing model or attach node still stop it.) The alternative is to start
    read-only with a warning in `overview`; that would show records without their grafted
    values, which is the silent partial read decision 5 rules out.
 5. **The version of a branch is the SHA-256 of its file's bytes.** A canonical form of the

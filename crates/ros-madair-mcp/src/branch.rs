@@ -77,8 +77,10 @@
 //! attach the memory, saying why, when one cannot be replayed exactly: no
 //! library, the branch gone or no longer offered, its file changed (the hash:
 //! a publication id made by alizarin 154 on changes with the content, but a
-//! file says whatever id it was given), the model or the attach node gone,
-//! the edge no longer valid.
+//! file says whatever id it was given), the model or the attach node gone.
+//! An edge the ontology no longer allows does NOT stop it: a replay is not
+//! checked against the ontology, and `overview` says what no longer fits
+//! ([`crate::drift`]).
 //!
 //! # What another reader sees
 //!
@@ -159,12 +161,14 @@ pub(crate) fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
 /// hand-off, item 4) a strict mutation refuses a field that points at anything
 /// else, so `graft` and `extend` give alizarin what the session holds.
 ///
-/// A REPLAY of a journal line gives nothing and is not strict
-/// ([`Targets::as_made`]): the line was checked against the targets when it was
-/// made, and the base may have drifted since (a model reclassed, a term list
-/// gone). The replay must still read the layer's facts, as it did before
-/// alizarin checked targets. All that strict adds besides is the refusal of a
-/// blank class or property, which a line that was made under strict cannot have.
+/// A REPLAY of a journal line is not checked against the ontology at all
+/// ([`Targets::as_made`]): no targets, not strict, and no validator, so neither
+/// what its links point at NOR the edge it hangs by is looked at. The line was
+/// checked when it was made, and the base may have drifted since (the host or
+/// a target reclassed, a term list gone). The replay is structural: the node
+/// it attaches to must be there, and the ids must come out as journalled. It
+/// must still read the layer's facts; what no longer fits is said in
+/// `overview` ([`crate::drift`]), not by refusing the memory.
 #[derive(Clone)]
 pub struct Targets {
     graphs: Vec<Arc<StaticGraph>>,
@@ -199,13 +203,19 @@ impl Targets {
         Targets { graphs, concepts, strict: true }
     }
 
-    /// For replaying a journal line: no targets, not strict (see the type).
+    /// For replaying a journal line: nothing is checked against the ontology (see the type).
     pub fn as_made() -> Self {
         Targets { graphs: Vec::new(), concepts: None, strict: false }
     }
 
     pub(crate) fn strict(&self) -> bool {
         self.strict
+    }
+
+    /// alizarin's validator for this mutation: the ontology's when the line is
+    /// being made, none when it is replayed.
+    pub(crate) fn validator(&self, ontology: &Ontology) -> Option<Arc<OntologyValidator>> {
+        self.strict.then(|| ontology.validator())
     }
 
     /// The two fields of alizarin's options this fills.
@@ -1115,7 +1125,9 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
     let at_node = host.nodes_slice().iter().find(|n| n.nodeid == at).ok_or_else(|| format!("model {model} has no node {at} to attach branch {name} to"))?;
     let at_said = alias_or_id(at_node).to_string();
     let host_classes = classes_of(at_node);
-    if host_classes.is_empty() {
+    // A replay is not checked against the ontology: see [`Targets`].
+    let checked = targets.strict();
+    if checked && host_classes.is_empty() {
         return Err(format!(
             "'{at_said}' of model {model} has no ontology class, so no property from it to branch {name} can be checked against the ontology, and nothing unchecked is grafted"
         ));
@@ -1129,7 +1141,7 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
             ontology.valid_said(&host_classes, &branch.root_classes)
         ));
     }
-    if let Err(why) = ontology.check(&host_classes, property, &branch.root_classes) {
+    if let Err(why) = ontology.check(&host_classes, property, &branch.root_classes).or_else(|why| if checked { Err(why) } else { Ok(()) }) {
         // The declared domain and range, where the ontology has the property.
         let declared = if ontology.declared(property).is_some() { format!("{}; here", ontology.declared_said(property)) } else { "Here".to_string() };
         return Err(format!(
@@ -1235,7 +1247,7 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
     let options = MutatorOptions {
         autocreate_card: false,
         autocreate_widget: false,
-        ontology_validator: Some(ontology.validator()),
+        ontology_validator: targets.validator(ontology),
         strict_ontology: targets.strict(),
         alias_clash: AliasClash::Refuse,
         skip_publication: true,

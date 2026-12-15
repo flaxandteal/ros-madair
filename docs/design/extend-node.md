@@ -170,8 +170,10 @@ At start the journal's grafts and extensions are replayed **in journal order, in
 (`Session::replay_schema`), so an extension may sit under a grafted group and a branch may be
 grafted under an extended group **[run]**. Replay is all or nothing: on any failure the models
 replaced so far are put back, the memory is not attached, and the reason is given **[run]**: no
-ontology; the model or the parent node gone; the edge no longer valid under the ontology now
-given; ids that differ. A journal put in another order does not replay (the parent is not there
+ontology; the model or the parent node gone; ids that differ. An edge no longer valid under the
+ontology now given, or under a host reclassed since, does NOT stop it (from 2026-12-15): a replay
+is not checked against the ontology, and `overview` lists the field under `source.schema_drift`
+(`drift.rs`) **[run]**. A journal put in another order does not replay (the parent is not there
 yet) **[run]**. A handed model graph that already carries the identical node is accepted and
 left as it is **[read]**.
 

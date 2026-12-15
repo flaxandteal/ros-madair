@@ -278,11 +278,16 @@ fn a_nickname_is_added_written_read_and_replayed_with_the_same_ids() {
     let e = open(&Setup { ontology: None, ..setup.clone() }).err().expect("not attached");
     eprintln!("REPLAY REFUSED|{e}");
     assert!(e.contains("the memory journal's extension 1 (field 'nickname' added to model NPC") && e.contains("this server was started without the ontology (--ontology)") && e.contains("so the memory is not attached"), "{e}");
-    // An ontology that no longer allows the edge.
+    // An ontology that no longer allows the edge: the memory is attached all the same (a replay
+    // is not checked against the ontology), the value is read, and overview says what no longer holds.
     let narrowed = ontology_file("nickname-narrowed", &ONT.replace(r#"<rdfs:domain rdf:resource="E1_CRM_Entity"/><rdfs:range rdf:resource="E41_Appellation"/>"#, r#"<rdfs:domain rdf:resource="E53_Place"/><rdfs:range rdf:resource="E41_Appellation"/>"#));
-    let e = open(&Setup { ontology: Some(&narrowed), ..setup.clone() }).err().expect("not attached");
-    eprintln!("REPLAY REFUSED|{e}");
-    assert!(e.contains("cannot be replayed") && e.contains("P1_is_identified_by") && e.contains("so the memory is not attached"), "{e}");
+    let drifted = open(&Setup { ontology: Some(&narrowed), ..setup.clone() }).expect("attached");
+    assert_eq!(ok(&drifted, "get", json!({"id": npc(1)}))["record"]["nickname"], "Old Alder");
+    let drift = ok(&drifted, "overview", json!({}))["source"]["schema_drift"].clone();
+    eprintln!("DRIFT|ontology narrowed|{drift}");
+    let fits = drift["fields"][0]["no_longer_fits"][0].as_str().unwrap();
+    assert!(fits.starts_with("'nickname' hangs from 'npc' by P1_is_identified_by, which no longer holds: Property 'P1_is_identified_by' is not valid for domain class 'E21_Person'") && fits.ends_with("What its values mean there is in doubt"), "{drift}");
+    drop(drifted);
     // A journal whose ids are not the ones a replay gives.
     let other = fixture::scratch("extend-mem-wren-nickname-tampered");
     let text = std::fs::read_to_string(mem.join("journal.jsonl")).unwrap();
@@ -914,15 +919,15 @@ fn drift_a_model_a_link_points_at_that_this_server_no_longer_has() {
     let s = open(&drift_setup(&ont, &mem, without_place)).expect("still attached");
     assert_eq!(
         drift_of(&s)["fields"],
-        json!([{"field": "haunts", "into": "Person", "layers": ["memory"], "no_longer_fits": [format!("this server was given no graph for model {G_PLACE}, which it points at")]}])
+        json!([{"field": "haunts", "into": "Person", "layers": ["memory"], "no_longer_fits": [format!("link 'haunts' points at model {G_PLACE}, and this server was given no graph for it")]}])
     );
 }
 
-/// Only what a link POINTS AT is replayed as made. The edge a field hangs by is
-/// checked against the host as it is now, and a host that no longer allows it
-/// stops the memory attaching: that is said at start, not in `overview`.
+/// The edge a field hangs by is replayed as made too: a host that no longer
+/// allows it does not stop the memory attaching, and `overview` says so, more
+/// strongly than for a link (what the field's values mean is in doubt).
 #[test]
-fn drift_a_host_that_no_longer_allows_the_edge_stops_the_memory_attaching() {
+fn drift_a_host_that_no_longer_allows_the_edge_a_field_hangs_by() {
     use scene_world::{person, G_PERSON};
     let ont = ontology_file("drift-host", ONT);
     let mem = fixture::scratch("extend-mem-drift-host");
@@ -930,9 +935,10 @@ fn drift_a_host_that_no_longer_allows_the_edge_stops_the_memory_attaching() {
     let done = write(&mut s, "extend", json!({"into": "person", "name": "Postcode", "class": "E41", "property": "P87", "type": "text"}));
     assert_eq!(done["extended"]["at"], "lives_in_group");
     write(&mut s, "remember", json!({"facts": [{"about": person(1), "set": {"postcode": "HM1"}}]}));
+    let made = serde_json::to_value(&s.models[s.model_index(G_PERSON).unwrap()].graph).unwrap();
     drop(s);
     // The group the field is under is no longer a place.
-    let e = open(&drift_setup(&ont, &mem, published_graphs("host", &|id, g| {
+    let s = open(&drift_setup(&ont, &mem, published_graphs("host", &|id, g| {
         if id == G_PERSON {
             republish(g);
             for n in g["nodes"].as_array_mut().unwrap() {
@@ -942,30 +948,50 @@ fn drift_a_host_that_no_longer_allows_the_edge_stops_the_memory_attaching() {
             }
         }
     })))
-    .err()
-    .expect("not attached");
-    assert!(e.contains("the memory journal's extension 1 (field 'postcode' added to model Person") && e.contains("cannot be replayed: Property 'P87_is_identified_by' is not valid for domain class 'E5_Event'") && e.ends_with("so the memory is not attached"), "{e}");
-    // The model's own class likewise, for a field under the model itself.
+    .expect("attached");
+    assert!(ok(&s, "get", json!({"id": person(1)}))["record"].to_string().contains("HM1"));
+    // The replayed field has the ids it was journalled with.
+    let now = serde_json::to_value(&s.models[s.model_index(G_PERSON).unwrap()].graph).unwrap();
+    let node = |g: &Value| g["nodes"].as_array().unwrap().iter().find(|n| n["alias"] == "postcode").cloned().unwrap();
+    assert_eq!(node(&now), node(&made));
+    let drift = drift_of(&s);
+    eprintln!("DRIFT|host|{drift}");
+    assert_eq!(
+        drift["fields"],
+        json!([{
+            "field": "postcode", "into": "Person", "layers": ["memory"], "models_changed": ["Person"],
+            "no_longer_fits": ["'postcode' hangs from 'lives_in_group' by P87_is_identified_by, which no longer holds: Property 'P87_is_identified_by' is not valid for domain class 'E5_Event' (declared domain: E53_Place). What its values mean there is in doubt"],
+        }])
+    );
+    // Nothing NEW is added on such an edge.
+    let e = call_mut(&mut { s }, "extend", json!({"into": "person", "at": "lives_in_group", "name": "Second code", "class": "E41", "property": "P87", "type": "text"})).unwrap_err();
+    assert!(e.contains("is not valid for domain class 'E5_Event'") && e.ends_with("Nothing was written"), "{e}");
+
+    // The model's own class likewise, for a link under the model itself: the edge and the link's
+    // own class are each looked at.
     let mem = fixture::scratch("extend-mem-drift-host-root");
     let mut s = open(&drift_setup(&ont, &mem, published_graphs("host-root-made", &|_, _| {}))).unwrap();
     write(&mut s, "extend", haunts());
     drop(s);
-    let e = open(&drift_setup(&ont, &mem, published_graphs("host-root", &|id, g| {
+    let s = open(&drift_setup(&ont, &mem, published_graphs("host-root", &|id, g| {
         if id == G_PERSON {
             republish(g);
             reclass(g, "E5_Event");
         }
     })))
-    .err()
-    .expect("not attached");
-    assert!(e.contains("field 'haunts' added to model Person") && e.contains("is not valid for domain class 'E5_Event'") && e.ends_with("so the memory is not attached"), "{e}");
+    .expect("attached");
+    let drift = drift_of(&s);
+    let fits = drift["fields"][0]["no_longer_fits"].as_array().unwrap();
+    assert_eq!(fits.len(), 1, "the link still points at a place: {drift}");
+    assert!(fits[0].as_str().unwrap().starts_with("'haunts' hangs from 'person' by P74_has_current_or_former_residence, which no longer holds: Property 'P74_has_current_or_former_residence' is not valid for domain class 'E5_Event'"), "{drift}");
+    assert_eq!(drift["fields"][0]["models_changed"], json!(["Person"]));
 }
 
-/// The three cases the publication id does not catch. They are known gaps,
-/// stated in `src/drift.rs`: these assertions hold them still, so that closing
-/// one is a change someone makes on purpose.
+/// The check does not lean on the publication ids: where there is none to
+/// compare, a field that no longer fits is listed all the same, without
+/// "models_changed".
 #[test]
-fn drift_what_the_publication_id_does_not_catch() {
+fn drift_is_seen_where_no_publication_id_tells_of_it() {
     use scene_world::{person, place, G_PLACE};
     let ont = ontology_file("drift-gaps", ONT);
     let place_as_event = |republished: bool| {
@@ -979,6 +1005,12 @@ fn drift_what_the_publication_id_does_not_catch() {
         }
     };
 
+    // The same entry each time, with no "models_changed".
+    let unnamed = json!([{
+        "field": "haunts", "into": "Person", "layers": ["memory"],
+        "no_longer_fits": ["link 'haunts' is classed E53 Place, so the records it points at must be of that class or one beneath it. Not so: Place (E5 Event). Models it could point at: none"],
+    }]);
+
     // 1. A model changed without a new publication id.
     let mem = fixture::scratch("extend-mem-drift-gap-same-id");
     let mut s = open(&drift_setup(&ont, &mem, published_graphs("gap1-made", &|_, _| {}))).unwrap();
@@ -986,10 +1018,10 @@ fn drift_what_the_publication_id_does_not_catch() {
     write(&mut s, "remember", json!({"facts": [{"about": person(1), "set": {"haunts": place(1)}}]}));
     drop(s);
     let s = open(&drift_setup(&ont, &mem, published_graphs("gap1", &place_as_event(false)))).unwrap();
-    assert!(drift_of(&s).is_null());
+    assert_eq!(drift_of(&s)["fields"], unnamed);
     drop(s);
 
-    // 2. Models with no publication id: the line keeps nothing, and nothing is seen later.
+    // 2. Models with no publication id: the line keeps none.
     let unpublished = |tag: &str, edit: &dyn Fn(&str, &mut Value)| {
         let dir = published_graphs(tag, edit);
         for f in std::fs::read_dir(&dir).unwrap() {
@@ -1007,7 +1039,7 @@ fn drift_what_the_publication_id_does_not_catch() {
     assert!(line.get("models_as_made").is_none(), "{line}");
     drop(s);
     let s = open(&drift_setup(&ont, &mem, published_graphs("gap2", &place_as_event(true)))).unwrap();
-    assert!(drift_of(&s).is_null());
+    assert_eq!(drift_of(&s)["fields"], unnamed);
     drop(s);
 
     // 3. A line journalled before the ids were kept (here: the ids taken out of a new one).
@@ -1025,7 +1057,7 @@ fn drift_what_the_publication_id_does_not_catch() {
     std::fs::write(mem.join("journal.jsonl"), old.join("\n") + "\n").unwrap();
     let s = open(&drift_setup(&ont, &mem, published_graphs("gap3", &place_as_event(true)))).expect("an older journal is read as before");
     assert!(ok(&s, "browse", json!({"model": "person"})).to_string().contains("haunts"));
-    assert!(drift_of(&s).is_null());
+    assert_eq!(drift_of(&s)["fields"], unnamed);
 }
 
 /// A line that a lower layer's journal has too is listed once, with both layers.

@@ -372,7 +372,9 @@ What it changes in this document's terms:
   and the `because`. It holds no fact. A server built before it stops at that line.
 - **At start the journal's grafts are replayed** over the model graphs the server was handed,
   before the facts are read. If one cannot be replayed exactly (no library, the branch gone or
-  changed, the edge no longer valid) the memory is not attached and the reason is given.
+  changed, the attach node gone) the memory is not attached and the reason is given. An edge the
+  ontology no longer allows does not stop it (from 2026-12-15): the replay is not checked against
+  the ontology, and `overview` lists the field under `source.schema_drift`.
 - **The overlay is emitted from the grafted model graph.** Nothing is added to the head: no
   manifest key, no file, `FORMAT_VERSION` still 8. So a reader of the layer that was handed the
   base's graphs does not see the grafted fields; `overview` now tells it how many of the

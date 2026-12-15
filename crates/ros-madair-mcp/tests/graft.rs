@@ -666,7 +666,19 @@ fn reopening_replays_the_graft_or_says_why_it_cannot() {
     fails(&Setup { library: Some((&lib3, &ont3)), ..setup.clone() }, &["holds the branch (sign.json) but does not offer it", "the ontology has no property 'urn:o/has_kind'"]);
     // The attaching edge is no longer valid (has_sign now runs from a Place).
     let (lib4, ont4) = library("replay-edge", &ONT.replace(r#"<rdfs:domain rdf:resource="Being"/><rdfs:range rdf:resource="Sign"/>"#, r#"<rdfs:domain rdf:resource="Place"/><rdfs:range rdf:resource="Sign"/>"#), &[("sign.json", sign_branch())]);
-    fails(&Setup { library: Some((&lib4, &ont4)), ..setup.clone() }, &["Property 'has_sign' is not valid for domain class 'Being' (declared domain: Place)"]);
+    // A replay is not checked against the ontology: the memory is attached, the value read, and overview says it.
+    let drifted = open(&Setup { library: Some((&lib4, &ont4)), ..setup.clone() }).expect("attached");
+    assert_eq!(ok(&drifted, "get", json!({"id": npc(4)}))["record"]["sign"]["sign_meaning"], "a horse's head");
+    let drift = ok(&drifted, "overview", json!({}))["source"]["schema_drift"].clone();
+    eprintln!("DRIFT|edge|{drift}");
+    assert_eq!(
+        drift["fields"],
+        json!([{
+            "branch": "Sign", "into": "NPC", "layers": ["memory"],
+            "no_longer_fits": ["'sign' hangs from 'npc' by has_sign, which no longer holds: Property 'has_sign' is not valid for domain class 'Being' (declared domain: Place). What its values mean there is in doubt"],
+        }])
+    );
+    drop(drifted);
     // The model is not among the graphs handed over.
     let only_place = fixture::scratch("graft-graphs-only-place");
     std::fs::copy(graphs.join(format!("{G_PLACE}.json")), only_place.join(format!("{G_PLACE}.json"))).unwrap();

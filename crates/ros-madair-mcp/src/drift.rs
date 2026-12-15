@@ -2,36 +2,31 @@
 //! Drift: a field the memory added, over models that have changed since.
 //!
 //! A graft or an `extend` is checked against the ontology when it is made, and
-//! replayed as it was made ([`crate::branch::Targets::as_made`]): a base that
-//! has changed since does not stop the memory attaching. So that such a change
-//! is not silent, the journal line keeps the PUBLICATION ID of each model it
-//! leans on (`models_as_made`: the host model and, for a link, the models it
-//! points at), and `overview` says where a line no longer fits
-//! ([`Session::schema_drift`]):
+//! replayed without that check ([`crate::branch::Targets::as_made`]): a base
+//! that has changed since does not stop the memory attaching. So that such a
+//! change is not silent, `overview` says where a line no longer fits
+//! ([`Session::schema_drift`]). For every line whose nodes the model carries:
 //!
-//! 1. the trigger: a model whose publication id is not the one recorded, or
-//!    that this server was not given. A publication id changes with ANY change
-//!    to the model, so by itself this says only where to look;
-//! 2. the diagnosis, over the lines so chosen: whether each link still
-//!    points at models this server has, of its class. A line that still fits
-//!    is not reported.
+//! - the edge it hangs by, from the node it was attached to as that node is
+//!   classed NOW. Where this fails, what the field's values mean is in doubt;
+//! - each of its links: the models it points at must be here, and of its class.
 //!
-//! The edge a line HANGS BY is not looked at here, because it cannot have
-//! drifted in a memory that attached: replay checks it against the host as it
-//! is now, and a host whose node no longer allows the edge stops the memory
-//! attaching (`tests/extend.rs`, section 9, pins this). Only what a link
-//! points at is replayed "as made".
+//! A line that fits is not listed. The journal line also keeps the PUBLICATION
+//! ID of each model it leans on (`models_as_made`: the host, and the models its
+//! links point at), so a listed line can say WHICH models have changed since
+//! ("models_changed"). The ids only add that: a line with none (an older
+//! journal, a model with no publication id) is checked all the same, and so is
+//! one whose models changed without a new id.
 //!
-//! Known gaps, left as they are: a line journalled before the ids were kept,
-//! or over a model with no publication id, is never looked at; a model changed
-//! without a new publication id is not seen; nothing is repaired.
+//! Nothing is repaired, and a term field whose list has left the vocabulary is
+//! not looked at.
 
 use std::collections::BTreeMap;
 
 use alizarin_core::{StaticGraph, StaticNode};
 use serde_json::{json, Value};
 
-use crate::branch::{alias_or_id, classes_of, link_class_refusal_of};
+use crate::branch::{alias_or_id, classes_of, link_class_refusal_of, short};
 use crate::memory::SchemaChange;
 use crate::session::Session;
 
@@ -54,26 +49,15 @@ impl Session {
             .collect()
     }
 
-    /// What `overview` says of one journal line, if the models it leans on
-    /// have changed AND it no longer fits them (or that cannot be checked).
+    /// What `overview` says of one journal line, if it no longer fits the
+    /// models as they are now.
     fn drift_of(&self, change: &SchemaChange) -> Option<Value> {
-        let (as_made, host, mut said) = match change {
-            SchemaChange::Graft(g) => (&g.models_as_made, &g.graph_id, json!({"branch": g.branch})),
-            SchemaChange::Extend(x) => (&x.models_as_made, &x.graph_id, json!({"field": x.alias})),
+        let (as_made, host, at, property, mut said) = match change {
+            SchemaChange::Graft(g) => (&g.models_as_made, &g.graph_id, &g.at_node, &g.property, json!({"branch": g.branch})),
+            SchemaChange::Extend(x) => (&x.models_as_made, &x.graph_id, &x.at_node, &x.property, json!({"field": x.alias})),
         };
         let m = self.model_index(host).filter(|m| self.denied_model(*m).is_none())?;
-        let (mut changed, mut missing): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-        for (id, was) in as_made {
-            match self.model_index(id) {
-                None => missing.push(id),
-                Some(i) if self.denied_model(i).is_some() => {}
-                Some(i) if publication_of(&self.models[i].graph).as_deref() != Some(was.as_str()) => changed.push(&self.models[i].name),
-                Some(_) => {}
-            }
-        }
-        if changed.is_empty() && missing.is_empty() {
-            return None;
-        }
+        let ontology = &*self.ontology.as_ref()?.ontology;
         // The line's own nodes in the host as it is read now; a line the host
         // does not carry is `schema_not_in_use`'s to report.
         let graph = &self.models[m].graph;
@@ -81,29 +65,44 @@ impl Session {
             SchemaChange::Graft(g) => graph.nodes_slice().iter().filter(|n| n.sourcebranchpublication_id.as_deref() == Some(g.publication.as_str())).collect(),
             SchemaChange::Extend(x) => graph.nodes_slice().iter().filter(|n| n.nodeid == x.node_id).collect(),
         };
-        if nodes.is_empty() {
-            return None;
-        }
-        let mut broken: Vec<String> = missing.iter().map(|id| format!("this server was given no graph for model {id}, which it points at")).collect();
-        match self.ontology.as_ref().map(|c| &*c.ontology) {
-            Some(ontology) => {
-                for n in nodes.iter().filter(|n| matches!(n.datatype.as_str(), "resource-instance" | "resource-instance-list")) {
-                    let targets = ros_madair_handlers::ontology::link_declared_targets(n);
-                    broken.extend(link_class_refusal_of(ontology, self, alias_or_id(n), &classes_of(n), &targets));
-                }
-                if broken.is_empty() {
-                    return None;
+        let mut broken: Vec<String> = Vec::new();
+        // The edge the line hangs by.
+        if let Some(parent) = graph.nodes_slice().iter().find(|n| n.nodeid == *at) {
+            let hung = |n: &&&StaticNode| graph.edges_slice().iter().any(|e| e.rangenode_id == n.nodeid && e.domainnode_id == *at);
+            for n in nodes.iter().filter(hung) {
+                if let Err(why) = ontology.check(&classes_of(parent), property, &classes_of(n)) {
+                    broken.push(format!(
+                        "'{}' hangs from '{}' by {}, which no longer holds: {why}. What its values mean there is in doubt",
+                        alias_or_id(n),
+                        alias_or_id(parent),
+                        short(property)
+                    ));
                 }
             }
-            None => said["not_checked"] = json!("this server was given no ontology"),
         }
+        // What its links point at. A withheld model is neither looked at nor named.
+        for n in nodes.iter().filter(|n| matches!(n.datatype.as_str(), "resource-instance" | "resource-instance-list")) {
+            let targets = ros_madair_handlers::ontology::link_declared_targets(n);
+            for id in targets.iter().filter(|id| self.model_index(id).is_none()) {
+                broken.push(format!("link '{}' points at model {id}, and this server was given no graph for it", alias_or_id(n)));
+            }
+            broken.extend(link_class_refusal_of(ontology, self, alias_or_id(n), &classes_of(n), &targets));
+        }
+        if broken.is_empty() {
+            return None;
+        }
+        let changed: Vec<&str> = as_made
+            .iter()
+            .filter_map(|(id, was)| {
+                let i = self.model_index(id).filter(|i| self.denied_model(*i).is_none())?;
+                (publication_of(&self.models[i].graph).as_deref() != Some(was.as_str())).then_some(self.models[i].name.as_str())
+            })
+            .collect();
         said["into"] = json!(self.models[m].name);
         if !changed.is_empty() {
             said["models_changed"] = json!(changed);
         }
-        if !broken.is_empty() {
-            said["no_longer_fits"] = json!(broken);
-        }
+        said["no_longer_fits"] = json!(broken);
         Some(said)
     }
 
@@ -142,7 +141,7 @@ impl Session {
         }
         Some(json!({
             "fields": list,
-            "means": "these were added (a grafted branch, or a field from `extend`) when the models they lean on were another version; \"models_changed\" names the models that have changed since. \"no_longer_fits\" says what no longer holds. \"layers\": whose journal has the line. Their values are kept and still shown; nothing was changed. A field that still fits its changed models is not listed.",
+            "means": "these were added (a grafted branch, or a field from `extend`) over models that have changed since, and no longer fit them. \"no_longer_fits\" says what no longer holds; \"models_changed\" names the models published again since, where the journal kept their ids. \"layers\": whose journal has the line. Their values are kept and still shown; nothing was changed.",
         }))
     }
 }

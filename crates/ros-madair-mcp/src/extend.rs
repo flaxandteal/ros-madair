@@ -328,12 +328,14 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         return Err(format!("model {model} already has a node or field group with the id a field '{alias}' is given ({node_id}), under another name"));
     }
     let parent_classes = classes_of(parent);
-    if parent_classes.is_empty() {
+    // A replay is not checked against the ontology: see [`Targets`].
+    let checked = targets.strict();
+    if checked && parent_classes.is_empty() {
         return Err(format!(
             "'{at_said}' of model {model} has no ontology class, so no property from it to '{alias}' can be checked against the ontology, and nothing unchecked is added"
         ));
     }
-    if let Err(why) = ontology.check(&parent_classes, &def.property, std::slice::from_ref(&def.class)) {
+    if let Err(why) = ontology.check(&parent_classes, &def.property, std::slice::from_ref(&def.class)).or_else(|why| if checked { Err(why) } else { Ok(()) }) {
         let declared = if ontology.declared(&def.property).is_some() { format!("{}; here", ontology.declared_said(&def.property)) } else { "Here".to_string() };
         return Err(format!(
             "{why}. {declared} it would run from '{at_said}' of {model} ({}) to the new field '{alias}' ({}). {}",
@@ -372,7 +374,7 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
     let options = MutatorOptions {
         autocreate_card: false,
         autocreate_widget: false,
-        ontology_validator: Some(ontology.validator()),
+        ontology_validator: targets.validator(ontology),
         strict_ontology: targets.strict(),
         alias_clash: AliasClash::Refuse,
         skip_publication: true,
