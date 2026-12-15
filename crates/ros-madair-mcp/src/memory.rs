@@ -407,6 +407,12 @@ pub struct Extend {
     pub nodegroup_id: String,
     /// Seconds since 1970 when it was added.
     pub at: u64,
+    /// The publication id of each model this line leans on, as it was when
+    /// the line was made (graph id → publication id): the host model and the
+    /// models its links point at. `overview` reads it to say where the models
+    /// have changed since (`crate::drift`). Absent in older journals.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models_as_made: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub because: Option<String>,
 }
@@ -439,6 +445,12 @@ pub struct Graft {
     pub property: String,
     /// Seconds since 1970 when it was grafted.
     pub at: u64,
+    /// The publication id of each model this line leans on, as it was when
+    /// the line was made (graph id → publication id): the host model and the
+    /// models its links point at. `overview` reads it to say where the models
+    /// have changed since (`crate::drift`). Absent in older journals.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models_as_made: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub because: Option<String>,
 }

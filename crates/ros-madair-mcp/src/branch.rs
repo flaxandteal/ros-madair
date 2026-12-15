@@ -1673,6 +1673,9 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             at_alias: at.alias.clone(),
             property: property.trim().to_string(),
             at: crate::memory::now(),
+            models_as_made: s.models_as_made(
+                std::iter::once(model.graph_id.as_str()).chain(branch.graph.nodes_slice().iter().flat_map(ros_madair_handlers::ontology::link_declared_targets)),
+            ),
             because,
         };
         (line, graph, m, said)

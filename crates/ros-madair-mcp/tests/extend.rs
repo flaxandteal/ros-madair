@@ -811,3 +811,67 @@ fn the_map_of_models_with_nested_groups() {
     assert!(npc.contains("home_group (E53 Place){home_address (E41 Appellation)}"), "{npc}");
     assert!(npc.contains("P14 carried out by > NPC (tie_witness)"), "{npc}");
 }
+
+// ---------------------------------------------------------------------------
+// 9. Drift: the models a field leans on have changed since it was added.
+// ---------------------------------------------------------------------------
+
+/// The scene world's graphs, each published as `{graph id}-v1`, then edited.
+fn published_graphs(tag: &str, edit: &dyn Fn(&str, &mut Value)) -> PathBuf {
+    let dir = fixture::scratch(&format!("extend-drift-graphs-{tag}"));
+    for (id, mut doc) in scene_world::graphs() {
+        let g = &mut doc["graph"][0];
+        g["publication"] = json!({"publicationid": format!("{id}-v1")});
+        edit(id, g);
+        std::fs::write(dir.join(format!("{id}.json")), doc.to_string()).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn overview_says_where_an_added_field_no_longer_fits_models_that_changed() {
+    use scene_world::{full, person, place, G_PERSON, G_PLACE};
+    let ont = ontology_file("drift", ONT);
+    let mem = fixture::scratch("extend-mem-drift");
+    let republished = |g: &mut Value| g["publication"]["publicationid"] = json!("Place-v2");
+    let reopened = |graphs: PathBuf| open(&Setup { layers: vec![full().0.clone()], graphs: vec![graphs], ontology: Some(&ont), library: None, memory: Some(&mem) }).unwrap();
+
+    // A link to Place, added while Place is a place. The line keeps both models' publication ids.
+    let mut s = reopened(published_graphs("made", &|_, _| {}));
+    write(&mut s, "extend", json!({"into": "person", "at": "person", "name": "Haunts", "class": "E53", "property": "P74", "type": "link", "to": "Place"}));
+    write(&mut s, "remember", json!({"facts": [{"about": person(1), "set": {"haunts": place(1)}}]}));
+    let line = journal(&mem).into_iter().find(|l| l["op"] == "extend").unwrap();
+    assert_eq!(line["models_as_made"], json!({G_PERSON: format!("{G_PERSON}-v1"), G_PLACE: format!("{G_PLACE}-v1")}));
+    assert!(ok(&s, "overview", json!({}))["source"].get("schema_drift").is_none());
+    drop(s);
+
+    // Place is published again, still a place: the field fits, and nothing is said.
+    let s = reopened(published_graphs("same-class", &|id, g| {
+        if id == G_PLACE {
+            republished(g);
+        }
+    }));
+    assert!(ok(&s, "overview", json!({}))["source"].get("schema_drift").is_none());
+    drop(s);
+
+    // Place is published again as an Event: the memory still attaches and the value is still
+    // read, and overview names the field, the model that changed and what no longer holds.
+    let s = reopened(published_graphs("reclassed", &|id, g| {
+        if id == G_PLACE {
+            republished(g);
+            g["root"]["ontologyclass"] = json!([crm("E5_Event")]);
+            g["nodes"][0]["ontologyclass"] = json!([crm("E5_Event")]);
+        }
+    }));
+    assert!(ok(&s, "get", json!({"id": person(1)}))["record"].to_string().contains(&place(1)));
+    let drift = ok(&s, "overview", json!({}))["source"]["schema_drift"].clone();
+    eprintln!("DRIFT|{drift}");
+    assert_eq!(
+        drift["fields"],
+        json!([{
+            "field": "haunts", "into": "Person", "layer": "memory", "models_changed": ["Place"],
+            "no_longer_fits": ["link 'haunts' is classed E53 Place, so the records it points at must be of that class or one beneath it. Not so: Place (E5 Event). Models it could point at: none"],
+        }])
+    );
+    assert!(drift["means"].as_str().unwrap().contains("Their values are kept and still shown"));
+}

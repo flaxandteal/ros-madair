@@ -698,6 +698,7 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             property,
             datatype: datatype.to_string(),
             many: req.many,
+            models_as_made: s.models_as_made(std::iter::once(model.graph_id.as_str()).chain(to.iter().map(String::as_str))),
             to,
             node_id,
             nodegroup_id,

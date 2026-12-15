@@ -32,6 +32,7 @@
 pub mod branch;
 pub mod config;
 pub mod describe;
+pub mod drift;
 pub mod entity;
 pub mod explain;
 pub mod extend;

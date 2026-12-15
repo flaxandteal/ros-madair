@@ -739,6 +739,11 @@ fn overview(s: &Session) -> Result<Value, String> {
     if let Some(gaps) = s.schema_gaps() {
         out["source"]["schema_not_in_use"] = gaps;
     }
+    // Likewise: what the memory added that no longer fits models that have
+    // changed since (`crate::drift`).
+    if let Some(drift) = s.schema_drift() {
+        out["source"]["schema_drift"] = drift;
+    }
     // Only here, and only when there is something to say: where two layers
     // write one field group of the same record.
     if let Some(report) = s.multi_writer_report()? {
