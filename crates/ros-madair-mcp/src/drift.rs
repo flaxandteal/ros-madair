@@ -192,12 +192,10 @@ impl Session {
                 self.model_index(graph_id)
                     .is_some_and(|m| self.denied_model(m).is_none())
             };
-            let any = self.memory.as_ref().is_some_and(|m| {
-                m.schema().iter().any(|c| match c {
-                    SchemaChange::Graft(g) => readable(&g.graph_id),
-                    SchemaChange::Extend(x) => readable(&x.graph_id),
-                })
-            });
+            let any = self
+                .memory
+                .as_ref()
+                .is_some_and(|m| m.schema().iter().any(|c| readable(c.graph_id())));
             return any.then(|| json!({"not_checked": "this server was given no ontology (--ontology), so the fields this memory added to the models are read but not checked against the models as they are now"}));
         };
         let mut list: Vec<Value> = Vec::new();
@@ -222,17 +220,8 @@ impl Session {
                 }
             }
         };
-        for lg in self.layer_grafts() {
-            see(
-                json!(self.layer_label(lg.layer)),
-                &SchemaChange::Graft(lg.graft.clone()),
-            );
-        }
-        for lx in self.layer_extensions() {
-            see(
-                json!(self.layer_label(lx.layer)),
-                &SchemaChange::Extend(lx.extend.clone()),
-            );
+        for c in self.layer_schema() {
+            see(json!(self.layer_label(c.layer)), &c.change);
         }
         if let Some(memory) = &self.memory {
             for change in memory.schema() {

@@ -110,15 +110,6 @@ pub struct ExtendRequest {
     pub dry_run: bool,
 }
 
-/// An extension another layer of the stack made, as its journal (lying beside
-/// the layer) says. Unsigned evidence: used to refuse and to report, never to
-/// change what is read.
-#[derive(Debug, Clone)]
-pub struct LayerExtend {
-    pub layer: usize,
-    pub extend: Extend,
-}
-
 /// The types `extend` offers, as a refusal lists them.
 pub const TYPES: &str = "text, number, date, bool, link (with \"to\"), group";
 
@@ -586,25 +577,6 @@ fn type_said(datatype: &str) -> &str {
 }
 
 impl Session {
-    /// The extensions the OTHER layers of the stack made, by their journals
-    /// (as [`Session::layer_grafts`]). Read once.
-    pub fn layer_extensions(&self) -> &[LayerExtend] {
-        self.layer_extensions.get_or_init(|| {
-            let mut out = Vec::new();
-            for (layer, dir) in self.base_layer_dirs().iter().enumerate() {
-                let Some(parent) = dir.parent().filter(|p| p.join("layer.json").is_file()) else { continue };
-                match crate::memory::journal_schema(&parent.join("journal.jsonl")) {
-                    Ok(list) => out.extend(list.into_iter().filter_map(|c| match c {
-                        SchemaChange::Extend(extend) => Some(LayerExtend { layer, extend }),
-                        SchemaChange::Graft(_) => None,
-                    })),
-                    Err(e) => eprintln!("ros-madair-mcp: layer {layer}: its journal's extensions cannot be read ({e})"),
-                }
-            }
-            out
-        })
-    }
-
     /// One extension of the journal, the `n`th: the model it is into, and
     /// the extended graph (`None` when the model already carries the node).
     pub(crate) fn replay_extension(
@@ -915,13 +887,12 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
 
         // What the layers below say they added to this model under this alias.
         let mut also: Vec<String> = Vec::new();
-        for lx in s
+        for (layer, x) in s
             .layer_extensions()
-            .iter()
-            .filter(|lx| lx.extend.graph_id == model.graph_id && lx.extend.alias == alias)
+            .filter(|(_, x)| x.graph_id == model.graph_id && x.alias == alias)
         {
-            let label = s.layer_label(lx.layer).to_string();
-            let differs = differences(&model.graph, &def, &lx.extend);
+            let label = s.layer_label(layer).to_string();
+            let differs = differences(&model.graph, &def, x);
             if !differs.is_empty() {
                 return Err(refuse(format!(
                     "layer {label}, lower in this stack, added a field '{alias}' to {} {}. A field's id follows its alias, so the two would be one field id with two meanings. Add it as that layer did, or under another \"alias\"",

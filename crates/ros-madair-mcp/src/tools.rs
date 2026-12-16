@@ -780,12 +780,11 @@ fn overview(s: &Session) -> Result<Value, String> {
                     .collect(),
             );
         }
-        if !mem.grafts().is_empty() {
+        if mem.grafts().next().is_some() {
             // What this layer added to the models: in a model's field list
             // above the grafted fields read like any other.
             m["grafted"] = Value::Array(
                 mem.grafts()
-                    .iter()
                     .filter_map(|g| {
                         let model = s.model_index(&g.graph_id).filter(|i| s.denied_model(*i).is_none())?;
                         let mut o = json!({"branch": g.branch, "into": s.models[model].name, "at": g.at_alias.clone().unwrap_or_else(|| g.at_node.clone()), "property": g.property, "when": crate::memory::iso_utc(g.at)});

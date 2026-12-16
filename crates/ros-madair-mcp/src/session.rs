@@ -257,10 +257,8 @@ pub struct Session {
     /// against it ([`attach_ontology`](Self::attach_ontology)): what `graft`
     /// and `extend` are decided by. Present with or without a library.
     pub ontology: Option<crate::branch::Checked>,
-    /// The extensions the other layers' journals name ([`Self::layer_extensions`]).
-    pub(crate) layer_extensions: OnceCell<Vec<crate::extend::LayerExtend>>,
-    /// The grafts the other layers' journals name ([`Self::layer_grafts`]).
-    pub(crate) layer_grafts: OnceCell<Vec<crate::branch::LayerGraft>>,
+    /// The grafts and extensions the other layers' journals name ([`Self::layer_schema`]).
+    pub(crate) layer_schema: OnceCell<Vec<crate::branch::LayerChange>>,
     /// The stack's layers by label, and what the remembered ones hold
     /// ([`crate::stack`]). Rebuilt whenever the reader is replaced.
     pub stack: crate::stack::Stack,
@@ -512,8 +510,7 @@ impl Session {
             memory: None,
             branches: None,
             ontology: None,
-            layer_extensions: OnceCell::new(),
-            layer_grafts: OnceCell::new(),
+            layer_schema: OnceCell::new(),
             stack: Default::default(),
             overlay_on: false,
             memory_fields: true,

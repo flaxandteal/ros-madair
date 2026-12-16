@@ -1270,7 +1270,7 @@ fn reopening_replays_the_graft_or_says_why_it_cannot() {
         ok(&s, "scene", json!({"about": npc(4)}))["entities"][0]["fields"]["sign_meaning"],
         "a horse's head"
     );
-    assert_eq!(s.memory.as_ref().unwrap().grafts().len(), 1);
+    assert_eq!(s.memory.as_ref().unwrap().grafts().count(), 1);
     // The graph file the layer was emitted from is the same graph.
     let emitted: Value = serde_json::from_slice(
         &std::fs::read(mem.join("src/graphs").join(format!("{G_NPC}.json"))).unwrap(),

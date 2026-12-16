@@ -373,6 +373,28 @@ pub enum SchemaChange {
     Extend(Extend),
 }
 
+impl SchemaChange {
+    /// The model it changes.
+    pub fn graph_id(&self) -> &str {
+        match self {
+            SchemaChange::Graft(g) => &g.graph_id,
+            SchemaChange::Extend(x) => &x.graph_id,
+        }
+    }
+}
+
+impl Line {
+    /// The schema change a line is, if it is one: the one place the two kinds
+    /// of line are told from the rest.
+    fn schema(&self) -> Option<SchemaChange> {
+        match self {
+            Line::Graft(g) => Some(SchemaChange::Graft(g.clone())),
+            Line::Extend(x) => Some(SchemaChange::Extend(x.clone())),
+            Line::Fact(_) | Line::Forget { .. } => None,
+        }
+    }
+}
+
 /// One node `extend` added to a model, as the journal keeps it: the values it
 /// replays from, and the ids it was given.
 ///
@@ -458,18 +480,6 @@ pub struct Graft {
     pub because: Option<String>,
 }
 
-/// The grafts a journal names, in order. Lines that are not grafts are not
-/// parsed; a line that says it is one and cannot be read is an error.
-pub fn journal_grafts(journal: &Path) -> Result<Vec<Graft>, String> {
-    Ok(journal_schema(journal)?
-        .into_iter()
-        .filter_map(|c| match c {
-            SchemaChange::Graft(g) => Some(g),
-            SchemaChange::Extend(_) => None,
-        })
-        .collect())
-}
-
 /// The grafts and extensions a journal names, in order. Other lines are not
 /// parsed; a line that says it is one of the two and cannot be read is an error.
 pub fn journal_schema(journal: &Path) -> Result<Vec<SchemaChange>, String> {
@@ -483,9 +493,7 @@ pub fn journal_schema(journal: &Path) -> Result<Vec<SchemaChange>, String> {
         .filter(|(_, l)| l.contains("\"op\":\"graft\"") || l.contains("\"op\":\"extend\""))
     {
         match serde_json::from_str::<Line>(line) {
-            Ok(Line::Graft(g)) => out.push(SchemaChange::Graft(g)),
-            Ok(Line::Extend(x)) => out.push(SchemaChange::Extend(x)),
-            Ok(_) => {}
+            Ok(line) => out.extend(line.schema()),
             Err(e) => return Err(format!("{} line {}: {e}", journal.display(), n + 1)),
         }
     }
@@ -557,8 +565,6 @@ pub struct Memory {
     /// The retracted facts, oldest retraction first: history, never emitted
     /// as tiles.
     retired: Vec<Retired>,
-    /// The branches this layer grafted into models, in journal order.
-    grafts: Vec<Graft>,
     /// The grafts and the extensions (`extend`), in journal order: what is
     /// replayed over the handed model graphs.
     schema: Vec<SchemaChange>,
@@ -699,7 +705,6 @@ impl Memory {
         }
         let mut facts: Vec<Fact> = Vec::new();
         let mut retired: Vec<Retired> = Vec::new();
-        let mut grafts: Vec<Graft> = Vec::new();
         let mut schema: Vec<SchemaChange> = Vec::new();
         let journal = dir.join("journal.jsonl");
         if let Ok(text) = fs::read_to_string(&journal) {
@@ -710,14 +715,7 @@ impl Memory {
             {
                 let line: Line = serde_json::from_str(line)
                     .map_err(|e| format!("memory: {} line {}: {e}", journal.display(), n + 1))?;
-                match &line {
-                    Line::Graft(g) => {
-                        grafts.push(g.clone());
-                        schema.push(SchemaChange::Graft(g.clone()));
-                    }
-                    Line::Extend(x) => schema.push(SchemaChange::Extend(x.clone())),
-                    _ => {}
-                }
+                schema.extend(line.schema());
                 apply(&mut facts, &mut retired, line);
             }
         }
@@ -733,7 +731,6 @@ impl Memory {
             name,
             facts,
             retired,
-            grafts,
             schema,
             generation,
             tier: None,
@@ -771,8 +768,11 @@ impl Memory {
     }
 
     /// The branches this layer grafted into models, in journal order.
-    pub fn grafts(&self) -> &[Graft] {
-        &self.grafts
+    pub fn grafts(&self) -> impl Iterator<Item = &Graft> {
+        self.schema.iter().filter_map(|c| match c {
+            SchemaChange::Graft(g) => Some(g),
+            SchemaChange::Extend(_) => None,
+        })
     }
 
     /// The grafts and the extensions of this layer, in journal order.
@@ -830,9 +830,10 @@ impl Memory {
         }
         // And the grafts: the head is emitted from the grafted model graphs
         // (nothing added while there is none).
-        if !self.grafts.is_empty() {
+        let grafts: Vec<&Graft> = self.grafts().collect();
+        if !grafts.is_empty() {
             text.push_str("|grafts=");
-            text.push_str(&serde_json::to_string(&self.grafts).unwrap_or_default());
+            text.push_str(&serde_json::to_string(&grafts).unwrap_or_default());
         }
         // And the extensions, with the grafts they are interleaved with
         // (nothing added while there is none, so a layer that only grafted
@@ -1284,16 +1285,7 @@ impl Memory {
         }
         self.facts = facts;
         self.retired = retired;
-        for l in lines {
-            match l {
-                Line::Graft(g) => {
-                    self.grafts.push(g.clone());
-                    self.schema.push(SchemaChange::Graft(g.clone()));
-                }
-                Line::Extend(x) => self.schema.push(SchemaChange::Extend(x.clone())),
-                _ => {}
-            }
-        }
+        self.schema.extend(lines.iter().filter_map(Line::schema));
         let old = self.generation;
         match staged {
             Some(_) => {

@@ -1402,6 +1402,11 @@ pub(crate) fn link_class_refusal<'a>(
         })
 }
 
+/// Class names as a reader is told them: short, with spaces (`E53 Place`).
+fn classes_said(classes: &[String]) -> String {
+    shorts(classes).replace('_', " ")
+}
+
 /// Whether model `i` is of one of `classes` or beneath it, as alizarin judges a
 /// link's target (a model with no class is passed).
 fn target_fits(ontology: &Ontology, s: &Session, i: usize, classes: &[String]) -> bool {
@@ -1465,7 +1470,7 @@ pub(crate) fn link_class_refusal_of(
             format!(
                 "{} ({})",
                 s.models[i].name,
-                shorts(&classes_of(s.models[i].graph.get_root())).replace('_', " ")
+                classes_said(&classes_of(s.models[i].graph.get_root()))
             )
         })
         .collect();
@@ -1479,7 +1484,7 @@ pub(crate) fn link_class_refusal_of(
         .collect();
     Some(format!(
         "link '{alias}' is classed {}, so the records it points at must be of that class or one beneath it. Not so: {}. Models it could point at: {}",
-        shorts(classes).replace('_', " "),
+        classes_said(classes),
         wrong.join(", "),
         if could.is_empty() { "none".to_string() } else { could.join(", ") }
     ))
@@ -1719,13 +1724,13 @@ pub struct GraftRequest {
     pub dry_run: bool,
 }
 
-/// A graft another layer of the stack made, as its journal (lying beside the
-/// layer) says. Unsigned evidence: used to refuse and to report, never to
-/// change what is read.
+/// A graft or an extension another layer of the stack made, as its journal
+/// (lying beside the layer) says. Unsigned evidence: used to refuse and to
+/// report, never to change what is read.
 #[derive(Debug, Clone)]
-pub struct LayerGraft {
+pub struct LayerChange {
     pub layer: usize,
-    pub graft: Graft,
+    pub change: SchemaChange,
 }
 
 pub(crate) const NOT_WRITTEN: &str = "Nothing was written";
@@ -1955,26 +1960,39 @@ impl Session {
         }
     }
 
-    /// The grafts the OTHER layers of the stack made, by their journals: a
-    /// layer given with `--layer` that is a generation of a memory directory
-    /// has its journal beside it. Read once.
-    pub fn layer_grafts(&self) -> &[LayerGraft] {
-        self.layer_grafts.get_or_init(|| {
+    /// The grafts and extensions the OTHER layers of the stack made, by their
+    /// journals, in journal order per layer: a layer given with `--layer` that
+    /// is a generation of a memory directory has its journal beside it. Each
+    /// journal is read once.
+    pub fn layer_schema(&self) -> &[LayerChange] {
+        self.layer_schema.get_or_init(|| {
             let mut out = Vec::new();
             for (layer, dir) in self.base_layer_dirs().iter().enumerate() {
                 let Some(parent) = dir.parent().filter(|p| p.join("layer.json").is_file()) else {
                     continue;
                 };
-                match crate::memory::journal_grafts(&parent.join("journal.jsonl")) {
-                    Ok(list) => {
-                        out.extend(list.into_iter().map(|graft| LayerGraft { layer, graft }))
-                    }
-                    Err(e) => eprintln!(
-                        "ros-madair-mcp: layer {layer}: its journal's grafts cannot be read ({e})"
-                    ),
+                match crate::memory::journal_schema(&parent.join("journal.jsonl")) {
+                    Ok(list) => out.extend(list.into_iter().map(|change| LayerChange { layer, change })),
+                    Err(e) => eprintln!("ros-madair-mcp: layer {layer}: its journal's grafts and extensions cannot be read ({e})"),
                 }
             }
             out
+        })
+    }
+
+    /// The grafts among [`layer_schema`](Self::layer_schema), each with its layer.
+    pub fn layer_grafts(&self) -> impl Iterator<Item = (usize, &Graft)> {
+        self.layer_schema().iter().filter_map(|c| match &c.change {
+            SchemaChange::Graft(g) => Some((c.layer, g)),
+            SchemaChange::Extend(_) => None,
+        })
+    }
+
+    /// The extensions among [`layer_schema`](Self::layer_schema), each with its layer.
+    pub fn layer_extensions(&self) -> impl Iterator<Item = (usize, &crate::memory::Extend)> {
+        self.layer_schema().iter().filter_map(|c| match &c.change {
+            SchemaChange::Extend(x) => Some((c.layer, x)),
+            SchemaChange::Graft(_) => None,
         })
     }
 
@@ -1989,11 +2007,10 @@ impl Session {
     /// withheld field group is dropped by the reader before it is counted).
     pub fn schema_gaps(&self) -> Option<Value> {
         let mut per_layer: BTreeMap<usize, Map<String, Value>> = BTreeMap::new();
-        for lg in self.layer_grafts() {
-            let g = &lg.graft;
+        for (layer, g) in self.layer_grafts() {
             let Some(m) = self.model_index(&g.graph_id) else {
                 per_layer
-                    .entry(lg.layer)
+                    .entry(layer)
                     .or_default()
                     .entry("grafts")
                     .or_insert_with(|| json!([]))
@@ -2018,7 +2035,7 @@ impl Session {
                 o["note"] = json!("the model graph this server reads does not carry this branch: the fields it adds are unknown here, and values the layer holds under them are not shown");
             }
             per_layer
-                .entry(lg.layer)
+                .entry(layer)
                 .or_default()
                 .entry("grafts")
                 .or_insert_with(|| json!([]))
@@ -2027,8 +2044,7 @@ impl Session {
                 .push(o);
         }
         // The single nodes a layer added (`extend`), likewise.
-        for lx in self.layer_extensions() {
-            let x = &lx.extend;
+        for (layer, x) in self.layer_extensions() {
             let Some(m) = self
                 .model_index(&x.graph_id)
                 .filter(|m| self.denied_model(*m).is_none())
@@ -2046,7 +2062,7 @@ impl Session {
                 o["note"] = json!("the model graph this server reads does not carry this field, and values the layer holds under it are not shown. `extend` with the same alias, parent, class, property and type adds it here");
             }
             per_layer
-                .entry(lx.layer)
+                .entry(layer)
                 .or_default()
                 .entry("extensions")
                 .or_insert_with(|| json!([]))
@@ -2202,10 +2218,11 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
         .map_err(&refuse)?;
         // What the layers below say they did with this branch in this model.
         let mut also: Vec<String> = Vec::new();
-        for lg in s.layer_grafts().iter().filter(|lg| {
-            lg.graft.graph_id == model.graph_id && lg.graft.branch_graph_id == branch.graph_id
-        }) {
-            let (g, label) = (&lg.graft, s.layer_label(lg.layer).to_string());
+        for (layer, g) in s
+            .layer_grafts()
+            .filter(|(_, g)| g.graph_id == model.graph_id && g.branch_graph_id == branch.graph_id)
+        {
+            let label = s.layer_label(layer).to_string();
             if g.sha256 != branch.sha256 {
                 return Err(refuse(format!(
                     "layer {label} grafted ANOTHER VERSION of branch {} into {} (its file's SHA-256 was {}; the library's is {}): the two would share field ids and disagree on what they are",
@@ -2254,7 +2271,7 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
         let graph = match planned {
             Planned::Present => {
                 if s.memory.as_ref().is_some_and(|mem| {
-                    mem.grafts().iter().any(|g| {
+                    mem.grafts().any(|g| {
                         g.graph_id == model.graph_id && g.branch_graph_id == branch.graph_id
                     })
                 }) {
@@ -2321,7 +2338,7 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
     let round = |x: f64| (x * 10.0).round() / 10.0;
     Ok(json!({
         "grafted": said,
-        "memory": {"facts": mem.told().count(), "grafts": mem.grafts().len(), "ms": {"validate": round(validate_ms), "emit": round(cost.emit_ms), "reload": round(reload_ms)}},
+        "memory": {"facts": mem.told().count(), "grafts": mem.grafts().count(), "ms": {"validate": round(validate_ms), "emit": round(cost.emit_ms), "reload": round(reload_ms)}},
         "note": "the branch's fields are now fields of this model IN YOUR LAYER: set them with `remember` (`browse` lists them). The graft is kept in your memory journal and replayed when the server starts; it needs the same branch library. Someone who reads your layer without your model graphs does not see these fields.",
         "source": s.source(false),
     }))
