@@ -36,24 +36,29 @@ use ros_madair_handlers::default_registry;
 ///
 /// `graph` must be the model these tiles belong to, with `build_indices()`
 /// already called — the substrate does not carry the schema; the caller ships it.
-/// Pass a single-element slice (e.g. `&["en"]`) for one language, or an ordered
+///
+/// The tiles are taken BY VALUE and handed on to alizarin's tree builder, which
+/// would otherwise clone each one (about a tenth of a hydrate when alizarin
+/// measured it). A caller that still needs its tiles clones them itself.
+///
+/// For `languages`, pass a single-element slice (e.g. `&["en"]`) for one language, or an ordered
 /// chain (e.g. `&["gd", "ga", "en"]`) for controlled fallback; an empty slice
 /// defaults to `en`.
 pub fn hydrate_tiles_with_labels(
-    tiles: &[StaticTile],
+    tiles: Vec<StaticTile>,
     uuid: &str,
     graph: &impl GraphLookup,
     labels: &HashMap<String, String>,
     languages: &[&str],
 ) -> Result<serde_json::Value, String> {
-    let metadata = build_metadata(uuid, graph, tiles);
+    let metadata = build_metadata(uuid, graph, &tiles);
     let resolver = VocabResolver { labels };
     // Render-summary: resolve resource-instance link display names from the `__cache`
     // the emitter materialised into the `data` column (via alizarin's
     // `populate_caches`), so a related resource's title renders WITHOUT a second
     // query to fetch that target — the anti-N+1 the static substrate needs.
     let link_resolver = CacheResolver {
-        titles: collect_cache_titles(tiles),
+        titles: collect_cache_titles(&tiles),
     };
     let registry = default_registry();
     // `options` carries mode + the language preference chain; `ctx` carries the

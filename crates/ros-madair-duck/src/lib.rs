@@ -2862,7 +2862,7 @@ impl DuckReader {
         self.deny_model(&graph.graphid)?;
         let tiles = self.resource_tiles(uuid)?;
         let labels = self.concept_labels()?;
-        hydrate_tiles_with_labels(&tiles, uuid, graph, &labels, languages)
+        hydrate_tiles_with_labels(tiles, uuid, graph, &labels, languages)
             .map_err(|e| DuckError::Compile(format!("hydrate: {e}")))
     }
 
@@ -4036,7 +4036,7 @@ pub fn hydrate_layers(
     // every layer, every hydrate); now built once per installed-layer set.
     let labels = cached_concept_labels(dirs)?;
     mark!("labels");
-    let out = hydrate_tiles_with_labels(&tiles, uuid, graph, &labels, languages)
+    let out = hydrate_tiles_with_labels(tiles, uuid, graph, &labels, languages)
         .map_err(|e| DuckError::Compile(format!("hydrate: {e}")));
     mark!("tree");
     out
