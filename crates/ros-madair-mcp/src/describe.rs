@@ -62,7 +62,10 @@ fn nearest_fields(s: &Session, scope: &[usize], text: &str, limit: usize) -> Vec
             let mut out = field_candidate(&s.models, scope, m, f, "");
             out.extra.insert("model".into(), json!(s.models[m].name));
             // As `browse` marks it: only what `remember` would refuse.
-            if let (true, Some(why)) = (s.memory.is_some(), crate::memory::unwritable(&s.models[m].fields[f].datatype)) {
+            if let (true, Some(why)) = (
+                s.memory.is_some(),
+                crate::memory::unwritable(&s.models[m].fields[f].datatype),
+            ) {
                 out.extra.insert("writable".into(), json!(false));
                 out.extra.insert("not_writable_because".into(), json!(why));
             }
@@ -210,7 +213,11 @@ pub fn browse_describe(s: &Session, req: &BrowseRequest, text: &str) -> Result<V
     );
     // With a similarity floor the lists hold only what is near, and may be empty.
     if s.semantic.is_active() && !s.semantic.floor.is_none() {
-        let listed = |k: &str| out.get(k).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        let listed = |k: &str| {
+            out.get(k)
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+        };
         let floor = s.semantic.floor;
         out.insert(
             "nothing_close".into(),

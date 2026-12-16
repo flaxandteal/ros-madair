@@ -345,7 +345,11 @@ fn vectors_command(args: &[String]) -> ExitCode {
         }
     };
     let loaded = started.elapsed();
-    match ros_madair_emit::vectors::add_term_vectors(Path::new(head), data.as_deref().map(Path::new), embedder.as_ref()) {
+    match ros_madair_emit::vectors::add_term_vectors(
+        Path::new(head),
+        data.as_deref().map(Path::new),
+        embedder.as_ref(),
+    ) {
         Ok((Some(stats), stale)) => {
             println!(
                 "{}: {} label + {} note vectors, model {} ({} d), {} bytes; model load {:.2}s, embedding {:.2}s, total {:.2}s",
@@ -719,13 +723,12 @@ fn main() -> ExitCode {
                         return ExitCode::FAILURE;
                     }
                 };
-                let request = closed_approver.map(|approver_label| {
-                    ros_madair_format::RequestPolicy {
+                let request =
+                    closed_approver.map(|approver_label| ros_madair_format::RequestPolicy {
                         approver_label,
                         reasons: closed_reasons,
                         friction: None,
-                    }
-                });
+                    });
                 Some(ros_madair_format::ClosedPolicy {
                     existence,
                     distribution,

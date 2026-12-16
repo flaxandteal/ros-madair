@@ -76,7 +76,9 @@ pub fn full_source(session: &Session) -> Value {
 /// forms where the module docs allow it, and note what went out in full.
 pub fn compact(session: &Session, tool: &str, answer: &mut Value) {
     let wire = &session.wire;
-    let Some(o) = answer.as_object_mut() else { return };
+    let Some(o) = answer.as_object_mut() else {
+        return;
+    };
     if let Some(given) = o.get_mut("source") {
         // The session's block, without what qualifies this one answer.
         let base = session.source(false);
@@ -133,7 +135,9 @@ fn result(id: Value, result: Value) -> Value {
 fn tool_result(outcome: Result<Value, String>) -> Value {
     match outcome {
         Ok(v) => json!({"content": [{"type": "text", "text": v.to_string()}], "isError": false}),
-        Err(message) => json!({"content": [{"type": "text", "text": json!({"error": message}).to_string()}], "isError": true}),
+        Err(message) => {
+            json!({"content": [{"type": "text", "text": json!({"error": message}).to_string()}], "isError": true})
+        }
     }
 }
 
@@ -148,7 +152,11 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
         Err(e) => return Some(error(Value::Null, -32700, format!("parse error: {e}"))),
     };
     let Some(obj) = msg.as_object() else {
-        return Some(error(Value::Null, -32600, "invalid request: expected a JSON object (batches are not supported)"));
+        return Some(error(
+            Value::Null,
+            -32600,
+            "invalid request: expected a JSON object (batches are not supported)",
+        ));
     };
     let id = obj.get("id").cloned();
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
@@ -169,8 +177,15 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
     };
     Some(match method {
         "initialize" => {
-            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
-            let version = if PROTOCOL_VERSIONS.contains(&asked) { asked } else { PROTOCOL_VERSIONS[0] };
+            let asked = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let version = if PROTOCOL_VERSIONS.contains(&asked) {
+                asked
+            } else {
+                PROTOCOL_VERSIONS[0]
+            };
             // The blocks every later answer refers to, in full, once.
             let source = full_source(session);
             let semantic = session.semantic.status_json();
@@ -191,12 +206,23 @@ pub fn handle_line(session: &Session, line: &str) -> Option<Value> {
         "tools/list" => result(id, tools::tool_list_for(session)),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
-                return Some(error(id, -32602, "invalid params: tools/call needs a string \"name\""));
+                return Some(error(
+                    id,
+                    -32602,
+                    "invalid params: tools/call needs a string \"name\"",
+                ));
             };
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
             // `get` also takes the bare record id.
-            if !(args.is_null() || args.is_object() || (matches!(name, "get" | "find" | "scene") && args.is_string())) {
-                return Some(error(id, -32602, "invalid params: \"arguments\" must be an object"));
+            if !(args.is_null()
+                || args.is_object()
+                || (matches!(name, "get" | "find" | "scene") && args.is_string()))
+            {
+                return Some(error(
+                    id,
+                    -32602,
+                    "invalid params: \"arguments\" must be an object",
+                ));
             }
             if !["overview", "query", "browse", "get", "find", "scene"].contains(&name) {
                 return Some(error(id, -32602, format!("unknown tool '{name}'")));
@@ -238,7 +264,11 @@ pub fn handle_line_mut(session: &mut Session, line: &str) -> Option<Value> {
             if msg["method"] == "tools/call" && !tool.is_empty() && !msg["id"].is_null() {
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                 if !(args.is_null() || args.is_object()) {
-                    return Some(error(msg["id"].clone(), -32602, "invalid params: \"arguments\" must be an object"));
+                    return Some(error(
+                        msg["id"].clone(),
+                        -32602,
+                        "invalid params: \"arguments\" must be an object",
+                    ));
                 }
                 let started = std::time::Instant::now();
                 let mut outcome = tools::call_mut(session, tool, args);
@@ -258,7 +288,11 @@ pub fn handle_line_mut(session: &mut Session, line: &str) -> Option<Value> {
 }
 
 /// Serve until the input ends.
-pub fn serve(session: &mut Session, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+pub fn serve(
+    session: &mut Session,
+    input: impl BufRead,
+    mut output: impl Write,
+) -> std::io::Result<()> {
     for line in input.lines() {
         let line = line?;
         if let Some(reply) = handle_line_mut(session, &line) {

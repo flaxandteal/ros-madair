@@ -471,7 +471,12 @@ mod tests {
     }
 
     /// `(lower, upper, approximate, uncertain)` with the bounds as calendar dates.
-    fn bounds(lower: Option<&str>, upper: Option<&str>, approximate: bool, uncertain: bool) -> Option<DateBounds> {
+    fn bounds(
+        lower: Option<&str>,
+        upper: Option<&str>,
+        approximate: bool,
+        uncertain: bool,
+    ) -> Option<DateBounds> {
         Some(DateBounds {
             lower: lower.map(day),
             upper: upper.map(day),
@@ -503,13 +508,32 @@ mod tests {
         assert_eq!(e("0812-22"), plain("0812-06-01", "0812-08-31"));
         assert_eq!(e("0812-23"), plain("0812-09-01", "0812-11-30"));
         assert_eq!(e("0812-24"), plain("0812-12-01", "0813-02-28"));
-        assert_eq!(e("0811-24"), plain("0811-12-01", "0812-02-29"), "a leap February");
+        assert_eq!(
+            e("0811-24"),
+            plain("0811-12-01", "0812-02-29"),
+            "a leap February"
+        );
         // Qualifiers leave the bounds as written.
-        assert_eq!(e("0812?"), bounds(Some("0812-01-01"), Some("0812-12-31"), false, true));
-        assert_eq!(e("-0400~"), bounds(Some("-0400-01-01"), Some("-0400-12-31"), true, false));
-        assert_eq!(e("0812%"), bounds(Some("0812-01-01"), Some("0812-12-31"), true, true));
-        assert_eq!(e("2004-06~"), bounds(Some("2004-06-01"), Some("2004-06-30"), true, false));
-        assert_eq!(e("2004-06-11?"), bounds(Some("2004-06-11"), Some("2004-06-11"), false, true));
+        assert_eq!(
+            e("0812?"),
+            bounds(Some("0812-01-01"), Some("0812-12-31"), false, true)
+        );
+        assert_eq!(
+            e("-0400~"),
+            bounds(Some("-0400-01-01"), Some("-0400-12-31"), true, false)
+        );
+        assert_eq!(
+            e("0812%"),
+            bounds(Some("0812-01-01"), Some("0812-12-31"), true, true)
+        );
+        assert_eq!(
+            e("2004-06~"),
+            bounds(Some("2004-06-01"), Some("2004-06-30"), true, false)
+        );
+        assert_eq!(
+            e("2004-06-11?"),
+            bounds(Some("2004-06-11"), Some("2004-06-11"), false, true)
+        );
         // Unspecified digits: the least and greatest values they allow.
         assert_eq!(e("08XX"), plain("0800-01-01", "0899-12-31"));
         assert_eq!(e("-04XX"), plain("-0499-01-01", "-0400-12-31"));
@@ -518,8 +542,14 @@ mod tests {
         // Intervals, the ends differing in precision or qualified.
         assert_eq!(e("0800/0812"), plain("0800-01-01", "0812-12-31"));
         assert_eq!(e("1850-01/1860"), plain("1850-01-01", "1860-12-31"));
-        assert_eq!(e("-1188~/-0188~"), bounds(Some("-1188-01-01"), Some("-0188-12-31"), true, false));
-        assert_eq!(e("0800?/0812"), bounds(Some("0800-01-01"), Some("0812-12-31"), false, true));
+        assert_eq!(
+            e("-1188~/-0188~"),
+            bounds(Some("-1188-01-01"), Some("-0188-12-31"), true, false)
+        );
+        assert_eq!(
+            e("0800?/0812"),
+            bounds(Some("0800-01-01"), Some("0812-12-31"), false, true)
+        );
         // Open and unknown ends: no bound on that side.
         assert_eq!(e("../0812"), bounds(None, Some("0812-12-31"), false, false));
         assert_eq!(e("/0812"), bounds(None, Some("0812-12-31"), false, false));
@@ -569,12 +599,33 @@ mod tests {
         assert_eq!(d("0812-02"), plain("0812-02-01", "0812-02-29"));
         assert_eq!(d("2024-02-29 00:00:00"), plain("2024-02-29", "2024-02-29"));
         for unreadable in [
-            "0812?", "-0400~", "0812%", "0812-21", "08XX", "0812-XX", "0800/0812", "../0812",
-            "0812/..", "1850-01/1860", "2004-06~", "2021-02-29", "0812-02-30", "0812-13", "",
+            "0812?",
+            "-0400~",
+            "0812%",
+            "0812-21",
+            "08XX",
+            "0812-XX",
+            "0800/0812",
+            "../0812",
+            "0812/..",
+            "1850-01/1860",
+            "2004-06~",
+            "2021-02-29",
+            "0812-02-30",
+            "0812-13",
+            "",
         ] {
-            assert_eq!(d(unreadable), None, "{unreadable:?} must be unreadable in a date field");
+            assert_eq!(
+                d(unreadable),
+                None,
+                "{unreadable:?} must be unreadable in a date field"
+            );
             // The same string through the plain functions themselves.
-            assert_eq!(alizarin_core::quantize::quantize_date(unreadable), None, "{unreadable:?}");
+            assert_eq!(
+                alizarin_core::quantize::quantize_date(unreadable),
+                None,
+                "{unreadable:?}"
+            );
         }
         // An unknown datatype is read as a date, not as EDTF.
         assert_eq!(date_bounds("something-else", "0812?"), None);
@@ -587,7 +638,8 @@ mod tests {
     #[test]
     fn date_bounds_from_minus_2000_to_1000_in_every_form() {
         let year4 = |y: i64| format!("{}{:04}", if y < 0 { "-" } else { "" }, y.abs());
-        let leap = |y: i64| y.rem_euclid(4) == 0 && (y.rem_euclid(100) != 0 || y.rem_euclid(400) == 0);
+        let leap =
+            |y: i64| y.rem_euclid(4) == 0 && (y.rem_euclid(100) != 0 || y.rem_euclid(400) == 0);
         let b = |s: &str| {
             let b = date_bounds("edtf", s).unwrap_or_else(|| panic!("{s} must be readable"));
             assert!(!b.approximate && !b.uncertain, "{s}");
@@ -628,7 +680,11 @@ mod tests {
                 let x = e(&format!("{ms}-XX"));
                 assert_eq!((x.lower, x.upper), (Some(mlo), Some(mhi)), "{ms}-XX");
                 let q = e(&format!("{ms}~"));
-                assert_eq!((q.lower, q.upper, q.approximate, q.uncertain), (Some(mlo), Some(mhi), true, false), "{ms}~");
+                assert_eq!(
+                    (q.lower, q.upper, q.approximate, q.uncertain),
+                    (Some(mlo), Some(mhi), true, false),
+                    "{ms}~"
+                );
                 months.push((mlo, mhi));
             }
             assert_eq!(yhi, next_day - 1, "{ys} ends on its last day");
@@ -636,14 +692,24 @@ mod tests {
             // Seasons: three months each; winter ends with the next February.
             for (code, first, last) in [(21, 3, 5), (22, 6, 8), (23, 9, 11)] {
                 let s = e(&format!("{ys}-{code}"));
-                assert_eq!((s.lower, s.upper), (Some(months[first - 1].0), Some(months[last - 1].1)), "{ys}-{code}");
+                assert_eq!(
+                    (s.lower, s.upper),
+                    (Some(months[first - 1].0), Some(months[last - 1].1)),
+                    "{ys}-{code}"
+                );
             }
             let winter = e(&format!("{ys}-24"));
             let next_feb = yhi + 31 + if leap(y + 1) { 29 } else { 28 };
-            assert_eq!((winter.lower, winter.upper), (Some(months[11].0), Some(next_feb)), "{ys}-24");
+            assert_eq!(
+                (winter.lower, winter.upper),
+                (Some(months[11].0), Some(next_feb)),
+                "{ys}-24"
+            );
 
             // Qualifiers: the year's own bounds, flagged.
-            for (mark, approximate, uncertain) in [("?", false, true), ("~", true, false), ("%", true, true)] {
+            for (mark, approximate, uncertain) in
+                [("?", false, true), ("~", true, false), ("%", true, true)]
+            {
                 let q = e(&format!("{ys}{mark}"));
                 assert_eq!(
                     (q.lower, q.upper, q.approximate, q.uncertain),
@@ -657,14 +723,24 @@ mod tests {
             assert_eq!((x.lower, x.upper), (Some(ylo), Some(yhi)), "{ys}-XX");
             let decade = format!("{}X", &ys[..ys.len() - 1]);
             let tens = y.abs() / 10 * 10;
-            let (first, last) = if ys.starts_with('-') { (-(tens + 9), -tens) } else { (tens, tens + 9) };
+            let (first, last) = if ys.starts_with('-') {
+                (-(tens + 9), -tens)
+            } else {
+                (tens, tens + 9)
+            };
             let x = e(&decade);
             assert_eq!(
                 (x.lower, x.upper),
-                (date_bounds("edtf", &year4(first)).unwrap().lower, date_bounds("edtf", &year4(last)).unwrap().upper),
+                (
+                    date_bounds("edtf", &year4(first)).unwrap().lower,
+                    date_bounds("edtf", &year4(last)).unwrap().upper
+                ),
                 "{decade}"
             );
-            assert!(x.lower.unwrap() <= ylo && x.upper.unwrap() >= yhi, "{decade} contains {ys}");
+            assert!(
+                x.lower.unwrap() <= ylo && x.upper.unwrap() >= yhi,
+                "{decade} contains {ys}"
+            );
 
             // Intervals: closed, mixed precision, qualified, open, and backwards.
             let later = year4(y + 7);
@@ -672,20 +748,44 @@ mod tests {
             let i = e(&format!("{ys}/{later}"));
             assert_eq!((i.lower, i.upper), (Some(ylo), later_hi), "{ys}/{later}");
             let i = e(&format!("{ys}-02/{later}"));
-            assert_eq!((i.lower, i.upper), (Some(months[1].0), later_hi), "{ys}-02/{later}");
+            assert_eq!(
+                (i.lower, i.upper),
+                (Some(months[1].0), later_hi),
+                "{ys}-02/{later}"
+            );
             let i = e(&format!("{ys}~/{later}?"));
-            assert_eq!((i.lower, i.upper, i.approximate, i.uncertain), (Some(ylo), later_hi, true, true));
+            assert_eq!(
+                (i.lower, i.upper, i.approximate, i.uncertain),
+                (Some(ylo), later_hi, true, true)
+            );
             let i = e(&format!("../{ys}"));
             assert_eq!((i.lower, i.upper), (None, Some(yhi)), "../{ys}");
             let i = e(&format!("{ys}/.."));
             assert_eq!((i.lower, i.upper), (Some(ylo), None), "{ys}/..");
             let i = e(&format!("/{ys}"));
             assert_eq!((i.lower, i.upper), (None, Some(yhi)), "/{ys}");
-            assert_eq!(date_bounds("edtf", &format!("{later}/{ys}")), None, "{later}/{ys} runs backwards");
+            assert_eq!(
+                date_bounds("edtf", &format!("{later}/{ys}")),
+                None,
+                "{later}/{ys} runs backwards"
+            );
         }
         // Leap years either side of year 0, and the centuries that are not.
-        for (y, is_leap) in [(-400, true), (-100, false), (-4, true), (-1, false), (0, true), (4, true), (100, false), (400, true)] {
-            assert_eq!(date_bounds("edtf", &format!("{}-02-29", year4(y))).is_some(), is_leap, "{y}");
+        for (y, is_leap) in [
+            (-400, true),
+            (-100, false),
+            (-4, true),
+            (-1, false),
+            (0, true),
+            (4, true),
+            (100, false),
+            (400, true),
+        ] {
+            assert_eq!(
+                date_bounds("edtf", &format!("{}-02-29", year4(y))).is_some(),
+                is_leap,
+                "{y}"
+            );
         }
         // Anchors: year 0 starts on day -719528; 1970-01-01 is day 0.
         assert_eq!(b("0000").0, -719_528);

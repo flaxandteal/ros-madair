@@ -204,13 +204,22 @@ pub fn is_name_like(field: &Field) -> bool {
     if !ros_madair_handlers::text::is_text_datatype(&field.datatype) {
         return false;
     }
-    const WORDS: [&str; 9] = ["name", "names", "alias", "aliases", "title", "aka", "nickname", "epithet", "known"];
-    let said = |text: &str| ros_madair_resolve::text::surface_tokens(text).iter().any(|t| WORDS.contains(&t.as_str()));
+    const WORDS: [&str; 9] = [
+        "name", "names", "alias", "aliases", "title", "aka", "nickname", "epithet", "known",
+    ];
+    let said = |text: &str| {
+        ros_madair_resolve::text::surface_tokens(text)
+            .iter()
+            .any(|t| WORDS.contains(&t.as_str()))
+    };
     said(&field.alias)
         || said(&field.name)
         || field.properties.iter().any(|p| {
             let local = ros_madair_resolve::onto::local_name(p).to_lowercase();
-            local.contains("name") || local.contains("title") || local.contains("label") || local.starts_with("p1_")
+            local.contains("name")
+                || local.contains("title")
+                || local.contains("label")
+                || local.starts_with("p1_")
         })
 }
 
@@ -219,8 +228,16 @@ pub fn is_name_like(field: &Field) -> bool {
 fn search_tokens(name: &str, irish: bool) -> Vec<String> {
     let all = ros_madair_handlers::text::tokenize(name);
     // A leading Irish article is no more a search word than "the" is.
-    let lead = if irish { crate::lang::article_lead(&all, true) } else { 0 };
-    let content: Vec<String> = all[lead..].iter().filter(|t| !ros_madair_resolve::text::is_stop(t)).cloned().collect();
+    let lead = if irish {
+        crate::lang::article_lead(&all, true)
+    } else {
+        0
+    };
+    let content: Vec<String> = all[lead..]
+        .iter()
+        .filter(|t| !ros_madair_resolve::text::is_stop(t))
+        .cloned()
+        .collect();
     let mut kept = if content.is_empty() { all } else { content };
     let mut seen = HashSet::new();
     kept.retain(|t| seen.insert(t.clone()));
@@ -296,7 +313,14 @@ impl Gather<'_> {
 
     /// One probe of the text index. An error (a field no layer indexes) is a
     /// note, not a failure: the other channels still answer.
-    fn probe(&mut self, text: &str, fields: Vec<TextField>, prefix: bool, model: Option<usize>, how: How) -> usize {
+    fn probe(
+        &mut self,
+        text: &str,
+        fields: Vec<TextField>,
+        prefix: bool,
+        model: Option<usize>,
+        how: How,
+    ) -> usize {
         let s = self.s;
         let opts = SearchOptions {
             fields,
@@ -310,7 +334,9 @@ impl Gather<'_> {
                 self.text_used = true;
                 let mut n = 0;
                 for hit in &answer.hits {
-                    let Some(m) = s.model_index(&hit.graph_id) else { continue };
+                    let Some(m) = s.model_index(&hit.graph_id) else {
+                        continue;
+                    };
                     if self.allowed.contains(&m) {
                         if how == How::Text {
                             self.in_text.insert(hit.resource_id.clone());
@@ -341,9 +367,22 @@ fn allowed_models(s: &Session, only: Option<&[usize]>) -> HashSet<usize> {
 }
 
 /// Find the records `names` (alternatives for ONE thing) may mean.
-pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usize) -> Result<Lookup, String> {
+pub fn lookup(
+    s: &Session,
+    names: &[String],
+    only: Option<&[usize]>,
+    limit: usize,
+) -> Result<Lookup, String> {
     let allowed = allowed_models(s, only);
-    let mut g = Gather { s, allowed: &allowed, order: Vec::new(), in_text: HashSet::new(), in_alias: HashSet::new(), notes: Vec::new(), text_used: false };
+    let mut g = Gather {
+        s,
+        allowed: &allowed,
+        order: Vec::new(),
+        in_text: HashSet::new(),
+        in_alias: HashSet::new(),
+        notes: Vec::new(),
+        text_used: false,
+    };
     let indexed = s.reader.has_text_index();
     let partial = !s.reader.text_unindexed().is_empty();
     let irish = s.irish();
@@ -391,10 +430,17 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
         }
         if !indexed || partial {
             // No text index (or not for every layer): the names are scanned.
-            let mut rows = s.reader.resources_named(&tokens, PROBE).map_err(|e| e.to_string())?;
+            let mut rows = s
+                .reader
+                .resources_named(&tokens, PROBE)
+                .map_err(|e| e.to_string())?;
             if tokens.len() > 1 && rows.len() < PROBE {
                 for t in &tokens {
-                    rows.extend(s.reader.resources_named(std::slice::from_ref(t), PROBE).map_err(|e| e.to_string())?);
+                    rows.extend(
+                        s.reader
+                            .resources_named(std::slice::from_ref(t), PROBE)
+                            .map_err(|e| e.to_string())?,
+                    );
                 }
             }
             for (id, graph, _) in rows {
@@ -412,26 +458,45 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
 
     // What the records are called, and which model each is of.
     let entries = s.entries(&g.order)?;
-    g.order.retain(|id| entries.get(id).is_some_and(|e| e.model.is_some_and(|m| allowed.contains(&m))));
+    g.order.retain(|id| {
+        entries
+            .get(id)
+            .is_some_and(|e| e.model.is_some_and(|m| allowed.contains(&m)))
+    });
 
     // Other names of the text hits: the text of their name-like fields, read
     // from their tiles in one go. What the spelling makes of it decides
     // whether the hit is an alias or just text.
-    let named_otherwise = |m: usize| s.models[m].fields.iter().any(|f| is_name_like(f) && s.denied(f).is_none());
+    let named_otherwise = |m: usize| {
+        s.models[m]
+            .fields
+            .iter()
+            .any(|f| is_name_like(f) && s.denied(f).is_none())
+    };
     let read: Vec<String> = g
         .order
         .iter()
-        .filter(|id| (g.in_text.contains(*id) || g.in_alias.contains(*id)) && named_otherwise(entries[*id].model.unwrap()))
+        .filter(|id| {
+            (g.in_text.contains(*id) || g.in_alias.contains(*id))
+                && named_otherwise(entries[*id].model.unwrap())
+        })
         .take(2 * PROBE)
         .cloned()
         .collect();
     let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
     if !read.is_empty() {
-        let tiles = s.reader.resource_tiles_many(&read).map_err(|e| e.to_string())?;
+        let tiles = s
+            .reader
+            .resource_tiles_many(&read)
+            .map_err(|e| e.to_string())?;
         for id in &read {
             let m = entries[id].model.unwrap();
             let mut texts = Vec::new();
-            for f in s.models[m].fields.iter().filter(|f| is_name_like(f) && s.denied(f).is_none()) {
+            for f in s.models[m]
+                .fields
+                .iter()
+                .filter(|f| is_name_like(f) && s.denied(f).is_none())
+            {
                 for t in tiles.get(id).into_iter().flatten() {
                     if let Some(v) = t.data.get(&f.node_id) {
                         strings_in(v, &s.languages, &mut texts);
@@ -463,7 +528,10 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
     let index = Index::build(items, &IndexOptions::default());
     let scores = score(&index, &Guess::any(names.to_vec()), &s.params);
     let by_spelling = ranked(&index, &scores, &|_| true);
-    let guesses: Vec<String> = names.iter().map(|n| search_tokens(n, irish).join(" ")).collect();
+    let guesses: Vec<String> = names
+        .iter()
+        .map(|n| search_tokens(n, irish).join(" "))
+        .collect();
     // Word for word: every token, a leading article aside.
     let keys: Vec<String> = names.iter().map(|n| exact_key(n, irish)).collect();
     let said = |text: &str| {
@@ -471,11 +539,23 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
         !key.is_empty() && keys.contains(&key)
     };
 
-    let words: Vec<String> = guesses.iter().flat_map(|g| g.split(' ').map(String::from)).collect();
+    let words: Vec<String> = guesses
+        .iter()
+        .flat_map(|g| g.split(' ').map(String::from))
+        .collect();
     let mut out: Vec<Found> = Vec::new();
     // Every record gathered, the spelling order first; a record with no
     // spelling evidence at all (a text hit) is not in that ranking.
-    let unranked = Candidate { item: 0, score: 0.0, leaf: 0.0, context: 0.0, via: None, alternative: 0, lexical: 0.0, semantic: 0.0 };
+    let unranked = Candidate {
+        item: 0,
+        score: 0.0,
+        leaf: 0.0,
+        context: 0.0,
+        via: None,
+        alternative: 0,
+        lexical: 0.0,
+        semantic: 0.0,
+    };
     let ranked_items: HashSet<usize> = by_spelling.iter().map(|c| c.item).collect();
     let rest: Vec<Candidate> = (0..index.len())
         .filter(|i| !ranked_items.contains(i))
@@ -490,24 +570,41 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
         let alias_exact = aliases.get(id).into_iter().flatten().any(|a| said(a));
         let describes = entry.description.as_deref().filter(|d| {
             let have = ros_madair_handlers::text::tokenize(d);
-            guesses.iter().any(|g| g.split(' ').all(|w| have.iter().any(|h| h == w)))
+            guesses
+                .iter()
+                .any(|g| g.split(' ').all(|w| have.iter().any(|h| h == w)))
         });
         let strong = c.lexical >= s.params.accept || name_exact || alias_exact;
         let mut also: Vec<String> = Vec::new();
         let (how, matched) = if strong {
             // The spelling bears the name (or an alias) out.
             if !name_exact && (via_alias || alias_exact) {
-                let text = aliases.get(id).into_iter().flatten().find(|a| said(a)).cloned();
-                (How::Alias, text.or_else(|| via.filter(|_| via_alias).map(|l| l.text.clone())))
+                let text = aliases
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .find(|a| said(a))
+                    .cloned();
+                (
+                    How::Alias,
+                    text.or_else(|| via.filter(|_| via_alias).map(|l| l.text.clone())),
+                )
             } else {
                 (How::Name, None)
             }
         } else {
             // No spelling evidence for the whole name: say everything that
             // did find it, the most specific first.
-            let name_tokens = entry.name.as_deref().map(ros_madair_handlers::text::tokenize).unwrap_or_default();
+            let name_tokens = entry
+                .name
+                .as_deref()
+                .map(ros_madair_handlers::text::tokenize)
+                .unwrap_or_default();
             let mut evidence: Vec<How> = Vec::new();
-            if words.iter().any(|w| name_tokens.iter().any(|t| t.starts_with(w.as_str()))) {
+            if words
+                .iter()
+                .any(|w| name_tokens.iter().any(|t| t.starts_with(w.as_str())))
+            {
                 evidence.push(How::NamePart);
             }
             if describes.is_some() {
@@ -517,8 +614,13 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
                 evidence.push(How::Text);
             }
             // Reached by its first letters only, and not close: not a match.
-            let Some(first) = evidence.first().copied() else { continue };
-            also = evidence[1..].iter().map(|h| h.as_str().to_string()).collect();
+            let Some(first) = evidence.first().copied() else {
+                continue;
+            };
+            also = evidence[1..]
+                .iter()
+                .map(|h| h.as_str().to_string())
+                .collect();
             (first, None)
         };
         out.push(Found {
@@ -552,14 +654,22 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
                     continue;
                 }
                 let scope = s.scope(&[(m, f)])?;
-                if scope.index.position(&concept).is_none_or(|i| scope.records[i] == 0) {
+                if scope
+                    .index
+                    .position(&concept)
+                    .is_none_or(|i| scope.records[i] == 0)
+                {
                     continue;
                 }
                 let q = Query {
                     model: s.models[m].graph_id.as_str().into(),
                     r#where: Some(Expr::Concept {
                         path: field.reference.clone(),
-                        op: if scope.rollup { ConceptOp::DescendantOrSelfOf } else { ConceptOp::Is },
+                        op: if scope.rollup {
+                            ConceptOp::DescendantOrSelfOf
+                        } else {
+                            ConceptOp::Is
+                        },
                         value: concept.clone(),
                     }),
                     measures: vec![Measure::CountRecords],
@@ -567,13 +677,25 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
                 };
                 let ids = s
                     .reader
-                    .resolve_page(&q, graph, &linked, &s.registry, &s.expansion, PER_TERM_FIELD + 1, 0)
+                    .resolve_page(
+                        &q,
+                        graph,
+                        &linked,
+                        &s.registry,
+                        &s.expansion,
+                        PER_TERM_FIELD + 1,
+                        0,
+                    )
                     .map_err(|e| e.to_string())?;
                 if ids.len() > PER_TERM_FIELD {
                     term_more += 1;
                 }
                 let names_of = s.entries(&ids)?;
-                let how = if by_vector { How::ConceptVector } else { How::Concept };
+                let how = if by_vector {
+                    How::ConceptVector
+                } else {
+                    How::Concept
+                };
                 let where_ = format!("{}.{}", s.models[m].name, field.reference);
                 for id in ids.iter().take(PER_TERM_FIELD) {
                     match out.iter_mut().find(|x| x.id == *id) {
@@ -631,7 +753,11 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
         if class(f) <= 1 || f.how == How::ConceptVector {
             return 0;
         }
-        1 + f.also.iter().filter(|a| !a.starts_with("concept-vector")).count()
+        1 + f
+            .also
+            .iter()
+            .filter(|a| !a.starts_with("concept-vector"))
+            .count()
     };
     let mut keyed: Vec<(usize, Found)> = out.into_iter().enumerate().collect();
     keyed.sort_by(|(i, a), (j, b)| {
@@ -644,8 +770,10 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
             .then(i.cmp(j))
     });
     // Reached by meaning only: not found by the name, listed apart.
-    let (mut related, mut out): (Vec<Found>, Vec<Found>) =
-        keyed.into_iter().map(|(_, f)| f).partition(|f| f.how == How::ConceptVector);
+    let (mut related, mut out): (Vec<Found>, Vec<Found>) = keyed
+        .into_iter()
+        .map(|(_, f)| f)
+        .partition(|f| f.how == How::ConceptVector);
     related.truncate(limit);
 
     // Unique: exactly one record whose name or alias IS the guess, word for
@@ -684,7 +812,14 @@ pub fn lookup(s: &Session, names: &[String], only: Option<&[usize]>, limit: usiz
     };
     let more = out.len().saturating_sub(limit);
     out.truncate(limit);
-    Ok(Lookup { status, candidates: out, more, related, notes: g.notes, text_used: g.text_used })
+    Ok(Lookup {
+        status,
+        candidates: out,
+        more,
+        related,
+        notes: g.notes,
+        text_used: g.text_used,
+    })
 }
 
 /// A vocabulary term a name was read as: `(concept id, label, by vector)`.
@@ -724,7 +859,9 @@ fn terms_named(s: &Session, names: &[String]) -> Result<Vec<Term>, String> {
             }
             if c.lexical >= s.params.accept {
                 spelt.push((id, label, false));
-            } else if matches!(how, "label-vector" | "note-vector") && c.semantic.max(c.leaf) >= VECTOR_TERM_FLOOR {
+            } else if matches!(how, "label-vector" | "note-vector")
+                && c.semantic.max(c.leaf) >= VECTOR_TERM_FLOOR
+            {
                 meant.push((id, label, true));
             }
         }
@@ -740,13 +877,25 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
     if names.is_empty() {
         return Err("find: \"name\" is empty".into());
     }
-    let limit = req.limit.map(|l| l as usize).unwrap_or(DEFAULT_FOUND).clamp(1, MAX_FOUND);
+    let limit = req
+        .limit
+        .map(|l| l as usize)
+        .unwrap_or(DEFAULT_FOUND)
+        .clamp(1, MAX_FOUND);
     let mut log = Log::default();
     let only: Option<Vec<usize>> = match &req.model {
         None => None,
         Some(slot) => {
-            let picked = resolve_model_with(&s.models, slot, "model", &s.params, &s.expansion, Some(&s.semantic), &mut log)
-                .and_then(|p| s.refuse_excluded(p))?;
+            let picked = resolve_model_with(
+                &s.models,
+                slot,
+                "model",
+                &s.params,
+                &s.expansion,
+                Some(&s.semantic),
+                &mut log,
+            )
+            .and_then(|p| s.refuse_excluded(p))?;
             match picked {
                 Pick::Done(p) => Some(p.models),
                 Pick::Pending => return Ok(crate::tools::choices(s, &log)),
@@ -754,16 +903,35 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
         }
     };
     // With a context record, rank everything gathered before cutting to the limit.
-    let mut found = lookup(s, &names, only.as_deref(), if req.near.is_some() { MAX_FOUND } else { limit })?;
+    let mut found = lookup(
+        s,
+        &names,
+        only.as_deref(),
+        if req.near.is_some() { MAX_FOUND } else { limit },
+    )?;
     // A class filter that found nothing: look once among the models of the
     // nearest broader class (an E5 Event may be the E7 Activity meant), and say so.
-    if let (true, Some(picked), Some(crate::request::Slot::Exact(ros_madair_query::ModelRef::Class(class)))) =
-        (found.candidates.is_empty(), only.as_deref(), req.model.as_ref())
-    {
+    if let (
+        true,
+        Some(picked),
+        Some(crate::request::Slot::Exact(ros_madair_query::ModelRef::Class(class))),
+    ) = (
+        found.candidates.is_empty(),
+        only.as_deref(),
+        req.model.as_ref(),
+    ) {
         let (wider, classes) = crate::fields::broader_models(&s.models, &s.expansion, picked);
-        let wider: Vec<usize> = wider.into_iter().filter(|m| s.denied_model(*m).is_none()).collect();
+        let wider: Vec<usize> = wider
+            .into_iter()
+            .filter(|m| s.denied_model(*m).is_none())
+            .collect();
         if !wider.is_empty() {
-            let again = lookup(s, &names, Some(&wider), if req.near.is_some() { MAX_FOUND } else { limit })?;
+            let again = lookup(
+                s,
+                &names,
+                Some(&wider),
+                if req.near.is_some() { MAX_FOUND } else { limit },
+            )?;
             if !again.candidates.is_empty() {
                 log.notes.push(format!(
                     "model: no record of class '{class}' (or of a class beneath it) was found by that name. These are of the broader {}: a record of it MAY be what you mean, it is not said to be of class '{class}'.",
@@ -784,17 +952,31 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
                 if let Some(m) = entry.get(&id).and_then(|e| e.model) {
                     let (by_alias, _) = crate::tools::links_of(&s.models[m], &tiles);
                     for (alias, ids) in by_alias {
-                        if s.models[m].field(&alias).is_some_and(|f| s.denied(f).is_none()) {
+                        if s.models[m]
+                            .field(&alias)
+                            .is_some_and(|f| s.denied(f).is_none())
+                        {
                             linked.extend(ids);
                         }
                     }
                 }
-                let incoming = s.reader.links_to(std::slice::from_ref(&id), 2_000).map_err(|e| e.to_string())?;
+                let incoming = s
+                    .reader
+                    .links_to(std::slice::from_ref(&id), 2_000)
+                    .map_err(|e| e.to_string())?;
                 linked.extend(incoming.links.into_iter().map(|l| l.src_resource));
                 // A stable move to the front, below any name that is the guess
                 // word for word: a hint orders, it settles nothing.
-                let lead = found.candidates.iter().take_while(|c| c.exact && c.how <= How::Alias).count();
-                let (mut close, far): (Vec<Found>, Vec<Found>) = found.candidates.split_off(lead).into_iter().partition(|c| linked.contains(&c.id));
+                let lead = found
+                    .candidates
+                    .iter()
+                    .take_while(|c| c.exact && c.how <= How::Alias)
+                    .count();
+                let (mut close, far): (Vec<Found>, Vec<Found>) = found
+                    .candidates
+                    .split_off(lead)
+                    .into_iter()
+                    .partition(|c| linked.contains(&c.id));
                 let n = close.len();
                 close.extend(far);
                 found.candidates.extend(close);
@@ -806,7 +988,9 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
                 }));
             }
             Err(why) => {
-                near_note = Some(json!({"ignored": format!("\"near\" is not one readable record ({}): candidates are in their usual order", why["status"].as_str().unwrap_or("unmatched"))}));
+                near_note = Some(
+                    json!({"ignored": format!("\"near\" is not one readable record ({}): candidates are in their usual order", why["status"].as_str().unwrap_or("unmatched"))}),
+                );
             }
         }
         let over = found.candidates.len().saturating_sub(limit);
@@ -814,16 +998,31 @@ pub fn find(s: &Session, req: &FindRequest) -> Result<Value, String> {
         found.more += over;
     }
     let mut out = Map::new();
-    out.insert("name".into(), if names.len() == 1 { json!(names[0]) } else { json!(names) });
+    out.insert(
+        "name".into(),
+        if names.len() == 1 {
+            json!(names[0])
+        } else {
+            json!(names)
+        },
+    );
     out.insert("status".into(), json!(found.status.as_str()));
     if names.len() > 1 {
         // Which of the alternative names the leading exact match was found by.
         let irish = s.irish();
-        let used = found.candidates.first().filter(|c| c.exact && c.how <= How::Alias).and_then(|c| {
-            let stored = if c.how == How::Alias { c.matched.as_deref() } else { c.name.as_deref() };
-            let key = exact_key(stored?, irish);
-            names.iter().find(|n| exact_key(n, irish) == key)
-        });
+        let used = found
+            .candidates
+            .first()
+            .filter(|c| c.exact && c.how <= How::Alias)
+            .and_then(|c| {
+                let stored = if c.how == How::Alias {
+                    c.matched.as_deref()
+                } else {
+                    c.name.as_deref()
+                };
+                let key = exact_key(stored?, irish);
+                names.iter().find(|n| exact_key(n, irish) == key)
+            });
         if let Some(name) = used {
             out.insert("used".into(), json!(name));
         }

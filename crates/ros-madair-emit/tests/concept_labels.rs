@@ -378,7 +378,11 @@ fn tools_json() -> serde_json::Value {
 /// Colours (declared by none; `shade` holds its values) or Tools.
 fn write_tier_corpus(dir: &Path) {
     write_corpus(dir, true);
-    let node = |graph: &str, id: &str, ng: &str, alias: &str, datatype: &str,
+    let node = |graph: &str,
+                id: &str,
+                ng: &str,
+                alias: &str,
+                datatype: &str,
                 config: serde_json::Value| {
         json!({"nodeid": id, "nodegroup_id": ng, "name": alias, "alias": alias,
                "datatype": datatype, "graph_id": graph, "istopnode": false,
@@ -580,7 +584,9 @@ fn of(rows: &[Row], collection: &str, concept: &str, kind: &str) -> Vec<(String,
 }
 
 fn pairs(xs: &[(&str, &str)]) -> Vec<(String, String)> {
-    xs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    xs.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
 }
 
 /// **Which input form delivers what.** The fixture's files hold, per concept,
@@ -616,7 +622,10 @@ fn what_each_input_form_delivers() {
         .unwrap()
         .push(json!({"id": "", "value": "A second note."}));
     std::fs::write(
-        input.join("reference_data").join("collections").join("finishes.json"),
+        input
+            .join("reference_data")
+            .join("collections")
+            .join("finishes.json"),
         serde_json::to_vec_pretty(&finishes).unwrap(),
     )
     .unwrap();
@@ -639,22 +648,36 @@ fn what_each_input_form_delivers() {
     let mut cache = RdmCache::new();
     cache.add_from_skos_collections(&skos);
     // From alizarin 153 a SKOS XML concept's alternative labels and scope note arrive.
-    let gold = cache.lookup_concept(C_MATERIALS, GOLD).expect("concept loaded");
+    let gold = cache
+        .lookup_concept(C_MATERIALS, GOLD)
+        .expect("concept loaded");
     assert_eq!(gold.alt_labels["en"], vec!["aurum".to_string()]);
     assert_eq!(gold.scope_note["en"], "The yellow precious metal.");
-    let metal = cache.lookup_concept(C_MATERIALS, METAL).expect("concept loaded");
-    assert_eq!(metal.alt_labels["en"], vec!["metallic material".to_string()]);
+    let metal = cache
+        .lookup_concept(C_MATERIALS, METAL)
+        .expect("concept loaded");
+    assert_eq!(
+        metal.alt_labels["en"],
+        vec!["metallic material".to_string()]
+    );
     // The Colours fixture states none.
-    let c = cache.lookup_concept(C_COLOURS, GOLD).expect("concept loaded");
+    let c = cache
+        .lookup_concept(C_COLOURS, GOLD)
+        .expect("concept loaded");
     assert!(c.alt_labels.is_empty() && c.scope_note.is_empty());
     // ...and the cache keeps the alternative labels and ONE note per language.
-    let p = cache.lookup_concept(C_FINISHES, POLISHED).expect("concept loaded");
+    let p = cache
+        .lookup_concept(C_FINISHES, POLISHED)
+        .expect("concept loaded");
     assert_eq!(p.scope_note["en"], "Smoothed to a shine.");
     // Collection-level alt labels and scope notes DO arrive (and are not emitted:
     // the file has no kind for them).
     let materials = skos.iter().find(|c| c.id == C_MATERIALS).unwrap();
     assert_eq!(materials.alt_labels["en"][0].value, "Substances");
-    assert_eq!(materials.scope_notes["en"].value, "What a thing is made of.");
+    assert_eq!(
+        materials.scope_notes["en"].value,
+        "What a thing is made of."
+    );
     // A ConceptScheme's label is its dcterms:title, as English; its own
     // skos:prefLabel (here Irish) is not read.
     assert_eq!(
@@ -669,7 +692,10 @@ fn what_each_input_form_delivers() {
     let rows = rows(&out);
 
     // Collections: one row per language that arrived.
-    assert_eq!(of(&rows, C_MATERIALS, C_MATERIALS, "collection"), pairs(&[("en", "Materials")]));
+    assert_eq!(
+        of(&rows, C_MATERIALS, C_MATERIALS, "collection"),
+        pairs(&[("en", "Materials")])
+    );
     assert_eq!(
         of(&rows, C_PRECIOUS, C_PRECIOUS, "collection"),
         pairs(&[("en", "Precious metals"), ("ga", "Miotail lómhara")])
@@ -680,16 +706,28 @@ fn what_each_input_form_delivers() {
     );
     // A SkosCollection's label always has a language (the retired RdmCollection
     // form had a bare `name`, which was written with an empty language).
-    assert_eq!(of(&rows, C_FINISHES, C_FINISHES, "collection"), pairs(&[("en", "Finishes")]));
+    assert_eq!(
+        of(&rows, C_FINISHES, C_FINISHES, "collection"),
+        pairs(&[("en", "Finishes")])
+    );
 
     // Preferred labels: every language, from every form.
-    assert_eq!(of(&rows, C_MATERIALS, METAL, "pref"), pairs(&[("en", "metal"), ("ga", "miotal")]));
-    assert_eq!(of(&rows, C_MATERIALS, GOLD, "pref"), pairs(&[("en", "gold"), ("ga", "ór")]));
+    assert_eq!(
+        of(&rows, C_MATERIALS, METAL, "pref"),
+        pairs(&[("en", "metal"), ("ga", "miotal")])
+    );
+    assert_eq!(
+        of(&rows, C_MATERIALS, GOLD, "pref"),
+        pairs(&[("en", "gold"), ("ga", "ór")])
+    );
     assert_eq!(
         of(&rows, C_COLOURS, RED, "pref"),
         pairs(&[("en", "red"), ("ga", "dearg"), ("ta", "சிவப்பு")])
     );
-    assert_eq!(of(&rows, C_PRECIOUS, GOLD, "pref"), pairs(&[("en", "gold"), ("ga", "ór")]));
+    assert_eq!(
+        of(&rows, C_PRECIOUS, GOLD, "pref"),
+        pairs(&[("en", "gold"), ("ga", "ór")])
+    );
     assert_eq!(
         of(&rows, C_FINISHES, POLISHED, "pref"),
         pairs(&[("en", "polished"), ("ga", "snasta")])
@@ -705,23 +743,54 @@ fn what_each_input_form_delivers() {
         of(&rows, C_FINISHES, POLISHED, "note"),
         pairs(&[("en", "Smoothed to a shine."), ("ga", "Snasta go lonrach.")])
     );
-    assert_eq!(of(&rows, C_FINISHES, GOLD, "alt"), pairs(&[("en", "gilded"), ("en", "gilt")]));
-    assert_eq!(of(&rows, C_FINISHES, GOLD, "note"), pairs(&[("en", "A gold-coloured finish.")]));
-    assert_eq!(of(&rows, C_MATERIALS, GOLD, "alt"), pairs(&[("en", "aurum")]));
-    assert_eq!(of(&rows, C_MATERIALS, GOLD, "note"), pairs(&[("en", "The yellow precious metal.")]));
-    assert_eq!(of(&rows, C_MATERIALS, METAL, "alt"), pairs(&[("en", "metallic material")]));
-    assert_eq!(of(&rows, C_MATERIALS, METAL, "note"), pairs(&[("en", "Any metallic substance.")]));
+    assert_eq!(
+        of(&rows, C_FINISHES, GOLD, "alt"),
+        pairs(&[("en", "gilded"), ("en", "gilt")])
+    );
+    assert_eq!(
+        of(&rows, C_FINISHES, GOLD, "note"),
+        pairs(&[("en", "A gold-coloured finish.")])
+    );
+    assert_eq!(
+        of(&rows, C_MATERIALS, GOLD, "alt"),
+        pairs(&[("en", "aurum")])
+    );
+    assert_eq!(
+        of(&rows, C_MATERIALS, GOLD, "note"),
+        pairs(&[("en", "The yellow precious metal.")])
+    );
+    assert_eq!(
+        of(&rows, C_MATERIALS, METAL, "alt"),
+        pairs(&[("en", "metallic material")])
+    );
+    assert_eq!(
+        of(&rows, C_MATERIALS, METAL, "note"),
+        pairs(&[("en", "Any metallic substance.")])
+    );
     // The same concept reached through the XML Collection carries them too.
-    assert_eq!(of(&rows, C_PRECIOUS, GOLD, "alt"), pairs(&[("en", "aurum")]));
-    assert_eq!(of(&rows, C_PRECIOUS, GOLD, "note"), pairs(&[("en", "The yellow precious metal.")]));
+    assert_eq!(
+        of(&rows, C_PRECIOUS, GOLD, "alt"),
+        pairs(&[("en", "aurum")])
+    );
+    assert_eq!(
+        of(&rows, C_PRECIOUS, GOLD, "note"),
+        pairs(&[("en", "The yellow precious metal.")])
+    );
     assert!(
-        !rows.iter().any(|r| r.collection == C_COLOURS && r.kind != "pref" && r.kind != "collection"),
+        !rows
+            .iter()
+            .any(|r| r.collection == C_COLOURS && r.kind != "pref" && r.kind != "collection"),
         "the Colours fixture states preferred labels only"
     );
     // What does NOT arrive, from any form: hidden labels (XML `metl`, JSON
     // `pollished`) and a second scope note in one language.
-    assert!(!rows.iter().any(|r| r.kind == "hidden"), "no form delivers hidden labels");
-    assert!(!rows.iter().any(|r| r.text == "metl" || r.text == "pollished"));
+    assert!(
+        !rows.iter().any(|r| r.kind == "hidden"),
+        "no form delivers hidden labels"
+    );
+    assert!(!rows
+        .iter()
+        .any(|r| r.text == "metl" || r.text == "pollished"));
     assert!(!rows.iter().any(|r| r.text == "A second note."));
 
     // A concept in several collections has rows under each: membership is a
@@ -731,7 +800,10 @@ fn what_each_input_form_delivers() {
         .filter(|r| r.concept == GOLD)
         .map(|r| r.collection.as_str())
         .collect();
-    assert_eq!(gold_in, BTreeSet::from([C_MATERIALS, C_COLOURS, C_PRECIOUS, C_FINISHES]));
+    assert_eq!(
+        gold_in,
+        BTreeSet::from([C_MATERIALS, C_COLOURS, C_PRECIOUS, C_FINISHES])
+    );
 
     // ...and one CATALOGUE row per collection too (four intervals for one id):
     // the catalogue's de-duplication is per collection. What the readers make
@@ -756,21 +828,44 @@ fn what_each_input_form_delivers() {
             .unwrap_or_else(|| panic!("{coll}/{concept} has a row"))
             .clone()
     };
-    assert_eq!((one(C_MATERIALS, METAL).parent, one(C_MATERIALS, METAL).depth), (None, Some(0)));
+    assert_eq!(
+        (
+            one(C_MATERIALS, METAL).parent,
+            one(C_MATERIALS, METAL).depth
+        ),
+        (None, Some(0))
+    );
     let gold = one(C_MATERIALS, GOLD);
     assert_eq!((gold.parent.as_deref(), gold.depth), (Some(METAL), Some(1)));
-    assert_eq!(gold.value_id.as_deref(), Some(V_GOLD_EN), "what a tile stores");
-    assert_eq!(one(C_COLOURS, GOLD).depth, Some(0), "a top concept in Colours");
+    assert_eq!(
+        gold.value_id.as_deref(),
+        Some(V_GOLD_EN),
+        "what a tile stores"
+    );
+    assert_eq!(
+        one(C_COLOURS, GOLD).depth,
+        Some(0),
+        "a top concept in Colours"
+    );
     assert_eq!(one(C_COLOURS, CRIMSON).parent.as_deref(), Some(RED));
     // Finishes nests satin under polished.
     let satin = one(C_FINISHES, SATIN);
-    assert_eq!((satin.parent.as_deref(), satin.depth), (Some(POLISHED), Some(1)));
+    assert_eq!(
+        (satin.parent.as_deref(), satin.depth),
+        (Some(POLISHED), Some(1))
+    );
     // A concept with no label at all keeps its membership row.
     let bare = one(C_COLOURS, BARE);
-    assert_eq!((bare.kind.as_str(), bare.lang.as_str(), bare.text.as_str()), ("pref", "", ""));
+    assert_eq!(
+        (bare.kind.as_str(), bare.lang.as_str(), bare.text.as_str()),
+        ("pref", "", "")
+    );
     // Collection rows carry no tree.
     let c = one(C_COLOURS, C_COLOURS);
-    assert_eq!((c.kind.as_str(), c.parent, c.depth), ("collection", None, None));
+    assert_eq!(
+        (c.kind.as_str(), c.parent, c.depth),
+        ("collection", None, None)
+    );
 }
 
 #[test]
@@ -783,7 +878,10 @@ fn schema_sort_and_manifest_listing() {
 
     let conn = Connection::open_in_memory().unwrap();
     let mut st = conn
-        .prepare(&format!("DESCRIBE SELECT * FROM read_parquet('{}')", file.display()))
+        .prepare(&format!(
+            "DESCRIBE SELECT * FROM read_parquet('{}')",
+            file.display()
+        ))
         .unwrap();
     let schema: Vec<(String, String)> = st
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -807,16 +905,30 @@ fn schema_sort_and_manifest_listing() {
     // File order: collection, that collection's own label rows, concept, kind
     // (pref, alt, hidden, note), language, text.
     let rows = rows(&out);
-    let rank = |k: &str| ["collection", "pref", "alt", "hidden", "note"].iter().position(|x| *x == k);
+    let rank = |k: &str| {
+        ["collection", "pref", "alt", "hidden", "note"]
+            .iter()
+            .position(|x| *x == k)
+    };
     let key = |r: &Row| {
-        (r.collection.clone(), r.kind != "collection", r.concept.clone(), rank(&r.kind),
-         r.lang.clone(), r.text.clone())
+        (
+            r.collection.clone(),
+            r.kind != "collection",
+            r.concept.clone(),
+            rank(&r.kind),
+            r.lang.clone(),
+            r.text.clone(),
+        )
     };
     let mut sorted = rows.clone();
     sorted.sort_by_key(key);
     assert_eq!(rows, sorted);
     let keys: HashSet<_> = rows.iter().map(key).collect();
-    assert_eq!(keys.len(), rows.len(), "one row per (collection, concept, language, kind, text)");
+    assert_eq!(
+        keys.len(),
+        rows.len(),
+        "one row per (collection, concept, language, kind, text)"
+    );
     assert!(rows.iter().all(|r| rank(&r.kind).is_some()));
 
     // Listed and hashed in the manifest like any artifact; no version bump.
@@ -830,7 +942,10 @@ fn schema_sort_and_manifest_listing() {
         .expect("listed in the manifest");
     let bytes = std::fs::read(&file).unwrap();
     assert_eq!(entry["bytes"], bytes.len() as u64);
-    assert_eq!(entry["sha256"].as_str().unwrap(), format!("{:x}", Sha256::digest(&bytes)));
+    assert_eq!(
+        entry["sha256"].as_str().unwrap(),
+        format!("{:x}", Sha256::digest(&bytes))
+    );
 }
 
 #[test]
@@ -846,14 +961,25 @@ fn deterministic_and_changes_no_other_file() {
         assert_eq!(ha, hb, "same input, same bytes");
         for (name, hash) in &hoff {
             if name != "manifest.json" {
-                assert_eq!(ha.get(name), Some(hash), "{name} must not change with the labels on");
+                assert_eq!(
+                    ha.get(name),
+                    Some(hash),
+                    "{name} must not change with the labels on"
+                );
             }
         }
         let added: Vec<&String> = ha.keys().filter(|k| !hoff.contains_key(*k)).collect();
         assert_eq!(added, vec!["concept_labels.parquet"]);
-        assert_ne!(snapshot_id(&a), snapshot_id(&off), "the manifest lists one more artifact");
+        assert_ne!(
+            snapshot_id(&a),
+            snapshot_id(&off),
+            "the manifest lists one more artifact"
+        );
         if !with_rdm {
-            assert_eq!(ha["concept_catalog.parquet"], CATALOGUE_BEFORE_CONCEPT_LABELS);
+            assert_eq!(
+                ha["concept_catalog.parquet"],
+                CATALOGUE_BEFORE_CONCEPT_LABELS
+            );
         }
     }
 }
@@ -876,12 +1002,22 @@ fn the_off_switch_restores_the_head_from_before_the_file_existed() {
             snapshot_id(&out),
             hash_tree(&out)["concept_catalog.parquet"]
         );
-        assert_eq!(snapshot_id(&out), SNAPSHOT_BEFORE_CONCEPT_LABELS, "switch = {off:?}");
-        assert_eq!(hash_tree(&out)["concept_catalog.parquet"], CATALOGUE_BEFORE_CONCEPT_LABELS);
+        assert_eq!(
+            snapshot_id(&out),
+            SNAPSHOT_BEFORE_CONCEPT_LABELS,
+            "switch = {off:?}"
+        );
+        assert_eq!(
+            hash_tree(&out)["concept_catalog.parquet"],
+            CATALOGUE_BEFORE_CONCEPT_LABELS
+        );
     }
     let on = scratch("off-on");
     emit(&input, &on, None, None);
-    assert!(on.join("concept_labels.parquet").exists(), "written by default");
+    assert!(
+        on.join("concept_labels.parquet").exists(),
+        "written by default"
+    );
     assert_ne!(snapshot_id(&on), SNAPSHOT_BEFORE_CONCEPT_LABELS);
 }
 
@@ -957,7 +1093,9 @@ fn labelled(head: &Path) -> (BTreeSet<(String, String)>, BTreeSet<String>) {
 }
 
 fn pair_set(xs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
-    xs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    xs.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
 }
 
 /// The catalogue as written: `(concept, dfs_enter, dfs_leave, label, value_ids)`.
@@ -979,7 +1117,10 @@ fn catalogue(head: &Path) -> Vec<CatRow> {
             r.get(1)?,
             r.get(2)?,
             r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-            ids.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect(),
+            ids.split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
         ))
     })
     .unwrap()
@@ -1045,12 +1186,18 @@ fn assert_absent(full: &Path, tiered: &Path, tier: &str, tokens: &[&str]) -> BTr
     let mut raw = BTreeSet::new();
     for token in tokens {
         let control = files_containing(full, token);
-        assert!(!control.is_empty(), "control: {token:?} must be in the untiered head");
+        assert!(
+            !control.is_empty(),
+            "control: {token:?} must be in the untiered head"
+        );
         if control.iter().any(|f| !f.ends_with("(decoded)")) {
             raw.insert(token.to_string());
         }
         let hits = files_containing(tiered, token);
-        assert!(hits.is_empty(), "{tier}: {token:?} is in the tiered head: {hits:?}");
+        assert!(
+            hits.is_empty(),
+            "{tier}: {token:?} is in the tiered head: {hits:?}"
+        );
     }
     raw
 }
@@ -1076,7 +1223,11 @@ fn check_against_full(full: &Path, tiered: &Path, name: &str, want: &BTreeSet<(S
         "{name}: a collection's own row exactly when it has a kept concept"
     );
     let cat = catalogue(tiered);
-    assert_eq!(cat.len(), want.len(), "{name}: one catalogue row per kept pair");
+    assert_eq!(
+        cat.len(),
+        want.len(),
+        "{name}: one catalogue row per kept pair"
+    );
     assert_eq!(
         cat.iter().map(|r| r.0.clone()).collect::<BTreeSet<_>>(),
         want.iter().map(|(_, c)| c.clone()).collect(),
@@ -1133,7 +1284,12 @@ fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
     let full = scratch("tierf-full");
     emit(&input, &full, None, None);
     let out = scratch("tierf-out");
-    emit(&input, &out, None, Some(&tier("no-finish", &[NG_SECRET], &[], None)));
+    emit(
+        &input,
+        &out,
+        None,
+        Some(&tier("no-finish", &[NG_SECRET], &[], None)),
+    );
 
     let want = pair_set(&[
         (C_MATERIALS, METAL),
@@ -1153,16 +1309,34 @@ fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
         "no-finish",
         &[
             // Finishes: ids, labels (two languages), alternative labels, scope notes.
-            C_FINISHES, POLISHED, SATIN, "Finishes", "polished", "snasta", "satin",
-            "burnished", "buffed", "semi-matt", "gilded", "Smoothed to a shine",
-            "Snasta go lonrach", "A gold-coloured finish",
+            C_FINISHES,
+            POLISHED,
+            SATIN,
+            "Finishes",
+            "polished",
+            "snasta",
+            "satin",
+            "burnished",
+            "buffed",
+            "semi-matt",
+            "gilded",
+            "Smoothed to a shine",
+            "Snasta go lonrach",
+            "A gold-coloured finish",
             // Tools.
-            C_TOOLS, ADZE, "Toolkit", "adze", "chisel-axe", "Woodworking blade",
+            C_TOOLS,
+            ADZE,
+            "Toolkit",
+            "adze",
+            "chisel-axe",
+            "Woodworking blade",
             // The parts of Colours `shade` does not hold.
             BARE,
             // Precious: silver is in the tier's records, but under a field with
             // a pick-list, so the collection that merely also lists it is gone.
-            C_PRECIOUS, "Precious metals", "Miotail lómhara",
+            C_PRECIOUS,
+            "Precious metals",
+            "Miotail lómhara",
             // Gold's Irish label VALUE ID in Colours: gold stays (Materials), but a
             // value id only a dropped row states does not.
             "c4000000-0000-4000-8000-000000000105",
@@ -1172,7 +1346,10 @@ fn a_field_cut_removes_the_vocabulary_only_that_field_uses() {
     // preferred labels and ids (see `assert_absent` for why not the rest).
     assert_raw_control(&raw, &["polished", "satin", POLISHED, "adze"]);
     // Gold is kept in Materials only, with the value ids Materials states.
-    let gold: Vec<CatRow> = catalogue(&out).into_iter().filter(|r| r.0 == GOLD).collect();
+    let gold: Vec<CatRow> = catalogue(&out)
+        .into_iter()
+        .filter(|r| r.0 == GOLD)
+        .collect();
     assert_eq!(gold.len(), 1);
     assert!(gold[0].4.contains(&V_GOLD_EN.to_string()));
     assert_eq!(catalogue(&full).iter().filter(|r| r.0 == GOLD).count(), 4);
@@ -1200,7 +1377,12 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
     // with a pick-list: neither keeps a row in Colours or Precious, which no
     // field declares. Colours keeps what `shade` (no pick-list) holds.
     let out = scratch("tierm-novessel");
-    emit(&input, &out, None, Some(&tier("no-vessel", &[], &[GRAPH2], None)));
+    emit(
+        &input,
+        &out,
+        None,
+        Some(&tier("no-vessel", &[], &[GRAPH2], None)),
+    );
     let want = pair_set(&[
         (C_MATERIALS, METAL),
         (C_MATERIALS, GOLD),
@@ -1218,18 +1400,38 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
         &out,
         "no-vessel",
         &[
-            C_GLAZES, CELADON, TENMOKU, N_GLAZE, "Glazes", "celadon", "tenmoku", "greenware",
-            "Jade-green stoneware glaze", "Bowl",
-            C_TOOLS, ADZE, "Toolkit", "chisel-axe", "Woodworking blade",
-            C_PRECIOUS, "Precious metals",
+            C_GLAZES,
+            CELADON,
+            TENMOKU,
+            N_GLAZE,
+            "Glazes",
+            "celadon",
+            "tenmoku",
+            "greenware",
+            "Jade-green stoneware glaze",
+            "Bowl",
+            C_TOOLS,
+            ADZE,
+            "Toolkit",
+            "chisel-axe",
+            "Woodworking blade",
+            C_PRECIOUS,
+            "Precious metals",
         ],
     );
     assert_raw_control(&raw, &["celadon", "tenmoku", CELADON, "Bowl"]);
-    assert!(rows(&out).iter().any(|r| r.collection == C_FINISHES && r.kind == "note"));
+    assert!(rows(&out)
+        .iter()
+        .any(|r| r.collection == C_FINISHES && r.kind == "note"));
 
     // Thing excluded: only Glazes is left.
     let out = scratch("tierm-nothing");
-    emit(&input, &out, None, Some(&tier("no-thing", &[], &[GRAPH], None)));
+    emit(
+        &input,
+        &out,
+        None,
+        Some(&tier("no-thing", &[], &[GRAPH], None)),
+    );
     let want = pair_set(&[(C_GLAZES, CELADON), (C_GLAZES, TENMOKU)]);
     check_against_full(&full, &out, "no-thing", &want);
     assert_absent(
@@ -1237,9 +1439,23 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
         &out,
         "no-thing",
         &[
-            C_MATERIALS, C_COLOURS, C_PRECIOUS, C_FINISHES, C_TOOLS, GOLD, V_GOLD_EN, CRIMSON,
-            "Materials", "miotal", "Dathanna", "crimson", "Precious metals", "burnished",
-            "Smoothed to a shine", "Toolkit", "Torc",
+            C_MATERIALS,
+            C_COLOURS,
+            C_PRECIOUS,
+            C_FINISHES,
+            C_TOOLS,
+            GOLD,
+            V_GOLD_EN,
+            CRIMSON,
+            "Materials",
+            "miotal",
+            "Dathanna",
+            "crimson",
+            "Precious metals",
+            "burnished",
+            "Smoothed to a shine",
+            "Toolkit",
+            "Torc",
         ],
     );
 
@@ -1249,7 +1465,12 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
     // Precious (the Ring's silver is held by `material`, which has a pick-list).
     let ring = "c5000000-0000-4000-8000-000000000002";
     let out = scratch("tierm-ring");
-    emit(&input, &out, None, Some(&tier("ring-only", &[], &[], Some(&[ring]))));
+    emit(
+        &input,
+        &out,
+        None,
+        Some(&tier("ring-only", &[], &[], Some(&[ring]))),
+    );
     let want = pair_set(&[
         (C_MATERIALS, METAL),
         (C_MATERIALS, GOLD),
@@ -1266,8 +1487,21 @@ fn a_model_cut_removes_the_vocabulary_only_that_model_uses() {
         &full,
         &out,
         "ring-only",
-        &[C_COLOURS, RED, CRIMSON, BARE, "Dathanna", "crimson", "dearg", C_TOOLS, "Toolkit", "Torc", "Bowl",
-          C_PRECIOUS, "Precious metals"],
+        &[
+            C_COLOURS,
+            RED,
+            CRIMSON,
+            BARE,
+            "Dathanna",
+            "crimson",
+            "dearg",
+            C_TOOLS,
+            "Toolkit",
+            "Torc",
+            "Bowl",
+            C_PRECIOUS,
+            "Precious metals",
+        ],
     );
 }
 
@@ -1325,11 +1559,19 @@ fn untiered_bytes_are_unchanged_and_a_tiered_emit_is_deterministic() {
     assert_eq!(snapshot_id(&full), SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY);
 
     let t = tier("no-finish", &[NG_SECRET], &[], None);
-    let (a, b, off) = (scratch("tierpin-a"), scratch("tierpin-b"), scratch("tierpin-off"));
+    let (a, b, off) = (
+        scratch("tierpin-a"),
+        scratch("tierpin-b"),
+        scratch("tierpin-off"),
+    );
     emit(&input, &a, None, Some(&t));
     emit(&input, &b, None, Some(&t));
     emit(&input, &off, Some("0"), Some(&t));
-    assert_eq!(hash_tree(&a), hash_tree(&b), "same input and tier, same bytes");
+    assert_eq!(
+        hash_tree(&a),
+        hash_tree(&b),
+        "same input and tier, same bytes"
+    );
     assert_eq!(snapshot_id(&a), snapshot_id(&b));
     assert_ne!(
         hash_tree(&a)["concept_catalog.parquet"],
@@ -1425,17 +1667,23 @@ fn emit_err(input: &Path) -> String {
 #[test]
 fn a_collection_with_a_malformed_optional_label_is_refused_by_name() {
     for (key, bad) in [
-        ("altLabels", json!({"en": ["golden"]})),           // the RdmConcept shape
+        ("altLabels", json!({"en": ["golden"]})), // the RdmConcept shape
         ("altLabels", json!({"en": "golden"})),
         ("hiddenLabels", json!({"en": ["gowld"]})),
         ("scopeNotes", json!({"en": "A warm yellow."})),
-        ("scopeNotes", json!({"en": {"id": "x", "value": "A warm yellow."}})),
+        (
+            "scopeNotes",
+            json!({"en": {"id": "x", "value": "A warm yellow."}}),
+        ),
     ] {
         let input = scratch("malformed-in");
         write_corpus(&input, false);
         let mut colours = colours_json();
         colours["concepts"][GOLD][key] = bad.clone();
-        let file = input.join("reference_data").join("collections").join("colours.json");
+        let file = input
+            .join("reference_data")
+            .join("collections")
+            .join("colours.json");
         std::fs::write(&file, serde_json::to_vec_pretty(&colours).unwrap()).unwrap();
 
         // What alizarin does with it: the collection is simply not there.
@@ -1443,13 +1691,22 @@ fn a_collection_with_a_malformed_optional_label_is_refused_by_name() {
             .unwrap()
             .load_collections("http://example.org/")
             .unwrap();
-        assert!(!loaded.iter().any(|c| c.id == C_COLOURS), "{key} = {bad}: alizarin skips it");
+        assert!(
+            !loaded.iter().any(|c| c.id == C_COLOURS),
+            "{key} = {bad}: alizarin skips it"
+        );
 
         let e = emit_err(&input);
         assert!(e.contains("colours.json"), "names the file: {e}");
-        assert!(e.contains(C_COLOURS) && e.contains("\"Colours\""), "names the collection: {e}");
+        assert!(
+            e.contains(C_COLOURS) && e.contains("\"Colours\""),
+            "names the collection: {e}"
+        );
         assert!(e.contains("not a valid SkosCollection"), "{e}");
-        assert!(e.contains("{lang: [{id, value}]}"), "says what shape is read: {e}");
+        assert!(
+            e.contains("{lang: [{id, value}]}"),
+            "says what shape is read: {e}"
+        );
     }
     // The same in a file holding a LIST of collections: the one at fault is named.
     let input = scratch("malformed-list-in");
@@ -1457,7 +1714,10 @@ fn a_collection_with_a_malformed_optional_label_is_refused_by_name() {
     let mut colours = colours_json();
     colours["concepts"][RED]["altLabels"] = json!({"en": ["scarlet"]});
     std::fs::write(
-        input.join("reference_data").join("collections").join("colours.json"),
+        input
+            .join("reference_data")
+            .join("collections")
+            .join("colours.json"),
         serde_json::to_vec_pretty(&json!([finishes_json(), colours])).unwrap(),
     )
     .unwrap();
@@ -1483,8 +1743,14 @@ fn an_rdm_collection_file_is_refused_with_what_to_write_instead() {
         .unwrap();
         let e = emit_err(&input);
         assert!(e.contains("finishes.json"), "{dir}: {e}");
-        assert!(e.contains(C_FINISHES) && e.contains("\"Finishes\""), "{dir}: {e}");
-        assert!(e.contains("RdmCollection JSON form") && e.contains("no longer reads"), "{dir}: {e}");
+        assert!(
+            e.contains(C_FINISHES) && e.contains("\"Finishes\""),
+            "{dir}: {e}"
+        );
+        assert!(
+            e.contains("RdmCollection JSON form") && e.contains("no longer reads"),
+            "{dir}: {e}"
+        );
         assert!(e.contains("SkosCollection JSON"), "{dir}: {e}");
     }
 }
@@ -1503,7 +1769,10 @@ fn an_unreadable_vocabulary_file_is_refused() {
 
     std::fs::write(cdir.join("notes.json"), r#"{"about": "not a collection"}"#).unwrap();
     let e = emit_err(&input);
-    assert!(e.contains("notes.json") && e.contains("not a valid SkosCollection"), "{e}");
+    assert!(
+        e.contains("notes.json") && e.contains("not a valid SkosCollection"),
+        "{e}"
+    );
     std::fs::remove_file(cdir.join("notes.json")).unwrap();
 
     std::fs::write(cdir.join("cut.json"), r#"{"id": "#).unwrap();

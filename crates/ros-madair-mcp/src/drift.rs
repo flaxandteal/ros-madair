@@ -32,18 +32,29 @@ use crate::session::Session;
 
 /// A model's publication id, when it has one.
 pub(crate) fn publication_of(graph: &StaticGraph) -> Option<String> {
-    graph.publication.as_ref()?.get("publicationid")?.as_str().filter(|p| !p.is_empty()).map(String::from)
+    graph
+        .publication
+        .as_ref()?
+        .get("publicationid")?
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .map(String::from)
 }
 
 impl Session {
     /// The publication ids of these models as they are now, for a journal
     /// line (`models_as_made`). A model this server does not have, one with no
     /// publication id, and one the tier withholds are left out.
-    pub(crate) fn models_as_made<'a>(&self, graph_ids: impl IntoIterator<Item = &'a str>) -> BTreeMap<String, String> {
+    pub(crate) fn models_as_made<'a>(
+        &self,
+        graph_ids: impl IntoIterator<Item = &'a str>,
+    ) -> BTreeMap<String, String> {
         graph_ids
             .into_iter()
             .filter_map(|id| {
-                let m = self.model_index(id).filter(|m| self.denied_model(*m).is_none())?;
+                let m = self
+                    .model_index(id)
+                    .filter(|m| self.denied_model(*m).is_none())?;
                 Some((id.to_string(), publication_of(&self.models[m].graph)?))
             })
             .collect()
@@ -53,22 +64,49 @@ impl Session {
     /// models as they are now.
     fn drift_of(&self, change: &SchemaChange) -> Option<Value> {
         let (as_made, host, at, property, mut said) = match change {
-            SchemaChange::Graft(g) => (&g.models_as_made, &g.graph_id, &g.at_node, &g.property, json!({"branch": g.branch})),
-            SchemaChange::Extend(x) => (&x.models_as_made, &x.graph_id, &x.at_node, &x.property, json!({"field": x.alias})),
+            SchemaChange::Graft(g) => (
+                &g.models_as_made,
+                &g.graph_id,
+                &g.at_node,
+                &g.property,
+                json!({"branch": g.branch}),
+            ),
+            SchemaChange::Extend(x) => (
+                &x.models_as_made,
+                &x.graph_id,
+                &x.at_node,
+                &x.property,
+                json!({"field": x.alias}),
+            ),
         };
-        let m = self.model_index(host).filter(|m| self.denied_model(*m).is_none())?;
+        let m = self
+            .model_index(host)
+            .filter(|m| self.denied_model(*m).is_none())?;
         let ontology = &*self.ontology.as_ref()?.ontology;
         // The line's own nodes in the host as it is read now; a line the host
         // does not carry is `schema_not_in_use`'s to report.
         let graph = &self.models[m].graph;
         let nodes: Vec<&StaticNode> = match change {
-            SchemaChange::Graft(g) => graph.nodes_slice().iter().filter(|n| n.sourcebranchpublication_id.as_deref() == Some(g.publication.as_str())).collect(),
-            SchemaChange::Extend(x) => graph.nodes_slice().iter().filter(|n| n.nodeid == x.node_id).collect(),
+            SchemaChange::Graft(g) => graph
+                .nodes_slice()
+                .iter()
+                .filter(|n| n.sourcebranchpublication_id.as_deref() == Some(g.publication.as_str()))
+                .collect(),
+            SchemaChange::Extend(x) => graph
+                .nodes_slice()
+                .iter()
+                .filter(|n| n.nodeid == x.node_id)
+                .collect(),
         };
         let mut broken: Vec<String> = Vec::new();
         // The edge the line hangs by.
         if let Some(parent) = graph.nodes_slice().iter().find(|n| n.nodeid == *at) {
-            let hung = |n: &&&StaticNode| graph.edges_slice().iter().any(|e| e.rangenode_id == n.nodeid && e.domainnode_id == *at);
+            let hung = |n: &&&StaticNode| {
+                graph
+                    .edges_slice()
+                    .iter()
+                    .any(|e| e.rangenode_id == n.nodeid && e.domainnode_id == *at)
+            };
             for n in nodes.iter().filter(hung) {
                 if let Err(why) = ontology.check(&classes_of(parent), property, &classes_of(n)) {
                     broken.push(format!(
@@ -81,12 +119,26 @@ impl Session {
             }
         }
         // What its links point at. A withheld model is neither looked at nor named.
-        for n in nodes.iter().filter(|n| matches!(n.datatype.as_str(), "resource-instance" | "resource-instance-list")) {
+        for n in nodes.iter().filter(|n| {
+            matches!(
+                n.datatype.as_str(),
+                "resource-instance" | "resource-instance-list"
+            )
+        }) {
             let targets = ros_madair_handlers::ontology::link_declared_targets(n);
             for id in targets.iter().filter(|id| self.model_index(id).is_none()) {
-                broken.push(format!("link '{}' points at model {id}, and this server was given no graph for it", alias_or_id(n)));
+                broken.push(format!(
+                    "link '{}' points at model {id}, and this server was given no graph for it",
+                    alias_or_id(n)
+                ));
             }
-            broken.extend(link_class_refusal_of(ontology, self, alias_or_id(n), &classes_of(n), &targets));
+            broken.extend(link_class_refusal_of(
+                ontology,
+                self,
+                alias_or_id(n),
+                &classes_of(n),
+                &targets,
+            ));
         }
         if broken.is_empty() {
             return None;
@@ -94,8 +146,11 @@ impl Session {
         let changed: Vec<&str> = as_made
             .iter()
             .filter_map(|(id, was)| {
-                let i = self.model_index(id).filter(|i| self.denied_model(*i).is_none())?;
-                (publication_of(&self.models[i].graph).as_deref() != Some(was.as_str())).then_some(self.models[i].name.as_str())
+                let i = self
+                    .model_index(id)
+                    .filter(|i| self.denied_model(*i).is_none())?;
+                (publication_of(&self.models[i].graph).as_deref() != Some(was.as_str()))
+                    .then_some(self.models[i].name.as_str())
             })
             .collect();
         said["into"] = json!(self.models[m].name);
@@ -116,9 +171,19 @@ impl Session {
         let mut list: Vec<Value> = Vec::new();
         // One entry per field, with every layer whose journal has the line.
         let mut see = |layer: Value, change: &SchemaChange| {
-            let Some(mut o) = self.drift_of(change) else { return };
-            match list.iter_mut().find(|have| have.as_object().is_some_and(|h| o.as_object().is_some_and(|o| o.iter().all(|(k, v)| h.get(k) == Some(v))))) {
-                Some(have) => have["layers"].as_array_mut().expect("set below").push(layer),
+            let Some(mut o) = self.drift_of(change) else {
+                return;
+            };
+            match list.iter_mut().find(|have| {
+                have.as_object().is_some_and(|h| {
+                    o.as_object()
+                        .is_some_and(|o| o.iter().all(|(k, v)| h.get(k) == Some(v)))
+                })
+            }) {
+                Some(have) => have["layers"]
+                    .as_array_mut()
+                    .expect("set below")
+                    .push(layer),
                 None => {
                     o["layers"] = json!([layer]);
                     list.push(o);
@@ -126,10 +191,16 @@ impl Session {
             }
         };
         for lg in self.layer_grafts() {
-            see(json!(self.layer_label(lg.layer)), &SchemaChange::Graft(lg.graft.clone()));
+            see(
+                json!(self.layer_label(lg.layer)),
+                &SchemaChange::Graft(lg.graft.clone()),
+            );
         }
         for lx in self.layer_extensions() {
-            see(json!(self.layer_label(lx.layer)), &SchemaChange::Extend(lx.extend.clone()));
+            see(
+                json!(self.layer_label(lx.layer)),
+                &SchemaChange::Extend(lx.extend.clone()),
+            );
         }
         if let Some(memory) = &self.memory {
             for change in memory.schema() {

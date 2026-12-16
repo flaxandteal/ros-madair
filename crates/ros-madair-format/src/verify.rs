@@ -18,8 +18,8 @@ use std::path::{Component, Path};
 use sha2::{Digest, Sha256};
 
 use crate::attest::{
-    check_head_bytes, check_head_with, slice_id, verify_slice_bundle, AttestationBundle,
-    SliceSource, HeadCheck, HeadTrust, ManifestStatus, SignerKey, SourceTrust,
+    check_head_bytes, check_head_with, slice_id, verify_slice_bundle, AttestationBundle, HeadCheck,
+    HeadTrust, ManifestStatus, SignerKey, SliceSource, SourceTrust,
 };
 use crate::{hex, ArtifactEntry, DerivedManifest, Manifest};
 
@@ -140,7 +140,10 @@ pub(crate) fn path_stays_inside(rel: &str) -> bool {
 /// Re-hash exactly the files `listed` names under `dir` (in the list's order —
 /// emit sorted them, so the result matches byte-for-byte when untampered), then
 /// refuse any DATA file the list does not name. `Err` is the `Failed` reason.
-pub(crate) fn rehash_listed(dir: &Path, listed: &[ArtifactEntry]) -> Result<Vec<ArtifactEntry>, String> {
+pub(crate) fn rehash_listed(
+    dir: &Path,
+    listed: &[ArtifactEntry],
+) -> Result<Vec<ArtifactEntry>, String> {
     let mut recomputed = Vec::with_capacity(listed.len());
     for a in listed {
         if !path_stays_inside(&a.path) {
@@ -355,10 +358,16 @@ fn judge_slice(
     for layer in &manifest.layers {
         let one_component = Path::new(&layer.dir).components().count() == 1;
         if !path_stays_inside(&layer.dir) || !one_component {
-            return Err(format!("slice layer directory {:?} is not a plain sub-directory", layer.dir));
+            return Err(format!(
+                "slice layer directory {:?} is not a plain sub-directory",
+                layer.dir
+            ));
         }
         if !seen_dirs.insert(layer.dir.as_str()) {
-            return Err(format!("slice layer directory {:?} is listed twice", layer.dir));
+            return Err(format!(
+                "slice layer directory {:?} is listed twice",
+                layer.dir
+            ));
         }
         let layer_dir = dir.join(&layer.dir);
         let rehashed = rehash_listed(&layer_dir, &layer.artifacts)
@@ -414,10 +423,15 @@ fn judge_source(
             return Ok(None);
         };
         if *path != format!("{}/{name}", layer.dir) {
-            return Err(format!("evidence path {path:?} is not {}/{name}", layer.dir));
+            return Err(format!(
+                "evidence path {path:?} is not {}/{name}",
+                layer.dir
+            ));
         }
         if !layer.artifacts.iter().any(|a| a.path == name) {
-            return Err(format!("evidence file {path} is not among the layer's listed files"));
+            return Err(format!(
+                "evidence file {path} is not among the layer's listed files"
+            ));
         }
         fs::read(dir.join(&layer.dir).join(name))
             .map(Some)
@@ -449,7 +463,10 @@ fn judge_source(
                 return Err("the source's manifest is not carried".to_string());
             };
             if recorded == SourceTrust::Verified && attestation_bytes.is_none() {
-                return Err("recorded as verified but the source's attestations are not carried".to_string());
+                return Err(
+                    "recorded as verified but the source's attestations are not carried"
+                        .to_string(),
+                );
             }
             if recorded == SourceTrust::Unsigned && attestation_bytes.is_some() {
                 return Err("recorded as unsigned but source attestations are carried".to_string());
@@ -462,7 +479,9 @@ fn judge_source(
                 (HeadTrust::Verified { .. }, SourceTrust::Verified) => {}
                 (HeadTrust::Unsigned, SourceTrust::Unsigned) => {}
                 (HeadTrust::Failed { reason }, _) => {
-                    return Err(format!("the carried source evidence does not verify — {reason}"))
+                    return Err(format!(
+                        "the carried source evidence does not verify — {reason}"
+                    ))
                 }
                 (got, _) => {
                     return Err(format!(

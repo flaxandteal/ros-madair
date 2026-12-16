@@ -51,7 +51,11 @@ fn load_graphs(dir: &Path) -> HashMap<String, StaticGraph> {
         }
         let raw: Value = serde_json::from_slice(&std::fs::read(&p).unwrap_or_else(|e| die(e)))
             .unwrap_or_else(|e| die(e));
-        let g = raw.get("graph").and_then(|g| g.get(0)).cloned().unwrap_or(raw);
+        let g = raw
+            .get("graph")
+            .and_then(|g| g.get(0))
+            .cloned()
+            .unwrap_or(raw);
         let mut g: StaticGraph = serde_json::from_value(g).unwrap_or_else(|e| die(e));
         g.build_indices();
         out.insert(g.graphid.clone(), g);
@@ -102,8 +106,14 @@ fn main() {
         let Some(path) = &http_log else { return (0, 0) };
         std::thread::sleep(std::time::Duration::from_millis(50));
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        let rows: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-        (rows.len(), rows.iter().filter_map(|r| r["bytes"].as_u64()).sum())
+        let rows: Vec<Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        (
+            rows.len(),
+            rows.iter().filter_map(|r| r["bytes"].as_u64()).sum(),
+        )
     };
     let opened = Instant::now();
     let duck = if args[1].starts_with("http://") || args[1].starts_with("https://") {
@@ -121,7 +131,11 @@ fn main() {
         duck.text_unindexed(),
         duck.text_stats().docs
     );
-    let graph_of = |id: &str| graphs.get(id).unwrap_or_else(|| die(format!("no graph {id}")));
+    let graph_of = |id: &str| {
+        graphs
+            .get(id)
+            .unwrap_or_else(|| die(format!("no graph {id}")))
+    };
     for case in &cases {
         let id = case["id"].as_str().unwrap_or("?");
         let filter: Option<Query> = case
@@ -134,7 +148,9 @@ fn main() {
         let run = || -> usize {
             match case["kind"].as_str() {
                 Some("ids") => {
-                    let q = query.as_ref().unwrap_or_else(|| die("ids case needs `query`"));
+                    let q = query
+                        .as_ref()
+                        .unwrap_or_else(|| die("ids case needs `query`"));
                     let g = graph_of(q.model.as_id().unwrap_or_else(|| die("model by id")));
                     duck.resolve_ids_linked(q, g, &all, &registry)
                         .unwrap_or_else(|e| die(e))

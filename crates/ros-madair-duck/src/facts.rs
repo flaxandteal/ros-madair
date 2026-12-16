@@ -45,7 +45,10 @@ pub(crate) fn in_dir(dir: &Path, manifest: Option<&[u8]>) -> Option<LayerFactFil
         .and_then(|bytes| serde_json::from_slice::<ros_madair_format::Manifest>(bytes).ok())
         .is_some_and(|m| m.artifacts.iter().any(|a| a.path == MEMORY_FACTS_FILE));
     let path = dir.join(MEMORY_FACTS_FILE);
-    (listed && path.is_file()).then(|| LayerFactFiles { store: path.to_string_lossy().into_owned(), dir: dir.to_string_lossy().into_owned() })
+    (listed && path.is_file()).then(|| LayerFactFiles {
+        store: path.to_string_lossy().into_owned(),
+        dir: dir.to_string_lossy().into_owned(),
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -101,7 +104,14 @@ pub struct RetractedFact {
 }
 
 /// The columns of the store added with retraction (2026-12-03).
-const ADDED: [&str; 6] = ["because", "retracted_at", "replaced_by", "graph_id", "was", "seq"];
+const ADDED: [&str; 6] = [
+    "because",
+    "retracted_at",
+    "replaced_by",
+    "graph_id",
+    "was",
+    "seq",
+];
 
 impl DuckReader {
     /// Per layer of the stack (base = 0), whether it carries a
@@ -125,13 +135,23 @@ impl DuckReader {
         Ok(self.layer_fact_rows(layer)?.1)
     }
 
-    fn layer_fact_rows(&self, layer: usize) -> Result<(Vec<LayerFact>, Vec<RetractedFact>), DuckError> {
+    fn layer_fact_rows(
+        &self,
+        layer: usize,
+    ) -> Result<(Vec<LayerFact>, Vec<RetractedFact>), DuckError> {
         let Some(files) = self.fact_files.get(layer).and_then(Option::as_ref) else {
             return Ok((Vec::new(), Vec::new()));
         };
         let has = |pattern: &str| -> bool {
             self.conn
-                .query_row(&format!("SELECT count(*) FROM glob('{}/{pattern}')", sql_lit(&files.dir)), [], |r| r.get::<_, i64>(0))
+                .query_row(
+                    &format!(
+                        "SELECT count(*) FROM glob('{}/{pattern}')",
+                        sql_lit(&files.dir)
+                    ),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
                 .unwrap_or(0)
                 > 0
         };
@@ -162,15 +182,26 @@ impl DuckReader {
         };
         // A store written before retraction lacks the added columns: read as NULL.
         let columns: Vec<String> = {
-            let mut stmt = self.conn.prepare(&format!("SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('{}'))", sql_lit(&files.store)))?;
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('{}'))",
+                sql_lit(&files.store)
+            ))?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             rows.collect::<Result<_, _>>()?
         };
         let added: Vec<String> = ADDED
             .iter()
             .map(|c| {
-                let kind = if matches!(*c, "retracted_at" | "seq") { "BIGINT" } else { "VARCHAR" };
-                if columns.iter().any(|have| have == c) { format!("f.{c}") } else { format!("NULL::{kind}") }
+                let kind = if matches!(*c, "retracted_at" | "seq") {
+                    "BIGINT"
+                } else {
+                    "VARCHAR"
+                };
+                if columns.iter().any(|have| have == c) {
+                    format!("f.{c}")
+                } else {
+                    format!("NULL::{kind}")
+                }
             })
             .collect();
         // A live fact's model is the one its LAYER FILED ITS TILE under (the
@@ -221,11 +252,17 @@ impl DuckReader {
         let excluded_models = self.excluded_models();
         let (mut live, mut retracted) = (Vec::new(), Vec::new());
         // The tiles whose reason is withheld: what they replaced is.
-        let mut hushed: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        let mut hushed: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
         for row in rows {
             let (fact, retracted_at, replaced_by, row_graph, was) = row?;
             let Some(retracted_at) = retracted_at else {
-                if self.excluded_nodegroups.contains(&fact.nodegroup_id) || fact.graph_id.as_ref().is_some_and(|g| excluded_models.contains(g)) {
+                if self.excluded_nodegroups.contains(&fact.nodegroup_id)
+                    || fact
+                        .graph_id
+                        .as_ref()
+                        .is_some_and(|g| excluded_models.contains(g))
+                {
                     continue;
                 }
                 live.push(fact);
@@ -234,7 +271,8 @@ impl DuckReader {
             // The record's model: the row's own word, else the layer's entry
             // table; a retracted row whose model cannot be told is withheld.
             let graph = row_graph.or(fact.graph_id);
-            let withheld = self.excluded_nodegroups.contains(&fact.nodegroup_id) || graph.as_ref().is_none_or(|g| excluded_models.contains(g));
+            let withheld = self.excluded_nodegroups.contains(&fact.nodegroup_id)
+                || graph.as_ref().is_none_or(|g| excluded_models.contains(g));
             if withheld {
                 if let Some(by) = replaced_by {
                     hushed.insert((fact.resource_id, by));

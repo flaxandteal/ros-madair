@@ -127,38 +127,198 @@ fn to(graph: &str) -> Value {
 pub fn graphs() -> Vec<(&'static str, Value)> {
     let l = "resource-instance-list";
     vec![
-        (G_PERSON, model(G_PERSON, "Person", "E21_Person", &[
-            F("epithet", "Also Known As", "string", None, None, json!({})),
-            F("role", "Role", "reference", crm("E55_Type"), crm("P2_has_type"), list(C_ROLES)),
-            F("born", "Born", "edtf", crm("E52_Time-Span"), None, json!({})),
-            F("lives_in", "Lives In", l, crm("E53_Place"), crm("P74_has_current_or_former_residence"), to(G_PLACE)),
-            F("member_of", "Member Of", l, crm("E74_Group"), crm("P107i_is_current_or_former_member_of"), to(G_GROUP)),
-            F("handler", "Handler", l, crm("E21_Person"), None, to(G_INFORMANT)),
-            F("secret_notes", "Secret Notes", "string", None, None, json!({})),
-        ])),
-        (G_PLACE, model(G_PLACE, "Place", "E53_Place", &[
-            F("kind", "Kind", "reference", crm("E55_Type"), crm("P2_has_type"), list(C_PLACE_TYPES)),
-            F("within", "Within", l, crm("E53_Place"), crm("P89_falls_within"), to(G_PLACE)),
-        ])),
-        (G_EVENT, model(G_EVENT, "Event", "E5_Event", &[
-            F("when", "When", "edtf", crm("E52_Time-Span"), crm("P4_has_time-span"), json!({})),
-            F("took_place_at", "Took Place At", l, crm("E53_Place"), crm("P7_took_place_at"), to(G_PLACE)),
-            F("participants", "Participants", l, crm("E21_Person"), crm("P11_had_participant"), to(G_PERSON)),
-            F("kind", "Kind", "reference", crm("E55_Type"), crm("P2_has_type"), list(C_EVENT_TYPES)),
-            F("account", "Account", "string", None, None, json!({})),
-        ])),
-        (G_GROUP, model(G_GROUP, "Group", "E74_Group", &[
-            F("seat", "Seat", l, crm("E53_Place"), crm("P74_has_current_or_former_residence"), to(G_PLACE)),
-            F("founded", "Founded", "edtf", crm("E52_Time-Span"), None, json!({})),
-        ])),
-        (G_RULE, model(G_RULE, "Rule", "E29_Design_or_Procedure", &[
-            F("category", "Category", "reference", crm("E55_Type"), crm("P2_has_type"), list(C_RULE_CATEGORIES)),
-            F("text", "Text", "string", None, None, json!({})),
-        ])),
-        (G_INFORMANT, model(G_INFORMANT, "Informant", "E21_Person", &[
-            F("watches", "Watches", l, crm("E21_Person"), None, to(G_PERSON)),
-            F("cover", "Cover", "string", None, None, json!({})),
-        ])),
+        (
+            G_PERSON,
+            model(
+                G_PERSON,
+                "Person",
+                "E21_Person",
+                &[
+                    F("epithet", "Also Known As", "string", None, None, json!({})),
+                    F(
+                        "role",
+                        "Role",
+                        "reference",
+                        crm("E55_Type"),
+                        crm("P2_has_type"),
+                        list(C_ROLES),
+                    ),
+                    F(
+                        "born",
+                        "Born",
+                        "edtf",
+                        crm("E52_Time-Span"),
+                        None,
+                        json!({}),
+                    ),
+                    F(
+                        "lives_in",
+                        "Lives In",
+                        l,
+                        crm("E53_Place"),
+                        crm("P74_has_current_or_former_residence"),
+                        to(G_PLACE),
+                    ),
+                    F(
+                        "member_of",
+                        "Member Of",
+                        l,
+                        crm("E74_Group"),
+                        crm("P107i_is_current_or_former_member_of"),
+                        to(G_GROUP),
+                    ),
+                    F(
+                        "handler",
+                        "Handler",
+                        l,
+                        crm("E21_Person"),
+                        None,
+                        to(G_INFORMANT),
+                    ),
+                    F(
+                        "secret_notes",
+                        "Secret Notes",
+                        "string",
+                        None,
+                        None,
+                        json!({}),
+                    ),
+                ],
+            ),
+        ),
+        (
+            G_PLACE,
+            model(
+                G_PLACE,
+                "Place",
+                "E53_Place",
+                &[
+                    F(
+                        "kind",
+                        "Kind",
+                        "reference",
+                        crm("E55_Type"),
+                        crm("P2_has_type"),
+                        list(C_PLACE_TYPES),
+                    ),
+                    F(
+                        "within",
+                        "Within",
+                        l,
+                        crm("E53_Place"),
+                        crm("P89_falls_within"),
+                        to(G_PLACE),
+                    ),
+                ],
+            ),
+        ),
+        (
+            G_EVENT,
+            model(
+                G_EVENT,
+                "Event",
+                "E5_Event",
+                &[
+                    F(
+                        "when",
+                        "When",
+                        "edtf",
+                        crm("E52_Time-Span"),
+                        crm("P4_has_time-span"),
+                        json!({}),
+                    ),
+                    F(
+                        "took_place_at",
+                        "Took Place At",
+                        l,
+                        crm("E53_Place"),
+                        crm("P7_took_place_at"),
+                        to(G_PLACE),
+                    ),
+                    F(
+                        "participants",
+                        "Participants",
+                        l,
+                        crm("E21_Person"),
+                        crm("P11_had_participant"),
+                        to(G_PERSON),
+                    ),
+                    F(
+                        "kind",
+                        "Kind",
+                        "reference",
+                        crm("E55_Type"),
+                        crm("P2_has_type"),
+                        list(C_EVENT_TYPES),
+                    ),
+                    F("account", "Account", "string", None, None, json!({})),
+                ],
+            ),
+        ),
+        (
+            G_GROUP,
+            model(
+                G_GROUP,
+                "Group",
+                "E74_Group",
+                &[
+                    F(
+                        "seat",
+                        "Seat",
+                        l,
+                        crm("E53_Place"),
+                        crm("P74_has_current_or_former_residence"),
+                        to(G_PLACE),
+                    ),
+                    F(
+                        "founded",
+                        "Founded",
+                        "edtf",
+                        crm("E52_Time-Span"),
+                        None,
+                        json!({}),
+                    ),
+                ],
+            ),
+        ),
+        (
+            G_RULE,
+            model(
+                G_RULE,
+                "Rule",
+                "E29_Design_or_Procedure",
+                &[
+                    F(
+                        "category",
+                        "Category",
+                        "reference",
+                        crm("E55_Type"),
+                        crm("P2_has_type"),
+                        list(C_RULE_CATEGORIES),
+                    ),
+                    F("text", "Text", "string", None, None, json!({})),
+                ],
+            ),
+        ),
+        (
+            G_INFORMANT,
+            model(
+                G_INFORMANT,
+                "Informant",
+                "E21_Person",
+                &[
+                    F(
+                        "watches",
+                        "Watches",
+                        l,
+                        crm("E21_Person"),
+                        None,
+                        to(G_PERSON),
+                    ),
+                    F("cover", "Cover", "string", None, None, json!({})),
+                ],
+            ),
+        ),
     ]
 }
 
@@ -261,7 +421,17 @@ pub fn resources() -> Vec<(&'static str, Vec<Value>)> {
 /// The whole world: vocabulary, text index over every string field, title cache.
 pub fn full() -> &'static (PathBuf, PathBuf) {
     static HEAD: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
-    HEAD.get_or_init(|| emit_docs_text("world", graphs(), resources(), None, Some(vocabulary()), Some("*"), true))
+    HEAD.get_or_init(|| {
+        emit_docs_text(
+            "world",
+            graphs(),
+            resources(),
+            None,
+            Some(vocabulary()),
+            Some("*"),
+            true,
+        )
+    })
 }
 
 /// The same world as a player's tier: no `Informant` model, no `secret_notes`.
@@ -274,6 +444,14 @@ pub fn player() -> &'static (PathBuf, PathBuf) {
             exclude_nodegroups: HashSet::from([ng(G_PERSON, P_SECRET)]),
             ..Default::default()
         };
-        emit_docs_text("world-player", graphs(), resources(), Some(tier), Some(vocabulary()), Some("*"), true)
+        emit_docs_text(
+            "world-player",
+            graphs(),
+            resources(),
+            Some(tier),
+            Some(vocabulary()),
+            Some("*"),
+            true,
+        )
     })
 }

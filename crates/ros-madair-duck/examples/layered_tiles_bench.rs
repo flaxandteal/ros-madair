@@ -28,8 +28,12 @@ fn die(m: impl std::fmt::Display) -> ! {
 }
 
 fn strings(conn: &Connection, sql: &str) -> Vec<String> {
-    let mut st = conn.prepare(sql).unwrap_or_else(|e| die(format!("{e}\n{sql}")));
-    let rows = st.query_map([], |r| r.get::<_, String>(0)).unwrap_or_else(|e| die(e));
+    let mut st = conn
+        .prepare(sql)
+        .unwrap_or_else(|e| die(format!("{e}\n{sql}")));
+    let rows = st
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap_or_else(|e| die(e));
     rows.map(|r| r.unwrap_or_else(|e| die(e))).collect()
 }
 
@@ -77,14 +81,16 @@ fn main() {
     ))
     .unwrap_or_else(|e| die(e));
     let total: (i64, i64) = conn
-        .query_row("SELECT count(DISTINCT file_name), count(*) FROM rg", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .query_row(
+            "SELECT count(DISTINCT file_name), count(*) FROM rg",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap_or_else(|e| die(e));
     println!("tile files {} | row groups {}", total.0, total.1);
 
-    let reader = DuckReader::open_layers(&[Path::new(base), Path::new(overlay)])
-        .unwrap_or_else(|e| die(e));
+    let reader =
+        DuckReader::open_layers(&[Path::new(base), Path::new(overlay)]).unwrap_or_else(|e| die(e));
     for (label, ids) in [("in overlay", &in_overlay), ("base only", &base_only)] {
         if ids.is_empty() {
             println!("{label}: no sample");
@@ -104,7 +110,11 @@ fn main() {
             })
             .collect();
         times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(",");
+        let list = ids
+            .iter()
+            .map(|i| format!("'{i}'"))
+            .collect::<Vec<_>>()
+            .join(",");
         // Per resource: files / row groups whose key range covers the topmost
         // key only, and any layer's key.
         let cover = |keys: &str| -> (f64, f64) {

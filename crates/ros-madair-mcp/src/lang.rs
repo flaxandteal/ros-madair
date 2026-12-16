@@ -47,7 +47,9 @@ impl HintMode {
             "auto" | "" => Ok(HintMode::Auto),
             "on" | "1" | "true" | "yes" => Ok(HintMode::On),
             "off" | "0" | "false" | "no" => Ok(HintMode::Off),
-            other => Err(format!("--base-form-hint: '{other}' is not one of on, off, auto")),
+            other => Err(format!(
+                "--base-form-hint: '{other}' is not one of on, off, auto"
+            )),
         }
     }
 }
@@ -72,7 +74,10 @@ impl Profile {
     /// Whether any label or sampled string is tagged with `primary` (`ga`
     /// matches `ga` and `ga-IE`).
     pub fn has(&self, primary: &str) -> bool {
-        self.labels.keys().chain(self.strings.keys()).any(|t| primary_of(t) == primary)
+        self.labels
+            .keys()
+            .chain(self.strings.keys())
+            .any(|t| primary_of(t) == primary)
     }
 
     pub fn to_json(&self) -> Value {
@@ -82,7 +87,10 @@ impl Profile {
 
 /// The primary subtag, lowercased: `ga-IE` → `ga`.
 pub fn primary_of(tag: &str) -> String {
-    tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()
+    tag.split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 
 /// Languages for which the hint is NOT given: those where the form of a name
@@ -154,7 +162,11 @@ fn language_name(tag: &str) -> String {
 pub fn instructions(languages: &[String]) -> String {
     let named = match languages {
         [] => "a language".to_string(),
-        list => list.iter().map(|l| language_name(l)).collect::<Vec<_>>().join(" and "),
+        list => list
+            .iter()
+            .map(|l| language_name(l))
+            .collect::<Vec<_>>()
+            .join(" and "),
     };
     let mutating = languages.iter().any(|l| MUTATING.contains(&l.as_str()));
     let (form, example) = if mutating {
@@ -163,7 +175,10 @@ pub fn instructions(languages: &[String]) -> String {
             " ({\"guess\": [\"leabhair\", \"leabhar\"]}, `find` {\"name\": [\"Sheáin Mhóir\", \"Seán Mór\"]}, {\"text\": {\"query\": [\"mbád\", \"bád\"]}})",
         )
     } else {
-        ("nominative singular, standard spelling if you used a dialect form", "")
+        (
+            "nominative singular, standard spelling if you used a dialect form",
+            "",
+        )
     };
     format!(
         "\nNames and text here are in {named}, where a word changes form inside a sentence, and matching is by \
@@ -181,7 +196,8 @@ pub const QUERY_NOTE: &str =
 /// Appended to the description of `scene` \"about\".
 pub const SCENE_NOTE: &str = " Names in dictionary form.";
 /// Added to an answer that matched nothing (or nothing by name).
-pub const UNMATCHED_NOTE: &str = "matching is by spelling: if you gave an inflected or mutated form, send its \
+pub const UNMATCHED_NOTE: &str =
+    "matching is by spelling: if you gave an inflected or mutated form, send its \
 dictionary form as well, as a list [as written, dictionary form].";
 
 // ---------------------------------------------------------------- articles
@@ -289,20 +305,32 @@ fn folded_key(text: &str, irish: bool) -> String {
 /// different readings, not spellings of one name, and stay a choice), and when
 /// exactly one candidate has a text equal to it with accents kept. Returns
 /// that candidate's index.
-pub fn accent_pick<S: AsRef<str>>(names: &[String], candidates: &[Vec<S>], irish: bool) -> Option<usize> {
+pub fn accent_pick<S: AsRef<str>>(
+    names: &[String],
+    candidates: &[Vec<S>],
+    irish: bool,
+) -> Option<usize> {
     for name in names.iter().filter(|n| has_folded_accent(n)) {
         let (folded, accented) = (folded_key(name, irish), accented_key(name, irish));
         if folded.is_empty() {
             continue;
         }
-        let same_name = |texts: &Vec<S>| texts.iter().any(|t| folded_key(t.as_ref(), irish) == folded);
+        let same_name = |texts: &Vec<S>| {
+            texts
+                .iter()
+                .any(|t| folded_key(t.as_ref(), irish) == folded)
+        };
         if !candidates.iter().all(same_name) {
             continue;
         }
         let written: Vec<usize> = candidates
             .iter()
             .enumerate()
-            .filter(|(_, texts)| texts.iter().any(|t| accented_key(t.as_ref(), irish) == accented))
+            .filter(|(_, texts)| {
+                texts
+                    .iter()
+                    .any(|t| accented_key(t.as_ref(), irish) == accented)
+            })
             .map(|(i, _)| i)
             .collect();
         if let [only] = written[..] {
@@ -327,16 +355,31 @@ mod tests {
     #[test]
     fn the_hint_is_for_languages_outside_the_list_with_a_real_share() {
         assert!(hint_languages(&profile(&[("en", 40)], &[("en", 90)])).is_empty());
-        assert!(hint_languages(&Profile::default()).is_empty(), "nothing tagged: no hint");
-        assert_eq!(hint_languages(&profile(&[("ga", 14)], &[("ga", 30)])), vec!["ga"]);
+        assert!(
+            hint_languages(&Profile::default()).is_empty(),
+            "nothing tagged: no hint"
+        );
+        assert_eq!(
+            hint_languages(&profile(&[("ga", 14)], &[("ga", 30)])),
+            vec!["ga"]
+        );
         // A regional tag counts under its primary language.
-        assert_eq!(hint_languages(&profile(&[("ga-IE", 3), ("en-GB", 3)], &[])), vec!["ga"]);
+        assert_eq!(
+            hint_languages(&profile(&[("ga-IE", 3), ("en-GB", 3)], &[])),
+            vec!["ga"]
+        );
         // One stray label in forty is not a head in that language…
         assert!(hint_languages(&profile(&[("en", 39), ("ga", 1)], &[("en", 50)])).is_empty());
         // …but the strings alone can be: labels English, text Irish.
-        assert_eq!(hint_languages(&profile(&[("en", 40)], &[("ga", 20), ("en", 5)])), vec!["ga"]);
+        assert_eq!(
+            hint_languages(&profile(&[("en", 40)], &[("ga", 20), ("en", 5)])),
+            vec!["ga"]
+        );
         // Most used first.
-        assert_eq!(hint_languages(&profile(&[("de", 10), ("ga", 30)], &[])), vec!["ga", "de"]);
+        assert_eq!(
+            hint_languages(&profile(&[("de", 10), ("ga", 30)], &[])),
+            vec!["ga", "de"]
+        );
         assert!(hint_languages(&profile(&[("zh", 10), ("vi", 3), ("th", 2)], &[])).is_empty());
     }
 
@@ -351,9 +394,15 @@ mod tests {
     #[test]
     fn the_instructions_name_the_language_and_mention_mutation_only_where_there_is_one() {
         let ga = instructions(&["ga".into()]);
-        assert!(ga.contains("Irish") && ga.contains("no initial mutation") && ga.contains("[\"leabhair\", \"leabhar\"]"));
+        assert!(
+            ga.contains("Irish")
+                && ga.contains("no initial mutation")
+                && ga.contains("[\"leabhair\", \"leabhar\"]")
+        );
         let de = instructions(&["de".into()]);
-        assert!(de.contains("'de'") && de.contains("nominative singular") && !de.contains("mutation"));
+        assert!(
+            de.contains("'de'") && de.contains("nominative singular") && !de.contains("mutation")
+        );
         assert!(instructions(&[]).contains("a language"));
         // Small: this is paid on every session of such a head.
         assert!(ga.len() < 700, "{} bytes", ga.len());
@@ -366,7 +415,11 @@ mod tests {
     #[test]
     fn irish_articles_lead_only_when_the_language_is_irish() {
         assert_eq!(article_lead(&toks("The Gilded Eel"), false), 1);
-        assert_eq!(article_lead(&toks("An Eascann Órga"), false), 1, "'an' is English too");
+        assert_eq!(
+            article_lead(&toks("An Eascann Órga"), false),
+            1,
+            "'an' is English too"
+        );
         assert_eq!(article_lead(&toks("Na Farantóirí"), false), 0);
         assert_eq!(article_lead(&toks("Na Farantóirí"), true), 1);
         assert_eq!(article_lead(&toks("an t-uisce"), true), 2);
@@ -384,8 +437,14 @@ mod tests {
 
     #[test]
     fn without_article_strips_the_article_and_a_hyphenated_prefix() {
-        assert_eq!(without_article("An Eascann Órga").as_deref(), Some("Eascann Órga"));
-        assert_eq!(without_article("Na Farantóirí").as_deref(), Some("Farantóirí"));
+        assert_eq!(
+            without_article("An Eascann Órga").as_deref(),
+            Some("Eascann Órga")
+        );
+        assert_eq!(
+            without_article("Na Farantóirí").as_deref(),
+            Some("Farantóirí")
+        );
         assert_eq!(without_article("an t-uisce").as_deref(), Some("uisce"));
         assert_eq!(without_article("an tSráid").as_deref(), Some("tSráid"));
         assert_eq!(without_article("Gabha"), None);
@@ -401,18 +460,38 @@ mod tests {
         // Decomposed input is the same name.
         assert_eq!(accent_pick(&["Sea\u{301}n".into()], &both, true), Some(1));
         // Case and a leading article aside.
-        assert_eq!(accent_pick(&["an BÁD".into()], &[vec!["Bad"], vec!["An Bád"]], true), Some(1));
+        assert_eq!(
+            accent_pick(&["an BÁD".into()], &[vec!["Bad"], vec!["An Bád"]], true),
+            Some(1)
+        );
         // Neither, or both, written that way: no choice.
-        assert_eq!(accent_pick(&["Seán".into()], &[vec!["Sean"], vec!["Seàn"]], true), None);
-        assert_eq!(accent_pick(&["Seán".into()], &[vec!["Seán"], vec!["seán"]], true), None);
+        assert_eq!(
+            accent_pick(&["Seán".into()], &[vec!["Sean"], vec!["Seàn"]], true),
+            None
+        );
+        assert_eq!(
+            accent_pick(&["Seán".into()], &[vec!["Seán"], vec!["seán"]], true),
+            None
+        );
         // An alias counts as well as the name.
-        assert_eq!(accent_pick(&["Órla".into()], &[vec!["Orla"], vec!["Nuala", "Órla"]], true), Some(1));
+        assert_eq!(
+            accent_pick(
+                &["Órla".into()],
+                &[vec!["Orla"], vec!["Nuala", "Órla"]],
+                true
+            ),
+            Some(1)
+        );
         assert!(has_folded_accent("Seán") && !has_folded_accent("Sean"));
         // Two alternative names that are two different records: not spellings
         // of one name, so nothing is chosen (found in a blind run: the inn
         // "An Eascann Órga" and a person known as "an Eascann").
         assert_eq!(
-            accent_pick(&["Eascann Órga".into(), "Eascann".into()], &[vec!["An Eascann Órga"], vec!["an Eascann"]], true),
+            accent_pick(
+                &["Eascann Órga".into(), "Eascann".into()],
+                &[vec!["An Eascann Órga"], vec!["an Eascann"]],
+                true
+            ),
             None
         );
     }

@@ -47,12 +47,13 @@ use alizarin_core::graph::StaticGraph;
 use duckdb::Connection;
 use ros_madair_compile::sql_lit;
 use ros_madair_compile::text_search::{
-    check_query_fields, check_search_fields, footer_sql, has_tile_id_sql, read_footers, search_sql, store_stem,
-    text_gaps, text_index_select, SearchSpec, TextCoverage, TextLayer, TEXT_COLS as COLS,
+    check_query_fields, check_search_fields, footer_sql, has_tile_id_sql, read_footers, search_sql,
+    store_stem, text_gaps, text_index_select, SearchSpec, TextCoverage, TextLayer,
+    TEXT_COLS as COLS,
 };
 pub use ros_madair_compile::text_search::{TextFieldGap, TextGap, BM25_B, BM25_K1};
 use ros_madair_format::text::{
-    FieldStats, TextStats, DESCRIPTOR_NODEGROUP, DEFAULT_TEXT_ROW_GROUP_SIZE, KV_FIELDS, KV_STATS,
+    FieldStats, TextStats, DEFAULT_TEXT_ROW_GROUP_SIZE, DESCRIPTOR_NODEGROUP, KV_FIELDS, KV_STATS,
     KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
 };
 use ros_madair_query::{OntologyExpansion, Query, TextField};
@@ -518,7 +519,9 @@ impl DuckReader {
         loop {
             let mut answer = self.search_limited(text, opts, fetch)?;
             let exhausted = answer.hits.len() < fetch;
-            answer.hits.retain(|h| !excluded.contains(h.graph_id.as_str()));
+            answer
+                .hits
+                .retain(|h| !excluded.contains(h.graph_id.as_str()));
             if answer.hits.len() >= opts.limit || exhausted {
                 answer.hits.truncate(opts.limit);
                 return Ok(answer);
@@ -671,7 +674,11 @@ impl DuckReader {
                  GROUP BY node_id ORDER BY node_id",
             )?;
             let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
             })?;
             for row in rows {
                 let (node, docs, len) = row?;
@@ -721,7 +728,11 @@ impl DuckReader {
             sql_lit(&path.display().to_string()),
             sql_lit(TOKENIZER_ID),
             sql_lit(&stats_json),
-            order_tile = if self.text.all_tile_ids { "tile_id, tf" } else { "tf" },
+            order_tile = if self.text.all_tile_ids {
+                "tile_id, tf"
+            } else {
+                "tf"
+            },
         ))?;
         Ok(Some(path))
     }
@@ -781,12 +792,22 @@ mod tests {
         let state = TextState::register(&conn, &layers, &HashSet::new()).unwrap();
         assert!(state.has_index);
         assert!(state.refusal.is_none(), "{:?}", state.refusal);
-        assert_eq!(state.gaps, vec![TextGap { layer: 1, store: "over".into() }]);
+        assert_eq!(
+            state.gaps,
+            vec![TextGap {
+                layer: 1,
+                store: "over".into()
+            }]
+        );
         assert_eq!(state.stats.docs, 100);
 
         // 100 resources carry each term; the overlay hides r7's.
         let hits: i64 = conn
-            .query_row("SELECT count(*) FROM text_index WHERE term = 't00042'", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM text_index WHERE term = 't00042'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(hits, 99);
         let range: i64 = conn
@@ -825,8 +846,14 @@ mod tests {
 
     #[test]
     fn store_stems_are_read_from_file_names() {
-        assert_eq!(store_stem("/a/b/text_abc-1.parquet", "text_").as_deref(), Some("abc-1"));
-        assert_eq!(store_stem("http://h/x/resources_g.parquet", "resources_").as_deref(), Some("g"));
+        assert_eq!(
+            store_stem("/a/b/text_abc-1.parquet", "text_").as_deref(),
+            Some("abc-1")
+        );
+        assert_eq!(
+            store_stem("http://h/x/resources_g.parquet", "resources_").as_deref(),
+            Some("g")
+        );
         assert_eq!(store_stem("tiles_g", "tiles_").as_deref(), Some("g"));
         assert_eq!(store_stem("/a/context_g.parquet", "text_"), None);
         assert_eq!(store_stem("/a/redges_g.parquet", "edges_"), None);

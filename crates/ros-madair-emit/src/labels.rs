@@ -375,7 +375,11 @@ mod tests {
         // Supplying them changes nothing but the hidden rows themselves.
         let _h = Hidden::set(&[("a", "en", "eh")]);
         let with = build_concept_labels(&cache, &catalog, &BTreeMap::new());
-        let without: Vec<LabelRow> = with.iter().filter(|r| r.kind != "hidden").cloned().collect();
+        let without: Vec<LabelRow> = with
+            .iter()
+            .filter(|r| r.kind != "hidden")
+            .cloned()
+            .collect();
         assert_eq!(without, rows);
         assert_eq!(with.len(), rows.len() + 1);
     }
@@ -416,13 +420,22 @@ mod tests {
                 ("note", "en", "First."),
             ]
         );
-        assert_eq!(of("c2", "y"), vec![("pref", "en", "Y"), ("hidden", "en", "why")]);
-        assert!(!rows.iter().any(|r| r.concept_id == "orphan" || r.text == "orfan"));
+        assert_eq!(
+            of("c2", "y"),
+            vec![("pref", "en", "Y"), ("hidden", "en", "why")]
+        );
+        assert!(!rows
+            .iter()
+            .any(|r| r.concept_id == "orphan" || r.text == "orfan"));
         for r in rows.iter().filter(|r| r.kind == "hidden") {
             assert_eq!(r.value_id, None);
             let pref = rows
                 .iter()
-                .find(|p| p.kind == "pref" && p.collection_id == r.collection_id && p.concept_id == r.concept_id)
+                .find(|p| {
+                    p.kind == "pref"
+                        && p.collection_id == r.collection_id
+                        && p.concept_id == r.concept_id
+                })
                 .unwrap();
             assert_eq!((&r.parent_id, r.depth), (&pref.parent_id, pref.depth));
         }
@@ -471,7 +484,11 @@ mod tests {
         const KEPT: &str = "zzkeptmisspelling";
         const DROPPED: &str = "zzdroppedmisspelling";
         const DROPPED_GA: &str = "zzlitriúmícheart";
-        let _h = Hidden::set(&[("x", "en", KEPT), ("y", "en", DROPPED), ("y", "ga", DROPPED_GA)]);
+        let _h = Hidden::set(&[
+            ("x", "en", KEPT),
+            ("y", "en", DROPPED),
+            ("y", "ga", DROPPED_GA),
+        ]);
         let cache = two_collections();
         let (catalog, _) = crate::parquet::build_concept_catalog(&cache);
         let none = BTreeMap::new();
@@ -489,14 +506,29 @@ mod tests {
         write_concept_labels(&rows, &tiered).unwrap();
 
         for token in [KEPT, DROPPED, DROPPED_GA] {
-            assert!(file_contains(&full, token), "control: {token} is in the untiered labels");
+            assert!(
+                file_contains(&full, token),
+                "control: {token} is in the untiered labels"
+            );
         }
-        assert!(file_contains(&tiered, KEPT), "a kept concept keeps its hidden label");
+        assert!(
+            file_contains(&tiered, KEPT),
+            "a kept concept keeps its hidden label"
+        );
         for token in [DROPPED, DROPPED_GA] {
-            assert!(!rows.iter().any(|r| r.text.contains(token)), "{token} is in a tiered row");
-            assert!(!file_contains(&tiered, token), "{token} is in the tiered labels file");
+            assert!(
+                !rows.iter().any(|r| r.text.contains(token)),
+                "{token} is in a tiered row"
+            );
+            assert!(
+                !file_contains(&tiered, token),
+                "{token} is in the tiered labels file"
+            );
             let raw = fs::read(&tiered).unwrap();
-            assert!(!raw.windows(token.len()).any(|w| w == token.as_bytes()), "{token} in raw bytes");
+            assert!(
+                !raw.windows(token.len()).any(|w| w == token.as_bytes()),
+                "{token} in raw bytes"
+            );
         }
         assert!(!rows.iter().any(|r| r.collection_id == "c2"));
     }
@@ -612,18 +644,28 @@ mod tests {
         // A concept with no label still has its membership row.
         let bare = get("c2", "nolabel");
         assert_eq!(bare.len(), 1);
-        assert_eq!((bare[0].kind, bare[0].lang.as_str(), bare[0].text.as_str()), ("pref", "", ""));
+        assert_eq!(
+            (bare[0].kind, bare[0].lang.as_str(), bare[0].text.as_str()),
+            ("pref", "", "")
+        );
 
         // Collection rows lead each collection's block.
         assert_eq!(
             (rows[0].kind, rows[0].lang.as_str(), rows[0].text.as_str()),
             ("collection", "en", "One")
         );
-        assert_eq!((rows[1].kind, rows[1].value_id.as_deref()), ("collection", Some("v-c1-ga")));
+        assert_eq!(
+            (rows[1].kind, rows[1].value_id.as_deref()),
+            ("collection", Some("v-c1-ga"))
+        );
         let c2_rows = get("c2", "c2");
         assert_eq!(c2_rows.len(), 1);
         assert_eq!(
-            (c2_rows[0].lang.as_str(), c2_rows[0].text.as_str(), c2_rows[0].depth),
+            (
+                c2_rows[0].lang.as_str(),
+                c2_rows[0].text.as_str(),
+                c2_rows[0].depth
+            ),
             ("", "c2", None),
             "no label known: the id, no language"
         );

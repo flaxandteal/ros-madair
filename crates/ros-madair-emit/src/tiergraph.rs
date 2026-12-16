@@ -115,7 +115,11 @@ fn retain(obj: &mut Map<String, Value>, key: &str, mut keep: impl FnMut(&Value) 
 fn collections_of(node: &Value) -> impl Iterator<Item = &str> {
     ["rdmCollection", "controlledList"]
         .into_iter()
-        .filter_map(move |k| node.get("config").and_then(|c| c.get(k)).and_then(Value::as_str))
+        .filter_map(move |k| {
+            node.get("config")
+                .and_then(|c| c.get(k))
+                .and_then(Value::as_str)
+        })
         .filter(|id| !id.is_empty())
 }
 
@@ -134,14 +138,19 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
         return Ok(None);
     }
     let mut g = source.clone();
-    let array = |key: &str| source.get(key).and_then(Value::as_array).into_iter().flatten();
+    let array = |key: &str| {
+        source
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
 
     // The applied field cut within this model.
     let excluded = crate::tiercut::descendants_closed(
         &tier.exclude_nodegroups,
-        array("nodegroups").filter_map(|ng| {
-            Some((str_of(ng, "nodegroupid")?, str_of(ng, "parentnodegroup_id")))
-        }),
+        array("nodegroups")
+            .filter_map(|ng| Some((str_of(ng, "nodegroupid")?, str_of(ng, "parentnodegroup_id")))),
     );
     let in_cut = |v: &Value, key: &str| str_of(v, key).is_some_and(|id| excluded.contains(id));
     // A CLOSED link field — every model its `config.graphs` declares is
@@ -172,7 +181,8 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
                 let only_grouping = array("nodes")
                     .filter(|n| str_of(n, "nodegroup_id") == Some(*id))
                     .all(|n| {
-                        let gone = str_of(n, "nodeid").is_some_and(|nid| removed_nodes.contains(nid));
+                        let gone =
+                            str_of(n, "nodeid").is_some_and(|nid| removed_nodes.contains(nid));
                         any_closed |= gone;
                         gone || str_of(n, "datatype") == Some("semantic")
                     });
@@ -222,7 +232,8 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
     retain(&mut g, "nodes", |n| !str_of(n, "nodeid").is_some_and(gone));
     retain(&mut g, "nodegroups", |ng| !in_cut(ng, "nodegroupid"));
     retain(&mut g, "edges", |e| {
-        !str_of(e, "domainnode_id").is_some_and(gone) && !str_of(e, "rangenode_id").is_some_and(gone)
+        !str_of(e, "domainnode_id").is_some_and(gone)
+            && !str_of(e, "rangenode_id").is_some_and(gone)
     });
     retain(&mut g, "cards", |c| !in_cut(c, "nodegroup_id"));
     if let Some(Value::Array(cards)) = g.get_mut("cards") {
@@ -232,7 +243,9 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
                     retain(c, "nodes", |n| !n.as_str().is_some_and(gone));
                 }
                 constraints.retain(|c| {
-                    c.get("nodes").and_then(Value::as_array).is_none_or(|n| !n.is_empty())
+                    c.get("nodes")
+                        .and_then(Value::as_array)
+                        .is_none_or(|n| !n.is_empty())
                 });
             }
         }
@@ -245,13 +258,21 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
     // Link fields and model lists: an excluded model is not named.
     let model_gone = |id: &str| tier.exclude_models.contains(id);
     if let Some(Value::Array(nodes)) = g.get_mut("nodes") {
-        for config in nodes.iter_mut().filter_map(|n| n.get_mut("config")?.as_object_mut()) {
+        for config in nodes
+            .iter_mut()
+            .filter_map(|n| n.get_mut("config")?.as_object_mut())
+        {
             retain(config, "graphs", |entry| {
-                !entry.as_str().or_else(|| str_of(entry, "graphid")).is_some_and(model_gone)
+                !entry
+                    .as_str()
+                    .or_else(|| str_of(entry, "graphid"))
+                    .is_some_and(model_gone)
             });
         }
     }
-    retain(&mut g, "relatable_resource_model_ids", |id| !id.as_str().is_some_and(model_gone));
+    retain(&mut g, "relatable_resource_model_ids", |id| {
+        !id.as_str().is_some_and(model_gone)
+    });
     retain(&mut g, "resource_2_resource_constraints", |c| {
         !names_any(c, tier.exclude_models.iter())
     });
@@ -260,7 +281,9 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
     // function still naming something removed goes whole.
     if let Some(Value::Array(functions)) = g.get_mut("functions_x_graphs") {
         for types in functions.iter_mut().filter_map(|f| {
-            f.get_mut("config")?.get_mut("descriptor_types")?.as_object_mut()
+            f.get_mut("config")?
+                .get_mut("descriptor_types")?
+                .as_object_mut()
         }) {
             types.retain(|_, cfg| {
                 !crate::tiercut::descriptor_type_draws_on(cfg, &excluded, &|name| {
@@ -281,11 +304,21 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
     }
 
     // --- checks ---
-    let nodes = || g.get("nodes").and_then(Value::as_array).into_iter().flatten();
+    let nodes = || {
+        g.get("nodes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
     // Every remaining node hangs from the root.
     if let Some(root) = g.get("root").and_then(|r| str_of(r, "nodeid")) {
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-        for e in g.get("edges").and_then(Value::as_array).into_iter().flatten() {
+        for e in g
+            .get("edges")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             if let (Some(d), Some(r)) = (str_of(e, "domainnode_id"), str_of(e, "rangenode_id")) {
                 children.entry(d).or_default().push(r);
             }
@@ -299,7 +332,9 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
                 }
             }
         }
-        if let Some(orphan) = nodes().find(|n| !str_of(n, "nodeid").is_some_and(|id| seen.contains(id))) {
+        if let Some(orphan) =
+            nodes().find(|n| !str_of(n, "nodeid").is_some_and(|id| seen.contains(id)))
+        {
             return Err(format!(
                 "tier_graph: graph {graph_id}: node {} (nodegroup {}) hangs below a node the tier \
                  removes, but its nodegroup is not below an excluded nodegroup; exclude that \
@@ -329,7 +364,10 @@ fn cut_one(graph: &Value, tier: &TierFilter) -> Result<Option<Value>, EmitError>
             ("collection", &removed_collections),
             ("excluded model", &tier.exclude_models),
         ] {
-            for id in ids.iter().filter(|id| !id.is_empty() && text.contains(id.as_str())) {
+            for id in ids
+                .iter()
+                .filter(|id| !id.is_empty() && text.contains(id.as_str()))
+            {
                 residue.push(format!("{what} {id} under \"{key}\""));
             }
         }
@@ -392,7 +430,9 @@ mod tests {
     #[test]
     fn an_excluded_model_has_no_graph_bare_or_wrapped() {
         assert!(tier_graph(&graph(), &tier(&[], &["g"])).unwrap().is_none());
-        assert!(tier_graph(&json!({"graph": [graph()]}), &tier(&[], &["g"])).unwrap().is_none());
+        assert!(tier_graph(&json!({"graph": [graph()]}), &tier(&[], &["g"]))
+            .unwrap()
+            .is_none());
         let both = json!({"graph": [graph(), {"graphid": "h", "nodes": []}]});
         let cut = tier_graph(&both, &tier(&[], &["g"])).unwrap().unwrap();
         assert_eq!(cut["graph"].as_array().unwrap().len(), 1);
@@ -401,9 +441,16 @@ mod tests {
 
     #[test]
     fn a_nodegroup_goes_with_everything_below_it_and_the_rest_is_untouched() {
-        let cut = tier_graph(&graph(), &tier(&["ng-s"], &[])).unwrap().unwrap();
+        let cut = tier_graph(&graph(), &tier(&["ng-s"], &[]))
+            .unwrap()
+            .unwrap();
         let ids = |key: &str, id: &str| -> Vec<String> {
-            cut[key].as_array().unwrap().iter().map(|v| v[id].as_str().unwrap().to_string()).collect()
+            cut[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v[id].as_str().unwrap().to_string())
+                .collect()
         };
         assert_eq!(ids("nodes", "nodeid"), ["root", "ng-a", "node-a1"]);
         assert_eq!(ids("nodegroups", "nodegroupid"), ["ng-a"]);
@@ -412,19 +459,31 @@ mod tests {
         // A collection a kept node also declares stays declared by it.
         assert_eq!(cut["nodes"][2]["config"]["rdmCollection"], "c-shared");
         // Untiered-equivalent: nothing excluded, nothing changed.
-        assert_eq!(tier_graph(&graph(), &tier(&["zz"], &["other"])).unwrap().unwrap(), graph());
+        assert_eq!(
+            tier_graph(&graph(), &tier(&["zz"], &["other"]))
+                .unwrap()
+                .unwrap(),
+            graph()
+        );
     }
 
     #[test]
     fn a_removed_id_left_in_an_unknown_key_is_refused() {
         let mut g = graph();
         g["mystery"] = json!({"points_at": "node-s2"});
-        let err = tier_graph(&g, &tier(&["ng-s"], &[])).unwrap_err().to_string();
-        assert!(err.contains("node node-s2") && err.contains("mystery"), "{err}");
+        let err = tier_graph(&g, &tier(&["ng-s"], &[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("node node-s2") && err.contains("mystery"),
+            "{err}"
+        );
         // …and so is a collection only removed nodes declared.
         let mut g = graph();
         g["mystery"] = json!(["c-secret"]);
-        let err = tier_graph(&g, &tier(&["ng-s"], &[])).unwrap_err().to_string();
+        let err = tier_graph(&g, &tier(&["ng-s"], &[]))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("collection c-secret"), "{err}");
         let mut g = graph();
         g["mystery"] = json!(["c-shared"]);
@@ -436,7 +495,12 @@ mod tests {
         let mut g = graph();
         // `k` hangs below `s` in the node tree but claims no parent nodegroup.
         g["nodegroups"][2]["parentnodegroup_id"] = Value::Null;
-        let err = tier_graph(&g, &tier(&["ng-s"], &[])).unwrap_err().to_string();
-        assert!(err.contains("node ng-k") && err.contains("exclude that nodegroup"), "{err}");
+        let err = tier_graph(&g, &tier(&["ng-s"], &[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("node ng-k") && err.contains("exclude that nodegroup"),
+            "{err}"
+        );
     }
 }

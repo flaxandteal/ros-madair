@@ -181,8 +181,12 @@ const TEXT_UNCUT: &str = "_rm_text_uncut";
 
 /// Whether a (temp) table of this name is on the connection.
 fn table_exists(conn: &Connection, name: &str) -> bool {
-    conn.query_row("SELECT count(*) > 0 FROM duckdb_tables() WHERE table_name = ?", [name], |r| r.get(0))
-        .unwrap_or(false)
+    conn.query_row(
+        "SELECT count(*) > 0 FROM duckdb_tables() WHERE table_name = ?",
+        [name],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// Whether `file` (a path or URL) is the store `<prefix><graph id>.parquet` —
@@ -220,8 +224,10 @@ impl FilingCut {
         key: &str,
         read: &dyn Fn(&[String]) -> String,
     ) -> Option<String> {
-        let (named, other): (Vec<String>, Vec<String>) =
-            files.iter().cloned().partition(|f| filed_under(f, prefix, &self.models));
+        let (named, other): (Vec<String>, Vec<String>) = files
+            .iter()
+            .cloned()
+            .partition(|f| filed_under(f, prefix, &self.models));
         let residual = format!("{LAYER_CUT}{rank}");
         let has_residual = table_exists(conn, &residual);
         if named.is_empty() && !has_residual {
@@ -258,14 +264,23 @@ impl FilingCut {
     /// Record, for layer `rank`, the split records it files under an excluded
     /// model in the entry files NOT named for one (`other`, as a table
     /// source): the layer's other stores are then read without their rows.
-    pub(crate) fn register_residual(&self, conn: &Connection, rank: usize, other: &str) -> Result<(), DuckError> {
+    pub(crate) fn register_residual(
+        &self,
+        conn: &Connection,
+        rank: usize,
+        other: &str,
+    ) -> Result<(), DuckError> {
         conn.execute_batch(&format!(
             "CREATE OR REPLACE TEMP TABLE {LAYER_CUT}{rank} AS \
              SELECT DISTINCT resource_id FROM {other} WHERE graph_id IN ({}) \
              AND resource_id IN (SELECT resource_id FROM {SPLIT});",
             self.list
         ))?;
-        let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {LAYER_CUT}{rank}"), [], |r| r.get(0))?;
+        let n: i64 = conn.query_row(
+            &format!("SELECT count(*) FROM {LAYER_CUT}{rank}"),
+            [],
+            |r| r.get(0),
+        )?;
         if n == 0 {
             conn.execute_batch(&format!("DROP TABLE {LAYER_CUT}{rank};"))?;
         }
@@ -301,7 +316,10 @@ impl FilingCut {
 /// after [`register_tier`]. `None` when the stack has no split record — every
 /// stack whose layers agree on each record's model — and then nothing about
 /// the stack's sources changes.
-pub(crate) fn register_split(conn: &Connection, entries: &[(usize, String)]) -> Result<Option<FilingCut>, DuckError> {
+pub(crate) fn register_split(
+    conn: &Connection,
+    entries: &[(usize, String)],
+) -> Result<Option<FilingCut>, DuckError> {
     let Some(list) = registered_sql_list(conn, "model") else {
         return Ok(None);
     };
@@ -317,7 +335,9 @@ pub(crate) fn register_split(conn: &Connection, entries: &[(usize, String)]) -> 
         "CREATE OR REPLACE TEMP TABLE {CUT_TARGETS} AS \
          SELECT DISTINCT resource_id FROM ({all}) WHERE graph_id IN ({list});"
     ))?;
-    let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {CUT_TARGETS}"), [], |r| r.get(0))?;
+    let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {CUT_TARGETS}"), [], |r| {
+        r.get(0)
+    })?;
     if n == 0 {
         conn.execute_batch(&format!("DROP TABLE {CUT_TARGETS};"))?;
         return Ok(None);
@@ -333,7 +353,10 @@ pub(crate) fn register_split(conn: &Connection, entries: &[(usize, String)]) -> 
         conn.execute_batch(&format!("DROP TABLE {SPLIT};"))?;
         return Ok(None);
     }
-    Ok(Some(FilingCut { models: registered(conn, "model"), list }))
+    Ok(Some(FilingCut {
+        models: registered(conn, "model"),
+        list,
+    }))
 }
 
 /// Apply the stack's link cut (module docs, "Links into an excluded model"):
@@ -408,26 +431,35 @@ impl std::fmt::Display for TierGap {
 pub(crate) fn tier_gaps(layers: &[(String, Option<&ros_madair_format::Manifest>)]) -> Vec<TierGap> {
     let declared = |m: Option<&ros_madair_format::Manifest>| -> (HashSet<String>, HashSet<String>) {
         match m.and_then(|m| m.tier.as_ref()) {
-            Some(t) => (t.exclude_models.iter().cloned().collect(), t.exclude_nodegroups.iter().cloned().collect()),
+            Some(t) => (
+                t.exclude_models.iter().cloned().collect(),
+                t.exclude_nodegroups.iter().cloned().collect(),
+            ),
             None => Default::default(),
         }
     };
     let mut out = Vec::new();
     for (rank, (label, manifest)) in layers.iter().enumerate() {
-        let remembered = manifest
-            .is_some_and(|m| m.artifacts.iter().any(|a| a.path == ros_madair_format::MEMORY_FACTS_FILE));
+        let remembered = manifest.is_some_and(|m| {
+            m.artifacts
+                .iter()
+                .any(|a| a.path == ros_madair_format::MEMORY_FACTS_FILE)
+        });
         if !remembered {
             continue;
         }
         let (own_models, own_groups) = declared(*manifest);
-        let (mut models, mut nodegroups, mut declared_by) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
+        let (mut models, mut nodegroups, mut declared_by) =
+            (BTreeSet::new(), BTreeSet::new(), Vec::new());
         for (other, (other_label, other_manifest)) in layers.iter().enumerate() {
             if other == rank {
                 continue;
             }
             let (m, g) = declared(*other_manifest);
-            let (m, g): (Vec<_>, Vec<_>) =
-                (m.difference(&own_models).cloned().collect(), g.difference(&own_groups).cloned().collect());
+            let (m, g): (Vec<_>, Vec<_>) = (
+                m.difference(&own_models).cloned().collect(),
+                g.difference(&own_groups).cloned().collect(),
+            );
             if !m.is_empty() || !g.is_empty() {
                 declared_by.push(format!("layer {other_label}"));
                 models.extend(m);
@@ -449,7 +481,10 @@ pub(crate) fn tier_gaps(layers: &[(String, Option<&ros_madair_format::Manifest>)
 
 /// The policy's word on `gaps`: a refusal naming the first when it does not
 /// accept one.
-pub(crate) fn admit_tier_gaps(policy: &ros_madair_format::attest::TrustPolicy, gaps: &[TierGap]) -> Result<(), DuckError> {
+pub(crate) fn admit_tier_gaps(
+    policy: &ros_madair_format::attest::TrustPolicy,
+    gaps: &[TierGap],
+) -> Result<(), DuckError> {
     match gaps.first() {
         Some(gap) if !policy.allow_untiered_memory => Err(DuckError::Compile(format!(
             "{gap} — the trust policy refuses a remembered layer that does not declare the stack's tier"
@@ -523,7 +558,10 @@ pub(crate) fn registered(conn: &Connection, kind: &str) -> HashSet<String> {
 pub(crate) fn registered_sql_list(conn: &Connection, kind: &str) -> Option<String> {
     let ids: BTreeSet<String> = registered(conn, kind).into_iter().collect();
     (!ids.is_empty()).then(|| {
-        ids.iter().map(|id| format!("'{}'", sql_lit(id))).collect::<Vec<_>>().join(", ")
+        ids.iter()
+            .map(|id| format!("'{}'", sql_lit(id)))
+            .collect::<Vec<_>>()
+            .join(", ")
     })
 }
 
@@ -566,8 +604,10 @@ pub(crate) fn tile_ranks(conn: &Connection) -> Vec<usize> {
     let Ok(names) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
         return Vec::new();
     };
-    let mut ranks: Vec<usize> =
-        names.flatten().filter_map(|n| n[LAYER_TILES.len()..].parse().ok()).collect();
+    let mut ranks: Vec<usize> = names
+        .flatten()
+        .filter_map(|n| n[LAYER_TILES.len()..].parse().ok())
+        .collect();
     ranks.sort_unstable();
     ranks
 }
@@ -599,14 +639,22 @@ impl DuckReader {
         if !self.link_cut {
             return Ok(out);
         }
-        let mut ids: Vec<&str> = ids.iter().copied().filter(|i| i.len() <= MAX_TARGET_ID).collect();
+        let mut ids: Vec<&str> = ids
+            .iter()
+            .copied()
+            .filter(|i| i.len() <= MAX_TARGET_ID)
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         for chunk in ids.chunks(500) {
-            let list = chunk.iter().map(|i| format!("'{}'", sql_lit(i))).collect::<Vec<_>>().join(", ");
-            let mut stmt = self
-                .conn
-                .prepare(&format!("SELECT resource_id FROM {CUT_TARGETS} WHERE resource_id IN ({list})"))?;
+            let list = chunk
+                .iter()
+                .map(|i| format!("'{}'", sql_lit(i)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT resource_id FROM {CUT_TARGETS} WHERE resource_id IN ({list})"
+            ))?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             for row in rows {
                 out.insert(row?);
@@ -633,14 +681,19 @@ impl DuckReader {
         if !table_exists(&self.conn, SPLIT) {
             return Ok(0);
         }
-        let n: i64 = self.conn.query_row(&format!("SELECT count(*) FROM {SPLIT}"), [], |r| r.get(0))?;
+        let n: i64 = self
+            .conn
+            .query_row(&format!("SELECT count(*) FROM {SPLIT}"), [], |r| r.get(0))?;
         Ok(n.max(0) as u64)
     }
 
     /// The link cut over one record's tiles as read from the stack: the values
     /// naming a cut target go, with their cache entries, and so does a tile
     /// left with no value (unless a remaining tile is its child).
-    pub(crate) fn cut_tile_links(&self, tiles: &mut Vec<alizarin_core::StaticTile>) -> Result<(), DuckError> {
+    pub(crate) fn cut_tile_links(
+        &self,
+        tiles: &mut Vec<alizarin_core::StaticTile>,
+    ) -> Result<(), DuckError> {
         use ros_madair_handlers::linkcut::{self, LinkValueCut, CACHE_KEY};
         if !self.link_cut || tiles.is_empty() {
             return Ok(());
@@ -688,7 +741,10 @@ impl DuckReader {
     }
 
     /// A `render_summary` without the titles of cut targets.
-    pub(crate) fn cut_render_summary(&self, summary: Option<String>) -> Result<Option<String>, DuckError> {
+    pub(crate) fn cut_render_summary(
+        &self,
+        summary: Option<String>,
+    ) -> Result<Option<String>, DuckError> {
         let Some(text) = summary else {
             return Ok(None);
         };
@@ -708,7 +764,10 @@ impl DuckReader {
         if cut.is_empty() {
             return Ok(Some(text));
         }
-        Ok(ros_madair_handlers::linkcut::cut_render_summary(&text, &|id| cut.contains(id)))
+        Ok(ros_madair_handlers::linkcut::cut_render_summary(
+            &text,
+            &|id| cut.contains(id),
+        ))
     }
 
     /// The remembered layers of the stack that do not declare every exclusion
@@ -810,7 +869,11 @@ impl DuckReader {
     /// as before. Empty = no layer has the resource. Refuses a resource of an
     /// excluded model.
     pub(crate) fn tile_locator(&self, uuid: &str) -> Result<Vec<u64>, DuckError> {
-        let from = if self.is_layered() { RESOURCES_ALL } else { "resources" };
+        let from = if self.is_layered() {
+            RESOURCES_ALL
+        } else {
+            "resources"
+        };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT DISTINCT cluster_key, graph_id FROM {from} WHERE resource_id = ?"
         ))?;
@@ -853,8 +916,12 @@ impl DuckReader {
             return Ok(None);
         }
         let excluded = self.excluded_models();
-        let mut stmt = self.conn.prepare("SELECT graph_id, count(*) FROM resources GROUP BY graph_id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT graph_id, count(*) FROM resources GROUP BY graph_id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
+        })?;
         let mut out = HashMap::new();
         for row in rows {
             let (graph, n) = row?;
@@ -875,7 +942,9 @@ impl DuckReader {
     /// table or no entry table. Reads the edge key columns in full: for an
     /// overview, not for a hot path.
     #[allow(clippy::type_complexity)]
-    pub fn composed_link_counts(&self) -> Result<Option<Vec<(String, Option<String>, u64)>>, DuckError> {
+    pub fn composed_link_counts(
+        &self,
+    ) -> Result<Option<Vec<(String, Option<String>, u64)>>, DuckError> {
         if !self.has_edges || !self.has_resources {
             return Ok(None);
         }
@@ -886,7 +955,11 @@ impl DuckReader {
              GROUP BY e.src_node, r.graph_id ORDER BY e.src_node, r.graph_id",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })?;
         let mut out: Vec<(String, Option<String>, u64)> = Vec::new();
         for row in rows {
@@ -908,7 +981,11 @@ impl DuckReader {
     /// `None` when there is no ordered store. Scans the nodegroup's tile rows:
     /// for an overview, not for a hot path. The caller checks the tier (a
     /// field of an excluded nodegroup or model must not be asked about).
-    pub fn composed_date_values(&self, nodegroup_id: &str, node_id: &str) -> Result<Option<(u64, u64)>, DuckError> {
+    pub fn composed_date_values(
+        &self,
+        nodegroup_id: &str,
+        node_id: &str,
+    ) -> Result<Option<(u64, u64)>, DuckError> {
         if !self.has_ordered {
             return Ok(None);
         }
@@ -922,7 +999,10 @@ impl DuckReader {
             |r| r.get(0),
         )?;
         let indexed: i64 = self.conn.query_row(
-            &format!("SELECT count(*) FROM ordered_index WHERE node_id = '{}'", sql_lit(node_id)),
+            &format!(
+                "SELECT count(*) FROM ordered_index WHERE node_id = '{}'",
+                sql_lit(node_id)
+            ),
             [],
             |r| r.get(0),
         )?;
@@ -966,7 +1046,11 @@ impl DuckReader {
                              FROM {LAYER_TILES}{rank}"
                         )
                     };
-                    let uppers = upper.iter().map(keys).collect::<Vec<_>>().join(" UNION ALL ");
+                    let uppers = upper
+                        .iter()
+                        .map(keys)
+                        .collect::<Vec<_>>()
+                        .join(" UNION ALL ");
                     // The lowest layer (typically the large base) is only probed
                     // with the keys the layers above it hold.
                     format!(
@@ -992,7 +1076,11 @@ impl DuckReader {
              FROM {MULTI_WRITER_TABLE} ORDER BY nodegroup_id"
         ))?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?;
         let mut out = Vec::new();
         for row in rows {

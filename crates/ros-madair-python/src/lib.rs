@@ -121,7 +121,9 @@ use pyo3::prelude::*;
 
 use alizarin_core::extension_type_registry::ExtensionTypeRegistry;
 use alizarin_core::graph::StaticGraph;
-use ros_madair_duck::{DuckReader, HeadTrust, ManifestStatus, SignerKey, SpatialSource, TrustPolicy};
+use ros_madair_duck::{
+    DuckReader, HeadTrust, ManifestStatus, SignerKey, SpatialSource, TrustPolicy,
+};
 use ros_madair_handlers::HandlerDecl;
 use ros_madair_query::Query;
 
@@ -215,10 +217,14 @@ fn layer_dirs(layers: &Bound<'_, PyAny>) -> PyResult<Vec<PathBuf>> {
         return Ok(vec![one]);
     }
     let dirs: Vec<PathBuf> = layers.extract().map_err(|_| {
-        PyValueError::new_err("layers must be a directory path or a list of directory paths (base first)")
+        PyValueError::new_err(
+            "layers must be a directory path or a list of directory paths (base first)",
+        )
     })?;
     if dirs.is_empty() {
-        return Err(PyValueError::new_err("layers is an empty list: give at least one directory"));
+        return Err(PyValueError::new_err(
+            "layers is an empty list: give at least one directory",
+        ));
     }
     Ok(dirs)
 }
@@ -242,7 +248,9 @@ impl Reader {
                     .iter()
                     .map(|k| {
                         SignerKey::from_multibase(k).map_err(|e| {
-                            PyValueError::new_err(format!("pinned signer {k:?} is not a public key: {e}"))
+                            PyValueError::new_err(format!(
+                                "pinned signer {k:?} is not a public key: {e}"
+                            ))
                         })
                     })
                     .collect::<PyResult<Vec<_>>>()?;
@@ -294,7 +302,8 @@ impl Reader {
                 })
             })
             .collect();
-        serde_json::to_string(&layers).map_err(|e| PyValueError::new_err(format!("serialize error: {e}")))
+        serde_json::to_string(&layers)
+            .map_err(|e| PyValueError::new_err(format!("serialize error: {e}")))
     }
 
     /// Resolve the query IR to the matching resource ids. `manifest_json`

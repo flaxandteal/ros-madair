@@ -132,9 +132,13 @@ fn main() {
                 // `date`: a condition on a dated field as a person would say it
                 // (the page builds the same `where` with `quantizeOrdered`).
                 if let Some(d) = case.get("date") {
-                    let alias = d["alias"].as_str().unwrap_or_else(|| die(format!("{id}: date.alias")));
+                    let alias = d["alias"]
+                        .as_str()
+                        .unwrap_or_else(|| die(format!("{id}: date.alias")));
                     let bounds = |k: &str| {
-                        let raw = d[k].as_str().unwrap_or_else(|| die(format!("{id}: date.{k}")));
+                        let raw = d[k]
+                            .as_str()
+                            .unwrap_or_else(|| die(format!("{id}: date.{k}")));
                         ros_madair_compile::quantize_ordered_bounds(g, alias, &registry, raw)
                             .unwrap_or_else(|e| die(format!("{id}: {}", e.0)))
                     };
@@ -144,8 +148,14 @@ fn main() {
                             lo: bounds("from").0,
                             hi: bounds("to").1,
                         },
-                        Some("before") => Expr::Before { path: alias.into(), key: bounds("value").0 },
-                        Some("after") => Expr::After { path: alias.into(), key: bounds("value").1 },
+                        Some("before") => Expr::Before {
+                            path: alias.into(),
+                            key: bounds("value").0,
+                        },
+                        Some("after") => Expr::After {
+                            path: alias.into(),
+                            key: bounds("value").1,
+                        },
                         other => die(format!("{id}: date.op {other:?}")),
                     });
                 }

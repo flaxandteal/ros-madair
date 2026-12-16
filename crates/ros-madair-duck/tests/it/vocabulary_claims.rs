@@ -70,17 +70,34 @@ fn graph_doc() -> Value {
                "graph_id": G, "istopnode": false, "is_collector": collector, "isrequired": false,
                "issearchable": true, "exportable": false, "sortorder": 0})
     };
-    let mut nodes = vec![json!({"nodeid": root_id, "name": "Object", "alias": "object",
-        "datatype": "semantic", "graph_id": G, "istopnode": true})];
+    let mut nodes = vec![
+        json!({"nodeid": root_id, "name": "Object", "alias": "object",
+        "datatype": "semantic", "graph_id": G, "istopnode": true}),
+    ];
     let (mut nodegroups, mut edges) = (vec![], vec![]);
-    for (n, alias, dt) in [(0u8, "label", "string"), (1, "material", "reference"), (2, "colour", "reference")] {
-        nodes.push(node(ng(n), ng(n), &format!("{alias}_group"), "semantic", true));
+    for (n, alias, dt) in [
+        (0u8, "label", "string"),
+        (1, "material", "reference"),
+        (2, "colour", "reference"),
+    ] {
+        nodes.push(node(
+            ng(n),
+            ng(n),
+            &format!("{alias}_group"),
+            "semantic",
+            true,
+        ));
         nodes.push(node(nid(n), ng(n), alias, dt, false));
-        nodegroups.push(json!({"nodegroupid": ng(n), "cardinality": "n", "parentnodegroup_id": null}));
-        edges.push(json!({"edgeid": format!("{alias}-e1"), "domainnode_id": root_id,
-                          "rangenode_id": ng(n), "graph_id": G}));
-        edges.push(json!({"edgeid": format!("{alias}-e2"), "domainnode_id": ng(n),
-                          "rangenode_id": nid(n), "graph_id": G}));
+        nodegroups
+            .push(json!({"nodegroupid": ng(n), "cardinality": "n", "parentnodegroup_id": null}));
+        edges.push(
+            json!({"edgeid": format!("{alias}-e1"), "domainnode_id": root_id,
+                          "rangenode_id": ng(n), "graph_id": G}),
+        );
+        edges.push(
+            json!({"edgeid": format!("{alias}-e2"), "domainnode_id": ng(n),
+                          "rangenode_id": nid(n), "graph_id": G}),
+        );
     }
     json!({"graph": [{"graphid": G, "name": "Object", "root": nodes[0].clone(),
                       "nodes": nodes, "nodegroups": nodegroups, "edges": edges}]})
@@ -139,12 +156,21 @@ fn resource(n: u8, field: u8, concept: &str) -> Value {
 fn emit() -> PathBuf {
     let dir = scratch("in");
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    std::fs::write(dir.join("graphs").join(format!("{G}.json")), serde_json::to_vec(&graph_doc()).unwrap()).unwrap();
+    std::fs::write(
+        dir.join("graphs").join(format!("{G}.json")),
+        serde_json::to_vec(&graph_doc()).unwrap(),
+    )
+    .unwrap();
     std::fs::create_dir_all(dir.join("vocabularies")).unwrap();
     std::fs::write(dir.join("vocabularies").join("v.xml"), skos()).unwrap();
     let rdir = dir.join("resources").join("object");
     std::fs::create_dir_all(&rdir).unwrap();
-    let rs = vec![resource(1, 1, GOLD), resource(2, 1, METALS), resource(3, 2, YELLOW), resource(4, 2, GOLD)];
+    let rs = vec![
+        resource(1, 1, GOLD),
+        resource(2, 1, METALS),
+        resource(3, 2, YELLOW),
+        resource(4, 2, GOLD),
+    ];
     std::fs::write(
         rdir.join("r.json"),
         serde_json::to_vec(&json!({"business_data": {"resources": rs}})).unwrap(),
@@ -206,10 +232,19 @@ fn a_concept_from_the_wrong_vocabulary_compiles_and_returns_nothing() {
     let head = emit();
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
     assert_eq!(run(&duck, "material", ConceptOp::Is, BLUE), Ok(vec![]));
-    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, BLUE), Ok(vec![]));
+    assert_eq!(
+        run(&duck, "material", ConceptOp::DescendantOrSelfOf, BLUE),
+        Ok(vec![])
+    );
     // The control: the same concept on its own field's sibling value works.
-    assert_eq!(run(&duck, "material", ConceptOp::Is, GOLD), Ok(vec![rid(1)]));
-    assert_eq!(run(&duck, "colour", ConceptOp::Is, YELLOW), Ok(vec![rid(3)]));
+    assert_eq!(
+        run(&duck, "material", ConceptOp::Is, GOLD),
+        Ok(vec![rid(1)])
+    );
+    assert_eq!(
+        run(&duck, "colour", ConceptOp::Is, YELLOW),
+        Ok(vec![rid(3)])
+    );
 }
 
 /// Claim (b), as it stood: "A concept that belongs to two collections gets a
@@ -225,11 +260,23 @@ fn a_concept_from_the_wrong_vocabulary_compiles_and_returns_nothing() {
 fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_keeps_both() {
     let head = emit();
     let raw = raw_catalogue(&head);
-    let gold: Vec<(i64, i64)> = raw.iter().filter(|r| r.0 == GOLD).map(|r| (r.1, r.2)).collect();
+    let gold: Vec<(i64, i64)> = raw
+        .iter()
+        .filter(|r| r.0 == GOLD)
+        .map(|r| (r.1, r.2))
+        .collect();
     assert_eq!(gold.len(), 2, "one catalogue row per collection: {raw:?}");
     let interval = |id: &str| raw.iter().find(|r| r.0 == id).map(|r| (r.1, r.2)).unwrap();
-    let within = |outer: (i64, i64)| gold.iter().filter(|g| outer.0 <= g.0 && g.0 <= outer.1).count();
-    assert_eq!(within(interval(METALS)), 1, "one Gold row lies under Metals");
+    let within = |outer: (i64, i64)| {
+        gold.iter()
+            .filter(|g| outer.0 <= g.0 && g.0 <= outer.1)
+            .count()
+    };
+    assert_eq!(
+        within(interval(METALS)),
+        1,
+        "one Gold row lies under Metals"
+    );
     assert_eq!(within(interval(YELLOW)), 1, "the other lies under Yellow");
 
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
@@ -256,7 +303,10 @@ fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_keep
     kept.sort_unstable();
     let mut written = gold.clone();
     written.sort_unstable();
-    assert_eq!(kept, written, "the layered view keeps EVERY row of the concept");
+    assert_eq!(
+        kept, written,
+        "the layered view keeps EVERY row of the concept"
+    );
     assert_eq!(vocabulary.intervals.len(), raw.len());
 
     // The consequence. r1 is Gold on `material`, r4 is Gold on `colour`; each
@@ -271,11 +321,23 @@ fn a_concept_in_two_collections_has_two_catalogue_rows_and_the_layered_view_keep
     );
     // Hierarchy belongs to the vocabulary, not the field: Gold is below Yellow
     // on `material` too, and below Metals on `colour`.
-    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, YELLOW), Ok(vec![rid(1)]));
-    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, METALS), Ok(vec![rid(4)]));
+    assert_eq!(
+        run(&duck, "material", ConceptOp::DescendantOrSelfOf, YELLOW),
+        Ok(vec![rid(1)])
+    );
+    assert_eq!(
+        run(&duck, "colour", ConceptOp::DescendantOrSelfOf, METALS),
+        Ok(vec![rid(4)])
+    );
     // Gold itself resolves on both fields.
-    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(1)]));
-    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(4)]));
+    assert_eq!(
+        run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD),
+        Ok(vec![rid(1)])
+    );
+    assert_eq!(
+        run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD),
+        Ok(vec![rid(4)])
+    );
 }
 
 /// The same head through the NON-layered opener (`open_with_catalog`), whose
@@ -292,8 +354,18 @@ fn the_unlayered_view_keeps_both_rows_and_agrees_with_the_layered_one() {
     let duck = DuckReader::open_with_catalog(&tiles, &cat).unwrap();
     let layered = DuckReader::open_layers(&[head.as_path()]).unwrap();
     let vocabulary = duck.vocabulary().unwrap();
-    assert_eq!(vocabulary.intervals.iter().filter(|i| i.concept_id == GOLD).count(), 2);
-    assert_eq!(vocabulary.intervals, layered.vocabulary().unwrap().intervals);
+    assert_eq!(
+        vocabulary
+            .intervals
+            .iter()
+            .filter(|i| i.concept_id == GOLD)
+            .count(),
+        2
+    );
+    assert_eq!(
+        vocabulary.intervals,
+        layered.vocabulary().unwrap().intervals
+    );
     assert_eq!(
         run(&duck, "material", ConceptOp::DescendantOrSelfOf, METALS),
         Ok(vec![rid(1), rid(2)])
@@ -302,8 +374,14 @@ fn the_unlayered_view_keeps_both_rows_and_agrees_with_the_layered_one() {
         run(&duck, "colour", ConceptOp::DescendantOrSelfOf, YELLOW),
         Ok(vec![rid(3), rid(4)])
     );
-    assert_eq!(run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(4)]));
-    assert_eq!(run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD), Ok(vec![rid(1)]));
+    assert_eq!(
+        run(&duck, "colour", ConceptOp::DescendantOrSelfOf, GOLD),
+        Ok(vec![rid(4)])
+    );
+    assert_eq!(
+        run(&duck, "material", ConceptOp::DescendantOrSelfOf, GOLD),
+        Ok(vec![rid(1)])
+    );
     for (field, value) in [
         ("material", METALS),
         ("material", YELLOW),
@@ -333,9 +411,17 @@ fn http_the_layered_view_keeps_both_rows() {
     let server = trust_fixture::Server::start(&head);
     let duck = DuckReader::open_http_layers(&[server.url.as_str()]).unwrap();
     let local = DuckReader::open_layers(&[head.as_path()]).unwrap();
-    assert_eq!(duck.vocabulary().unwrap().intervals, local.vocabulary().unwrap().intervals);
     assert_eq!(
-        duck.vocabulary().unwrap().intervals.iter().filter(|i| i.concept_id == GOLD).count(),
+        duck.vocabulary().unwrap().intervals,
+        local.vocabulary().unwrap().intervals
+    );
+    assert_eq!(
+        duck.vocabulary()
+            .unwrap()
+            .intervals
+            .iter()
+            .filter(|i| i.concept_id == GOLD)
+            .count(),
         2
     );
     for (field, value, want) in [
@@ -345,6 +431,10 @@ fn http_the_layered_view_keeps_both_rows() {
         ("colour", GOLD, vec![rid(4)]),
         ("material", YELLOW, vec![rid(1)]),
     ] {
-        assert_eq!(run(&duck, field, ConceptOp::DescendantOrSelfOf, value), Ok(want), "{field} / {value}");
+        assert_eq!(
+            run(&duck, field, ConceptOp::DescendantOrSelfOf, value),
+            Ok(want),
+            "{field} / {value}"
+        );
     }
 }

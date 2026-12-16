@@ -6,7 +6,6 @@
 //! A file that sets environment variables stays beside this directory as a binary of its own:
 //! the emitter reads them, so it must not share a process with other emitting tests.
 
-
 mod building_emit;
 mod memory_facts;
 mod parquet_emit;

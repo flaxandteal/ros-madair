@@ -14,9 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ros_madair_duck::{
-    export_offline_layers, export_offline_layers_signed, verify_slice, verify_snapshot,
-    SliceSource, DuckReader, ExportSummary, HeadTrust, LayerSpec, SignerKey, SourceTrust,
-    TrustPolicy,
+    export_offline_layers, export_offline_layers_signed, verify_slice, verify_snapshot, DuckReader,
+    ExportSummary, HeadTrust, LayerSpec, SignerKey, SliceSource, SourceTrust, TrustPolicy,
 };
 use ros_madair_emit::SigningIdentity;
 use ros_madair_format::DerivedManifest;
@@ -72,7 +71,11 @@ fn slice_manifest(out: &Path) -> DerivedManifest {
 }
 
 fn write_slice_manifest(out: &Path, m: &DerivedManifest) {
-    fs::write(out.join("manifest.json"), serde_json::to_string_pretty(m).unwrap()).unwrap();
+    fs::write(
+        out.join("manifest.json"),
+        serde_json::to_string_pretty(m).unwrap(),
+    )
+    .unwrap();
 }
 
 fn failed(out: &Path) -> String {
@@ -119,7 +122,11 @@ fn a_signed_slice_of_a_signed_head_reports_slice_with_the_right_keys_and_opens()
     assert_eq!(lt[0].trust, expected);
     assert_eq!(lt[0].slice_root.as_deref(), Some(cut.out.to_str().unwrap()));
     assert_eq!(lt[0].source, cut.out.join("layer-0").display().to_string());
-    assert_eq!(lt[0].signers, vec![cut.device], "the DEVICE key, not the publisher's");
+    assert_eq!(
+        lt[0].signers,
+        vec![cut.device],
+        "the DEVICE key, not the publisher's"
+    );
     assert_eq!(lt[0].snapshot_id, cut.summary.slice_id);
     // …or by its layer dirs: the same gate, the same report.
     let layer_dirs: Vec<&Path> = cut.summary.layer_dirs.iter().map(|p| p.as_path()).collect();
@@ -183,7 +190,11 @@ fn altering_the_slice_manifest_is_failed_and_refused() {
     // Even reformatting it is an alteration: the id is over the exact bytes.
     let cut = signed_cut("alter-manifest-ws", false);
     let m = slice_manifest(&cut.out);
-    fs::write(cut.out.join("manifest.json"), serde_json::to_string(&m).unwrap()).unwrap();
+    fs::write(
+        cut.out.join("manifest.json"),
+        serde_json::to_string(&m).unwrap(),
+    )
+    .unwrap();
     assert_refused(&cut, "altered");
 }
 
@@ -240,14 +251,20 @@ fn an_unsigned_slice_opens_by_default_and_is_refused_under_strict() {
         TrustPolicy::strict_any_signer(),
         TrustPolicy::strict([publisher]).with_pinned_devices([some_device]),
     ] {
-        let msg = err_of(DuckReader::open_layers_with_policy(&[out.as_path()], &policy));
+        let msg = err_of(DuckReader::open_layers_with_policy(
+            &[out.as_path()],
+            &policy,
+        ));
         assert!(msg.contains("unsigned"), "{msg}");
         let dirs: Vec<&Path> = summary.layer_dirs.iter().map(|p| p.as_path()).collect();
         assert!(DuckReader::open_layers_with_policy(&dirs, &policy).is_err());
     }
     // Unsigned does not mean unchecked: its files are still hashed.
     fs::write(out.join("layer-0/tiles_evil.parquet"), b"x").unwrap();
-    assert!(matches!(verify_slice(&out).unwrap(), HeadTrust::Failed { .. }));
+    assert!(matches!(
+        verify_slice(&out).unwrap(),
+        HeadTrust::Failed { .. }
+    ));
     assert!(DuckReader::open_layers(&[out.as_path()]).is_err());
 }
 
@@ -261,15 +278,26 @@ fn strict_requires_a_pinned_device_key_and_pinned_source_signers() {
     let msg = err_of(open(&TrustPolicy::strict([cut.publisher])));
     assert!(msg.contains("pinned device"), "{msg}");
     // Signed by a device key that is not pinned.
-    let msg = err_of(open(&TrustPolicy::strict([cut.publisher]).with_pinned_devices([other])));
-    assert!(msg.contains("pinned device") && msg.contains(&cut.device.key_id()), "{msg}");
+    let msg = err_of(open(
+        &TrustPolicy::strict([cut.publisher]).with_pinned_devices([other]),
+    ));
+    assert!(
+        msg.contains("pinned device") && msg.contains(&cut.device.key_id()),
+        "{msg}"
+    );
     // Right device, but the source was signed by a publisher key that is not pinned.
-    let msg = err_of(open(&TrustPolicy::strict([other]).with_pinned_devices([cut.device])));
-    assert!(msg.contains("pinned signer") && msg.contains(&cut.publisher.key_id()), "{msg}");
+    let msg = err_of(open(
+        &TrustPolicy::strict([other]).with_pinned_devices([cut.device]),
+    ));
+    assert!(
+        msg.contains("pinned signer") && msg.contains(&cut.publisher.key_id()),
+        "{msg}"
+    );
     // The device key is not a publisher key and vice versa.
     assert!(open(&TrustPolicy::strict([cut.device]).with_pinned_devices([cut.publisher])).is_err());
     // Both right.
-    open(&TrustPolicy::strict([cut.publisher]).with_pinned_devices([cut.device])).expect("accepted");
+    open(&TrustPolicy::strict([cut.publisher]).with_pinned_devices([cut.device]))
+        .expect("accepted");
 
     // A signed slice of an UNSIGNED source: `Slice`, but strict wants signed sources.
     let unsigned_head = emit("pins-unsigned-src", false);
@@ -307,26 +335,43 @@ fn strict_requires_a_pinned_device_key_and_pinned_source_signers() {
 fn a_slice_can_never_report_verified() {
     let never_verified = |out: &Path, what: &str| {
         let trust = verify_slice(out).unwrap();
-        assert!(!matches!(trust, HeadTrust::Verified { .. }), "{what}: {trust:?}");
+        assert!(
+            !matches!(trust, HeadTrust::Verified { .. }),
+            "{what}: {trust:?}"
+        );
         trust
     };
     let cut = signed_cut("never", false);
     never_verified(&cut.out, "as cut");
 
     // The publisher's own (valid) attestation over the source head, put on the slice.
-    fs::copy(cut.head.join("attestations.json"), cut.out.join("attestations.json")).unwrap();
-    assert!(matches!(never_verified(&cut.out, "publisher att"), HeadTrust::Failed { .. }));
+    fs::copy(
+        cut.head.join("attestations.json"),
+        cut.out.join("attestations.json"),
+    )
+    .unwrap();
+    assert!(matches!(
+        never_verified(&cut.out, "publisher att"),
+        HeadTrust::Failed { .. }
+    ));
 
     // A publisher-ROLE attestation made over the slice id itself (as if it were a
     // snapshot id), by the device key and by anyone else.
     let id = cut.summary.slice_id.clone();
     let bundle = cut.device_id.attest_snapshot(&id, "x", None).unwrap();
-    fs::write(cut.out.join("attestations.json"), serde_json::to_vec(&bundle).unwrap()).unwrap();
+    fs::write(
+        cut.out.join("attestations.json"),
+        serde_json::to_vec(&bundle).unwrap(),
+    )
+    .unwrap();
     let reason = match never_verified(&cut.out, "authored over slice id") {
         HeadTrust::Failed { reason } => reason,
         other => panic!("{other:?}"),
     };
-    assert!(reason.contains("cannot vouch for an offline slice"), "{reason}");
+    assert!(
+        reason.contains("cannot vouch for an offline slice"),
+        "{reason}"
+    );
     assert!(DuckReader::open_layers(&[cut.out.as_path()]).is_err());
 
     // The head verifier does not accept a slice root as a head at all.
@@ -337,8 +382,15 @@ fn a_slice_can_never_report_verified() {
     let (head, _) = signed_head("never-head", false);
     let snapshot_id = manifest_of(&head).snapshot_id;
     let bundle = cut.device_id.attest_slice(&snapshot_id, "x").unwrap();
-    fs::write(head.join("attestations.json"), serde_json::to_vec(&bundle).unwrap()).unwrap();
-    assert!(matches!(verify_snapshot(&head).unwrap(), HeadTrust::Failed { .. }));
+    fs::write(
+        head.join("attestations.json"),
+        serde_json::to_vec(&bundle).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_snapshot(&head).unwrap(),
+        HeadTrust::Failed { .. }
+    ));
     assert!(DuckReader::open_layers(&[head.as_path()]).is_err());
 
     // And every layer a reader reports for a slice is Slice or Unsigned.
@@ -375,7 +427,8 @@ fn layer_trust_reports_a_stack_mixing_a_head_and_a_slice() {
 
     // One strict policy over the mixed stack: the head by its publisher pin, the
     // slice by the device pin AND its source's publisher pin.
-    let policy = TrustPolicy::strict([head_signer, cut.publisher]).with_pinned_devices([cut.device]);
+    let policy =
+        TrustPolicy::strict([head_signer, cut.publisher]).with_pinned_devices([cut.device]);
     DuckReader::open_layers_with_policy(&[head.as_path(), cut.out.as_path()], &policy).expect("ok");
     let policy = TrustPolicy::strict([head_signer]).with_pinned_devices([cut.device]);
     assert!(
@@ -398,7 +451,10 @@ fn an_unsigned_slice_can_be_signed_in_place() {
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        DuckReader::open_layers(&[out.as_path()]).unwrap().layer_trust()[0].snapshot_id,
+        DuckReader::open_layers(&[out.as_path()])
+            .unwrap()
+            .layer_trust()[0]
+            .snapshot_id,
         id
     );
     // Re-exporting WITHOUT a signer removes the now-stale signature.
@@ -419,9 +475,13 @@ fn a_slice_inherits_its_source_tier_exclusions() {
             .resolve_ids(&keyholder_query(), &graph, &default_registry()),
     );
     assert!(head_refusal.contains("out of scope"), "{head_refusal}");
-    for dirs in [vec![cut.out.as_path()], vec![cut.summary.layer_dirs[0].as_path()]] {
+    for dirs in [
+        vec![cut.out.as_path()],
+        vec![cut.summary.layer_dirs[0].as_path()],
+    ] {
         let duck = DuckReader::open_layers(&dirs).unwrap();
-        let slice_refusal = err_of(duck.resolve_ids(&keyholder_query(), &graph, &default_registry()));
+        let slice_refusal =
+            err_of(duck.resolve_ids(&keyholder_query(), &graph, &default_registry()));
         assert_eq!(slice_refusal, head_refusal);
     }
 }
@@ -436,7 +496,9 @@ fn a_slice_from_before_these_fields_is_unsigned_at_best() {
         fs::remove_file(cut.out.join("layer-0").join(f)).unwrap();
     }
     let mut m = slice_manifest(&cut.out);
-    m.layers[0].artifacts.retain(|a| !a.path.starts_with("source-"));
+    m.layers[0]
+        .artifacts
+        .retain(|a| !a.path.starts_with("source-"));
     let src = &mut m.derived_from[0];
     src.trust.clear();
     src.signers.clear();
@@ -445,14 +507,18 @@ fn a_slice_from_before_these_fields_is_unsigned_at_best() {
     src.attestations_file = None;
     write_slice_manifest(&cut.out, &m);
     let text = fs::read_to_string(cut.out.join("manifest.json")).unwrap();
-    assert!(!text.contains("trust") && !text.contains("signers"), "the old shape: {text}");
+    assert!(
+        !text.contains("trust") && !text.contains("signers"),
+        "the old shape: {text}"
+    );
 
     assert_eq!(verify_slice(&cut.out).unwrap(), HeadTrust::Unsigned);
     DuckReader::open_layers(&[cut.out.as_path()]).expect("opens under the default policy");
-    assert!(
-        DuckReader::open_layers_with_policy(&[cut.out.as_path()], &TrustPolicy::strict_any_signer())
-            .is_err()
-    );
+    assert!(DuckReader::open_layers_with_policy(
+        &[cut.out.as_path()],
+        &TrustPolicy::strict_any_signer()
+    )
+    .is_err());
     // Signing such a slice makes it `Slice` from an UNRECORDED source — which a
     // strict policy still refuses.
     let (_, dev, key_path) = device("old-dev");
@@ -464,10 +530,11 @@ fn a_slice_from_before_these_fields_is_unsigned_at_best() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(
-        DuckReader::open_layers_with_policy(&[cut.out.as_path()], &TrustPolicy::strict_any_signer())
-            .is_err()
-    );
+    assert!(DuckReader::open_layers_with_policy(
+        &[cut.out.as_path()],
+        &TrustPolicy::strict_any_signer()
+    )
+    .is_err());
 }
 
 #[test]
@@ -489,11 +556,18 @@ fn a_directory_inside_a_slice_that_the_slice_does_not_list_is_refused() {
     let cut = signed_cut("stray", false);
     let stray = cut.out.join("layer-9");
     fs::create_dir_all(&stray).unwrap();
-    fs::copy(cut.out.join("layer-0/tiles_slice.parquet"), stray.join("tiles_slice.parquet")).unwrap();
+    fs::copy(
+        cut.out.join("layer-0/tiles_slice.parquet"),
+        stray.join("tiles_slice.parquet"),
+    )
+    .unwrap();
     let msg = err_of(DuckReader::open_layers(&[stray.as_path()]));
     assert!(msg.contains("does not list it"), "{msg}");
     // The slice itself is untouched by it (the stray dir is not one of its layers).
-    assert!(matches!(verify_slice(&cut.out).unwrap(), HeadTrust::Slice { .. }));
+    assert!(matches!(
+        verify_slice(&cut.out).unwrap(),
+        HeadTrust::Slice { .. }
+    ));
 }
 
 /// A slice cut from a slice records exactly that; a strict policy refuses it.
@@ -520,10 +594,11 @@ fn a_slice_cut_from_a_slice_records_that_its_source_was_a_slice() {
         other => panic!("{other:?}"),
     }
     DuckReader::open_layers(&[out.as_path()]).expect("default opens it");
-    assert!(
-        DuckReader::open_layers_with_policy(&[out.as_path()], &TrustPolicy::strict_any_signer())
-            .is_err()
-    );
+    assert!(DuckReader::open_layers_with_policy(
+        &[out.as_path()],
+        &TrustPolicy::strict_any_signer()
+    )
+    .is_err());
 }
 
 // ---- HTTP-sourced (needs python3 + the httpfs extension; run with --ignored) ------------
@@ -561,7 +636,8 @@ fn http_a_signed_slice_of_a_signed_remote_head_reports_slice_and_opens() {
         }
     );
     let strict = TrustPolicy::strict([publisher]).with_pinned_devices([dev]);
-    let duck = DuckReader::open_layers_with_policy(&[out.as_path()], &strict).expect("opens offline");
+    let duck =
+        DuckReader::open_layers_with_policy(&[out.as_path()], &strict).expect("opens offline");
     assert_eq!(duck.entry_resource_ids().unwrap().len(), 3);
     assert_eq!(summary.seed, 3);
     // The remote tier's cut came along with the carried source manifest.

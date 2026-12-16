@@ -52,7 +52,8 @@ pub fn s(v: &Value, k: &str) -> String {
 }
 
 pub fn load_concepts(dir: &Path) -> Vec<Row> {
-    let f = std::fs::File::open(dir.join("data/aat_materials_colors.jsonl.gz")).expect("vocabulary");
+    let f =
+        std::fs::File::open(dir.join("data/aat_materials_colors.jsonl.gz")).expect("vocabulary");
     let mut text = String::new();
     flate2::read::GzDecoder::new(f)
         .read_to_string(&mut text)
@@ -68,7 +69,11 @@ pub fn load_concepts(dir: &Path) -> Vec<Row> {
                 qualifier: s(&v, "qualifier"),
                 alt: v["alt"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 onto: Vec::new(),
                 note: s(&v, "note"),
@@ -183,7 +188,11 @@ pub fn load_queries(path: &Path) -> Vec<(String, String, Option<String>, Vec<Str
                 f[0].to_string(),
                 f[1].to_string(),
                 (!f[2].is_empty()).then(|| f[2].to_string()),
-                f[3].split(';').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect(),
+                f[3].split(';')
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(String::from)
+                    .collect(),
             )
         })
         .collect()
@@ -202,38 +211,43 @@ pub fn concept_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
     load_queries(&dir.join("queries/concepts.psv"))
         .into_iter()
         .map(|(cls, q, ctx, tgt)| {
-            let targets = tgt
-                .iter()
-                .map(|t| {
-                    if t.starts_with("syn:") {
-                        return index.position(t).expect("synthetic target");
-                    }
-                    let (label, qualifier, word) = if let (Some(open), true) = (t.find('('), t.ends_with(')')) {
-                        (t[..open].trim(), Some(&t[open + 1..t.len() - 1]), None)
-                    } else if let Some(at) = t.find('@') {
-                        (t[..at].trim(), None, Some(t[at + 1..].trim()))
-                    } else {
-                        (t.as_str(), None, None)
-                    };
-                    let mut c: Vec<usize> = by_label
-                        .get(&label.to_lowercase())
-                        .map(|v| v.iter().copied().filter(|&i| !rows[i].synthetic).collect())
-                        .unwrap_or_default();
-                    if let Some(qual) = qualifier {
-                        c.retain(|&i| rows[i].qualifier == qual);
-                    }
-                    if let Some(word) = word {
-                        c.retain(|&i| {
-                            index
-                                .ancestors(i)
-                                .iter()
-                                .any(|a| rows[a.item as usize].label.to_lowercase().contains(word))
-                        });
-                    }
-                    assert_eq!(c.len(), 1, "target {t:?} of {q:?} resolves to {} rows", c.len());
-                    c[0]
-                })
-                .collect();
+            let targets =
+                tgt.iter()
+                    .map(|t| {
+                        if t.starts_with("syn:") {
+                            return index.position(t).expect("synthetic target");
+                        }
+                        let (label, qualifier, word) =
+                            if let (Some(open), true) = (t.find('('), t.ends_with(')')) {
+                                (t[..open].trim(), Some(&t[open + 1..t.len() - 1]), None)
+                            } else if let Some(at) = t.find('@') {
+                                (t[..at].trim(), None, Some(t[at + 1..].trim()))
+                            } else {
+                                (t.as_str(), None, None)
+                            };
+                        let mut c: Vec<usize> = by_label
+                            .get(&label.to_lowercase())
+                            .map(|v| v.iter().copied().filter(|&i| !rows[i].synthetic).collect())
+                            .unwrap_or_default();
+                        if let Some(qual) = qualifier {
+                            c.retain(|&i| rows[i].qualifier == qual);
+                        }
+                        if let Some(word) = word {
+                            c.retain(|&i| {
+                                index.ancestors(i).iter().any(|a| {
+                                    rows[a.item as usize].label.to_lowercase().contains(word)
+                                })
+                            });
+                        }
+                        assert_eq!(
+                            c.len(),
+                            1,
+                            "target {t:?} of {q:?} resolves to {} rows",
+                            c.len()
+                        );
+                        c[0]
+                    })
+                    .collect();
             Query {
                 dev: is_dev(&cls, &q, &ctx),
                 cls,
@@ -264,7 +278,11 @@ pub fn schema_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {
                 } else {
                     let (src, p) = t.split_once(':').expect("src:path");
                     let key = format!("{src}:{}", norm(p));
-                    targets.push(*paths.get(&key).unwrap_or_else(|| panic!("schema target not found: {t:?}")));
+                    targets.push(
+                        *paths
+                            .get(&key)
+                            .unwrap_or_else(|| panic!("schema target not found: {t:?}")),
+                    );
                 }
             }
             Query {
@@ -304,7 +322,10 @@ pub fn group_of(c: &str) -> &'static str {
         "describe"
     } else if c == "s-onto" {
         "onto"
-    } else if ["homo-", "gold-", "s-flat", "s-struct"].iter().any(|p| c.starts_with(p)) {
+    } else if ["homo-", "gold-", "s-flat", "s-struct"]
+        .iter()
+        .any(|p| c.starts_with(p))
+    {
         "context"
     } else {
         "name"
@@ -326,8 +347,14 @@ pub fn rank_of(scores: &[f32], targets: &[usize]) -> usize {
         .map(|&t| {
             let st = scores[t];
             let above = scores.iter().filter(|&&x| x > st + TIE_EPS).count();
-            let tied = scores.iter().filter(|&&x| (x - st).abs() <= TIE_EPS).count()
-                - targets.iter().filter(|&&u| (scores[u] - st).abs() <= TIE_EPS).count();
+            let tied = scores
+                .iter()
+                .filter(|&&x| (x - st).abs() <= TIE_EPS)
+                .count()
+                - targets
+                    .iter()
+                    .filter(|&&u| (scores[u] - st).abs() <= TIE_EPS)
+                    .count();
             1 + above + tied
         })
         .min()
@@ -336,8 +363,14 @@ pub fn rank_of(scores: &[f32], targets: &[usize]) -> usize {
 
 /// Bare homonym: (the top is a sense, the senses fill the top places alone).
 pub fn bare_eval(scores: &[f32], targets: &[usize]) -> (bool, bool) {
-    let tmin = targets.iter().map(|&t| scores[t]).fold(f32::INFINITY, f32::min);
-    let tmax = targets.iter().map(|&t| scores[t]).fold(f32::NEG_INFINITY, f32::max);
+    let tmin = targets
+        .iter()
+        .map(|&t| scores[t])
+        .fold(f32::INFINITY, f32::min);
+    let tmax = targets
+        .iter()
+        .map(|&t| scores[t])
+        .fold(f32::NEG_INFINITY, f32::max);
     let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let top1 = tmax >= max - TIE_EPS;
     let allk = !scores
@@ -362,9 +395,17 @@ pub fn run(index: &Index, queries: &[Query], params: &Params) -> Vec<Res> {
     run_with(index, queries, params, &guess_of)
 }
 
-pub fn run_with(index: &Index, queries: &[Query], params: &Params, guess: &dyn Fn(&Query) -> Guess) -> Vec<Res> {
+pub fn run_with(
+    index: &Index,
+    queries: &[Query],
+    params: &Params,
+    guess: &dyn Fn(&Query) -> Guess,
+) -> Vec<Res> {
     // The tie rule alone, as the spike measured it: no accept threshold.
-    let open = Params { accept: 0.0, ..*params };
+    let open = Params {
+        accept: 0.0,
+        ..*params
+    };
     queries
         .iter()
         .map(|q| {
@@ -420,7 +461,11 @@ pub fn keep(q: &Query, half: Half) -> bool {
 pub const GROUPS: [&str; 5] = ["name", "context", "bare", "describe", "onto"];
 
 /// `group -> (n, top-1, top-5)`.
-pub fn by_group(queries: &[Query], res: &[Res], half: Half) -> BTreeMap<&'static str, (usize, f64, f64)> {
+pub fn by_group(
+    queries: &[Query],
+    res: &[Res],
+    half: Half,
+) -> BTreeMap<&'static str, (usize, f64, f64)> {
     let mut out = BTreeMap::new();
     for g in GROUPS {
         let idx: Vec<usize> = (0..queries.len())
@@ -457,7 +502,10 @@ pub fn group_head(queries: &[Query], half: Half) -> String {
     let _ = res;
     let mut cols = Vec::new();
     for g in GROUPS {
-        let n = queries.iter().filter(|q| group_of(&q.cls) == g && keep(q, half)).count();
+        let n = queries
+            .iter()
+            .filter(|q| group_of(&q.cls) == g && keep(q, half))
+            .count();
         if n > 0 {
             cols.push(format!("{g} ({n})"));
         }
@@ -532,7 +580,13 @@ pub fn ambiguity(queries: &[Query], res: &[Res], half: Half) -> String {
             control_flag += usize::from(flag);
         }
     }
-    let pct = |a: usize, b: usize| if b == 0 { "n/a".to_string() } else { format!("{:.2}", a as f64 / b as f64) };
+    let pct = |a: usize, b: usize| {
+        if b == 0 {
+            "n/a".to_string()
+        } else {
+            format!("{:.2}", a as f64 / b as f64)
+        }
+    };
     format!(
         "bare homonyms flagged with all their senses: {bare_complete} / {bare}; with EXACTLY their senses: {bare_exact} / {bare}\n\
          homonym + context, right and not flagged: {} ({ctx_ok} / {ctx})\n\
@@ -579,12 +633,44 @@ fn main() {
     println!("{}", group_head(&queries, Half::All));
     let spike_plain = run(&plain, &queries, &p(0.1, Decay::Geometric(0.8), 0.5));
     let spike_alt = run(&alt, &queries, &p(0.8, Decay::Geometric(1.0), 1.0));
-    println!("{}", group_row("lex-path, λ=0.1 γ=0.8 β=0.5", &queries, &spike_plain, Half::All));
-    println!("{}", group_row("lex-path+alt, λ=0.8 γ=1.0 β=1.0", &queries, &spike_alt, Half::All));
+    println!(
+        "{}",
+        group_row(
+            "lex-path, λ=0.1 γ=0.8 β=0.5",
+            &queries,
+            &spike_plain,
+            Half::All
+        )
+    );
+    println!(
+        "{}",
+        group_row(
+            "lex-path+alt, λ=0.8 γ=1.0 β=1.0",
+            &queries,
+            &spike_alt,
+            Half::All
+        )
+    );
     println!("\nTest half only (spike: 0.76/0.88, 0.84/1.00, 1.00/1.00, 0.00/0.00 and 0.88/1.00, 0.84/1.00, 1.00/1.00, 0.00/0.00):\n");
     println!("{}", group_head(&queries, Half::Test));
-    println!("{}", group_row("lex-path, λ=0.1 γ=0.8 β=0.5", &queries, &spike_plain, Half::Test));
-    println!("{}", group_row("lex-path+alt, λ=0.8 γ=1.0 β=1.0", &queries, &spike_alt, Half::Test));
+    println!(
+        "{}",
+        group_row(
+            "lex-path, λ=0.1 γ=0.8 β=0.5",
+            &queries,
+            &spike_plain,
+            Half::Test
+        )
+    );
+    println!(
+        "{}",
+        group_row(
+            "lex-path+alt, λ=0.8 γ=1.0 β=1.0",
+            &queries,
+            &spike_alt,
+            Half::Test
+        )
+    );
 
     println!("\n## 2. Decay: geometric against narrowing (λ = 0.3, β = 1.0, alt labels on)\n");
     println!("Objective = mean over the groups of top-1. The default is the best on DEV.\n");
@@ -616,7 +702,10 @@ fn main() {
         }
     }
     let (_, best_name, _) = best.unwrap();
-    println!("\nBest on dev: {best_name}. Shipped default: {:?}.", Params::default().decay);
+    println!(
+        "\nBest on dev: {best_name}. Shipped default: {:?}.",
+        Params::default().decay
+    );
 
     println!("\nThe same without alt labels:\n");
     println!("| decay | dev objective | test objective | all name / context |");
@@ -637,14 +726,29 @@ fn main() {
     println!("| floor | dev objective | test objective | dev name / context | test name / context | dev: context right, not flagged | test: same |");
     println!("|---:|---:|---:|---:|---:|---:|---:|");
     for floor in [0.0f32, 0.2, 0.3, 0.4, 0.5, 0.6] {
-        let r = run(&alt, &queries, &Params { context_floor: floor, ..p(0.3, Decay::Geometric(1.0), 1.0) });
+        let r = run(
+            &alt,
+            &queries,
+            &Params {
+                context_floor: floor,
+                ..p(0.3, Decay::Geometric(1.0), 1.0)
+            },
+        );
         let cell = |h: Half| {
             let g = by_group(&queries, &r, h);
             format!("{:.3} / {:.3}", g["name"].1, g["context"].1)
         };
         let ok = |h: Half| {
-            let idx: Vec<usize> = (0..queries.len()).filter(|&i| keep(&queries[i], h) && is_ctx_homonym(&queries[i].cls)).collect();
-            format!("{:.3}", idx.iter().filter(|&&i| r[i].rank == 1 && r[i].tied.len() <= 1).count() as f64 / idx.len() as f64)
+            let idx: Vec<usize> = (0..queries.len())
+                .filter(|&i| keep(&queries[i], h) && is_ctx_homonym(&queries[i].cls))
+                .collect();
+            format!(
+                "{:.3}",
+                idx.iter()
+                    .filter(|&&i| r[i].rank == 1 && r[i].tied.len() <= 1)
+                    .count() as f64
+                    / idx.len() as f64
+            )
         };
         println!(
             "| {floor} | {:.4} | {:.4} | {} | {} | {} | {} |",
@@ -661,7 +765,14 @@ fn main() {
     println!("| λ | context | name |");
     println!("|---:|---:|---:|");
     for lambda in [0.0f32, 0.05, 0.1, 0.2, 0.3, 0.5, 0.8, 1.2] {
-        let r = run(&alt, &queries, &Params { lambda, ..Params::default() });
+        let r = run(
+            &alt,
+            &queries,
+            &Params {
+                lambda,
+                ..Params::default()
+            },
+        );
         let g = by_group(&queries, &r, Half::All);
         println!("| {lambda} | {:.2} | {:.2} |", g["context"].1, g["name"].1);
     }
@@ -673,31 +784,69 @@ fn main() {
         "\n## 3. Shipped defaults: λ = {}, decay = {:?}, β = {}, accept = {}\n",
         d.lambda, d.decay, d.beta, d.accept
     );
-    for (title, half) in [("All queries", Half::All), ("Dev half", Half::Dev), ("Test half", Half::Test)] {
+    for (title, half) in [
+        ("All queries", Half::All),
+        ("Dev half", Half::Dev),
+        ("Test half", Half::Test),
+    ] {
         println!("{title}:\n");
         println!("{}", group_head(&queries, half));
-        println!("{}", group_row("lexical + hierarchy", &queries, &def_plain, half));
-        println!("{}", group_row("lexical + hierarchy + alt", &queries, &def_alt, half));
+        println!(
+            "{}",
+            group_row("lexical + hierarchy", &queries, &def_plain, half)
+        );
+        println!(
+            "{}",
+            group_row("lexical + hierarchy + alt", &queries, &def_alt, half)
+        );
         println!();
     }
-    println!("By class, alt labels on, all queries:\n\n{}", class_table(&queries, &def_alt, Half::All));
-    println!("By class, no alt labels, all queries:\n\n{}", class_table(&queries, &def_plain, Half::All));
+    println!(
+        "By class, alt labels on, all queries:\n\n{}",
+        class_table(&queries, &def_alt, Half::All)
+    );
+    println!(
+        "By class, no alt labels, all queries:\n\n{}",
+        class_table(&queries, &def_plain, Half::All)
+    );
 
     println!("### Ambiguity rule (exact tie), alt labels on\n");
     println!("Spike, C lex-path+alt: 26 / 26 exactly; context right and not flagged 0.85; controls 0.07; paraphrases 0.05.\n");
-    println!("all queries:\n{}\n", ambiguity(&queries, &def_alt, Half::All));
-    println!("test half:\n{}\n", ambiguity(&queries, &def_alt, Half::Test));
-    println!("no alt labels, all queries:\n{}\n", ambiguity(&queries, &def_plain, Half::All));
-    println!("spike's tuned parameters (+alt), all queries:\n{}\n", ambiguity(&queries, &spike_alt, Half::All));
+    println!(
+        "all queries:\n{}\n",
+        ambiguity(&queries, &def_alt, Half::All)
+    );
+    println!(
+        "test half:\n{}\n",
+        ambiguity(&queries, &def_alt, Half::Test)
+    );
+    println!(
+        "no alt labels, all queries:\n{}\n",
+        ambiguity(&queries, &def_plain, Half::All)
+    );
+    println!(
+        "spike's tuned parameters (+alt), all queries:\n{}\n",
+        ambiguity(&queries, &spike_alt, Half::All)
+    );
 
     println!("### The Gold cases (rank of the right concept; alt labels on)\n");
     println!("Spike column \"C lex + hier.\": 1 2 1 1 1 | 1 1 2 1 1 | 1 1 1 1 2 | bare: all 3.\n");
     println!("| query | spike's parameters | shipped defaults |");
     println!("|---|---:|---:|");
-    for (i, q) in queries.iter().enumerate().filter(|(_, q)| q.cls.starts_with("gold-") && !q.cls.ends_with("para")) {
+    for (i, q) in queries
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.cls.starts_with("gold-") && !q.cls.ends_with("para"))
+    {
         let show = |r: &Res| {
             if is_bare(&q.cls) {
-                if r.top5 { format!("all {} tied", q.targets.len()) } else if r.top1 { "top is a sense".into() } else { "miss".into() }
+                if r.top5 {
+                    format!("all {} tied", q.targets.len())
+                } else if r.top1 {
+                    "top is a sense".into()
+                } else {
+                    "miss".into()
+                }
             } else {
                 r.rank.to_string()
             }
@@ -706,7 +855,11 @@ fn main() {
             Some(c) => format!("`{}` + `{c}`", q.q),
             None => format!("`{}`", q.q),
         };
-        println!("| {text} | {} | {} |", show(&spike_alt[i]), show(&def_alt[i]));
+        println!(
+            "| {text} | {} | {} |",
+            show(&spike_alt[i]),
+            show(&def_alt[i])
+        );
     }
 
     println!("\n### The accept threshold (alt labels on, non-bare, non-paraphrase queries)\n");
@@ -717,14 +870,33 @@ fn main() {
     for accept in [0.0f32, 0.3, 0.4, 0.5, 0.55, 0.6, 0.65, 0.7, 0.8] {
         let cell = |half: Half| {
             let idx: Vec<usize> = (0..queries.len())
-                .filter(|&i| keep(&queries[i], half) && !is_bare(&queries[i].cls) && group_of(&queries[i].cls) != "describe")
+                .filter(|&i| {
+                    keep(&queries[i], half)
+                        && !is_bare(&queries[i].cls)
+                        && group_of(&queries[i].cls) != "describe"
+                })
                 .collect();
-            let acc: Vec<usize> = idx.iter().copied().filter(|&i| def_alt[i].top_leaf >= accept).collect();
+            let acc: Vec<usize> = idx
+                .iter()
+                .copied()
+                .filter(|&i| def_alt[i].top_leaf >= accept)
+                .collect();
             let right = acc
                 .iter()
-                .filter(|&&i| def_alt[i].top_item.is_some_and(|t| queries[i].targets.contains(&t)) || def_alt[i].tied.iter().any(|t| queries[i].targets.contains(t)))
+                .filter(|&&i| {
+                    def_alt[i]
+                        .top_item
+                        .is_some_and(|t| queries[i].targets.contains(&t))
+                        || def_alt[i]
+                            .tied
+                            .iter()
+                            .any(|t| queries[i].targets.contains(t))
+                })
                 .count();
-            (format!("{} / {}", acc.len(), idx.len()), format!("{:.2}", right as f64 / acc.len().max(1) as f64))
+            (
+                format!("{} / {}", acc.len(), idx.len()),
+                format!("{:.2}", right as f64 / acc.len().max(1) as f64),
+            )
         };
         let (da, dr) = cell(Half::Dev);
         let (ta, tr) = cell(Half::Test);
@@ -732,29 +904,51 @@ fn main() {
             let paras: Vec<usize> = (0..queries.len())
                 .filter(|&i| group_of(&queries[i].cls) == "describe" && keep(&queries[i], half))
                 .collect();
-            format!("{} / {}", paras.iter().filter(|&&i| def_alt[i].top_leaf >= accept).count(), paras.len())
+            format!(
+                "{} / {}",
+                paras
+                    .iter()
+                    .filter(|&&i| def_alt[i].top_leaf >= accept)
+                    .count(),
+                paras.len()
+            )
         };
-        println!("| {accept} | {da} | {dr} | {ta} | {tr} | {} | {} |", para(Half::Dev), para(Half::Test));
+        println!(
+            "| {accept} | {da} | {dr} | {ta} | {tr} | {} | {} |",
+            para(Half::Dev),
+            para(Half::Test)
+        );
     }
 
     // ------------------------------------------------------------ caller-side alternates
-    let alternates: HashMap<String, Vec<String>> = std::fs::read_to_string(dir.join("queries/synonym_alternates.psv"))
-        .expect("synonym_alternates.psv")
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| {
-            let (q, a) = l.split_once('|').expect("query | alternates");
-            (
-                q.trim().to_string(),
-                a.split(';').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect(),
-            )
-        })
-        .collect();
+    let alternates: HashMap<String, Vec<String>> =
+        std::fs::read_to_string(dir.join("queries/synonym_alternates.psv"))
+            .expect("synonym_alternates.psv")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let (q, a) = l.split_once('|').expect("query | alternates");
+                (
+                    q.trim().to_string(),
+                    a.split(';')
+                        .map(str::trim)
+                        .filter(|x| !x.is_empty())
+                        .map(String::from)
+                        .collect(),
+                )
+            })
+            .collect();
     let syn: Vec<Query> = queries
         .iter()
         .filter(|q| q.cls == "alt")
-        .map(|q| Query { cls: q.cls.clone(), q: q.q.clone(), ctx: q.ctx.clone(), targets: q.targets.clone(), dev: q.dev })
+        .map(|q| Query {
+            cls: q.cls.clone(),
+            q: q.q.clone(),
+            ctx: q.ctx.clone(),
+            targets: q.targets.clone(),
+            dev: q.dev,
+        })
         .collect();
     let with_alternates = |q: &Query| {
         let mut g = Guess::new(q.q.clone());
@@ -769,8 +963,14 @@ fn main() {
     println!("separately and a candidate keeps its best.\n");
     println!("| labels in the head | guess | top-1 | top-5 | resolved outright and right | resolved outright and wrong | ambiguous | unmatched |");
     println!("|---|---|---:|---:|---:|---:|---:|---:|");
-    for (labels, index) in [("preferred only", &plain), ("preferred + alternative", &alt)] {
-        for (how, guess) in [("as written", &guess_of as &dyn Fn(&Query) -> Guess), ("with caller alternates", &with_alternates)] {
+    for (labels, index) in [
+        ("preferred only", &plain),
+        ("preferred + alternative", &alt),
+    ] {
+        for (how, guess) in [
+            ("as written", &guess_of as &dyn Fn(&Query) -> Guess),
+            ("with caller alternates", &with_alternates),
+        ] {
             let r = run_with(index, &syn, &d, guess);
             let (mut ok, mut wrong, mut amb, mut un) = (0, 0, 0, 0);
             for q in &syn {
@@ -799,14 +999,20 @@ fn main() {
         println!(
             "| {} | {} | {} | {} |",
             q.q,
-            alternates.get(&q.q).map(|a| a.join("; ")).unwrap_or_default(),
+            alternates
+                .get(&q.q)
+                .map(|a| a.join("; "))
+                .unwrap_or_default(),
             x.rank,
             x.top_item.map(|i| plain.path_string(i)).unwrap_or_default()
         );
     }
 
     // The description channel, called directly (the caller flags a description).
-    let para: Vec<&Query> = queries.iter().filter(|q| group_of(&q.cls) == "describe").collect();
+    let para: Vec<&Query> = queries
+        .iter()
+        .filter(|q| group_of(&q.cls) == "describe")
+        .collect();
     let (mut t1, mut t5) = (0, 0);
     for q in &para {
         let c = describe(&alt, &q.q, &|_| true, 5).expect("notes");
@@ -842,30 +1048,71 @@ fn main() {
     println!("  C lex-path+alt+onto  name 1.00 / 1.00  context 0.81 / 0.97  bare 1.00 / 0.70  describe 0.07 / 0.11  onto 0.75 / 0.90\n");
     println!("{}", group_head(&squeries, Half::All));
     let r = run(&s_plain, &squeries, &p(0.8, Decay::Geometric(0.8), 1.0));
-    println!("{}", group_row("spike's parameters (λ=0.8 γ=0.8)", &squeries, &r, Half::All));
+    println!(
+        "{}",
+        group_row("spike's parameters (λ=0.8 γ=0.8)", &squeries, &r, Half::All)
+    );
     let r = run(&s_full, &squeries, &p(0.5, Decay::Geometric(1.0), 1.0));
-    println!("{}", group_row("spike's parameters +alias+onto (λ=0.5 γ=1.0)", &squeries, &r, Half::All));
+    println!(
+        "{}",
+        group_row(
+            "spike's parameters +alias+onto (λ=0.5 γ=1.0)",
+            &squeries,
+            &r,
+            Half::All
+        )
+    );
     let r = run(&s_plain, &squeries, &d);
-    println!("{}", group_row("shipped defaults", &squeries, &r, Half::All));
+    println!(
+        "{}",
+        group_row("shipped defaults", &squeries, &r, Half::All)
+    );
     let sd = run(&s_full, &squeries, &d);
-    println!("{}", group_row("shipped defaults +alias+onto", &squeries, &sd, Half::All));
-    let r = run(&s_full, &squeries, &Params { decay: Decay::Narrowing, ..d });
-    println!("{}", group_row("defaults but narrowing decay, +alias+onto", &squeries, &r, Half::All));
+    println!(
+        "{}",
+        group_row("shipped defaults +alias+onto", &squeries, &sd, Half::All)
+    );
+    let r = run(
+        &s_full,
+        &squeries,
+        &Params {
+            decay: Decay::Narrowing,
+            ..d
+        },
+    );
+    println!(
+        "{}",
+        group_row(
+            "defaults but narrowing decay, +alias+onto",
+            &squeries,
+            &r,
+            Half::All
+        )
+    );
     println!("\nTest half:\n\n{}", group_head(&squeries, Half::Test));
-    println!("{}", group_row("shipped defaults +alias+onto", &squeries, &sd, Half::Test));
-    println!("\nAmbiguity, shipped defaults +alias+onto, all queries:\n{}", ambiguity(&squeries, &sd, Half::All));
+    println!(
+        "{}",
+        group_row("shipped defaults +alias+onto", &squeries, &sd, Half::Test)
+    );
+    println!(
+        "\nAmbiguity, shipped defaults +alias+onto, all queries:\n{}",
+        ambiguity(&squeries, &sd, Half::All)
+    );
 }
 
 // ---------------------------------------------------------------- md5 (for the spike's split only)
 
 pub fn md5(input: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6,
-        10, 15, 21, 6, 10, 15, 21,
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
-    let k: Vec<u32> = (0..64).map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32).collect();
-    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+    let k: Vec<u32> = (0..64)
+        .map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32)
+        .collect();
+    let (mut a0, mut b0, mut c0, mut d0) =
+        (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
     let mut msg = input.to_vec();
     msg.push(0x80);
     while msg.len() % 64 != 56 {
@@ -873,7 +1120,10 @@ pub fn md5(input: &[u8]) -> [u8; 16] {
     }
     msg.extend_from_slice(&((input.len() as u64) * 8).to_le_bytes());
     for chunk in msg.chunks(64) {
-        let m: Vec<u32> = chunk.chunks(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+        let m: Vec<u32> = chunk
+            .chunks(4)
+            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+            .collect();
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {
             let (f, g) = match i / 16 {

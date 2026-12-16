@@ -133,7 +133,11 @@ fn a_re_emitted_head_is_seen_with_the_cache_on() {
         } else {
             open(&dir, true)
         };
-        assert_eq!(view(&fresh, &["r1", "r5"]), want, "a reader opened afterwards");
+        assert_eq!(
+            view(&fresh, &["r1", "r5"]),
+            want,
+            "a reader opened afterwards"
+        );
     }
 }
 
@@ -165,7 +169,11 @@ fn a_same_size_re_emit_is_seen_when_the_inode_changes() {
 
     let want = (strs(&["r5", "r6"]), vec![false, true]);
     assert_eq!(view(&live, &["r1", "r5"]), want, "the reader that was open");
-    assert_eq!(view(&open(&dir, true), &["r1", "r5"]), want, "a fresh reader");
+    assert_eq!(
+        view(&open(&dir, true), &["r1", "r5"]),
+        want,
+        "a fresh reader"
+    );
 }
 
 /// **The case the version tag cannot see** — and the reason the cache is not on
@@ -223,15 +231,30 @@ fn an_in_place_same_size_same_second_rewrite_is_stale_with_the_cache_on() {
 
     let new = (strs(&["r5", "r6"]), vec![false, true]);
     // Opened afterwards: correct, cache on or off.
-    assert_eq!(view(&open(&dir, true), &["r1", "r5"]), new, "cache on, opened afterwards");
-    assert_eq!(view(&open(&dir, false), &["r1", "r5"]), new, "cache off, opened afterwards");
+    assert_eq!(
+        view(&open(&dir, true), &["r1", "r5"]),
+        new,
+        "cache on, opened afterwards"
+    );
+    assert_eq!(
+        view(&open(&dir, false), &["r1", "r5"]),
+        new,
+        "cache off, opened afterwards"
+    );
 
     // Already open: the unpruned scan reads the new rows, but the predicate read
     // prunes on the STALE statistics and loses r5 — with the metadata cache on,
     // and equally with it off (the external file cache's footer bytes).
-    for (label, duck) in [("metadata cache on", &cached), ("metadata cache off", &uncached)] {
+    for (label, duck) in [
+        ("metadata cache on", &cached),
+        ("metadata cache off", &uncached),
+    ] {
         let (ids, found) = view(duck, &["r1", "r5"]);
-        assert_eq!(ids, strs(&["r5", "r6"]), "{label}: data pages are read fresh");
+        assert_eq!(
+            ids,
+            strs(&["r5", "r6"]),
+            "{label}: data pages are read fresh"
+        );
         assert_eq!(
             found,
             vec![false, false],

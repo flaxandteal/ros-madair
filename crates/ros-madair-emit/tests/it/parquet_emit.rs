@@ -321,13 +321,19 @@ fn tile_row_parquet_carries_promoted_columns_and_chunks() {
             .as_any()
             .downcast_ref::<arrow::array::Int8Array>()
             .expect("open_ends is a TINYINT column");
-        assert!((0..b.num_rows()).all(|i| open.value(i) == 0), "no open end in this corpus");
+        assert!(
+            (0..b.num_rows()).all(|i| open.value(i) == 0),
+            "no open end in this corpus"
+        );
         for flag in ["approximate", "uncertain"] {
             let f = col(b, flag)
                 .as_any()
                 .downcast_ref::<arrow::array::BooleanArray>()
                 .unwrap_or_else(|| panic!("{flag} is a BOOLEAN column"));
-            assert!((0..b.num_rows()).all(|i| f.is_valid(i) && !f.value(i)), "{flag}");
+            assert!(
+                (0..b.num_rows()).all(|i| f.is_valid(i) && !f.value(i)),
+                "{flag}"
+            );
         }
         for i in 0..b.num_rows() {
             if ng.value(i) == FOUNDED_NG && q.is_valid(i) {

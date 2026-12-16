@@ -59,7 +59,11 @@ fn ok(s: &Session, tool: &str, args: Value) -> Value {
 
 fn names(list: &Value) -> Vec<String> {
     list.as_array()
-        .map(|a| a.iter().map(|c| c["name"].as_str().unwrap_or("").to_string()).collect())
+        .map(|a| {
+            a.iter()
+                .map(|c| c["name"].as_str().unwrap_or("").to_string())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -75,14 +79,21 @@ fn timeline(v: &Value) -> Vec<(String, String)> {
         .as_array()
         .map(|a| {
             a.iter()
-                .map(|e| (e["date"].as_str().unwrap().to_string(), e["what"].as_str().unwrap().to_string()))
+                .map(|e| {
+                    (
+                        e["date"].as_str().unwrap().to_string(),
+                        e["what"].as_str().unwrap().to_string(),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
 fn pairs<const N: usize>(list: [(&str, &str); N]) -> Vec<(String, String)> {
-    list.iter().map(|(d, w)| (d.to_string(), w.to_string())).collect()
+    list.iter()
+        .map(|(d, w)| (d.to_string(), w.to_string()))
+        .collect()
 }
 
 fn group<'a>(entity: &'a Value, key: &str, field: &str) -> &'a Value {
@@ -99,9 +110,23 @@ fn a_shared_first_name_is_two_candidates_and_a_full_name_is_unique() {
     let s = gm();
     let v = ok(&s, "find", json!({"name": "Brannoc"}));
     assert_eq!(v["status"], "candidates", "{v}");
-    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Brannoc Vale"], "{v}");
-    assert!(v["candidates"].as_array().unwrap().iter().all(|c| c["match"] == "name" && c.get("exact").is_none()), "{v}");
-    assert!(v["next"].as_str().unwrap().contains("nothing was chosen"), "{v}");
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Brannoc Reed", "Brannoc Vale"],
+        "{v}"
+    );
+    assert!(
+        v["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["match"] == "name" && c.get("exact").is_none()),
+        "{v}"
+    );
+    assert!(
+        v["next"].as_str().unwrap().contains("nothing was chosen"),
+        "{v}"
+    );
     // The full name, however it is cased, is that record and says so.
     for name in ["Brannoc Reed", "brannoc reed", "BRANNOC  REED."] {
         let v = ok(&s, "find", json!({"name": name}));
@@ -112,7 +137,11 @@ fn a_shared_first_name_is_two_candidates_and_a_full_name_is_unique() {
     }
     // A bare string is the name.
     let v = ok(&s, "find", json!("Hollowmere"));
-    assert_eq!((&v["status"], &v["candidates"][0]["id"]), (&json!("unique"), &json!(place(1))), "{v}");
+    assert_eq!(
+        (&v["status"], &v["candidates"][0]["id"]),
+        (&json!("unique"), &json!(place(1))),
+        "{v}"
+    );
 }
 
 #[test]
@@ -127,7 +156,10 @@ fn a_near_spelling_is_offered_and_never_taken() {
     let v = ok(&s, "scene", json!({"about": "Branoc Reed"}));
     assert!(v["entities"].as_array().unwrap().is_empty(), "{v}");
     assert_eq!(v["unresolved"][0]["status"], "candidates", "{v}");
-    assert_eq!(v["unresolved"][0]["candidates"][0]["name"], "Brannoc Reed", "{v}");
+    assert_eq!(
+        v["unresolved"][0]["candidates"][0]["name"], "Brannoc Reed",
+        "{v}"
+    );
 }
 
 #[test]
@@ -138,7 +170,12 @@ fn an_alias_finds_the_record_and_says_which_text_matched() {
     let c = &v["candidates"][0];
     assert_eq!(
         (&c["id"], &c["match"], &c["matched"], &c["exact"]),
-        (&json!(person(1)), &json!("alias"), &json!("Old Bran"), &json!(true)),
+        (
+            &json!(person(1)),
+            &json!("alias"),
+            &json!("Old Bran"),
+            &json!(true)
+        ),
         "{v}"
     );
     // "the Eel" is Ysolde's epithet; "The Gilded Eel" only shares the word.
@@ -153,19 +190,35 @@ fn a_role_lists_every_record_that_carries_the_term_and_picks_none() {
     let s = gm();
     let v = ok(&s, "find", json!({"name": "the innkeeper"}));
     assert_eq!(v["status"], "candidates", "{v}");
-    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Brannoc Reed", "Dunmor Hale"],
+        "{v}"
+    );
     for c in v["candidates"].as_array().unwrap() {
         assert_eq!(
             (&c["match"], &c["matched"], &c["field"]),
-            (&json!("concept"), &json!("Innkeeper"), &json!("Person.role")),
+            (
+                &json!("concept"),
+                &json!("Innkeeper"),
+                &json!("Person.role")
+            ),
             "{v}"
         );
     }
     // An alternative label of the term works the same way.
     let v = ok(&s, "find", json!({"name": "the taverner"}));
-    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Brannoc Reed", "Dunmor Hale"],
+        "{v}"
+    );
     // Restricted to a model that has no such record: nothing, and it says so.
-    let v = ok(&s, "find", json!({"name": "the innkeeper", "model": {"guess": "rule"}}));
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": "the innkeeper", "model": {"guess": "rule"}}),
+    );
     assert_eq!(v["status"], "unmatched", "{v}");
     assert!(v["next"].as_str().unwrap().contains("not proof"), "{v}");
 }
@@ -175,25 +228,74 @@ fn a_role_lists_every_record_that_carries_the_term_and_picks_none() {
 fn near_puts_the_candidates_linked_to_a_record_first_and_never_makes_one_unique() {
     let s = gm();
     // Two innkeepers; Dunmor Hale lives at Marrow Ford, Brannoc Reed at the Eel.
-    let v = ok(&s, "find", json!({"name": "the innkeeper", "near": place(4)}));
-    assert_eq!(names(&v["candidates"]), ["Dunmor Hale", "Brannoc Reed"], "{v}");
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": "the innkeeper", "near": place(4)}),
+    );
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Dunmor Hale", "Brannoc Reed"],
+        "{v}"
+    );
     assert_eq!(v["candidates"][0]["near"], true, "{v}");
     assert!(v["candidates"][1].get("near").is_none(), "{v}");
-    assert_eq!(v["status"], "candidates", "one near candidate is still a candidate: {v}");
-    assert_eq!((&v["near"]["name"], &v["near"]["linked_candidates"]), (&json!("Marrow Ford"), &json!(1)), "{v}");
+    assert_eq!(
+        v["status"], "candidates",
+        "one near candidate is still a candidate: {v}"
+    );
+    assert_eq!(
+        (&v["near"]["name"], &v["near"]["linked_candidates"]),
+        (&json!("Marrow Ford"), &json!(1)),
+        "{v}"
+    );
     // By name, and from the other end of the link.
-    let v = ok(&s, "find", json!({"name": "the innkeeper", "near": "The Gilded Eel"}));
-    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": "the innkeeper", "near": "The Gilded Eel"}),
+    );
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Brannoc Reed", "Dunmor Hale"],
+        "{v}"
+    );
     // It does not outrank a name that is the guess word for word.
     let v = ok(&s, "find", json!({"name": "Brannoc", "near": place(3)}));
-    assert_eq!(names(&v["candidates"]), ["Brannoc Vale", "Brannoc Reed"], "{v}");
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Brannoc Vale", "Brannoc Reed"],
+        "{v}"
+    );
     assert_eq!(v["status"], "candidates", "{v}");
-    let v = ok(&s, "find", json!({"name": "Brannoc Reed", "near": place(3)}));
-    assert_eq!((&v["status"], &v["candidates"][0]["name"]), (&json!("unique"), &json!("Brannoc Reed")), "{v}");
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": "Brannoc Reed", "near": place(3)}),
+    );
+    assert_eq!(
+        (&v["status"], &v["candidates"][0]["name"]),
+        (&json!("unique"), &json!("Brannoc Reed")),
+        "{v}"
+    );
     // A context that is not one readable record is said, not guessed at.
-    let v = ok(&s, "find", json!({"name": "the innkeeper", "near": "Brannoc"}));
-    assert!(v["near"]["ignored"].as_str().unwrap().contains("candidates"), "{v}");
-    assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": "the innkeeper", "near": "Brannoc"}),
+    );
+    assert!(
+        v["near"]["ignored"]
+            .as_str()
+            .unwrap()
+            .contains("candidates"),
+        "{v}"
+    );
+    assert_eq!(
+        names(&v["candidates"]),
+        ["Brannoc Reed", "Dunmor Hale"],
+        "{v}"
+    );
 }
 
 #[test]
@@ -204,12 +306,23 @@ fn a_description_ranks_the_record_found_in_most_ways_first() {
     let first = &v["candidates"][0];
     assert_eq!(first["id"], place(3), "{v}");
     assert_eq!(first["match"], "concept", "{v}");
-    assert_eq!(first["description"], "A ruined tower above the ford.", "{v}");
-    assert_eq!(first["also"], json!(["name-part", "description", "text"]), "{v}");
+    assert_eq!(
+        first["description"], "A ruined tower above the ford.",
+        "{v}"
+    );
+    assert_eq!(
+        first["also"],
+        json!(["name-part", "description", "text"]),
+        "{v}"
+    );
     // The other tower is a candidate too (it carries the term), and so is the
     // event whose name shares a word: neither is hidden, neither leads.
     assert_eq!(candidate(&v, "Greywatch")["match"], "concept", "{v}");
-    assert_eq!(candidate(&v, "The Burning of Cael Tower")["match"], "name-part", "{v}");
+    assert_eq!(
+        candidate(&v, "The Burning of Cael Tower")["match"],
+        "name-part",
+        "{v}"
+    );
 }
 
 #[test]
@@ -219,9 +332,16 @@ fn text_in_any_field_finds_a_record_and_a_model_narrows_it() {
     assert_eq!(candidate(&v, "Travel by Water")["match"], "text", "{v}");
     // Without a model the place leads (found three ways); with one, the rule.
     assert_eq!(v["candidates"][0]["name"], "Marrow Ford", "{v}");
-    let v = ok(&s, "find", json!({"name": "ford crossing", "model": {"guess": "rule"}}));
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": "ford crossing", "model": {"guess": "rule"}}),
+    );
     assert_eq!(names(&v["candidates"]), ["Travel by Water"], "{v}");
-    assert_eq!(v["status"], "candidates", "a text hit is never the answer: {v}");
+    assert_eq!(
+        v["status"], "candidates",
+        "a text hit is never the answer: {v}"
+    );
 }
 
 #[test]
@@ -236,7 +356,11 @@ fn an_exact_name_stays_unique_beside_a_looser_term_and_not_beside_an_exact_one()
     // and it says both.
     let v = ok(&s, "find", json!({"name": "morale"}));
     assert_eq!(v["status"], "unique", "{v}");
-    assert_eq!(v["candidates"][0]["also"], json!(["concept: Morale (Rule.category)"]), "{v}");
+    assert_eq!(
+        v["candidates"][0]["also"],
+        json!(["concept: Morale (Rule.category)"]),
+        "{v}"
+    );
     // "Tower" is the kind of two places and the exact name of none.
     let v = ok(&s, "find", json!({"name": "tower"}));
     assert_eq!(v["status"], "candidates", "{v}");
@@ -252,15 +376,22 @@ fn nothing_found_says_so_and_a_head_without_a_text_index_scans_names() {
     let v = ok(&s, "find", json!({"name": "the dragon of the north"}));
     assert_eq!(v["status"], "unmatched", "{v}");
     assert!(v["candidates"].as_array().unwrap().is_empty(), "{v}");
-    assert!(call(&s, "find", json!({"name": ""})).unwrap_err().contains("empty"));
-    assert!(call(&s, "find", json!({"nom": "x"})).unwrap_err().contains("bad arguments"));
+    assert!(call(&s, "find", json!({"name": ""}))
+        .unwrap_err()
+        .contains("empty"));
+    assert!(call(&s, "find", json!({"nom": "x"}))
+        .unwrap_err()
+        .contains("bad arguments"));
     // No text index: names are scanned, and the answer says what was not searched.
     let (head, graphs) = fixture::plain().clone();
     let plain = open(&[&head], &graphs);
     let v = ok(&plain, "find", json!({"name": "gate lodge"}));
     assert_eq!(v["status"], "unique", "{v}");
     assert_eq!(v["candidates"][0]["id"], fixture::building(2), "{v}");
-    assert!(v["notes"][0].as_str().unwrap().contains("no text index"), "{v}");
+    assert!(
+        v["notes"][0].as_str().unwrap().contains("no text index"),
+        "{v}"
+    );
     let v = ok(&plain, "find", json!({"name": "depot"}));
     assert_eq!(names(&v["candidates"]), ["Depot One"], "{v}");
     assert_eq!(v["status"], "candidates", "{v}");
@@ -291,10 +422,19 @@ impl Embedder for Thesaurus {
             .iter()
             .map(|t| {
                 let mut v = vec![0f32; DIM];
-                for word in t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2) {
-                    let axis = ROWS.iter().position(|row| row.contains(&word)).unwrap_or_else(|| {
-                        ROWS.len() + word.bytes().map(|b| b as usize).sum::<usize>() % (DIM - ROWS.len())
-                    });
+                for word in t
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() > 2)
+                {
+                    let axis = ROWS
+                        .iter()
+                        .position(|row| row.contains(&word))
+                        .unwrap_or_else(|| {
+                            ROWS.len()
+                                + word.bytes().map(|b| b as usize).sum::<usize>()
+                                    % (DIM - ROWS.len())
+                        });
                     v[axis] += if axis < ROWS.len() { 1.0 } else { 0.25 };
                 }
                 let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -315,13 +455,24 @@ impl Embedder for Thesaurus {
 }
 
 fn thesaurus() -> Thesaurus {
-    Thesaurus { space: TermVectorSpace::new("thesaurus-scene", DIM) }
+    Thesaurus {
+        space: TermVectorSpace::new("thesaurus-scene", DIM),
+    }
 }
 
 fn vector_head() -> &'static (std::path::PathBuf, std::path::PathBuf) {
-    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> =
+        std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
-        let head = fixture::emit_docs_text("world-vec", graphs(), resources(), None, Some(vocabulary()), Some("*"), true);
+        let head = fixture::emit_docs_text(
+            "world-vec",
+            graphs(),
+            resources(),
+            None,
+            Some(vocabulary()),
+            Some("*"),
+            true,
+        );
         let input = head.1.parent().unwrap().to_path_buf();
         let (stats, _) = add_term_vectors(&head.0, Some(&input), &thesaurus()).unwrap();
         assert!(stats.unwrap().labels > 10);
@@ -346,24 +497,51 @@ fn a_term_reached_by_meaning_is_listed_apart_and_never_makes_a_name_a_match() {
     assert_eq!(v["status"], "unmatched", "{v}");
     assert!(v["candidates"].as_array().unwrap().is_empty(), "{v}");
     let related = &v["related_by_meaning"];
-    assert!(related["note"].as_str().unwrap().starts_with("NOT matches for the name"), "{v}");
-    assert_eq!(names(&related["records"]), ["Brannoc Reed", "Dunmor Hale"], "{v}");
+    assert!(
+        related["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("NOT matches for the name"),
+        "{v}"
+    );
+    assert_eq!(
+        names(&related["records"]),
+        ["Brannoc Reed", "Dunmor Hale"],
+        "{v}"
+    );
     for c in related["records"].as_array().unwrap() {
-        assert_eq!((&c["match"], &c["matched"]), (&json!("concept-vector"), &json!("Innkeeper")), "{v}");
+        assert_eq!(
+            (&c["match"], &c["matched"]),
+            (&json!("concept-vector"), &json!("Innkeeper")),
+            "{v}"
+        );
     }
-    assert!(v["next"].as_str().unwrap().contains("related KIND only"), "{v}");
+    assert!(
+        v["next"].as_str().unwrap().contains("related KIND only"),
+        "{v}"
+    );
     // `scene` packs nothing for it either, and says the same.
     let v = ok(&s, "scene", json!({"about": "the barkeep"}));
     assert!(v["entities"].as_array().unwrap().is_empty(), "{v}");
     assert_eq!(v["unresolved"][0]["status"], "unmatched", "{v}");
     assert!(v["unresolved"][0].get("candidates").is_none(), "{v}");
-    assert_eq!(v["unresolved"][0]["related_by_meaning"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(
+        v["unresolved"][0]["related_by_meaning"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{v}"
+    );
     // A name that is near no term and spells nothing: nothing at all. And a
     // name that IS a record's gains no unrelated record through a term that
     // is merely the nearest (under the floor, nothing is near).
     let v = ok(&s, "find", json!({"name": "Orla Venn"}));
     assert_eq!(v["status"], "unmatched", "{v}");
-    assert!(v["candidates"].as_array().unwrap().is_empty() && v.get("related_by_meaning").is_none(), "{v}");
+    assert!(
+        v["candidates"].as_array().unwrap().is_empty() && v.get("related_by_meaning").is_none(),
+        "{v}"
+    );
     let v = ok(&s, "find", json!({"name": "Sable Wren"}));
     assert_eq!(v["status"], "unique", "{v}");
     assert!(v.get("related_by_meaning").is_none(), "{v}");
@@ -374,12 +552,19 @@ fn a_term_reached_by_meaning_is_listed_apart_and_never_makes_a_name_a_match() {
     assert_eq!(v["status"], "unique", "{v}");
     let v = ok(&s, "find", json!({"name": "spire"}));
     assert_eq!(v["status"], "unmatched", "{v}");
-    assert_eq!(names(&v["related_by_meaning"]["records"]), ["Cael Tower", "Greywatch"], "{v}");
+    assert_eq!(
+        names(&v["related_by_meaning"]["records"]),
+        ["Cael Tower", "Greywatch"],
+        "{v}"
+    );
     let v = ok(&s, "find", json!({"name": "Greywatch spire"}));
     let list = v["candidates"].as_array().unwrap();
     assert_eq!(list[0]["name"], "Greywatch", "{v}");
     assert!(list.iter().all(|c| c["match"] != "concept-vector"), "{v}");
-    assert!(names(&v["related_by_meaning"]["records"]).contains(&"Cael Tower".to_string()), "{v}");
+    assert!(
+        names(&v["related_by_meaning"]["records"]).contains(&"Cael Tower".to_string()),
+        "{v}"
+    );
 }
 
 // ----------------------------------------------------------------- scene
@@ -390,8 +575,15 @@ fn a_scene_holds_fields_links_both_ways_and_the_dated_entries_in_order() {
     let v = ok(&s, "scene", json!({"about": "The Gilded Eel"}));
     // Nothing was cut, but one dated value could not be placed in order, and
     // the answer says so where a caller checks first.
-    assert_eq!((&v["complete"], &v["undated_count"]), (&json!(false), &json!(1)), "{v}");
-    assert!(v.get("truncated").is_none() && v.get("unresolved").is_none(), "{v}");
+    assert_eq!(
+        (&v["complete"], &v["undated_count"]),
+        (&json!(false), &json!(1)),
+        "{v}"
+    );
+    assert!(
+        v.get("truncated").is_none() && v.get("unresolved").is_none(),
+        "{v}"
+    );
     let whole = ok(&s, "scene", json!({"about": "Hollowmere"}));
     assert_eq!(whole["complete"], true, "{whole}");
     assert!(whole.get("undated_count").is_none(), "{whole}");
@@ -401,30 +593,59 @@ fn a_scene_holds_fields_links_both_ways_and_the_dated_entries_in_order() {
         (&json!(place(2)), &json!("The Gilded Eel"), &json!("Place")),
         "{v}"
     );
-    assert_eq!(e["found_by"], json!({"name": "The Gilded Eel", "match": "name"}), "{v}");
-    assert_eq!(e["description"], "An inn by the water, known for its eel pie.", "{v}");
+    assert_eq!(
+        e["found_by"],
+        json!({"name": "The Gilded Eel", "match": "name"}),
+        "{v}"
+    );
+    assert_eq!(
+        e["description"], "An inn by the water, known for its eel pie.",
+        "{v}"
+    );
     // Its own values, the display name not repeated.
     assert_eq!(e["fields"], json!({"kind": "Inn"}), "{v}");
     // What it points at, with the predicate and the target's name and model.
     let within = group(e, "links", "within");
     assert_eq!(within["property"], "P89_falls_within", "{v}");
-    assert_eq!(within["to"], json!([{"id": place(1), "name": "Hollowmere", "model": "Place"}]), "{v}");
+    assert_eq!(
+        within["to"],
+        json!([{"id": place(1), "name": "Hollowmere", "model": "Place"}]),
+        "{v}"
+    );
     // What points at it, by the other model's field.
     let lives = group(e, "linked_from", "lives_in");
     assert_eq!(
         (&lives["model"], &lives["property"]),
-        (&json!("Person"), &json!("P74_has_current_or_former_residence")),
+        (
+            &json!("Person"),
+            &json!("P74_has_current_or_former_residence")
+        ),
         "{v}"
     );
     assert_eq!(names(&lives["from"]), ["Brannoc Reed"], "{v}");
     assert_eq!(
         names(&group(e, "linked_from", "took_place_at")["from"]),
-        ["The Ferrymen's Moot", "The Founding Feast", "A Quiet Bargain"],
+        [
+            "The Ferrymen's Moot",
+            "The Founding Feast",
+            "A Quiet Bargain"
+        ],
         "{v}"
     );
     // The dated entries around it, oldest first; each says how it is tied in.
-    assert_eq!(timeline(&v), pairs([("0795/0796", "The Founding Feast"), ("0812-03", "The Ferrymen's Moot")]), "{v}");
-    assert_eq!(v["timeline"][0]["link"], json!(["this —took_place_at→ The Gilded Eel"]), "{v}");
+    assert_eq!(
+        timeline(&v),
+        pairs([
+            ("0795/0796", "The Founding Feast"),
+            ("0812-03", "The Ferrymen's Moot")
+        ]),
+        "{v}"
+    );
+    assert_eq!(
+        v["timeline"][0]["link"],
+        json!(["this —took_place_at→ The Gilded Eel"]),
+        "{v}"
+    );
     // The birth of the man who lives there is his date, not the inn's.
     assert_eq!(v["timeline_skipped_non_events"], 1, "{v}");
     // A value that is not a date is listed apart, not dropped and not ordered.
@@ -455,18 +676,42 @@ fn a_person_scene_orders_their_own_dates_with_the_events_they_took_part_in() {
         json!({"born": "0771", "epithet": "Old Bran", "role": "Innkeeper", "secret_notes": "smuggles saltpetre"}),
         "{v}"
     );
-    assert_eq!(names(&group(e, "links", "lives_in")["to"]), ["The Gilded Eel"], "{v}");
-    assert_eq!(names(&group(e, "links", "member_of")["to"]), ["The Ferrymen"], "{v}");
-    assert_eq!(names(&group(e, "links", "handler")["to"]), ["Sable Wren"], "the GM's head names it: {v}");
-    assert_eq!(names(&group(e, "linked_from", "watches")["from"]), ["Sable Wren"], "{v}");
+    assert_eq!(
+        names(&group(e, "links", "lives_in")["to"]),
+        ["The Gilded Eel"],
+        "{v}"
+    );
+    assert_eq!(
+        names(&group(e, "links", "member_of")["to"]),
+        ["The Ferrymen"],
+        "{v}"
+    );
+    assert_eq!(
+        names(&group(e, "links", "handler")["to"]),
+        ["Sable Wren"],
+        "the GM's head names it: {v}"
+    );
+    assert_eq!(
+        names(&group(e, "linked_from", "watches")["from"]),
+        ["Sable Wren"],
+        "{v}"
+    );
     assert_eq!(
         timeline(&v),
-        pairs([("0771", "Brannoc Reed"), ("0795/0796", "The Founding Feast"), ("0812-03", "The Ferrymen's Moot")]),
+        pairs([
+            ("0771", "Brannoc Reed"),
+            ("0795/0796", "The Founding Feast"),
+            ("0812-03", "The Ferrymen's Moot")
+        ]),
         "{v}"
     );
     // His own birth carries no link; an event says how it is tied to him.
     assert!(v["timeline"][0].get("link").is_none(), "{v}");
-    assert_eq!(v["timeline"][1]["link"], json!(["this —participants→ Brannoc Reed"]), "{v}");
+    assert_eq!(
+        v["timeline"][1]["link"],
+        json!(["this —participants→ Brannoc Reed"]),
+        "{v}"
+    );
     // The founding of the group he belongs to (0760~) is the group's date,
     // not something that happened to him: counted, not listed.
     assert_eq!(v["timeline_skipped_non_events"], 1, "{v}");
@@ -503,8 +748,12 @@ fn a_date_window_agrees_with_query_and_names_what_straddles_it() {
             "query",
             json!({"model": "event", "where": {"all": [cond, {"has_link": {"path": "participants", "target": person(2)}}]}}),
         );
-        let mut ids: Vec<String> =
-            v["results"].as_array().into_iter().flatten().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+        let mut ids: Vec<String> = v["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect();
         ids.sort();
         ids
     };
@@ -530,13 +779,32 @@ fn a_date_window_agrees_with_query_and_names_what_straddles_it() {
         assert_eq!(in_window(key, value), by_query(key, value), "{key} {value}");
     }
     assert_eq!(in_window("before", "0811"), [event(3)]);
-    assert_eq!(in_window("after", "0809"), [event(1), event(6)], "an open end still begins after 809");
-    assert_eq!(in_window("before", "0812"), [event(1), event(3)], "and is never wholly before anything");
-    assert_eq!(in_window("in", "0850"), [event(6)], "an open end overlaps every later date");
+    assert_eq!(
+        in_window("after", "0809"),
+        [event(1), event(6)],
+        "an open end still begins after 809"
+    );
+    assert_eq!(
+        in_window("before", "0812"),
+        [event(1), event(3)],
+        "and is never wholly before anything"
+    );
+    assert_eq!(
+        in_window("in", "0850"),
+        [event(6)],
+        "an open end overlaps every later date"
+    );
     // What happened before 0811? One event wholly before; the watch that began
     // in 0810 and has no end is not in the timeline, and is named.
     let v = ok(&s, "scene", json!({"about": [person(2)], "before": "0811"}));
-    assert_eq!(timeline(&v), pairs([("0790~", "Brannoc Vale"), ("0809", "Skirmish at Marrow Ford")]), "{v}");
+    assert_eq!(
+        timeline(&v),
+        pairs([
+            ("0790~", "Brannoc Vale"),
+            ("0809", "Skirmish at Marrow Ford")
+        ]),
+        "{v}"
+    );
     assert_eq!(v["window"]["before"], "0811", "{v}");
     assert_eq!(v["window"]["outside"], 2, "{v}");
     assert_eq!(
@@ -545,7 +813,12 @@ fn a_date_window_agrees_with_query_and_names_what_straddles_it() {
         "{v}"
     );
     // A window value that is not a date is refused, as `query` refuses it.
-    let e = call(&s, "scene", json!({"about": [person(2)], "before": "last winter"})).unwrap_err();
+    let e = call(
+        &s,
+        "scene",
+        json!({"about": [person(2)], "before": "last winter"}),
+    )
+    .unwrap_err();
     assert!(e.contains("\"before\""), "{e}");
 }
 
@@ -557,35 +830,76 @@ fn several_records_one_more_hop_and_names_that_do_not_resolve() {
         "scene",
         json!({"about": ["Ysolde Marr", "The Ferrymen", "Brannoc", "nobody at all"], "hops": 2, "budget": 24000}),
     );
-    assert_eq!(names(&v["entities"]), ["Ysolde Marr", "The Ferrymen"], "{v}");
+    assert_eq!(
+        names(&v["entities"]),
+        ["Ysolde Marr", "The Ferrymen"],
+        "{v}"
+    );
     // The two names that are not one record are questions, with what was found.
     let unresolved = v["unresolved"].as_array().unwrap();
     assert_eq!(unresolved[0]["about"], "Brannoc", "{v}");
     assert_eq!(unresolved[0]["status"], "candidates", "{v}");
-    assert_eq!(names(&unresolved[0]["candidates"]), ["Brannoc Reed", "Brannoc Vale"], "{v}");
-    assert_eq!(unresolved[1], json!({"about": "nobody at all", "status": "unmatched"}), "{v}");
+    assert_eq!(
+        names(&unresolved[0]["candidates"]),
+        ["Brannoc Reed", "Brannoc Vale"],
+        "{v}"
+    );
+    assert_eq!(
+        unresolved[1],
+        json!({"about": "nobody at all", "status": "unmatched"}),
+        "{v}"
+    );
     // A link between two packed records is on both, and not under `nearby`.
-    assert_eq!(names(&group(&v["entities"][0], "links", "member_of")["to"]), ["The Ferrymen"], "{v}");
+    assert_eq!(
+        names(&group(&v["entities"][0], "links", "member_of")["to"]),
+        ["The Ferrymen"],
+        "{v}"
+    );
     assert_eq!(
         names(&group(&v["entities"][1], "linked_from", "member_of")["from"]),
         ["Brannoc Reed", "Ysolde Marr"],
         "{v}"
     );
     let nearby = v["nearby"].as_array().unwrap();
-    let near =
-        |name: &str| nearby.iter().find(|n| n["name"] == name).unwrap_or_else(|| panic!("no nearby {name} in {v}"));
-    assert!(nearby.iter().all(|n| n["name"] != "Ysolde Marr" && n["name"] != "The Ferrymen"), "{v}");
+    let near = |name: &str| {
+        nearby
+            .iter()
+            .find(|n| n["name"] == name)
+            .unwrap_or_else(|| panic!("no nearby {name} in {v}"))
+    };
+    assert!(
+        nearby
+            .iter()
+            .all(|n| n["name"] != "Ysolde Marr" && n["name"] != "The Ferrymen"),
+        "{v}"
+    );
     // Marrow Ford: Ysolde lives there, the Ferrymen sit there; its own links
     // are names only, those back to the packed records left out.
     let ford = near("Marrow Ford");
     assert_eq!(ford["near"], json!(["Ysolde Marr", "The Ferrymen"]), "{v}");
-    assert_eq!(group(ford, "linked_from", "lives_in")["from"], json!(["Dunmor Hale"]), "{v}");
-    assert_eq!(group(ford, "linked_from", "within")["from"], json!(["Cael Tower"]), "{v}");
-    assert_eq!(group(near("The Burning of Cael Tower"), "links", "participants")["to"], json!(["Brannoc Vale"]), "{v}");
+    assert_eq!(
+        group(ford, "linked_from", "lives_in")["from"],
+        json!(["Dunmor Hale"]),
+        "{v}"
+    );
+    assert_eq!(
+        group(ford, "linked_from", "within")["from"],
+        json!(["Cael Tower"]),
+        "{v}"
+    );
+    assert_eq!(
+        group(near("The Burning of Cael Tower"), "links", "participants")["to"],
+        json!(["Brannoc Vale"]),
+        "{v}"
+    );
     assert_eq!(v["complete"], true, "{v}");
     // Bad arguments are refused in words.
-    assert!(call(&s, "scene", json!({"about": []})).unwrap_err().contains("empty"));
-    assert!(call(&s, "scene", json!({"about": "Morale", "hops": 3})).unwrap_err().contains("hops"));
+    assert!(call(&s, "scene", json!({"about": []}))
+        .unwrap_err()
+        .contains("empty"));
+    assert!(call(&s, "scene", json!({"about": "Morale", "hops": 3}))
+        .unwrap_err()
+        .contains("hops"));
 }
 
 /// The answer never exceeds its budget, and whatever it left out is counted.
@@ -595,7 +909,11 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
     let args = |budget: u32| json!({"about": [person(1), person(2), place(2)], "hops": 2, "budget": budget});
     let whole = ok(&s, "scene", args(24_000));
     // Nothing cut; not complete only for the one value that is not a date.
-    assert_eq!((&whole["complete"], &whole["undated_count"]), (&json!(false), &json!(1)), "{whole}");
+    assert_eq!(
+        (&whole["complete"], &whole["undated_count"]),
+        (&json!(false), &json!(1)),
+        "{whole}"
+    );
     assert!(whole.get("truncated").is_none(), "{whole}");
     let full_size = whole["budget"]["used"].as_u64().unwrap();
     let count = |v: &Value, key: &str| v[key].as_array().map_or(0, Vec::len) as u64;
@@ -604,9 +922,17 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
             .as_array()
             .unwrap()
             .iter()
-            .flat_map(|e| ["links", "linked_from"].into_iter().flat_map(|k| e[k].as_array().into_iter().flatten()))
+            .flat_map(|e| {
+                ["links", "linked_from"]
+                    .into_iter()
+                    .flat_map(|k| e[k].as_array().into_iter().flatten())
+            })
             .map(|g| {
-                g["to"].as_array().or(g["from"].as_array()).map_or(0, Vec::len) as u64 + g["more"].as_u64().unwrap_or(0)
+                g["to"]
+                    .as_array()
+                    .or(g["from"].as_array())
+                    .map_or(0, Vec::len) as u64
+                    + g["more"].as_u64().unwrap_or(0)
             })
             .sum()
     };
@@ -618,11 +944,18 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
         sent.as_object_mut().unwrap().remove("source");
         assert_eq!(used, sent.to_string().chars().count() as u64, "{budget}");
         assert!((budget as u64) < full_size, "the case must need a cut");
-        assert!(used <= budget as u64 || v["budget"].get("exceeded").is_some(), "{budget}: {v}");
+        assert!(
+            used <= budget as u64 || v["budget"].get("exceeded").is_some(),
+            "{budget}: {v}"
+        );
         assert_eq!(v["complete"], false, "{budget}: {v}");
         let t = &v["truncated"];
         // What is gone is counted, kind by kind.
-        assert_eq!(t["nearby"].as_u64().unwrap_or(0), count(&whole, "nearby") - count(&v, "nearby"), "{budget}: {v}");
+        assert_eq!(
+            t["nearby"].as_u64().unwrap_or(0),
+            count(&whole, "nearby") - count(&v, "nearby"),
+            "{budget}: {v}"
+        );
         assert_eq!(
             t["timeline_oldest"].as_u64().unwrap_or(0),
             count(&whole, "timeline") - count(&v, "timeline"),
@@ -638,7 +971,11 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
         assert_eq!(kept[..], all[all.len() - kept.len()..], "{budget}");
         // A link group that lost targets says how many.
         if t.get("entities").is_none() {
-            assert_eq!(targets(&v), targets(&whole), "{budget}: targets shown plus \"more\" is what there is: {v}");
+            assert_eq!(
+                targets(&v),
+                targets(&whole),
+                "{budget}: targets shown plus \"more\" is what there is: {v}"
+            );
         }
         // The first record named is never dropped.
         assert_eq!(v["entities"][0]["id"], person(1), "{budget}");
@@ -659,7 +996,8 @@ fn a_budget_bounds_the_answer_and_every_cut_is_counted() {
 /// | 3   | Alder  |                                        |        |
 /// | 4   | Crowd  | Kin of npc 5..=14 (ten ties)           |        |
 fn ties_world() -> &'static (std::path::PathBuf, std::path::PathBuf) {
-    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> = std::sync::OnceLock::new();
+    static HEAD: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> =
+        std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
         let g = "c7000000-0000-4000-8000-0000000000a0";
         let id = |n: u8| format!("c7{n:02}0000-0000-4000-8000-00000000000b");
@@ -742,21 +1080,49 @@ fn a_scene_keeps_the_values_of_one_entry_together() {
         "{v}"
     );
     // Not also flattened: neither list is repeated apart from the other.
-    assert!(e.get("fields").is_none_or(|f| f.get("tie_kind").is_none()), "{v}");
-    assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "tie_with"), "{v}");
+    assert!(
+        e.get("fields").is_none_or(|f| f.get("tie_kind").is_none()),
+        "{v}"
+    );
+    assert!(
+        e["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["field"] != "tie_with"),
+        "{v}"
+    );
     // A one-field group is a plain link group as before, and what links TO
     // the record is unchanged (Hroth's tie points at Marta).
     assert_eq!(names(&group(e, "links", "haunts")["to"]), ["Alder"], "{v}");
-    assert_eq!(names(&group(e, "linked_from", "tie_with")["from"]), ["Hroth"], "{v}");
+    assert_eq!(
+        names(&group(e, "linked_from", "tie_with")["from"]),
+        ["Hroth"],
+        "{v}"
+    );
     assert_eq!(v["complete"], true, "{v}");
     // It agrees with what `get` says, entry for entry.
     let g = ok(&s, "get", json!({"id": tie_npc(1)}));
-    let got: Vec<(Value, Value)> = g["record"]["ties"].as_array().unwrap().iter().map(|t| (t["tie_kind"].clone(), t["tie_with"]["id"].clone())).collect();
-    let seen: Vec<(Value, Value)> = e["groups"]["ties"].as_array().unwrap().iter().map(|t| (t["tie_kind"].clone(), t["tie_with"]["id"].clone())).collect();
+    let got: Vec<(Value, Value)> = g["record"]["ties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["tie_kind"].clone(), t["tie_with"]["id"].clone()))
+        .collect();
+    let seen: Vec<(Value, Value)> = e["groups"]["ties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["tie_kind"].clone(), t["tie_with"]["id"].clone()))
+        .collect();
     assert_eq!(seen, got, "{g}");
     // A single entry is still an entry (the shape does not depend on the count).
     let v = ok(&s, "scene", json!({"about": [tie_npc(2)]}));
-    assert_eq!(v["entities"][0]["groups"]["ties"], json!([{"tie_kind": "Rival", "tie_with": {"id": tie_npc(1), "name": "Marta", "model": "NPC"}}]), "{v}");
+    assert_eq!(
+        v["entities"][0]["groups"]["ties"],
+        json!([{"tie_kind": "Rival", "tie_with": {"id": tie_npc(1), "name": "Marta", "model": "NPC"}}]),
+        "{v}"
+    );
     // More entries than are listed: counted, and the answer is not complete.
     let v = ok(&s, "scene", json!({"about": [tie_npc(4)], "budget": 24000}));
     let e = &v["entities"][0];
@@ -768,11 +1134,29 @@ fn a_scene_keeps_the_values_of_one_entry_together() {
     let e = &v["entities"][0];
     let kept = e["groups"]["ties"].as_array().map_or(0, Vec::len);
     assert!(kept < 8, "{v}");
-    assert!(e["groups"]["ties"].as_array().into_iter().flatten().all(|t| t["tie_kind"] == "Kin" && t["tie_with"]["id"].is_string()), "{v}");
-    assert_eq!(e["groups_more"]["ties"].as_u64().unwrap() as usize, 10 - kept, "{v}");
-    assert_eq!(v["truncated"]["group_entries"].as_u64().unwrap() as usize, 8 - kept, "{v}");
+    assert!(
+        e["groups"]["ties"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|t| t["tie_kind"] == "Kin" && t["tie_with"]["id"].is_string()),
+        "{v}"
+    );
+    assert_eq!(
+        e["groups_more"]["ties"].as_u64().unwrap() as usize,
+        10 - kept,
+        "{v}"
+    );
+    assert_eq!(
+        v["truncated"]["group_entries"].as_u64().unwrap() as usize,
+        8 - kept,
+        "{v}"
+    );
     assert_eq!(v["complete"], false, "{v}");
-    assert!(v["budget"]["used"].as_u64().unwrap() <= 700 || v["budget"].get("exceeded").is_some(), "{v}");
+    assert!(
+        v["budget"]["used"].as_u64().unwrap() <= 700 || v["budget"].get("exceeded").is_some(),
+        "{v}"
+    );
 }
 
 #[test]
@@ -784,7 +1168,11 @@ fn records_beyond_the_cap_are_named_not_dropped_silently() {
     about.push(person(1));
     let v = ok(&s, "scene", json!({"about": about, "budget": 24000}));
     assert_eq!(v["entities"].as_array().unwrap().len(), 8, "{v}");
-    assert_eq!(v["truncated"]["about_not_packed"], json!([place(4), place(5)]), "{v}");
+    assert_eq!(
+        v["truncated"]["about_not_packed"],
+        json!([place(4), place(5)]),
+        "{v}"
+    );
     assert_eq!(v["complete"], false, "{v}");
 }
 
@@ -797,15 +1185,26 @@ fn assert_withholds(tag: &str, v: &Value) {
     if said.get("candidates").is_some() {
         said.as_object_mut().unwrap().remove("name");
     }
-    for u in said.get_mut("unresolved").and_then(Value::as_array_mut).into_iter().flatten() {
+    for u in said
+        .get_mut("unresolved")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         u.as_object_mut().unwrap().remove("about");
     }
     let text = said.to_string().to_lowercase();
     for token in WITHHELD {
-        assert!(!text.contains(token), "{tag}: the answer holds '{token}': {v}");
+        assert!(
+            !text.contains(token),
+            "{tag}: the answer holds '{token}': {v}"
+        );
     }
     // …nor the excluded model's record ids: a kept link into the model is cut.
-    assert!(!text.contains(&informant(1)), "{tag}: the answer holds an excluded record's id: {v}");
+    assert!(
+        !text.contains(&informant(1)),
+        "{tag}: the answer holds an excluded record's id: {v}"
+    );
 }
 
 /// Every file under `dir`, recursively.
@@ -862,11 +1261,19 @@ fn the_player_head_holds_no_id_of_an_excluded_record() {
     let (full, _) = full().clone();
     let (player, _) = player().clone();
     for token in [informant(1).as_str(), "Sable Wren", "pedlar"] {
-        assert!(!files_holding(&full, token).is_empty(), "control: {token} is in the full head");
-        assert_eq!(files_holding(&player, token), Vec::<String>::new(), "{token}");
+        assert!(
+            !files_holding(&full, token).is_empty(),
+            "control: {token} is in the full head"
+        );
+        assert_eq!(
+            files_holding(&player, token),
+            Vec::<String>::new(),
+            "{token}"
+        );
     }
     assert_eq!(files_holding(&player, G_INFORMANT), ["manifest.json"]);
-    let m: Value = serde_json::from_slice(&std::fs::read(player.join("manifest.json")).unwrap()).unwrap();
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(player.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(m["tier"]["links_cut"], true);
 }
 
@@ -879,17 +1286,38 @@ fn a_players_tier_names_nothing_it_excludes_through_any_tool() {
     // server's cut, not the data's.
     let st = stacked();
     let held = st.reader.descriptors(&[informant(1)]).unwrap();
-    assert_eq!(held.get(&informant(1)).map(String::as_str), Some("Sable Wren"));
+    assert_eq!(
+        held.get(&informant(1)).map(String::as_str),
+        Some("Sable Wren")
+    );
     for (tag, s) in [("stack", st), ("tier", tier_only())] {
-        let denied = format!("denied: model '{G_INFORMANT}' is out of scope for this tier (excluded model)");
+        let denied =
+            format!("denied: model '{G_INFORMANT}' is out of scope for this tier (excluded model)");
         // By name, by word, by the text of the excluded field, by its cover.
-        for name in ["Sable Wren", "Sable", "wren", "saltpetre", "smuggles", "pedlar", "a pedlar who is not one"] {
+        for name in [
+            "Sable Wren",
+            "Sable",
+            "wren",
+            "saltpetre",
+            "smuggles",
+            "pedlar",
+            "a pedlar who is not one",
+        ] {
             let v = ok(&s, "find", json!({"name": name}));
             assert_eq!(v["status"], "unmatched", "{tag} {name}: {v}");
-            assert!(v["candidates"].as_array().unwrap().is_empty(), "{tag} {name}: {v}");
+            assert!(
+                v["candidates"].as_array().unwrap().is_empty(),
+                "{tag} {name}: {v}"
+            );
             let v = ok(&s, "scene", json!({"about": name}));
-            assert!(v["entities"].as_array().unwrap().is_empty(), "{tag} {name}: {v}");
-            assert_eq!(v["unresolved"][0]["status"], "unmatched", "{tag} {name}: {v}");
+            assert!(
+                v["entities"].as_array().unwrap().is_empty(),
+                "{tag} {name}: {v}"
+            );
+            assert_eq!(
+                v["unresolved"][0]["status"], "unmatched",
+                "{tag} {name}: {v}"
+            );
         }
         // Addressed to the model, or to its record by id: refused by name.
         let e = call(&s, "find", json!({"name": "Sable", "model": "informant"})).unwrap_err();
@@ -921,11 +1349,32 @@ fn a_players_tier_names_nothing_it_excludes_through_any_tool() {
             assert_withholds(tag, &v);
             let e = &v["entities"][0];
             assert_eq!(e["id"], person(1), "{tag} {args}: {v}");
-            assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "handler"), "{tag}: {v}");
-            assert!(e["linked_from"].as_array().unwrap().iter().all(|g| g["field"] != "watches"), "{tag}: {v}");
+            assert!(
+                e["links"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|g| g["field"] != "handler"),
+                "{tag}: {v}"
+            );
+            assert!(
+                e["linked_from"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|g| g["field"] != "watches"),
+                "{tag}: {v}"
+            );
             assert!(e["fields"].get("secret_notes").is_none(), "{tag}: {v}");
             assert!(v.get("unreadable_links").is_none(), "{tag}: {v}");
-            assert!(v["nearby"].as_array().into_iter().flatten().all(|n| n["id"] != informant(1)), "{tag}: {v}");
+            assert!(
+                v["nearby"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|n| n["id"] != informant(1)),
+                "{tag}: {v}"
+            );
         }
         // `get` names its linked records from the same layers: not this one.
         let v = ok(&s, "get", json!({"id": person(1)}));
@@ -933,10 +1382,18 @@ fn a_players_tier_names_nothing_it_excludes_through_any_tool() {
         assert!(v["record"].get("handler_group").is_none(), "{tag}: {v}");
         // Nor does a facet over the link, or a filter on it: the field is
         // still a field (asking is not refused), and it has no such value.
-        let v = ok(&s, "query", json!({"model": "person", "facets": [{"link": {"field": "handler"}}], "limit": 0}));
+        let v = ok(
+            &s,
+            "query",
+            json!({"model": "person", "facets": [{"link": {"field": "handler"}}], "limit": 0}),
+        );
         assert_withholds(tag, &v);
         assert_eq!(v["facets"][0]["buckets"], json!([]), "{tag}: {v}");
-        let v = ok(&s, "query", json!({"model": "person", "where": {"has_link": {"path": "handler"}}}));
+        let v = ok(
+            &s,
+            "query",
+            json!({"model": "person", "where": {"has_link": {"path": "handler"}}}),
+        );
         assert_withholds(tag, &v);
         assert_eq!(v["count"], 0, "{tag}: {v}");
         // The overview names the model nowhere.
@@ -978,7 +1435,13 @@ fn player_server(dir: &std::path::Path) -> Session {
 impl Meter {
     fn new(tag: &str) -> Meter {
         let dir = fixture::scratch(tag);
-        Meter { s: player_server(&dir), dir, turn: 0, made: Vec::new(), restarts_ms: Vec::new() }
+        Meter {
+            s: player_server(&dir),
+            dir,
+            turn: 0,
+            made: Vec::new(),
+            restarts_ms: Vec::new(),
+        }
     }
 
     fn call(&mut self, tool: &'static str, args: Value) -> Value {
@@ -992,11 +1455,23 @@ impl Meter {
         content.as_object_mut().unwrap().remove("source");
         content.as_object_mut().unwrap().remove("semantic");
         // The server's timings are of the run, not of the answer.
-        let write = (tool == "remember").then(|| (v["memory"]["ms"].clone(), v["memory"]["facts"].as_u64().unwrap_or(0)));
+        let write = (tool == "remember").then(|| {
+            (
+                v["memory"]["ms"].clone(),
+                v["memory"]["facts"].as_u64().unwrap_or(0),
+            )
+        });
         if let Some(m) = content.get_mut("memory").and_then(Value::as_object_mut) {
             m.remove("ms");
         }
-        self.made.push(Made { turn: self.turn, tool, ms, bytes: text.len(), content_bytes: content.to_string().len(), write });
+        self.made.push(Made {
+            turn: self.turn,
+            tool,
+            ms,
+            bytes: text.len(),
+            content_bytes: content.to_string().len(),
+            write,
+        });
         // No answer of the player's server may hold what its tier withholds.
         assert_withholds(&format!("turn {}", self.turn), &v);
         v
@@ -1010,7 +1485,14 @@ impl Meter {
             Ok(v) => panic!("turn {} remember {args}: answered {v}", self.turn),
         };
         let bytes = json!({"error": e}).to_string().len();
-        self.made.push(Made { turn: self.turn, tool: "remember", ms: started.elapsed().as_secs_f64() * 1e3, bytes, content_bytes: bytes, write: None });
+        self.made.push(Made {
+            turn: self.turn,
+            tool: "remember",
+            ms: started.elapsed().as_secs_f64() * 1e3,
+            bytes,
+            content_bytes: bytes,
+            write: None,
+        });
         e
     }
 
@@ -1040,22 +1522,48 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     let v = m.call("find", json!({"name": "Brannoc"}));
     assert_eq!(v["status"], "candidates");
     assert_eq!(names(&v["candidates"]), ["Brannoc Reed", "Brannoc Vale"]);
-    let reed = candidate(&v, "Brannoc Reed")["id"].as_str().unwrap().to_string();
-    let vale = candidate(&v, "Brannoc Vale")["id"].as_str().unwrap().to_string();
+    let reed = candidate(&v, "Brannoc Reed")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let vale = candidate(&v, "Brannoc Vale")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let v = m.call("scene", json!({"about": [reed]}));
     let e = &v["entities"][0];
     assert_eq!(e["fields"]["role"], "Innkeeper");
-    assert_eq!(names(&group(e, "links", "lives_in")["to"]), ["The Gilded Eel"]);
-    assert_eq!(names(&group(e, "links", "member_of")["to"]), ["The Ferrymen"]);
+    assert_eq!(
+        names(&group(e, "links", "lives_in")["to"]),
+        ["The Gilded Eel"]
+    );
+    assert_eq!(
+        names(&group(e, "links", "member_of")["to"]),
+        ["The Ferrymen"]
+    );
     assert_eq!(timeline(&v).last().unwrap().1, "The Ferrymen's Moot");
-    let eel = group(e, "links", "lives_in")["to"][0]["id"].as_str().unwrap().to_string();
+    let eel = group(e, "links", "lives_in")["to"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // His `handler` link points into the model the player's tier excludes: the
     // link is cut, so the pack neither shows it nor counts it as unreadable.
     assert!(v.get("unreadable_links").is_none(), "{v}");
-    assert!(e["links"].as_array().unwrap().iter().all(|g| g["field"] != "handler"), "{v}");
+    assert!(
+        e["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["field"] != "handler"),
+        "{v}"
+    );
     assert!(v.get("truncated").is_none());
     findings.push((1, "Brannoc Reed's `handler` link points at a record of a model the player's tier excludes. The tier cuts such links (the player head's files hold neither the link nor the record's id, and the full head under it is not read for them), so the pack does not show the field and the player does not learn that he HAS a handler. Before the link cut the pack showed the bare id with `\"unreadable\": true`".into()));
-    assert_eq!(timeline(&v).first().unwrap().1, "Brannoc Reed", "his birth, not his group's founding");
+    assert_eq!(
+        timeline(&v).first().unwrap().1,
+        "Brannoc Reed",
+        "his birth, not his group's founding"
+    );
 
     // 2. "Who is the innkeeper?" There are two in the world; the party is at
     //    the Gilded Eel, and says so.
@@ -1073,10 +1581,22 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     assert_eq!(e["id"], eel);
     assert_eq!(e["fields"]["kind"], "Inn");
     assert_eq!(names(&group(e, "links", "within")["to"]), ["Hollowmere"]);
-    assert_eq!(names(&group(e, "linked_from", "lives_in")["from"]), ["Brannoc Reed"]);
-    assert_eq!(timeline(&v).iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["The Founding Feast", "The Ferrymen's Moot"]);
+    assert_eq!(
+        names(&group(e, "linked_from", "lives_in")["from"]),
+        ["Brannoc Reed"]
+    );
+    assert_eq!(
+        timeline(&v)
+            .iter()
+            .map(|t| t.1.as_str())
+            .collect::<Vec<_>>(),
+        ["The Founding Feast", "The Ferrymen's Moot"]
+    );
     assert_eq!(v["undated"][0]["what"], "A Quiet Bargain");
-    assert_eq!((&v["complete"], &v["undated_count"]), (&json!(false), &json!(1)));
+    assert_eq!(
+        (&v["complete"], &v["undated_count"]),
+        (&json!(false), &json!(1))
+    );
     findings.push((3, "\"A Quiet Bargain\" (dated \"some night after rain\") is under `undated`, outside the timeline: a player reading only `timeline` misses an event at the inn. The pack now says so up front (`complete: false`, `undated_count: 1`); before, `complete` was true".into()));
 
     // 4. "That ruined tower: what happened there?"
@@ -1086,8 +1606,17 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     assert_eq!(v["candidates"][0]["name"], "Cael Tower");
     let tower = v["candidates"][0]["id"].as_str().unwrap().to_string();
     let v = m.call("scene", json!({"about": [tower]}));
-    assert_eq!(timeline(&v).iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["The Long Watch", "The Burning of Cael Tower"]);
-    assert_eq!(names(&group(&v["entities"][0], "linked_from", "lives_in")["from"]), ["Brannoc Vale"]);
+    assert_eq!(
+        timeline(&v)
+            .iter()
+            .map(|t| t.1.as_str())
+            .collect::<Vec<_>>(),
+        ["The Long Watch", "The Burning of Cael Tower"]
+    );
+    assert_eq!(
+        names(&group(&v["entities"][0], "linked_from", "lives_in")["from"]),
+        ["Brannoc Vale"]
+    );
 
     // 5. "What happened to Brannoc Vale before 811?"
     m.turn = 5;
@@ -1113,7 +1642,10 @@ fn play(m: &mut Meter, findings: &mut Findings) {
     m.turn = 7;
     let v = m.call("scene", json!({"about": "Morale"}));
     let e = &v["entities"][0];
-    assert_eq!((&e["model"], &e["fields"]["category"]), (&json!("Rule"), &json!("Morale")));
+    assert_eq!(
+        (&e["model"], &e["fields"]["category"]),
+        (&json!("Rule"), &json!("Morale"))
+    );
     assert_eq!(e["fields"]["text"], MORALE_TEXT);
     assert_eq!(v["complete"], true);
 
@@ -1128,20 +1660,32 @@ fn play(m: &mut Meter, findings: &mut Findings) {
 
     // 9. "Is there a rule about crossing a ford?"
     m.turn = 9;
-    let v = m.call("find", json!({"name": "ford crossing", "model": {"guess": "rule"}}));
+    let v = m.call(
+        "find",
+        json!({"name": "ford crossing", "model": {"guess": "rule"}}),
+    );
     assert_eq!(names(&v["candidates"]), ["Travel by Water"]);
     let rule_id = v["candidates"][0]["id"].as_str().unwrap().to_string();
     let v = m.call("scene", json!({"about": [rule_id]}));
-    assert!(v["entities"][0]["fields"]["text"].as_str().unwrap().contains("STR save"));
+    assert!(v["entities"][0]["fields"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("STR save"));
     findings.push((9, "without `model`, \"ford crossing\" ranks the place Marrow Ford and the event Skirmish at Marrow Ford above the rule that answers the question (the rule matches in its text only). The player has to say it wants a rule".into()));
 
     // 10. "Tell me about Ysolde and the Ferrymen", in a small context.
     m.turn = 10;
-    let v = m.call("scene", json!({"about": ["Ysolde Marr", "The Ferrymen"], "hops": 2, "budget": 1500}));
+    let v = m.call(
+        "scene",
+        json!({"about": ["Ysolde Marr", "The Ferrymen"], "hops": 2, "budget": 1500}),
+    );
     assert_eq!(names(&v["entities"]), ["Ysolde Marr", "The Ferrymen"]);
     assert!(v["budget"]["used"].as_u64().unwrap() <= 1500);
     assert_eq!(v["complete"], false);
-    assert!(v["truncated"]["nearby"].as_u64().unwrap() > 0 && v["truncated"]["timeline_oldest"].as_u64().unwrap() > 0);
+    assert!(
+        v["truncated"]["nearby"].as_u64().unwrap() > 0
+            && v["truncated"]["timeline_oldest"].as_u64().unwrap() > 0
+    );
     if v["entities"][0].get("fields").is_none() {
         findings.push((10, format!("at 1500 characters for two records and two hops the pack keeps both records and their link fields but drops ALL of Ysolde's own fields (`fields_omitted`: {}) and most link targets. Every cut is counted, but a pack this tight tells a player almost nothing about her", v["entities"][0]["fields_omitted"])));
     }
@@ -1176,14 +1720,26 @@ fn play_memory(m: &mut Meter, findings: &mut Findings) {
     ]}));
     assert_eq!(v["remembered"].as_array().unwrap().len(), 2);
     assert_eq!(v["memory"]["facts"], 5);
-    assert!(v["memory"]["unsigned"].is_string(), "no key was given, and the answer says so");
+    assert!(
+        v["memory"]["unsigned"].is_string(),
+        "no key was given, and the answer says so"
+    );
     let crossing = v["remembered"][0]["id"].as_str().unwrap().to_string();
-    let membership = v["remembered"][1]["tiles"][0]["tile"].as_str().unwrap().to_string();
+    let membership = v["remembered"][1]["tiles"][0]["tile"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 14. "They call the other innkeeper Dun the Deaf."
     m.turn = 14;
-    let v = m.call("remember", json!({"facts": [{"about": "Dunmor Hale", "set": {"epithet": "Dun the Deaf"}}]}));
-    let nickname = v["remembered"][0]["tiles"][0]["tile"].as_str().unwrap().to_string();
+    let v = m.call(
+        "remember",
+        json!({"facts": [{"about": "Dunmor Hale", "set": {"epithet": "Dun the Deaf"}}]}),
+    );
+    let nickname = v["remembered"][0]["tiles"][0]["tile"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 15. Misheard: it is "Dun the Deep". A correction of its own fact.
     m.turn = 15;
@@ -1195,24 +1751,57 @@ fn play_memory(m: &mut Meter, findings: &mut Findings) {
     m.turn = 16;
     let v = m.call("scene", json!({"about": "Marrow Ford"}));
     let e = &v["entities"][0];
-    let at = group(e, "linked_from", "took_place_at")["from"].as_array().unwrap();
-    let mark = |name: &str| at.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("{v}")).get("remembered").cloned();
+    let at = group(e, "linked_from", "took_place_at")["from"]
+        .as_array()
+        .unwrap();
+    let mark = |name: &str| {
+        at.iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("{v}"))
+            .get("remembered")
+            .cloned()
+    };
     assert_eq!(mark("The Night Crossing"), Some(json!("link")));
     assert_eq!(mark("Skirmish at Marrow Ford"), None);
-    let line: Vec<(String, Option<Value>)> =
-        v["timeline"].as_array().unwrap().iter().map(|e| (e["what"].as_str().unwrap().to_string(), e.get("remembered").cloned())).collect();
-    assert_eq!(line, [("Skirmish at Marrow Ford".to_string(), None), ("The Night Crossing".to_string(), Some(json!(true)))]);
-    assert!(e.get("remembered").is_none(), "nothing was remembered ON the ford itself");
+    let line: Vec<(String, Option<Value>)> = v["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["what"].as_str().unwrap().to_string(),
+                e.get("remembered").cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        line,
+        [
+            ("Skirmish at Marrow Ford".to_string(), None),
+            ("The Night Crossing".to_string(), Some(json!(true)))
+        ]
+    );
+    assert!(
+        e.get("remembered").is_none(),
+        "nothing was remembered ON the ford itself"
+    );
     findings.push((16, "in the pack of Marrow Ford the remembered event is marked on its link (`\"remembered\": \"link\"`) and on its timeline entry (`true`); the base's skirmish carries no mark. The marks are per link and per entry: a caller that reads names out of `linked_from` without the key beside them cannot tell rumour from canon".into()));
 
     // 17. "Who is Dun the Deaf?" Nobody, any more. "Dun the Deep?"
     m.turn = 17;
     let v = m.call("find", json!({"name": "Dun the Deaf"}));
-    assert!(v["candidates"].as_array().unwrap().iter().all(|c| c["match"] != "alias" && c.get("exact").is_none()));
+    assert!(v["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["match"] != "alias" && c.get("exact").is_none()));
     let v = m.call("find", json!({"name": "Dun the Deep"}));
     assert_eq!(v["status"], "unique");
     let c = &v["candidates"][0];
-    assert_eq!((&c["name"], &c["match"], &c["remembered"]), (&json!("Dunmor Hale"), &json!("alias"), &json!("facts")));
+    assert_eq!(
+        (&c["name"], &c["match"], &c["remembered"]),
+        (&json!("Dunmor Hale"), &json!("alias"), &json!("facts"))
+    );
     findings.push((17, "`find` resolves \"Dun the Deep\" to Dunmor Hale as `unique` on an alias the PLAYER remembered. It is marked `\"remembered\": \"facts\"`, which says the record carries remembered facts, not that this match rests on one: `find` does not know which value matched".into()));
 
     // 18. "What do we know of Brannoc Vale?" His membership is hearsay; where
@@ -1220,11 +1809,26 @@ fn play_memory(m: &mut Meter, findings: &mut Findings) {
     m.turn = 18;
     let v = m.call("scene", json!({"about": [vale]}));
     let e = &v["entities"][0];
-    assert_eq!(group(e, "links", "member_of")["to"][0]["remembered"], "link");
-    assert!(group(e, "links", "lives_in")["to"][0].get("remembered").is_none());
+    assert_eq!(
+        group(e, "links", "member_of")["to"][0]["remembered"],
+        "link"
+    );
+    assert!(group(e, "links", "lives_in")["to"][0]
+        .get("remembered")
+        .is_none());
     let mut marked = e["remembered"].clone();
-    assert!(marked["facts"][0].as_object_mut().unwrap().remove("at").is_some_and(|at| at.is_string()), "every remembered fact says when: {v}");
-    assert_eq!(marked, json!({"facts": [{"tile": membership, "fields": {"member_of": {"id": world::group(1), "name": "The Ferrymen"}}, "note": "Ysolde, at the Eel"}]}));
+    assert!(
+        marked["facts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("at")
+            .is_some_and(|at| at.is_string()),
+        "every remembered fact says when: {v}"
+    );
+    assert_eq!(
+        marked,
+        json!({"facts": [{"tile": membership, "fields": {"member_of": {"id": world::group(1), "name": "The Ferrymen"}}, "note": "Ysolde, at the Eel"}]})
+    );
 
     // 19. The server is restarted. "What was that night crossing?"
     m.turn = 19;
@@ -1233,8 +1837,14 @@ fn play_memory(m: &mut Meter, findings: &mut Findings) {
     let e = &v["entities"][0];
     assert_eq!(e["id"], crossing.as_str());
     assert_eq!(e["remembered"]["record"], true);
-    assert_eq!(e["fields"], json!({"account": "Three boats crossed without lamps.", "when": "0812-04"}));
-    assert_eq!(names(&group(e, "links", "participants")["to"]), ["Ysolde Marr", "Dunmor Hale"]);
+    assert_eq!(
+        e["fields"],
+        json!({"account": "Three boats crossed without lamps.", "when": "0812-04"})
+    );
+    assert_eq!(
+        names(&group(e, "links", "participants")["to"]),
+        ["Ysolde Marr", "Dunmor Hale"]
+    );
     assert_eq!(v["timeline"][0]["remembered"], true);
 
     // 20. "Forget that Brannoc Vale lives at Cael Tower." That is the base's.
@@ -1246,7 +1856,14 @@ fn play_memory(m: &mut Meter, findings: &mut Findings) {
 
     // Not a turn: empty the memory, so that the next pass starts as this one did.
     m.turn = 0;
-    let all: Vec<String> = m.s.memory.as_ref().unwrap().facts().iter().map(|f| f.tile_id.clone()).collect();
+    let all: Vec<String> =
+        m.s.memory
+            .as_ref()
+            .unwrap()
+            .facts()
+            .iter()
+            .map(|f| f.tile_id.clone())
+            .collect();
     let v = m.call("remember", json!({"forget": all}));
     assert_eq!(v["memory"]["facts"], 0);
 }
@@ -1264,11 +1881,20 @@ fn baseline(s: &Session) -> Vec<(usize, usize, usize, f64)> {
         v
     };
     let ids = |v: &Value| -> Vec<String> {
-        v["results"].as_array().into_iter().flatten().map(|r| r["id"].as_str().unwrap().to_string()).collect()
+        v["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
     };
     // Turn 1: who is Brannoc (Reed): the person, his events and their dates, his group's.
     let mut n = (0usize, 0usize, 0f64);
-    let v = ask("query", json!({"model": {"guess": "person"}, "text": "Brannoc"}), &mut n);
+    let v = ask(
+        "query",
+        json!({"model": {"guess": "person"}, "text": "Brannoc"}),
+        &mut n,
+    );
     assert_eq!(v["count"], 2);
     let v = ask("get", json!({"id": person(1)}), &mut n);
     assert_eq!(v["record"]["role_group"][0]["role"], "Innkeeper");
@@ -1282,11 +1908,19 @@ fn baseline(s: &Session) -> Vec<(usize, usize, usize, f64)> {
     for e in &events {
         ask("get", json!({"id": e, "fields": ["when"]}), &mut n);
     }
-    ask("get", json!({"id": world::group(1), "fields": ["founded"]}), &mut n);
+    ask(
+        "get",
+        json!({"id": world::group(1), "fields": ["founded"]}),
+        &mut n,
+    );
     out.push((1, n.0, n.1, n.2));
     // Turn 3: the Gilded Eel: the place, who lives there, what happened there and when.
     let mut n = (0usize, 0usize, 0f64);
-    let v = ask("query", json!({"model": {"guess": "place"}, "text": "Gilded Eel"}), &mut n);
+    let v = ask(
+        "query",
+        json!({"model": {"guess": "place"}, "text": "Gilded Eel"}),
+        &mut n,
+    );
     assert_eq!(ids(&v), [place(2)]);
     ask("get", json!({"id": place(2)}), &mut n);
     let v = ask(
@@ -1330,7 +1964,12 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 fn stats(ms: impl Iterator<Item = f64>) -> (f64, f64, f64, usize) {
     let mut ms: Vec<f64> = ms.collect();
     ms.sort_by(f64::total_cmp);
-    (percentile(&ms, 0.5), percentile(&ms, 0.95), ms.last().copied().unwrap_or(0.0), ms.len())
+    (
+        percentile(&ms, 0.5),
+        percentile(&ms, 0.95),
+        ms.last().copied().unwrap_or(0.0),
+        ms.len(),
+    )
 }
 
 /// What one more remembered fact costs when the layer already holds `n`:
@@ -1345,7 +1984,8 @@ fn remember_cost(sizes: &[usize]) -> Vec<(usize, f64, f64, f64)> {
             let n = (size - have).min(50);
             let facts: Vec<Value> =
                 (have..have + n).map(|k| json!({"about": person(3), "set": {"epithet": format!("byname number {k}")}})).collect();
-            ros_madair_mcp::tools::call_mut(&mut s, "remember", json!({"facts": facts})).expect("fill");
+            ros_madair_mcp::tools::call_mut(&mut s, "remember", json!({"facts": facts}))
+                .expect("fill");
             have += n;
         }
         // One more fact, three times: the middle one is reported.
@@ -1379,15 +2019,26 @@ fn a_scripted_game_scene_takes_at_most_two_calls_a_turn() {
     let mut cold = Meter::new("scene-memory");
     play(&mut cold, &mut findings);
     play_memory(&mut cold, &mut findings);
-    let mut warm = Meter { s: std::mem::replace(&mut cold.s, stacked()), dir: cold.dir.clone(), turn: 0, made: Vec::new(), restarts_ms: Vec::new() };
+    let mut warm = Meter {
+        s: std::mem::replace(&mut cold.s, stacked()),
+        dir: cold.dir.clone(),
+        turn: 0,
+        made: Vec::new(),
+        restarts_ms: Vec::new(),
+    };
     let mut again = Findings::new();
     for _ in 0..5 {
         play(&mut warm, &mut again);
         play_memory(&mut warm, &mut again);
     }
     let turns = 20usize;
-    let per_turn: Vec<usize> = (1..=turns).map(|t| cold.made.iter().filter(|c| c.turn == t).count()).collect();
-    assert_eq!(per_turn, [2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1]);
+    let per_turn: Vec<usize> = (1..=turns)
+        .map(|t| cold.made.iter().filter(|c| c.turn == t).count())
+        .collect();
+    assert_eq!(
+        per_turn,
+        [2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1]
+    );
     let in_turns = |made: &[Made]| made.iter().filter(|c| c.turn > 0).count();
     let calls = in_turns(&cold.made);
     assert_eq!(calls, 24);
@@ -1395,21 +2046,56 @@ fn a_scripted_game_scene_takes_at_most_two_calls_a_turn() {
     // `source` aside): the bytes are a property of the head and the script.
     let bytes: Vec<usize> = cold.made.iter().map(|c| c.content_bytes).collect();
     for pass in warm.made.chunks(cold.made.len()) {
-        assert_eq!(pass.iter().map(|c| c.content_bytes).collect::<Vec<_>>(), bytes);
+        assert_eq!(
+            pass.iter().map(|c| c.content_bytes).collect::<Vec<_>>(),
+            bytes
+        );
     }
     baseline(&warm.s);
     let base = baseline(&warm.s);
-    assert_eq!(base.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>(), [(1, 7), (3, 7), (5, 2)]);
+    assert_eq!(
+        base.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>(),
+        [(1, 7), (3, 7), (5, 2)]
+    );
 
-    let Ok(path) = std::env::var("RM_SCENE_REPORT") else { return };
-    let reads = |made: &[Made]| stats(made.iter().filter(|c| c.turn > 0 && c.write.is_none() && c.tool != "remember").map(|c| c.ms));
+    let Ok(path) = std::env::var("RM_SCENE_REPORT") else {
+        return;
+    };
+    let reads = |made: &[Made]| {
+        stats(
+            made.iter()
+                .filter(|c| c.turn > 0 && c.write.is_none() && c.tool != "remember")
+                .map(|c| c.ms),
+        )
+    };
     let (c50, c95, cmax, cn) = reads(&cold.made);
     let (w50, w95, wmax, wn) = reads(&warm.made);
-    let writes: Vec<&Made> = cold.made.iter().chain(warm.made.iter()).filter(|c| c.write.is_some()).collect();
+    let writes: Vec<&Made> = cold
+        .made
+        .iter()
+        .chain(warm.made.iter())
+        .filter(|c| c.write.is_some())
+        .collect();
     let (r50, r95, rmax, rn) = stats(writes.iter().map(|c| c.ms));
-    let part = |key: &str| stats(writes.iter().filter_map(|c| c.write.as_ref().and_then(|w| w.0[key].as_f64())));
-    let total: usize = cold.made.iter().filter(|c| c.turn > 0).map(|c| c.bytes).sum();
-    let content: usize = cold.made.iter().filter(|c| c.turn > 0).map(|c| c.content_bytes).sum();
+    let part = |key: &str| {
+        stats(
+            writes
+                .iter()
+                .filter_map(|c| c.write.as_ref().and_then(|w| w.0[key].as_f64())),
+        )
+    };
+    let total: usize = cold
+        .made
+        .iter()
+        .filter(|c| c.turn > 0)
+        .map(|c| c.bytes)
+        .sum();
+    let content: usize = cold
+        .made
+        .iter()
+        .filter(|c| c.turn > 0)
+        .map(|c| c.content_bytes)
+        .sum();
     let mut md = String::new();
     md.push_str("# MCP scripted game scene: results\n\n");
     md.push_str("Written by `crates/ros-madair-mcp/tests/scene.rs`\n(`a_scripted_game_scene_takes_at_most_two_calls_a_turn`) with `RM_SCENE_REPORT` set; see the README\nbeside this file. The head is the 21-record fixture world of `tests/support/scene_world.rs`, opened\nas a player's server: the full head under the player tier, with an (unsigned) memory directory.\nCalls are in process (no stdio). Counts and bytes are deterministic; latencies are of one run on\none machine.\n\n");
@@ -1430,14 +2116,24 @@ fn a_scripted_game_scene_takes_at_most_two_calls_a_turn() {
     let (l50, l95, _, _) = part("reload");
     let (v50, v95, _, _) = part("validate");
     md.push_str(&format!("| of which: validate / re-emit the overlay / reopen the stack | p50 {v50:.1} / {e50:.1} / {l50:.1} ms; p95 {v95:.1} / {e95:.1} / {l95:.1} ms |\n"));
-    let (s50, _, smax, sn) = stats(cold.restarts_ms.iter().chain(warm.restarts_ms.iter()).copied());
+    let (s50, _, smax, sn) = stats(
+        cold.restarts_ms
+            .iter()
+            .chain(warm.restarts_ms.iter())
+            .copied(),
+    );
     md.push_str(&format!("| restart (open the stack, replay the journal, attach; n = {sn}) | p50 {s50:.1} ms, max {smax:.1} ms |\n\n"));
     md.push_str("## Per turn\n\n| turn | calls | tools | bytes | first pass ms | later passes ms (median) |\n|---|---|---|---|---|---|\n");
     let later_of = |t: usize| {
         let mut later: Vec<f64> = warm
             .made
             .chunks(cold.made.len())
-            .map(|pass| pass.iter().filter(|c| c.turn == t).map(|c| c.ms).sum::<f64>())
+            .map(|pass| {
+                pass.iter()
+                    .filter(|c| c.turn == t)
+                    .map(|c| c.ms)
+                    .sum::<f64>()
+            })
             .collect();
         later.sort_by(f64::total_cmp);
         later[later.len() / 2]

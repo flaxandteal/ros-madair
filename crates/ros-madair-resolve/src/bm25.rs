@@ -44,7 +44,10 @@ impl Bm25 {
                 let idf = (1.0 + (n as f32 - dft + 0.5) / (dft + 0.5)).ln();
                 let f = f as f32;
                 let w = idf * f * (k1 + 1.0) / (f + k1 * (1.0 - b + b * d.len() as f32 / avg));
-                postings.entry(t.to_string()).or_default().push((i as u32, w));
+                postings
+                    .entry(t.to_string())
+                    .or_default()
+                    .push((i as u32, w));
             }
         }
         Bm25 { postings, docs: n }

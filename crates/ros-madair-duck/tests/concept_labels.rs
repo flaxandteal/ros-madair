@@ -64,7 +64,11 @@ fn vocabulary() -> serde_json::Value {
         ]},
     ]);
     serde_json::Value::Array(
-        flat.as_array().unwrap().iter().map(skos_fixture::skos_collection).collect(),
+        flat.as_array()
+            .unwrap()
+            .iter()
+            .map(skos_fixture::skos_collection)
+            .collect(),
     )
 }
 
@@ -120,7 +124,10 @@ fn labels_only_layer(tag: &str, rows: &[(&str, &str, &str, &str, &str)]) -> Path
     let values = rows
         .iter()
         .map(|(coll, concept, lang, kind, text)| {
-            format!("('{concept}','{coll}','{lang}','{kind}','{}')", text.replace('\'', "''"))
+            format!(
+                "('{concept}','{coll}','{lang}','{kind}','{}')",
+                text.replace('\'', "''")
+            )
         })
         .collect::<Vec<_>>()
         .join(",");
@@ -171,8 +178,16 @@ fn the_view_is_registered_when_the_head_has_the_file() {
     assert_eq!(
         duck.collections().unwrap(),
         vec![
-            CollectionInfo { id: C_MATERIALS.into(), label: Some("Materials".into()), concepts: 4 },
-            CollectionInfo { id: C_COLOURS.into(), label: Some("Colours".into()), concepts: 2 },
+            CollectionInfo {
+                id: C_MATERIALS.into(),
+                label: Some("Materials".into()),
+                concepts: 4
+            },
+            CollectionInfo {
+                id: C_COLOURS.into(),
+                label: Some("Colours".into()),
+                concepts: 2
+            },
         ]
     );
 
@@ -181,7 +196,12 @@ fn the_view_is_registered_when_the_head_has_the_file() {
     let rows = duck.collection_labels(C_MATERIALS).unwrap();
     assert_eq!(
         rows.iter()
-            .map(|l| (l.concept_id.as_str(), l.kind.as_str(), l.lang.as_str(), l.text.as_str()))
+            .map(|l| (
+                l.concept_id.as_str(),
+                l.kind.as_str(),
+                l.lang.as_str(),
+                l.text.as_str()
+            ))
             .collect::<Vec<_>>(),
         vec![
             (C_MATERIALS, "collection", "en", "Materials"),
@@ -196,7 +216,10 @@ fn the_view_is_registered_when_the_head_has_the_file() {
         ]
     );
     let gold = rows.iter().find(|l| l.concept_id == GOLD).unwrap();
-    assert_eq!((gold.parent_id.as_deref(), gold.depth), (Some(METAL), Some(1)));
+    assert_eq!(
+        (gold.parent_id.as_deref(), gold.depth),
+        (Some(METAL), Some(1))
+    );
     assert!(gold.value_id.is_some(), "a pref label carries its value id");
     assert_eq!((rows[0].parent_id.as_deref(), rows[0].depth), (None, None));
 
@@ -205,7 +228,10 @@ fn the_view_is_registered_when_the_head_has_the_file() {
         labels_of(&duck, C_COLOURS, GOLD),
         triples(&[("pref", "en", "gold"), ("alt", "en", "golden")])
     );
-    assert!(duck.collection_labels("no-such-collection").unwrap().is_empty());
+    assert!(duck
+        .collection_labels("no-such-collection")
+        .unwrap()
+        .is_empty());
 
     // The glob openers: with the catalogue it sits beside, not without.
     let tiles = format!("{}/tiles_*.parquet", head.display());
@@ -238,7 +264,10 @@ fn a_layer_without_the_file_hides_nothing() {
     let without = emit_head("mixed-without", false);
     let alone = all_rows(&DuckReader::open_layers(&[with.as_path()]).unwrap());
     assert!(!alone.is_empty());
-    for stack in [[with.as_path(), without.as_path()], [without.as_path(), with.as_path()]] {
+    for stack in [
+        [with.as_path(), without.as_path()],
+        [without.as_path(), with.as_path()],
+    ] {
         let duck = DuckReader::open_layers(&stack).unwrap();
         assert!(duck.has_concept_labels());
         assert_eq!(all_rows(&duck), alone);
@@ -263,7 +292,10 @@ fn a_synonym_overlay_adds_labels_without_restating_the_vocabulary() {
             (C_MATERIALS, STONE, "ga", "hidden", "cloch"),
         ],
     );
-    let more = labels_only_layer("syn-overlay-2", &[(C_MATERIALS, GOLD, "en", "hidden", "geld")]);
+    let more = labels_only_layer(
+        "syn-overlay-2",
+        &[(C_MATERIALS, GOLD, "en", "hidden", "geld")],
+    );
 
     let duck = DuckReader::open_layers(&[base.as_path(), synonyms.as_path()]).unwrap();
     assert!(duck.has_concept_labels());
@@ -291,20 +323,35 @@ fn a_synonym_overlay_adds_labels_without_restating_the_vocabulary() {
     // The overlay's file states no tree; its rows read the base's.
     let rows = duck.collection_labels(C_MATERIALS).unwrap();
     for l in rows.iter().filter(|l| l.concept_id == GOLD) {
-        assert_eq!((l.parent_id.as_deref(), l.depth), (Some(METAL), Some(1)), "{l:?}");
+        assert_eq!(
+            (l.parent_id.as_deref(), l.depth),
+            (Some(METAL), Some(1)),
+            "{l:?}"
+        );
     }
     // Nothing else moved: every other concept, and the other collection, read
     // as the base alone.
     let alone = DuckReader::open_layers(&[base.as_path()]).unwrap();
-    for (coll, concept) in [(C_MATERIALS, METAL), (C_MATERIALS, SILVER), (C_COLOURS, GOLD)] {
-        assert_eq!(labels_of(&duck, coll, concept), labels_of(&alone, coll, concept));
+    for (coll, concept) in [
+        (C_MATERIALS, METAL),
+        (C_MATERIALS, SILVER),
+        (C_COLOURS, GOLD),
+    ] {
+        assert_eq!(
+            labels_of(&duck, coll, concept),
+            labels_of(&alone, coll, concept)
+        );
     }
     assert_eq!(duck.collections().unwrap(), alone.collections().unwrap());
     // The catalogue is untouched by a labels-only layer.
     assert_eq!(duck.concept_label(GOLD).unwrap().as_deref(), Some("gold"));
 
     // Two synonym layers: the union, whatever the order.
-    let expect = triples(&[("hidden", "en", "Au"), ("hidden", "en", "geld"), ("hidden", "en", "oir")]);
+    let expect = triples(&[
+        ("hidden", "en", "Au"),
+        ("hidden", "en", "geld"),
+        ("hidden", "en", "oir"),
+    ]);
     for stack in [
         [base.as_path(), synonyms.as_path(), more.as_path()],
         [base.as_path(), more.as_path(), synonyms.as_path()],
@@ -328,7 +375,13 @@ fn a_correction_overlay_replaces_one_preferred_label() {
         &[
             (C_MATERIALS, GOLD, "en", "pref", "gold (metal)"),
             (C_MATERIALS, GOLD, "en", "note", "Element 79."),
-            (C_MATERIALS, C_MATERIALS, "en", "collection", "Materials and substances"),
+            (
+                C_MATERIALS,
+                C_MATERIALS,
+                "en",
+                "collection",
+                "Materials and substances",
+            ),
         ],
     );
     let duck = DuckReader::open_layers(&[base.as_path(), fix.as_path()]).unwrap();
@@ -366,8 +419,14 @@ fn a_correction_overlay_replaces_one_preferred_label() {
             concepts: 4
         }
     );
-    let gold = rows.iter().find(|l| l.concept_id == GOLD && l.kind == "pref").unwrap();
-    assert_eq!((gold.parent_id.as_deref(), gold.depth), (Some(METAL), Some(1)));
+    let gold = rows
+        .iter()
+        .find(|l| l.concept_id == GOLD && l.kind == "pref")
+        .unwrap();
+    assert_eq!(
+        (gold.parent_id.as_deref(), gold.depth),
+        (Some(METAL), Some(1))
+    );
 
     // Under the base instead of over it, the correction loses.
     let under = DuckReader::open_layers(&[fix.as_path(), base.as_path()]).unwrap();
@@ -379,7 +438,10 @@ fn a_correction_overlay_replaces_one_preferred_label() {
             .collect::<Vec<_>>(),
         triples(&[("pref", "en", "gold"), ("pref", "ga", "ór")])
     );
-    assert_eq!(labels_of(&under, C_COLOURS, GOLD), labels_of(&alone, C_COLOURS, GOLD));
+    assert_eq!(
+        labels_of(&under, C_COLOURS, GOLD),
+        labels_of(&alone, C_COLOURS, GOLD)
+    );
 }
 
 /// The file is covered by the head's signature, and an overlay of labels alone
@@ -391,10 +453,16 @@ fn the_labels_file_is_covered_by_the_signature() {
     let strict = TrustPolicy::strict([signer]);
     let duck = DuckReader::open_layers_with_policy(&[head.as_path()], &strict).unwrap();
     assert!(duck.has_concept_labels());
-    assert!(matches!(duck.layer_trust()[0].trust, HeadTrust::Verified { .. }));
+    assert!(matches!(
+        duck.layer_trust()[0].trust,
+        HeadTrust::Verified { .. }
+    ));
 
     // A signed labels-only overlay: sealed (manifest over its one file) and signed.
-    let overlay = labels_only_layer("signed-overlay", &[(C_MATERIALS, GOLD, "en", "hidden", "oir")]);
+    let overlay = labels_only_layer(
+        "signed-overlay",
+        &[(C_MATERIALS, GOLD, "en", "hidden", "oir")],
+    );
     let key = scratch("signed-overlay-key").join("signing.key");
     ros_madair_emit::seal_and_sign(&overlay, &key, None).unwrap();
     let overlay_signer = ros_madair_duck::SignerKey::from_multibase(
@@ -406,14 +474,21 @@ fn the_labels_file_is_covered_by_the_signature() {
     let both = TrustPolicy::strict([signer, overlay_signer]);
     let duck = DuckReader::open_layers_with_policy(&[head.as_path(), overlay.as_path()], &both)
         .expect("a signed synonym overlay opens under a strict policy");
-    assert!(labels_of(&duck, C_MATERIALS, GOLD).contains(&("hidden".into(), "en".into(), "oir".into())));
+    assert!(labels_of(&duck, C_MATERIALS, GOLD).contains(&(
+        "hidden".into(),
+        "en".into(),
+        "oir".into()
+    )));
 
     // Alter the overlay's labels: refused.
     let file = overlay.join("concept_labels.parquet");
     let mut bytes = fs::read(&file).unwrap();
     bytes.extend_from_slice(b"tampered");
     fs::write(&file, &bytes).unwrap();
-    let msg = err_of(DuckReader::open_layers(&[head.as_path(), overlay.as_path()]));
+    let msg = err_of(DuckReader::open_layers(&[
+        head.as_path(),
+        overlay.as_path(),
+    ]));
     assert!(msg.contains(&overlay.display().to_string()), "{msg}");
 
     // Alter the head's labels: refused, by the default policy too.
@@ -455,7 +530,10 @@ fn an_offline_slice_carries_neither_the_catalogue_nor_the_labels() {
         has("concept_catalog.parquet"),
         "a slice that carries the catalogue must carry the labels, and only then"
     );
-    assert!(!has("concept_catalog.parquet"), "today a slice carries no catalogue");
+    assert!(
+        !has("concept_catalog.parquet"),
+        "today a slice carries no catalogue"
+    );
 
     // The slice verifies and opens; it simply has no vocabulary views.
     let check = ros_madair_duck::verify_slice(&out).expect("verify_slice");
@@ -466,7 +544,11 @@ fn an_offline_slice_carries_neither_the_catalogue_nor_the_labels() {
     assert_eq!(slice.entry_resource_ids().unwrap().len(), 3);
 
     // A labels file added to the slice afterwards is an unlisted data file.
-    fs::copy(head.join("concept_labels.parquet"), layer.join("concept_labels.parquet")).unwrap();
+    fs::copy(
+        head.join("concept_labels.parquet"),
+        layer.join("concept_labels.parquet"),
+    )
+    .unwrap();
     err_of(DuckReader::open_layers(&[out.as_path()]));
 }
 
@@ -489,12 +571,20 @@ fn http_the_view_is_registered_from_the_judged_manifest_and_layers_compose() {
     // A head whose manifest lists no labels file: no view, and a labels file on
     // the host beside it is never requested.
     let bare = emit_head("h-bare", false);
-    fs::copy(head.join("concept_labels.parquet"), bare.join("concept_labels.parquet")).unwrap();
+    fs::copy(
+        head.join("concept_labels.parquet"),
+        bare.join("concept_labels.parquet"),
+    )
+    .unwrap();
     let bare_server = Server::start(&bare);
     let duck = DuckReader::open_http(&bare_server.url).expect("open_http");
     assert!(!duck.has_concept_labels());
     assert!(duck.collections().unwrap().is_empty());
-    assert_eq!(bare_server.requests("/concept_labels.parquet"), 0, "unlisted: never requested");
+    assert_eq!(
+        bare_server.requests("/concept_labels.parquet"),
+        0,
+        "unlisted: never requested"
+    );
 
     // Layered: base + a sealed, signed synonym overlay.
     let overlay = labels_only_layer(
@@ -504,8 +594,12 @@ fn http_the_view_is_registered_from_the_judged_manifest_and_layers_compose() {
             (C_MATERIALS, GOLD, "en", "pref", "gold (metal)"),
         ],
     );
-    ros_madair_emit::seal_and_sign(&overlay, &scratch("h-overlay-key").join("signing.key"), None)
-        .unwrap();
+    ros_madair_emit::seal_and_sign(
+        &overlay,
+        &scratch("h-overlay-key").join("signing.key"),
+        None,
+    )
+    .unwrap();
     let overlay_server = Server::start(&overlay);
     let layered =
         DuckReader::open_http_layers(&[server.url.as_str(), overlay_server.url.as_str()]).unwrap();
@@ -522,5 +616,9 @@ fn http_the_view_is_registered_from_the_judged_manifest_and_layers_compose() {
     );
     let with_bare =
         DuckReader::open_http_layers(&[server.url.as_str(), bare_server.url.as_str()]).unwrap();
-    assert_eq!(all_rows(&with_bare), local, "a layer without the file hides nothing");
+    assert_eq!(
+        all_rows(&with_bare),
+        local,
+        "a layer without the file hides nothing"
+    );
 }

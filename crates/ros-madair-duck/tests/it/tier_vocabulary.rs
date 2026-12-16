@@ -159,11 +159,18 @@ fn graph() -> StaticGraph {
 /// `SkosCollection` JSON by `skos_fixture`) and the listed sites.
 fn write_input(dir: &Path, sites: &[usize]) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    std::fs::write(dir.join("graphs").join("site.json"), serde_json::to_vec(&graph_doc()).unwrap())
-        .unwrap();
+    std::fs::write(
+        dir.join("graphs").join("site.json"),
+        serde_json::to_vec(&graph_doc()).unwrap(),
+    )
+    .unwrap();
     let cdir = dir.join("reference_data").join("collections");
     std::fs::create_dir_all(&cdir).unwrap();
-    for (coll, name) in [(C_PERIODS, "Periods"), (C_TAGS, "Tags"), (C_HUSH, "Hush list")] {
+    for (coll, name) in [
+        (C_PERIODS, "Periods"),
+        (C_TAGS, "Tags"),
+        (C_HUSH, "Hush list"),
+    ] {
         let concepts: Vec<Value> = VOCABULARY
             .iter()
             .filter(|v| v.0 == coll)
@@ -186,19 +193,22 @@ fn write_input(dir: &Path, sites: &[usize]) {
         .filter(|s| sites.contains(&s.0))
         .map(|(n, period, tag, secret)| {
             let id = site(*n);
-            let tiles: Vec<Value> = [(NG_PERIOD, N_PERIOD, period), (NG_TAG, N_TAG, tag),
-                                     (NG_SECRET, N_SECRET, secret)]
-                .iter()
-                .enumerate()
-                .filter_map(|(k, (ng, node, value))| {
-                    value.map(|v| {
-                        json!({"tileid": format!("e6{k}00000-0000-4000-8000-{n:012x}"),
+            let tiles: Vec<Value> = [
+                (NG_PERIOD, N_PERIOD, period),
+                (NG_TAG, N_TAG, tag),
+                (NG_SECRET, N_SECRET, secret),
+            ]
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (ng, node, value))| {
+                value.map(|v| {
+                    json!({"tileid": format!("e6{k}00000-0000-4000-8000-{n:012x}"),
                                "nodegroup_id": ng, "parenttile_id": null,
                                "resourceinstance_id": id, "sortorder": 0,
                                "provisionaledits": null, "data": {*node: v}})
-                    })
                 })
-                .collect();
+            })
+            .collect();
             json!({
                 "resourceinstance": {"resourceinstanceid": id, "graph_id": GRAPH,
                     "name": format!("Site {n}"), "legacyid": null,
@@ -286,7 +296,9 @@ fn descendant_of(field: &str, concept: &str) -> Query {
 }
 
 fn ids(duck: &DuckReader, q: &Query) -> Vec<String> {
-    let mut v = duck.resolve_ids(q, &graph(), &default_registry()).expect("resolve");
+    let mut v = duck
+        .resolve_ids(q, &graph(), &default_registry())
+        .expect("resolve");
     v.sort();
     v
 }
@@ -320,9 +332,15 @@ fn expected(field: &str, concept: &str, sites: &[usize]) -> Vec<String> {
 fn the_tiered_catalogue_is_the_full_one_minus_the_unused_rows() {
     let (tiered, restricted, full) = heads("cat");
     let (t, r, f) = (catalogue(&tiered), catalogue(&restricted), catalogue(&full));
-    assert_eq!(r, f, "an untiered head's catalogue is the vocabulary, whatever the records");
+    assert_eq!(
+        r, f,
+        "an untiered head's catalogue is the vocabulary, whatever the records"
+    );
     assert_eq!(f.len(), VOCABULARY.len());
-    assert!(t.is_subset(&f), "every tiered row is a full row: same interval, same label");
+    assert!(
+        t.is_subset(&f),
+        "every tiered row is a full row: same interval, same label"
+    );
     let kept: BTreeSet<&str> = t.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(
         kept,
@@ -330,7 +348,12 @@ fn the_tiered_catalogue_is_the_full_one_minus_the_unused_rows() {
         "Periods whole (declared); Tags observed + ancestors; Hush, mineral and quartz gone"
     );
     // Numbered over the full vocabulary: the survivors' intervals have gaps.
-    let enters: Vec<i64> = t.iter().map(|r| r.1).collect::<BTreeSet<_>>().into_iter().collect();
+    let enters: Vec<i64> = t
+        .iter()
+        .map(|r| r.1)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     assert!(
         enters.windows(2).any(|w| w[1] - w[0] > 1),
         "the cut leaves gaps in dfs_enter (no renumbering): {enters:?}"
@@ -352,12 +375,18 @@ fn hierarchy_filters_answer_as_on_the_full_vocabulary() {
         for (_, concept, label, _) in VOCABULARY {
             let q = descendant_of(field, concept);
             let want = expected(field, concept, &IN_TIER);
-            assert_eq!(ids(&r, &q), want, "untiered, tier's records: {field} under {label}");
+            assert_eq!(
+                ids(&r, &q),
+                want,
+                "untiered, tier's records: {field} under {label}"
+            );
             assert_eq!(ids(&t, &q), want, "tiered: {field} under {label}");
             // And the full head, cut down to the tier's records afterwards.
             let in_tier: HashSet<String> = IN_TIER.iter().map(|n| site(*n)).collect();
-            let from_full: Vec<String> =
-                ids(&f, &q).into_iter().filter(|id| in_tier.contains(id)).collect();
+            let from_full: Vec<String> = ids(&f, &q)
+                .into_iter()
+                .filter(|id| in_tier.contains(id))
+                .collect();
             assert_eq!(from_full, want, "full head ∩ tier: {field} under {label}");
             assert_eq!(ids(&f, &q), expected(field, concept, &all));
             nonempty += usize::from(!want.is_empty());
@@ -366,8 +395,14 @@ fn hierarchy_filters_answer_as_on_the_full_vocabulary() {
     assert_eq!(nonempty, 10, "the comparison is not all empty sets");
     // Spot values: medieval reaches its children's records; a concept the tier
     // cut (quartz: only site 5 has it) is simply not found.
-    assert_eq!(ids(&t, &descendant_of("period", MED)), vec![site(1), site(2), site(3)]);
-    assert_eq!(ids(&t, &descendant_of("tag", NATURE)), vec![site(1), site(2)]);
+    assert_eq!(
+        ids(&t, &descendant_of("period", MED)),
+        vec![site(1), site(2), site(3)]
+    );
+    assert_eq!(
+        ids(&t, &descendant_of("tag", NATURE)),
+        vec![site(1), site(2)]
+    );
     assert!(ids(&t, &descendant_of("tag", QUARTZ)).is_empty());
     assert_eq!(ids(&f, &descendant_of("tag", MINERAL)), vec![site(5)]);
 }
@@ -401,8 +436,12 @@ fn rollup_facets_answer_as_on_the_full_vocabulary() {
         rollup("tag", Some(NATURE)),
     ];
     let g = graph();
-    let got_t = t.facet_counts(&q, &g, &default_registry(), &specs).expect("tiered facets");
-    let got_r = r.facet_counts(&q, &g, &default_registry(), &specs).expect("untiered facets");
+    let got_t = t
+        .facet_counts(&q, &g, &default_registry(), &specs)
+        .expect("tiered facets");
+    let got_r = r
+        .facet_counts(&q, &g, &default_registry(), &specs)
+        .expect("untiered facets");
     assert_eq!(got_t, got_r);
     assert_eq!(got_t.total, 5);
 
@@ -436,7 +475,10 @@ fn rollup_facets_answer_as_on_the_full_vocabulary() {
         .unwrap_err()
         .to_string()
         .to_lowercase();
-    assert!(err.contains("denied") && err.contains("out of scope"), "{err}");
+    assert!(
+        err.contains("denied") && err.contains("out of scope"),
+        "{err}"
+    );
 }
 
 /// A signed tiered head verifies, opens under a strict policy and answers; its
@@ -449,17 +491,24 @@ fn a_signed_tiered_head_verifies() {
         serde_json::from_slice(&std::fs::read(tiered.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest.tier.as_ref().unwrap().name, "public");
     for name in ["concept_catalog.parquet", "concept_labels.parquet"] {
-        assert!(manifest.artifacts.iter().any(|a| a.path == name), "{name} is listed");
+        assert!(
+            manifest.artifacts.iter().any(|a| a.path == name),
+            "{name} is listed"
+        );
     }
     let key = scratch("sign-key").join("signing.key");
     ros_madair_emit::sign_head(&tiered, &key).expect("sign_head");
-    assert!(matches!(verify_snapshot(&tiered).unwrap(), HeadTrust::Verified { .. }));
-    let duck = DuckReader::open_layers_with_policy(
-        &[tiered.as_path()],
-        &TrustPolicy::strict_any_signer(),
-    )
-    .expect("a signed tiered head opens under a strict policy");
-    assert_eq!(ids(&duck, &descendant_of("period", MED)), vec![site(1), site(2), site(3)]);
+    assert!(matches!(
+        verify_snapshot(&tiered).unwrap(),
+        HeadTrust::Verified { .. }
+    ));
+    let duck =
+        DuckReader::open_layers_with_policy(&[tiered.as_path()], &TrustPolicy::strict_any_signer())
+            .expect("a signed tiered head opens under a strict policy");
+    assert_eq!(
+        ids(&duck, &descendant_of("period", MED)),
+        vec![site(1), site(2), site(3)]
+    );
     drop(duck);
 
     for name in ["concept_catalog.parquet", "concept_labels.parquet"] {
@@ -475,7 +524,10 @@ fn a_signed_tiered_head_verifies() {
         );
         std::fs::write(&path, &original).unwrap();
     }
-    assert!(matches!(verify_snapshot(&tiered).unwrap(), HeadTrust::Verified { .. }));
+    assert!(matches!(
+        verify_snapshot(&tiered).unwrap(),
+        HeadTrust::Verified { .. }
+    ));
 }
 
 /// **Layering a tiered head with a full one** is the publisher's choice, and
@@ -489,10 +541,20 @@ fn a_signed_tiered_head_verifies() {
 fn a_mixed_stack_composes_the_union_of_the_layers_vocabularies() {
     let (tiered, _restricted, full) = heads("mixed");
     let concepts = |duck: &DuckReader| -> BTreeSet<String> {
-        duck.vocabulary().unwrap().intervals.into_iter().map(|i| i.concept_id).collect()
+        duck.vocabulary()
+            .unwrap()
+            .intervals
+            .into_iter()
+            .map(|i| i.concept_id)
+            .collect()
     };
     let labelled = |duck: &DuckReader| -> BTreeSet<String> {
-        duck.vocabulary().unwrap().labels.into_iter().map(|l| l.concept_id).collect()
+        duck.vocabulary()
+            .unwrap()
+            .labels
+            .into_iter()
+            .map(|l| l.concept_id)
+            .collect()
     };
     let everything: BTreeSet<String> = VOCABULARY.iter().map(|v| v.1.to_string()).collect();
 
@@ -502,11 +564,21 @@ fn a_mixed_stack_composes_the_union_of_the_layers_vocabularies() {
     for cut in [HUSH, WHISPER, MINERAL, QUARTZ] {
         assert!(!own.contains(cut) && !labelled(&alone).contains(cut));
     }
-    assert!(!labelled(&alone).contains(C_HUSH), "nor the collection's own row");
+    assert!(
+        !labelled(&alone).contains(C_HUSH),
+        "nor the collection's own row"
+    );
 
-    for stack in [[full.as_path(), tiered.as_path()], [tiered.as_path(), full.as_path()]] {
+    for stack in [
+        [full.as_path(), tiered.as_path()],
+        [tiered.as_path(), full.as_path()],
+    ] {
         let duck = DuckReader::open_layers(&stack).unwrap();
-        assert_eq!(concepts(&duck), everything, "the full layer's catalogue is in the union");
+        assert_eq!(
+            concepts(&duck),
+            everything,
+            "the full layer's catalogue is in the union"
+        );
         assert!(labelled(&duck).contains(WHISPER) && labelled(&duck).contains(C_HUSH));
         // Same intervals in both layers (the tiered head was not renumbered), so
         // whichever layer's row wins, a hierarchy filter answers.
@@ -516,10 +588,17 @@ fn a_mixed_stack_composes_the_union_of_the_layers_vocabularies() {
         );
         // The tier's exclusion is the union over the layers: still refused.
         let err = duck
-            .resolve_ids(&descendant_of("secret", HUSH), &graph(), &default_registry())
+            .resolve_ids(
+                &descendant_of("secret", HUSH),
+                &graph(),
+                &default_registry(),
+            )
             .unwrap_err()
             .to_string()
             .to_lowercase();
-        assert!(err.contains("denied") && err.contains("out of scope"), "{err}");
+        assert!(
+            err.contains("denied") && err.contains("out of scope"),
+            "{err}"
+        );
     }
 }

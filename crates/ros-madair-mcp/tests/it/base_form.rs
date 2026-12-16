@@ -127,11 +127,24 @@ fn ok(s: &Session, tool: &str, args: Value) -> Value {
 }
 
 fn ids(v: &Value) -> Vec<String> {
-    v["candidates"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect()
+    v["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_string())
+        .collect()
 }
 
 fn description(list: &Value, tool: &str) -> String {
-    list["tools"].as_array().unwrap().iter().find(|t| t["name"] == tool).unwrap()["description"].as_str().unwrap().to_string()
+    list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == tool)
+        .unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 // ------------------------------------------------------------------ the hint
@@ -142,13 +155,19 @@ fn the_languages_are_read_from_the_label_store_and_a_sample_of_strings() {
     let p = s.lang_profile();
     assert_eq!(p.labels.get("ga"), Some(&4), "{p:?}");
     assert!(p.strings.get("ga").is_some_and(|n| *n >= 7), "{p:?}");
-    assert!(!p.labels.contains_key("en") && !p.strings.contains_key("en"), "{p:?}");
+    assert!(
+        !p.labels.contains_key("en") && !p.strings.contains_key("en"),
+        "{p:?}"
+    );
     assert_eq!(s.base_form_hint(), Some(vec!["ga".to_string()]));
     assert!(s.irish());
 
     let e = english();
     let p = e.lang_profile();
-    assert!(p.labels.get("en").is_some_and(|n| *n > 0) && p.strings.get("en").is_some_and(|n| *n > 0), "{p:?}");
+    assert!(
+        p.labels.get("en").is_some_and(|n| *n > 0) && p.strings.get("en").is_some_and(|n| *n > 0),
+        "{p:?}"
+    );
     assert_eq!(e.base_form_hint(), None);
     assert!(!e.irish());
 }
@@ -157,12 +176,25 @@ fn the_languages_are_read_from_the_label_store_and_a_sample_of_strings() {
 fn the_hint_shows_on_an_irish_head_and_not_on_an_english_one() {
     let s = irish();
     let text = instructions_for(&s);
-    assert!(text.contains("dictionary form") && text.contains("Irish") && text.contains("no initial mutation"), "{text}");
+    assert!(
+        text.contains("dictionary form")
+            && text.contains("Irish")
+            && text.contains("no initial mutation"),
+        "{text}"
+    );
     let tools = tool_list_for(&s);
     assert!(description(&tools, "find").ends_with(FIND_NOTE));
     assert!(description(&tools, "query").ends_with(QUERY_NOTE));
-    let scene = tools["tools"].as_array().unwrap().iter().find(|t| t["name"] == "scene").unwrap();
-    assert!(scene["inputSchema"]["properties"]["about"]["description"].as_str().unwrap().ends_with(SCENE_NOTE));
+    let scene = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "scene")
+        .unwrap();
+    assert!(scene["inputSchema"]["properties"]["about"]["description"]
+        .as_str()
+        .unwrap()
+        .ends_with(SCENE_NOTE));
     // `overview` says what the decision was made on.
     let overview = ok(&s, "overview", json!({}));
     assert_eq!(overview["languages"]["base_form_hint"], json!(["ga"]));
@@ -172,7 +204,10 @@ fn the_hint_shows_on_an_irish_head_and_not_on_an_english_one() {
     let text = instructions_for(&e);
     assert!(!text.contains("dictionary form"), "{text}");
     let tools = tool_list_for(&e);
-    assert!(!description(&tools, "find").contains("inflect") && !description(&tools, "query").contains("inflect"));
+    assert!(
+        !description(&tools, "find").contains("inflect")
+            && !description(&tools, "query").contains("inflect")
+    );
     assert!(ok(&e, "overview", json!({})).get("languages").is_none());
 }
 
@@ -181,12 +216,19 @@ fn the_flag_overrides_what_the_head_says() {
     let off = open_at(head(), HintMode::Off);
     assert!(!instructions_for(&off).contains("dictionary form"));
     assert!(!description(&tool_list_for(&off), "find").contains("inflect"));
-    assert!(ok(&off, "find", json!({"name": "Bhrannoic"})).get("base_form").is_none());
+    assert!(ok(&off, "find", json!({"name": "Bhrannoic"}))
+        .get("base_form")
+        .is_none());
 
     let on = open_at(world::full(), HintMode::On);
     let text = instructions_for(&on);
     // Forced on over a head with no language that asks for it: no language named.
-    assert!(text.contains("dictionary form") && text.contains("in a language") && !text.contains("mutation"), "{text}");
+    assert!(
+        text.contains("dictionary form")
+            && text.contains("in a language")
+            && !text.contains("mutation"),
+        "{text}"
+    );
     assert!(description(&tool_list_for(&on), "find").ends_with(FIND_NOTE));
 }
 
@@ -195,7 +237,10 @@ fn the_added_bytes_are_small() {
     let (on, off) = (irish(), open_at(head(), HintMode::Off));
     let instructions = instructions_for(&on).len() - instructions_for(&off).len();
     let tools = tool_list_for(&on).to_string().len() - tool_list_for(&off).to_string().len();
-    assert!(instructions < 700, "instructions grew by {instructions} bytes");
+    assert!(
+        instructions < 700,
+        "instructions grew by {instructions} bytes"
+    );
     assert!(tools < 250, "the tool list grew by {tools} bytes");
     assert!(UNMATCHED_NOTE.len() < 200);
 }
@@ -212,7 +257,11 @@ fn an_answer_that_found_nothing_by_name_says_to_send_the_dictionary_form() {
     assert_eq!(hit["status"], "unique", "{hit}");
     assert!(hit.get("base_form").is_none());
     // An unmatched term guess.
-    let q = ok(&s, "query", json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": "gaibhne"}}}}));
+    let q = ok(
+        &s,
+        "query",
+        json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": "gaibhne"}}}}),
+    );
     assert_eq!(q["status"], "needs_choice", "{q}");
     assert_eq!(q["base_form"], UNMATCHED_NOTE);
     // A text query that matched nothing.
@@ -224,21 +273,39 @@ fn an_answer_that_found_nothing_by_name_says_to_send_the_dictionary_form() {
     assert_eq!(sc["unresolved"][0]["base_form"], UNMATCHED_NOTE, "{sc}");
     // None of it on the English world.
     let e = english();
-    assert!(ok(&e, "find", json!({"name": "Zzyzx"})).get("base_form").is_none());
-    assert!(ok(&e, "query", json!({"model": "Place", "text": "zzyzx"})).get("base_form").is_none());
+    assert!(ok(&e, "find", json!({"name": "Zzyzx"}))
+        .get("base_form")
+        .is_none());
+    assert!(ok(&e, "query", json!({"model": "Place", "text": "zzyzx"}))
+        .get("base_form")
+        .is_none());
 }
 
 #[test]
 fn a_list_of_forms_finds_the_record_and_says_which_form_was_used() {
     let s = irish();
-    let v = ok(&s, "find", json!({"name": ["Bhrannoic Uí Ghiolcaigh", "Brannoc Ó Giolcaigh"]}));
+    let v = ok(
+        &s,
+        "find",
+        json!({"name": ["Bhrannoic Uí Ghiolcaigh", "Brannoc Ó Giolcaigh"]}),
+    );
     assert_eq!(v["status"], "unique", "{v}");
     assert_eq!(ids(&v)[0], duine(3));
     assert_eq!(v["used"], "Brannoc Ó Giolcaigh");
     // A guess: the slot says which name was used.
-    let q = ok(&s, "query", json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": ["gaibhne", "gabha"]}}}}));
+    let q = ok(
+        &s,
+        "query",
+        json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": ["gaibhne", "gabha"]}}}}),
+    );
     assert_eq!(q["count"], 1, "{q}");
-    let slot = &q["resolved_as"]["slots"].as_array().unwrap().iter().find(|x| x["slot"].as_str().unwrap().ends_with("value")).unwrap().clone();
+    let slot = &q["resolved_as"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["slot"].as_str().unwrap().ends_with("value"))
+        .unwrap()
+        .clone();
     assert_eq!(slot["used"], "gabha", "{slot}");
 }
 
@@ -252,7 +319,11 @@ fn a_text_query_takes_alternative_wordings() {
         assert_eq!(v["count"], 1, "{v}");
         assert_eq!(v["results"][0]["id"], ait(2));
     }
-    let v = ok(&s, "query", json!({"model": "Áit", "where": {"text": {"query": ["bád", "locha"]}}}));
+    let v = ok(
+        &s,
+        "query",
+        json!({"model": "Áit", "where": {"text": {"query": ["bád", "locha"]}}}),
+    );
     assert_eq!(v["count"], 1, "{v}");
     assert_eq!(v["results"][0]["id"], ait(3));
     // One string is as before: every word.
@@ -285,10 +356,20 @@ fn a_leading_irish_article_is_set_aside_as_the_is() {
     assert_eq!(v["candidates"][0]["match"], "alias", "{v}");
     // A term whose label leads with the article resolves without it, and the
     // label shown is still the stored one.
-    let q = ok(&s, "query", json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": "fear faire"}}}}));
+    let q = ok(
+        &s,
+        "query",
+        json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": "fear faire"}}}}),
+    );
     assert_eq!(q["count"], 1, "{q}");
     assert_eq!(q["results"][0]["id"], duine(2));
-    let slot = q["resolved_as"]["slots"].as_array().unwrap().iter().find(|x| x["id"] == concept(FEAR_FAIRE).as_str()).unwrap().clone();
+    let slot = q["resolved_as"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == concept(FEAR_FAIRE).as_str())
+        .unwrap()
+        .clone();
     assert_eq!(slot["label"], "An Fear Faire", "{slot}");
 }
 
@@ -338,7 +419,10 @@ fn a_name_without_accents_reports_both_records() {
     let v = ok(&s, "find", json!({"name": "Sean Mor"}));
     assert_eq!(v["status"], "candidates", "{v}");
     let found = ids(&v);
-    assert!(found.contains(&duine(1)) && found.contains(&duine(2)), "{v}");
+    assert!(
+        found.contains(&duine(1)) && found.contains(&duine(2)),
+        "{v}"
+    );
     // And `scene` packs neither.
     let sc = ok(&s, "scene", json!({"about": "Sean Mor"}));
     assert_eq!(sc["unresolved"][0]["status"], "candidates", "{sc}");
@@ -357,15 +441,35 @@ fn a_name_only_one_record_has_is_unique_with_or_without_accents() {
 #[test]
 fn an_accented_term_prefers_the_term_written_with_the_accent() {
     let s = irish();
-    let guess = |g: &str| ok(&s, "query", json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": g}, "op": "is"}}}));
+    let guess = |g: &str| {
+        ok(
+            &s,
+            "query",
+            json!({"model": "Duine", "where": {"concept": {"path": "role", "value": {"guess": g}, "op": "is"}}}),
+        )
+    };
     // "Féar" (grass) and "Fear" (man) are one token to the tokeniser.
     let v = guess("Féar");
     assert_eq!(v["count"], 1, "{v}");
     assert_eq!(v["results"][0]["id"], duine(3));
-    assert!(v["notes"].to_string().contains("differ from this one only by accents"), "{v}");
+    assert!(
+        v["notes"]
+            .to_string()
+            .contains("differ from this one only by accents"),
+        "{v}"
+    );
     // Without the accent: both, as a choice.
     let v = guess("Fear");
     assert_eq!(v["status"], "needs_choice", "{v}");
-    let offered: Vec<&str> = v["needs_choice"][0]["candidates"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
-    assert!(offered.contains(&concept(FEAR).as_str()) && offered.contains(&concept(FEAR_GRASS).as_str()), "{v}");
+    let offered: Vec<&str> = v["needs_choice"][0]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        offered.contains(&concept(FEAR).as_str())
+            && offered.contains(&concept(FEAR_GRASS).as_str()),
+        "{v}"
+    );
 }

@@ -120,9 +120,16 @@ fn main() {
         reader.set_threads(n).unwrap_or_else(|e| die(e));
     }
     let threads = reader.threads().unwrap_or_else(|e| die(e));
-    println!("corpus {} | threads {threads} | {RUNS} warm runs", corpus_dir.display());
+    println!(
+        "corpus {} | threads {threads} | {RUNS} warm runs",
+        corpus_dir.display()
+    );
 
-    let range = |path: &str, (lo, hi): (i64, i64)| Expr::Range { path: path.into(), lo, hi };
+    let range = |path: &str, (lo, hi): (i64, i64)| Expr::Range {
+        path: path.into(),
+        lo,
+        hi,
+    };
     let num = |v: f64| ros_madair_handlers::quantize_number(v, 6).unwrap();
     let ordered = |field: &str, boundaries: Vec<i64>| FacetSpec::Ordered {
         field: field.into(),
@@ -134,19 +141,92 @@ fn main() {
 
     // (label, model graph, where, facet)
     let cases: Vec<(&str, &StaticGraph, Option<Expr>, Option<FacetSpec>)> = vec![
-        ("built in 0800 (one year)", &building, Some(range("built", date_range("0800", "0800"))), None),
-        ("built 0800..0809 (a decade)", &building, Some(range("built", date_range("0800", "0809"))), None),
-        ("built -0500..-0401 (a century)", &building, Some(range("built", date_range("-0500", "-0401"))), None),
-        ("built -1200..0812 (everything)", &building, Some(range("built", date_range("-1200", "0812"))), None),
-        ("built 0812-03..0812-06 (four months)", &building, Some(range("built", date_range("0812-03", "0812-06"))), None),
-        ("born 1970 (one year)", &person, Some(range("born", date_range("1970", "1970"))), None),
-        ("born 1970-06-15 (one day)", &person, Some(range("born", date_range("1970-06-15", "1970-06-15"))), None),
-        ("height 150.0..160.0 (number)", &person, Some(Expr::Range { path: "height".into(), lo: num(150.0), hi: num(160.0) }), None),
-        ("height = 171.3 (number)", &person, Some(Expr::Range { path: "height".into(), lo: num(171.3), hi: num(171.3) }), None),
-        ("facet built by century / all Buildings", &building, None, Some(ordered("built", centuries.clone()))),
-        ("facet built by century / built -0500..-0401", &building, Some(range("built", date_range("-0500", "-0401"))), Some(ordered("built", centuries))),
-        ("facet born by decade / all Persons", &person, None, Some(ordered("born", decades))),
-        ("facet height by 10 / all Persons", &person, None, Some(ordered("height", heights))),
+        (
+            "built in 0800 (one year)",
+            &building,
+            Some(range("built", date_range("0800", "0800"))),
+            None,
+        ),
+        (
+            "built 0800..0809 (a decade)",
+            &building,
+            Some(range("built", date_range("0800", "0809"))),
+            None,
+        ),
+        (
+            "built -0500..-0401 (a century)",
+            &building,
+            Some(range("built", date_range("-0500", "-0401"))),
+            None,
+        ),
+        (
+            "built -1200..0812 (everything)",
+            &building,
+            Some(range("built", date_range("-1200", "0812"))),
+            None,
+        ),
+        (
+            "built 0812-03..0812-06 (four months)",
+            &building,
+            Some(range("built", date_range("0812-03", "0812-06"))),
+            None,
+        ),
+        (
+            "born 1970 (one year)",
+            &person,
+            Some(range("born", date_range("1970", "1970"))),
+            None,
+        ),
+        (
+            "born 1970-06-15 (one day)",
+            &person,
+            Some(range("born", date_range("1970-06-15", "1970-06-15"))),
+            None,
+        ),
+        (
+            "height 150.0..160.0 (number)",
+            &person,
+            Some(Expr::Range {
+                path: "height".into(),
+                lo: num(150.0),
+                hi: num(160.0),
+            }),
+            None,
+        ),
+        (
+            "height = 171.3 (number)",
+            &person,
+            Some(Expr::Range {
+                path: "height".into(),
+                lo: num(171.3),
+                hi: num(171.3),
+            }),
+            None,
+        ),
+        (
+            "facet built by century / all Buildings",
+            &building,
+            None,
+            Some(ordered("built", centuries.clone())),
+        ),
+        (
+            "facet built by century / built -0500..-0401",
+            &building,
+            Some(range("built", date_range("-0500", "-0401"))),
+            Some(ordered("built", centuries)),
+        ),
+        (
+            "facet born by decade / all Persons",
+            &person,
+            None,
+            Some(ordered("born", decades)),
+        ),
+        (
+            "facet height by 10 / all Persons",
+            &person,
+            None,
+            Some(ordered("height", heights)),
+        ),
     ];
 
     println!(

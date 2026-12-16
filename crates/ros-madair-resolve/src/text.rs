@@ -150,7 +150,10 @@ mod tests {
     #[test]
     fn stop_words_and_content() {
         assert!(is_stop("the") && is_stop("of") && !is_stop("gold"));
-        assert_eq!(content(&toks("colour of plastic")), vec!["colour", "plastic"]);
+        assert_eq!(
+            content(&toks("colour of plastic")),
+            vec!["colour", "plastic"]
+        );
     }
 
     #[test]

@@ -117,7 +117,8 @@ pub fn cut_render_summary(summary: &str, is_cut: &dyn Fn(&str) -> bool) -> Optio
 /// Whether a tile's `data` still holds a value: any key but the cache slice
 /// with a value other than JSON `null`.
 pub fn tile_has_values<'a>(data: impl IntoIterator<Item = (&'a String, &'a Value)>) -> bool {
-    data.into_iter().any(|(k, v)| k != CACHE_KEY && !v.is_null())
+    data.into_iter()
+        .any(|(k, v)| k != CACHE_KEY && !v.is_null())
 }
 
 /// Drop the tiles the link cut emptied. `changed` are the indices of the tiles
@@ -169,16 +170,29 @@ mod tests {
     #[test]
     fn a_list_keeps_the_permitted_targets_in_order() {
         let cut = |id: &str| id == "x";
-        let v = json!([{"resourceId": "a"}, {"resourceId": "x", "ontologyProperty": "p"}, "b", "x"]);
+        let v =
+            json!([{"resourceId": "a"}, {"resourceId": "x", "ontologyProperty": "p"}, "b", "x"]);
         assert_eq!(
             cut_link_value(&v, &cut),
             LinkValueCut::Kept(json!([{"resourceId": "a"}, "b"]))
         );
-        assert_eq!(cut_link_value(&json!([{"resourceId": "x"}]), &cut), LinkValueCut::Emptied);
-        assert_eq!(cut_link_value(&json!({"resourceId": "x"}), &cut), LinkValueCut::Emptied);
+        assert_eq!(
+            cut_link_value(&json!([{"resourceId": "x"}]), &cut),
+            LinkValueCut::Emptied
+        );
+        assert_eq!(
+            cut_link_value(&json!({"resourceId": "x"}), &cut),
+            LinkValueCut::Emptied
+        );
         assert_eq!(cut_link_value(&json!("x"), &cut), LinkValueCut::Emptied);
-        assert_eq!(cut_link_value(&json!([{"resourceId": "a"}]), &cut), LinkValueCut::Unchanged);
-        assert_eq!(cut_link_value(&json!({"en": "x"}), &cut), LinkValueCut::Unchanged);
+        assert_eq!(
+            cut_link_value(&json!([{"resourceId": "a"}]), &cut),
+            LinkValueCut::Unchanged
+        );
+        assert_eq!(
+            cut_link_value(&json!({"en": "x"}), &cut),
+            LinkValueCut::Unchanged
+        );
         assert_eq!(cut_link_value(&json!(3), &cut), LinkValueCut::Unchanged);
         assert_eq!(link_targets(&v), vec!["a", "x", "b", "x"]);
     }
@@ -199,8 +213,14 @@ mod tests {
         );
         assert!(!cut_cache_slice(&mut slice, &cut));
         let s = r#"{"n1":[{"id":"x","title":"X"}],"n2":[{"id":"a","title":"A"},{"id":"x","title":"X"}]}"#;
-        assert_eq!(cut_render_summary(s, &cut).as_deref(), Some(r#"{"n2":[{"id":"a","title":"A"}]}"#));
-        assert_eq!(cut_render_summary(r#"{"n1":[{"id":"x","title":"X"}]}"#, &cut), None);
+        assert_eq!(
+            cut_render_summary(s, &cut).as_deref(),
+            Some(r#"{"n2":[{"id":"a","title":"A"}]}"#)
+        );
+        assert_eq!(
+            cut_render_summary(r#"{"n1":[{"id":"x","title":"X"}]}"#, &cut),
+            None
+        );
         let same = r#"{"n2":[{"id":"a","title":"A"}]}"#;
         assert_eq!(cut_render_summary(same, &cut).as_deref(), Some(same));
     }
@@ -225,12 +245,19 @@ mod tests {
             tile("never-had-a-value", None, json!({"a": null})),
             tile("kept-value", None, json!({"a": null, "b": 1})),
             tile("grandparent", None, json!({"a": null})),
-            tile("emptied-child", Some("grandparent"), json!({"a": null, "__cache": {}})),
+            tile(
+                "emptied-child",
+                Some("grandparent"),
+                json!({"a": null, "__cache": {}}),
+            ),
         ];
         // Every tile but "never-had-a-value" and "child" was edited by the cut.
         drop_emptied_tiles(&mut tiles, &[0, 1, 4, 5, 6], &|_| true);
         // The emptied child goes first, and then its emptied parent.
-        assert_eq!(ids(&tiles), ["parent", "child", "never-had-a-value", "kept-value"]);
+        assert_eq!(
+            ids(&tiles),
+            ["parent", "child", "never-had-a-value", "kept-value"]
+        );
         // A child that will not be in the result keeps no parent.
         drop_emptied_tiles(&mut tiles, &[0], &|t| t.tileid.as_deref() != Some("child"));
         assert_eq!(ids(&tiles), ["child", "never-had-a-value", "kept-value"]);

@@ -173,7 +173,11 @@ impl M {
         format!("{:02x}c00000-0000-4000-8000-000000000000", self.tag())
     }
     fn node_id(self, k: usize) -> String {
-        format!("{:02x}b000{:02x}-0000-4000-8000-000000000000", self.tag(), k)
+        format!(
+            "{:02x}b000{:02x}-0000-4000-8000-000000000000",
+            self.tag(),
+            k
+        )
     }
     fn rid(self, i: usize) -> String {
         format!("{:02x}000000-0000-4000-8000-{:012x}", self.tag(), i)
@@ -319,13 +323,17 @@ fn graph_json(m: M) -> serde_json::Value {
             "datatype": "semantic", "graph_id": gid, "istopnode": false, "is_collector": true,
             "isrequired": false, "issearchable": true, "exportable": false, "sortorder": 0}),
     ];
-    let mut edges = vec![json!({"edgeid": format!("{:02x}e00000-0000-4000-8000-000000000000", m.tag()),
-        "domainnode_id": m.root_id(), "rangenode_id": ng, "graph_id": gid})];
+    let mut edges = vec![
+        json!({"edgeid": format!("{:02x}e00000-0000-4000-8000-000000000000", m.tag()),
+        "domainnode_id": m.root_id(), "rangenode_id": ng, "graph_id": gid}),
+    ];
     for (k, (alias, dt)) in m.nodes().iter().enumerate() {
         let nid = m.node_id(k + 1);
-        nodes.push(json!({"nodeid": nid, "nodegroup_id": ng, "name": alias, "alias": alias,
+        nodes.push(
+            json!({"nodeid": nid, "nodegroup_id": ng, "name": alias, "alias": alias,
             "datatype": dt, "graph_id": gid, "istopnode": false, "is_collector": false,
-            "isrequired": false, "issearchable": true, "exportable": false, "sortorder": k + 1}));
+            "isrequired": false, "issearchable": true, "exportable": false, "sortorder": k + 1}),
+        );
         edges.push(json!({"edgeid": format!("{:02x}e000{:02x}-0000-4000-8000-000000000000", m.tag(), k + 1),
             "domainnode_id": ng, "rangenode_id": nid, "graph_id": gid}));
     }
@@ -640,7 +648,13 @@ fn main() -> std::io::Result<()> {
             w.push(&resource_json(m, i, &name, &vals))?;
             writeln!(nodes, "{},{name}", m.rid(i))?;
             for t in &mo {
-                csvs.edge(m, "member_of", M::Organisation, &m.rid(i), &M::Organisation.rid(*t))?;
+                csvs.edge(
+                    m,
+                    "member_of",
+                    M::Organisation,
+                    &m.rid(i),
+                    &M::Organisation.rid(*t),
+                )?;
             }
             for t in &carer {
                 csvs.edge(m, "carer", M::Person, &m.rid(i), &M::Person.rid(*t))?;
@@ -692,7 +706,13 @@ fn main() -> std::io::Result<()> {
             writeln!(nodes, "{},{name}", m.rid(i))?;
             for t in &hk {
                 b_has_incoming[*t] = true;
-                csvs.edge(m, "holds_keys_for", M::Building, &m.rid(i), &M::Building.rid(*t))?;
+                csvs.edge(
+                    m,
+                    "holds_keys_for",
+                    M::Building,
+                    &m.rid(i),
+                    &M::Building.rid(*t),
+                )?;
             }
             for t in &parent {
                 csvs.edge(m, "parent", M::Organisation, &m.rid(i), &m.rid(*t))?;
@@ -710,9 +730,8 @@ fn main() -> std::io::Result<()> {
         let mut nodes = simple_nodes(&csv, m)?;
         for i in 0..n(m) {
             // Few big insurers: a strongly skewed pick.
-            let ins = vec![
-                ((n(M::Organisation) as f64) * rng.f().powi(3)) as usize % n(M::Organisation),
-            ];
+            let ins =
+                vec![((n(M::Organisation) as f64) * rng.f().powi(3)) as usize % n(M::Organisation)];
             let k_cov = rng.zipf_deg(4.0);
             let cov = distinct_picks(&mut rng, n(M::Building), k_cov, None);
             let name = format!("Policy {i}");
@@ -723,7 +742,13 @@ fn main() -> std::io::Result<()> {
             w.push(&resource_json(m, i, &name, &vals))?;
             writeln!(nodes, "{},{name}", m.rid(i))?;
             for t in &ins {
-                csvs.edge(m, "insurer", M::Organisation, &m.rid(i), &M::Organisation.rid(*t))?;
+                csvs.edge(
+                    m,
+                    "insurer",
+                    M::Organisation,
+                    &m.rid(i),
+                    &M::Organisation.rid(*t),
+                )?;
             }
             for t in &cov {
                 b_has_incoming[*t] = true;
@@ -908,10 +933,7 @@ fn main() -> std::io::Result<()> {
         "node_ids": node_ids,
         "links": all_links().iter().map(|(s, p, t)| serde_json::json!([s.name(), p, t.name()])).collect::<Vec<_>>(),
     });
-    fs::write(
-        out.join("params.json"),
-        serde_json::to_vec_pretty(&params)?,
-    )?;
+    fs::write(out.join("params.json"), serde_json::to_vec_pretty(&params)?)?;
     let total: u64 = csvs.counts.values().sum();
     let stats = serde_json::json!({
         "unit": unit,

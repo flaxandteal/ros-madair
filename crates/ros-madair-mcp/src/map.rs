@@ -32,13 +32,21 @@ use crate::session::Session;
 const TARGETS_NAMED: usize = 3;
 
 fn class_said(node: &StaticNode) -> String {
-    classes_of(node).iter().map(|c| readable(c)).collect::<Vec<_>>().join(", ")
+    classes_of(node)
+        .iter()
+        .map(|c| readable(c))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A field group's class(es): each by its readable name the first time the
 /// map names it for a group, by its code alone after that (`E33`).
 fn group_class_said(node: &StaticNode, named: &mut HashSet<String>) -> String {
-    classes_of(node).iter().map(|c| term_said(c, named)).collect::<Vec<_>>().join(", ")
+    classes_of(node)
+        .iter()
+        .map(|c| term_said(c, named))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A term by its readable name (`P74 has current or former residence`) the
@@ -63,7 +71,12 @@ fn children<'a>(graph: &'a StaticGraph, parent: &str) -> Vec<&'a StaticNode> {
         .edges_slice()
         .iter()
         .filter(|e| e.domainnode_id == parent)
-        .filter_map(|e| graph.nodes_slice().iter().find(|n| n.nodeid == e.rangenode_id))
+        .filter_map(|e| {
+            graph
+                .nodes_slice()
+                .iter()
+                .find(|n| n.nodeid == e.rangenode_id)
+        })
         .collect();
     out.sort_by_key(|n| (n.sortorder.unwrap_or(0), n.alias.clone()));
     out
@@ -100,16 +113,28 @@ impl Walk<'_> {
             return out;
         }
         for node in children(self.graph, parent) {
-            if node.nodegroup_id.as_ref().is_some_and(|g| self.excluded.contains(g)) {
+            if node
+                .nodegroup_id
+                .as_ref()
+                .is_some_and(|g| self.excluded.contains(g))
+            {
                 continue;
             }
-            let alias = node.alias.as_deref().filter(|a| !a.is_empty()).unwrap_or(&node.nodeid);
+            let alias = node
+                .alias
+                .as_deref()
+                .filter(|a| !a.is_empty())
+                .unwrap_or(&node.nodeid);
             match node.datatype.as_str() {
                 "semantic" => {
                     // The group before what is under it: named in reading order.
                     let class = group_class_said(node, self.named);
                     let inner = self.groups(&node.nodeid);
-                    let nested = if inner.is_empty() { String::new() } else { format!("{{{}}}", inner.join("; ")) };
+                    let nested = if inner.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{{{}}}", inner.join("; "))
+                    };
                     // A group with no class is named only for what is under it.
                     if !class.is_empty() {
                         out.push(format!("{alias} ({class}){nested}"));
@@ -120,8 +145,15 @@ impl Walk<'_> {
                 "resource-instance" | "resource-instance-list" => {
                     // The property as `overview` "relationships" reads it: the
                     // node's own, the edge's, then the link config's.
-                    let property = ros_madair_handlers::ontology::link_properties(self.graph, node).into_iter().find(|p| !p.trim().is_empty()).unwrap_or_default();
-                    let targets: Vec<String> = ros_madair_handlers::ontology::link_declared_targets(node).into_iter().filter_map(|g| (self.model_name)(g)).collect();
+                    let property = ros_madair_handlers::ontology::link_properties(self.graph, node)
+                        .into_iter()
+                        .find(|p| !p.trim().is_empty())
+                        .unwrap_or_default();
+                    let targets: Vec<String> =
+                        ros_madair_handlers::ontology::link_declared_targets(node)
+                            .into_iter()
+                            .filter_map(|g| (self.model_name)(g))
+                            .collect();
                     let at = match self.links.iter().position(|(p, _)| *p == property) {
                         Some(i) => i,
                         None => {
@@ -173,23 +205,58 @@ fn property_said(property: &str, named: &mut HashSet<String>) -> String {
 ///
 /// `typed`: whether any model carries an ontology term. Where none does the
 /// line is the links alone, as `Model (field, field)`, or `-` when it has none.
-fn line(graph: &StaticGraph, root: &StaticNode, excluded: &HashSet<String>, model_name: &dyn Fn(&str) -> Option<String>, typed: bool, named: &mut HashSet<String>) -> String {
-    let mut walk = Walk { graph, excluded, model_name, links: Vec::new(), named, steps: 0 };
+fn line(
+    graph: &StaticGraph,
+    root: &StaticNode,
+    excluded: &HashSet<String>,
+    model_name: &dyn Fn(&str) -> Option<String>,
+    typed: bool,
+    named: &mut HashSet<String>,
+) -> String {
+    let mut walk = Walk {
+        graph,
+        excluded,
+        model_name,
+        links: Vec::new(),
+        named,
+        steps: 0,
+    };
     let groups = walk.groups(&root.nodeid);
     let Walk { links, named, .. } = walk;
     if !typed {
-        let links: Vec<String> = links.iter().flat_map(|(_, c)| c.to.iter()).map(|(t, fields)| format!("{t} ({})", fields.join(", "))).collect();
-        return if links.is_empty() { "-".to_string() } else { links.join(", ") };
+        let links: Vec<String> = links
+            .iter()
+            .flat_map(|(_, c)| c.to.iter())
+            .map(|(t, fields)| format!("{t} ({})", fields.join(", ")))
+            .collect();
+        return if links.is_empty() {
+            "-".to_string()
+        } else {
+            links.join(", ")
+        };
     }
     let class = class_said(root);
-    let mut out = if class.is_empty() { "no class".to_string() } else { class };
+    let mut out = if class.is_empty() {
+        "no class".to_string()
+    } else {
+        class
+    };
     if !groups.is_empty() {
         out.push_str(&format!(" [{}]", groups.join("; ")));
     }
     if !links.is_empty() {
         let links: Vec<String> = links
             .iter()
-            .map(|(property, c)| format!("{} > {}", property_said(property, named), c.to.iter().map(|(t, fields)| format!("{t} ({})", fields.join(", "))).collect::<Vec<_>>().join(", ")))
+            .map(|(property, c)| {
+                format!(
+                    "{} > {}",
+                    property_said(property, named),
+                    c.to.iter()
+                        .map(|(t, fields)| format!("{t} ({})", fields.join(", ")))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
             .collect();
         out.push_str(&format!(" | {}", links.join("; ")));
     }
@@ -199,17 +266,33 @@ fn line(graph: &StaticGraph, root: &StaticNode, excluded: &HashSet<String>, mode
 /// The `map` block of `overview`.
 pub fn map(s: &Session) -> Value {
     let excluded = s.reader.excluded_nodegroups();
-    let model_name = |g: &str| s.model_index(g).filter(|i| s.denied_model(*i).is_none()).map(|i| s.models[i].name.clone());
+    let model_name = |g: &str| {
+        s.model_index(g)
+            .filter(|i| s.denied_model(*i).is_none())
+            .map(|i| s.models[i].name.clone())
+    };
     let typed = s.has_ontology();
     let mut named: HashSet<String> = HashSet::new();
     let mut models = Map::new();
     // In name order, the order the answer lists them in: a property's label
     // is given where it is first read.
-    let mut order: Vec<usize> = (0..s.models.len()).filter(|m| s.denied_model(*m).is_none()).collect();
+    let mut order: Vec<usize> = (0..s.models.len())
+        .filter(|m| s.denied_model(*m).is_none())
+        .collect();
     order.sort_by(|a, b| s.models[*a].name.cmp(&s.models[*b].name));
     for m in order {
         let model = &s.models[m];
-        models.insert(model.name.clone(), json!(line(&model.graph, model.graph.get_root(), excluded, &model_name, typed, &mut named)));
+        models.insert(
+            model.name.clone(),
+            json!(line(
+                &model.graph,
+                model.graph.get_root(),
+                excluded,
+                &model_name,
+                typed,
+                &mut named
+            )),
+        );
     }
     let read = if typed {
         "Class [field groups: alias (Class), nested {…}] | PROPERTY > Models (link fields). A property or a group's class is named in full once, then by its code. +N: more models."
@@ -222,8 +305,23 @@ pub fn map(s: &Session) -> Value {
             .branches
             .iter()
             .map(|b| {
-                let root = b.graph.nodes_slice().iter().find(|n| n.istopnode).unwrap_or(&b.graph.root);
-                (b.name.clone(), json!(line(&b.graph, root, excluded, &model_name, typed, &mut named)))
+                let root = b
+                    .graph
+                    .nodes_slice()
+                    .iter()
+                    .find(|n| n.istopnode)
+                    .unwrap_or(&b.graph.root);
+                (
+                    b.name.clone(),
+                    json!(line(
+                        &b.graph,
+                        root,
+                        excluded,
+                        &model_name,
+                        typed,
+                        &mut named
+                    )),
+                )
             })
             .collect();
         if !branches.is_empty() {
@@ -247,7 +345,13 @@ mod tests {
         assert_eq!(said(&[]), "?");
         assert_eq!(said(&["Place"]), "Place");
         assert_eq!(said(&["Place", "Event", "Group"]), "Place|Event|Group");
-        assert_eq!(said(&["Place", "Event", "Group", "Rule"]), "Place|Event|Group|+1");
-        assert_eq!(said(&["Place", "Event", "Group", "Rule", "Person"]), "Place|Event|Group|+2");
+        assert_eq!(
+            said(&["Place", "Event", "Group", "Rule"]),
+            "Place|Event|Group|+1"
+        );
+        assert_eq!(
+            said(&["Place", "Event", "Group", "Rule", "Person"]),
+            "Place|Event|Group|+2"
+        );
     }
 }

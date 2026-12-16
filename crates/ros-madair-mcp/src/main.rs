@@ -142,7 +142,10 @@ fn main() {
                     eprintln!("ros-madair-mcp: ontology: {line}");
                 }
                 for r in &lib.rejected {
-                    eprintln!("ros-madair-mcp: branches: {} is NOT offered: {}", r.file, r.why);
+                    eprintln!(
+                        "ros-madair-mcp: branches: {} is NOT offered: {}",
+                        r.file, r.why
+                    );
                 }
             }
             Err(message) => {
@@ -153,7 +156,9 @@ fn main() {
     }
     if let Some(dir) = &memory.dir {
         // Asked for and impossible is an error, not a silently read-only server.
-        if let Err(message) = session.attach_memory_named(dir, memory.key.as_deref(), memory.name.as_deref()) {
+        if let Err(message) =
+            session.attach_memory_named(dir, memory.key.as_deref(), memory.name.as_deref())
+        {
             eprintln!("ros-madair-mcp: cannot attach the memory directory: {message}");
             std::process::exit(1);
         }
@@ -195,7 +200,10 @@ fn main() {
         };
         match session.cut_memory(&tier, &cut.below, out, cut.key.as_deref()) {
             Ok(report) => {
-                println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()));
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string())
+                );
                 return;
             }
             Err(message) => {
@@ -212,7 +220,10 @@ fn main() {
         config.layers.len(),
         session.models.len()
     );
-    session.wire.full.set(config::full_source(&args, &|k| std::env::var(k).ok()));
+    session
+        .wire
+        .full
+        .set(config::full_source(&args, &|k| std::env::var(k).ok()));
     session.hint_mode = match config::base_form_hint(&args, &|k| std::env::var(k).ok()) {
         Ok(mode) => mode,
         Err(message) => {

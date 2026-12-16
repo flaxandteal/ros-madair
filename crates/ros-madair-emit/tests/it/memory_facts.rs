@@ -69,19 +69,38 @@ fn write_input(dir: &Path, facts: Option<Value>) {
                 "descriptors": {"en": {"name": name, "description": "", "map_popup": ""}}}, "tiles": tiles})
     };
     let resources = vec![
-        record(R1, "One", vec![tile(R1, 1, NG_A, json!({N_A: 5})), tile(R1, 2, NG_B, json!({N_B: 7}))]),
+        record(
+            R1,
+            "One",
+            vec![
+                tile(R1, 1, NG_A, json!({N_A: 5})),
+                tile(R1, 2, NG_B, json!({N_B: 7})),
+            ],
+        ),
         record(R2, "Two", vec![tile(R2, 1, NG_A, json!({N_A: 9}))]),
     ];
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     std::fs::create_dir_all(dir.join("resources/thing")).unwrap();
-    std::fs::write(dir.join("graphs").join(format!("{GRAPH}.json")), graph.to_string()).unwrap();
-    std::fs::write(dir.join("resources/thing/r.json"), json!({"business_data": {"resources": resources}}).to_string()).unwrap();
+    std::fs::write(
+        dir.join("graphs").join(format!("{GRAPH}.json")),
+        graph.to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("resources/thing/r.json"),
+        json!({"business_data": {"resources": resources}}).to_string(),
+    )
+    .unwrap();
     if let Some(f) = facts {
         std::fs::write(dir.join(ros_madair_emit::MEMORY_FACTS_INPUT), f.to_string()).unwrap();
     }
 }
 
-fn emit(input: &Path, out: &Path, tier: Option<&ros_madair_emit::TierFilter>) -> Result<(), String> {
+fn emit(
+    input: &Path,
+    out: &Path,
+    tier: Option<&ros_madair_emit::TierFilter>,
+) -> Result<(), String> {
     ros_madair_emit::emit_parquet_with_progress(
         input.to_str().unwrap(),
         out.to_str().unwrap(),
@@ -110,7 +129,19 @@ fn store(out: &Path) -> Vec<(String, String, String, i64, Option<String>, bool, 
         out.join(ros_madair_emit::MEMORY_FACTS_FILE).display()
     );
     let mut stmt = conn.prepare(&sql).unwrap();
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap();
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .unwrap();
     rows.map(|r| r.unwrap()).collect()
 }
 
@@ -132,7 +163,10 @@ fn without_the_input_the_head_is_as_before_and_with_it_the_store_is_listed_and_h
     emit(&plain_in, &plain, None).unwrap();
     emit(&plain_in, &again, None).unwrap();
     assert!(!plain.join(ros_madair_emit::MEMORY_FACTS_FILE).exists());
-    assert_eq!(manifest(&plain)["snapshot_id"], manifest(&again)["snapshot_id"]);
+    assert_eq!(
+        manifest(&plain)["snapshot_id"],
+        manifest(&again)["snapshot_id"]
+    );
     assert!(!manifest(&plain).to_string().contains("memory_facts"));
 
     let with_in = scratch("with-in");
@@ -140,15 +174,33 @@ fn without_the_input_the_head_is_as_before_and_with_it_the_store_is_listed_and_h
     let with = scratch("with-out");
     emit(&with_in, &with, None).unwrap();
     let m = manifest(&with);
-    assert_eq!(m["format_version"], manifest(&plain)["format_version"], "no version bump");
+    assert_eq!(
+        m["format_version"],
+        manifest(&plain)["format_version"],
+        "no version bump"
+    );
     let file = with.join(ros_madair_emit::MEMORY_FACTS_FILE);
-    let listed = m["artifacts"].as_array().unwrap().iter().find(|a| a["path"] == ros_madair_emit::MEMORY_FACTS_FILE).expect("listed in the manifest");
+    let listed = m["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["path"] == ros_madair_emit::MEMORY_FACTS_FILE)
+        .expect("listed in the manifest");
     assert_eq!(listed["bytes"], std::fs::metadata(&file).unwrap().len());
     assert_eq!(listed["sha256"].as_str().unwrap().len(), 64);
-    assert_ne!(m["snapshot_id"], manifest(&plain)["snapshot_id"], "the id covers the store");
+    assert_ne!(
+        m["snapshot_id"],
+        manifest(&plain)["snapshot_id"],
+        "the id covers the store"
+    );
     // Every other file of the head is byte for byte what it is without the store.
     for a in manifest(&plain)["artifacts"].as_array().unwrap() {
-        let same = m["artifacts"].as_array().unwrap().iter().find(|b| b["path"] == a["path"]).unwrap_or_else(|| panic!("{} is gone", a["path"]));
+        let same = m["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["path"] == a["path"])
+            .unwrap_or_else(|| panic!("{} is gone", a["path"]));
         assert_eq!(same["sha256"], a["sha256"], "{}", a["path"]);
     }
     // The rows: one per fact whose tile the head holds, sorted, the field
@@ -156,9 +208,33 @@ fn without_the_input_the_head_is_as_before_and_with_it_the_store_is_listed_and_h
     assert_eq!(
         store(&with),
         [
-            (R1.to_string(), tile_id(R1, 1), NG_A.to_string(), 100, Some("I counted".to_string()), false, false),
-            (R1.to_string(), tile_id(R1, 2), NG_B.to_string(), 200, Some("the smith said".to_string()), false, true),
-            (R2.to_string(), tile_id(R2, 1), NG_A.to_string(), 300, None, true, false),
+            (
+                R1.to_string(),
+                tile_id(R1, 1),
+                NG_A.to_string(),
+                100,
+                Some("I counted".to_string()),
+                false,
+                false
+            ),
+            (
+                R1.to_string(),
+                tile_id(R1, 2),
+                NG_B.to_string(),
+                200,
+                Some("the smith said".to_string()),
+                false,
+                true
+            ),
+            (
+                R2.to_string(),
+                tile_id(R2, 1),
+                NG_A.to_string(),
+                300,
+                None,
+                true,
+                false
+            ),
         ]
     );
     // The same input gives the same store and the same id.
@@ -168,17 +244,29 @@ fn without_the_input_the_head_is_as_before_and_with_it_the_store_is_listed_and_h
     // Signed: the store is covered; altered, the head fails.
     let key = scratch("key").join("k.key");
     ros_madair_emit::sign_head(&with, &key).unwrap();
-    assert!(matches!(ros_madair_emit::verify_head(&with).unwrap(), ros_madair_emit::HeadTrust::Verified { .. }));
+    assert!(matches!(
+        ros_madair_emit::verify_head(&with).unwrap(),
+        ros_madair_emit::HeadTrust::Verified { .. }
+    ));
     let mut bytes = std::fs::read(&file).unwrap();
     let n = bytes.len() / 2;
     bytes[n] ^= 0xff;
     std::fs::write(&file, bytes).unwrap();
-    assert!(matches!(ros_madair_emit::verify_head(&with).unwrap(), ros_madair_emit::HeadTrust::Failed { .. }), "a tampered store verified");
+    assert!(
+        matches!(
+            ros_madair_emit::verify_head(&with).unwrap(),
+            ros_madair_emit::HeadTrust::Failed { .. }
+        ),
+        "a tampered store verified"
+    );
     // An emit into the same directory WITHOUT the input removes the store an
     // earlier emit left there.
     emit(&plain_in, &with_again, None).unwrap();
     assert!(!with_again.join(ros_madair_emit::MEMORY_FACTS_FILE).exists());
-    assert_eq!(manifest(&with_again)["snapshot_id"], manifest(&plain)["snapshot_id"]);
+    assert_eq!(
+        manifest(&with_again)["snapshot_id"],
+        manifest(&plain)["snapshot_id"]
+    );
 }
 
 #[test]
@@ -186,12 +274,23 @@ fn a_tier_cuts_the_note_with_the_tile_and_a_wrong_shape_fails() {
     let input = scratch("tier-in");
     write_input(&input, Some(facts()));
     let out = scratch("tier-out");
-    let tier = ros_madair_emit::TierFilter { name: "public".into(), exclude_nodegroups: HashSet::from([NG_B.to_string()]), ..Default::default() };
+    let tier = ros_madair_emit::TierFilter {
+        name: "public".into(),
+        exclude_nodegroups: HashSet::from([NG_B.to_string()]),
+        ..Default::default()
+    };
     emit(&input, &out, Some(&tier)).unwrap();
     let rows = store(&out);
-    assert_eq!(rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(), [tile_id(R1, 1), tile_id(R2, 1)], "{rows:?}");
+    assert_eq!(
+        rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
+        [tile_id(R1, 1), tile_id(R2, 1)],
+        "{rows:?}"
+    );
     let bytes = std::fs::read(out.join(ros_madair_emit::MEMORY_FACTS_FILE)).unwrap();
-    assert!(!bytes.windows(14).any(|w| w == b"the smith said"), "the note of a cut tile is in the store");
+    assert!(
+        !bytes.windows(14).any(|w| w == b"the smith said"),
+        "the note of a cut tile is in the store"
+    );
 
     let bad = scratch("bad-in");
     write_input(&bad, Some(json!({"fact": []})));
@@ -200,7 +299,15 @@ fn a_tier_cuts_the_note_with_the_tile_and_a_wrong_shape_fails() {
 }
 
 /// `(tile, was, retracted_at, because, replaced_by, graph, seq)` of the retracted rows, in order of retraction.
-type Gone = (String, Option<String>, i64, Option<String>, Option<String>, Option<String>, i64);
+type Gone = (
+    String,
+    Option<String>,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
 
 fn retracted(out: &Path) -> Vec<Gone> {
     let conn = Connection::open_in_memory().unwrap();
@@ -209,12 +316,25 @@ fn retracted(out: &Path) -> Vec<Gone> {
         out.join(ros_madair_emit::MEMORY_FACTS_FILE).display()
     );
     let mut stmt = conn.prepare(&sql).unwrap();
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap();
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .unwrap();
     rows.map(|r| r.unwrap()).collect()
 }
 
 #[test]
-fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_keeps_only_what_it_lets_through() {
+fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_keeps_only_what_it_lets_through(
+) {
     let gone = "d6900000-0000-4000-8000-000000000001";
     let mut input = facts();
     input["facts"][2]["because"] = json!("recounted");
@@ -236,8 +356,24 @@ fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_kee
     assert_eq!(
         retracted(&out),
         [
-            (gone.to_string(), Some(json!({N_B: 4242}).to_string()), 60, Some("it was the inn's sign".to_string()), None, Some(GRAPH.to_string()), 0),
-            (tile_id(R1, 1), Some(json!({N_A: 3}).to_string()), 60, None, Some(tile_id(R1, 1)), Some(GRAPH.to_string()), 1),
+            (
+                gone.to_string(),
+                Some(json!({N_B: 4242}).to_string()),
+                60,
+                Some("it was the inn's sign".to_string()),
+                None,
+                Some(GRAPH.to_string()),
+                0
+            ),
+            (
+                tile_id(R1, 1),
+                Some(json!({N_A: 3}).to_string()),
+                60,
+                None,
+                Some(tile_id(R1, 1)),
+                Some(GRAPH.to_string()),
+                1
+            ),
         ]
     );
     let conn = Connection::open_in_memory().unwrap();
@@ -255,11 +391,25 @@ fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_kee
     write_input(&plain_in, Some(facts()));
     let plain = scratch("gone-plain-out");
     emit(&plain_in, &plain, None).unwrap();
-    for a in manifest(&plain)["artifacts"].as_array().unwrap().iter().filter(|a| a["path"] != ros_madair_emit::MEMORY_FACTS_FILE) {
-        let same = manifest(&out)["artifacts"].as_array().unwrap().iter().find(|b| b["path"] == a["path"]).cloned().unwrap_or_else(|| panic!("{} is gone", a["path"]));
+    for a in manifest(&plain)["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["path"] != ros_madair_emit::MEMORY_FACTS_FILE)
+    {
+        let same = manifest(&out)["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["path"] == a["path"])
+            .cloned()
+            .unwrap_or_else(|| panic!("{} is gone", a["path"]));
         assert_eq!(same["sha256"], a["sha256"], "{}", a["path"]);
     }
-    assert_eq!(manifest(&out)["format_version"], manifest(&plain)["format_version"]);
+    assert_eq!(
+        manifest(&out)["format_version"],
+        manifest(&plain)["format_version"]
+    );
     // With a tier, a retracted row is written only when the tier lets it
     // through: the one under the excluded field group is left out WHOLE (its
     // value, its note, its reason); the one under a kept group is written as
@@ -267,14 +417,40 @@ fn retracted_facts_are_history_rows_in_the_store_and_nowhere_else_and_a_tier_kee
     // (`docs/design/memory-layer-tier.md`; until 2026-12-03 a tiered emit
     // wrote no retracted row.)
     let tiered = scratch("gone-tier-out");
-    let tier = ros_madair_emit::TierFilter { name: "public".into(), exclude_nodegroups: HashSet::from([NG_B.to_string()]), ..Default::default() };
+    let tier = ros_madair_emit::TierFilter {
+        name: "public".into(),
+        exclude_nodegroups: HashSet::from([NG_B.to_string()]),
+        ..Default::default()
+    };
     emit(&dir, &tiered, Some(&tier)).unwrap();
-    assert_eq!(retracted(&tiered), [(tile_id(R1, 1), Some(json!({N_A: 3}).to_string()), 60, None, Some(tile_id(R1, 1)), Some(GRAPH.to_string()), 1)]);
+    assert_eq!(
+        retracted(&tiered),
+        [(
+            tile_id(R1, 1),
+            Some(json!({N_A: 3}).to_string()),
+            60,
+            None,
+            Some(tile_id(R1, 1)),
+            Some(GRAPH.to_string()),
+            1
+        )]
+    );
     // A tier that excludes the model: none.
     let no_model = scratch("gone-tier-model-out");
-    let tier_m = ros_madair_emit::TierFilter { name: "public".into(), exclude_models: HashSet::from([GRAPH.to_string()]), ..Default::default() };
+    let tier_m = ros_madair_emit::TierFilter {
+        name: "public".into(),
+        exclude_models: HashSet::from([GRAPH.to_string()]),
+        ..Default::default()
+    };
     emit(&dir, &no_model, Some(&tier_m)).unwrap();
-    assert!(!no_model.join(ros_madair_emit::MEMORY_FACTS_FILE).is_file() || retracted(&no_model).is_empty());
+    assert!(
+        !no_model.join(ros_madair_emit::MEMORY_FACTS_FILE).is_file()
+            || retracted(&no_model).is_empty()
+    );
     let bytes = std::fs::read(tiered.join(ros_madair_emit::MEMORY_FACTS_FILE)).unwrap();
-    assert!(!bytes.windows(21).any(|w| w == b"it was the inn's sign") && !bytes.windows(4).any(|w| w == b"4242"), "a retracted value or its reason under a tier");
+    assert!(
+        !bytes.windows(21).any(|w| w == b"it was the inn's sign")
+            && !bytes.windows(4).any(|w| w == b"4242"),
+        "a retracted value or its reason under a tier"
+    );
 }

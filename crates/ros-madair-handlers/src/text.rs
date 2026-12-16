@@ -296,7 +296,10 @@ mod tests {
 
     #[test]
     fn stats_encode_stably() {
-        let mut s = TextStats { docs: 2, ..Default::default() };
+        let mut s = TextStats {
+            docs: 2,
+            ..Default::default()
+        };
         s.fields.insert("b".into(), FieldStats { docs: 1, len: 3 });
         s.fields.insert("a".into(), FieldStats { docs: 2, len: 5 });
         let json = serde_json::to_string(&s).unwrap();

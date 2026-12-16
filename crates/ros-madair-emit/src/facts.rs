@@ -127,7 +127,8 @@ pub(crate) fn emit_step(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display()).into()),
     };
-    let input: FactsIn = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let input: FactsIn =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     conn.execute_batch(
         "CREATE TEMP TABLE memory_facts_in (resource_id VARCHAR, tile_id VARCHAR, remembered_at BIGINT, note VARCHAR, \
          new_record BOOLEAN, stands_in BOOLEAN, because VARCHAR); \
@@ -137,15 +138,28 @@ pub(crate) fn emit_step(
     )
     .map_err(|e| format!("duckdb memory facts: {e}"))?;
     {
-        let mut app = conn.appender("memory_facts_in").map_err(|e| format!("duckdb memory facts: {e}"))?;
+        let mut app = conn
+            .appender("memory_facts_in")
+            .map_err(|e| format!("duckdb memory facts: {e}"))?;
         for f in &input.facts {
-            app.append_row(duckdb::params![f.resource, f.tile, f.at as i64, f.note, f.new_record, f.stands_in, f.because])
-                .map_err(|e| format!("duckdb memory facts: {e}"))?;
+            app.append_row(duckdb::params![
+                f.resource,
+                f.tile,
+                f.at as i64,
+                f.note,
+                f.new_record,
+                f.stands_in,
+                f.because
+            ])
+            .map_err(|e| format!("duckdb memory facts: {e}"))?;
         }
-        app.flush().map_err(|e| format!("duckdb memory facts: {e}"))?;
+        app.flush()
+            .map_err(|e| format!("duckdb memory facts: {e}"))?;
     }
     {
-        let mut app = conn.appender("memory_retracted_in").map_err(|e| format!("duckdb memory facts: {e}"))?;
+        let mut app = conn
+            .appender("memory_retracted_in")
+            .map_err(|e| format!("duckdb memory facts: {e}"))?;
         // `seq` is the place in the INPUT, kept also where a tier leaves rows out.
         for (seq, r) in input.retracted.iter().enumerate() {
             if tier_keeps.is_some_and(|keeps| !keeps(&r.graph, &r.nodegroup, &r.data)) {
@@ -153,12 +167,24 @@ pub(crate) fn emit_step(
             }
             let was = serde_json::Value::Object(r.data.clone()).to_string();
             app.append_row(duckdb::params![
-                r.resource, r.tile, r.nodegroup, r.at as i64, r.note, r.new_record, r.stands_in, r.because, r.retracted_at as i64,
-                r.replaced_by, r.graph, was, seq as i64
+                r.resource,
+                r.tile,
+                r.nodegroup,
+                r.at as i64,
+                r.note,
+                r.new_record,
+                r.stands_in,
+                r.because,
+                r.retracted_at as i64,
+                r.replaced_by,
+                r.graph,
+                was,
+                seq as i64
             ])
             .map_err(|e| format!("duckdb memory facts: {e}"))?;
         }
-        app.flush().map_err(|e| format!("duckdb memory facts: {e}"))?;
+        app.flush()
+            .map_err(|e| format!("duckdb memory facts: {e}"))?;
     }
     // One row per staged tile that a fact names; the last word wins where the
     // input names a tile twice. Then the retracted rows, as given.
@@ -183,8 +209,13 @@ pub(crate) fn emit_step(
         ),
     )?;
     let rows: i64 = conn
-        .query_row(&format!("SELECT count(*) FROM read_parquet('{lit}')"), [], |r| r.get(0))
+        .query_row(
+            &format!("SELECT count(*) FROM read_parquet('{lit}')"),
+            [],
+            |r| r.get(0),
+        )
         .map_err(|e| format!("duckdb memory facts: {e}"))?;
-    conn.execute_batch("DROP TABLE memory_facts_in; DROP TABLE memory_retracted_in;").map_err(|e| format!("duckdb memory facts: {e}"))?;
+    conn.execute_batch("DROP TABLE memory_facts_in; DROP TABLE memory_retracted_in;")
+        .map_err(|e| format!("duckdb memory facts: {e}"))?;
     Ok(Some(rows as usize))
 }

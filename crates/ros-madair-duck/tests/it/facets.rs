@@ -676,8 +676,16 @@ fn expected_spans(
     let mut missing = 0;
     for id in ids {
         let mut hit: BTreeSet<usize> = BTreeSet::new();
-        for tile in state.get(id).and_then(|r| r.fields.get(&DATED)).into_iter().flatten() {
-            let Some(b) = tile.as_str().and_then(|s| ros_madair_handlers::date_bounds("edtf", s)) else {
+        for tile in state
+            .get(id)
+            .and_then(|r| r.fields.get(&DATED))
+            .into_iter()
+            .flatten()
+        {
+            let Some(b) = tile
+                .as_str()
+                .and_then(|s| ros_madair_handlers::date_bounds("edtf", s))
+            else {
                 continue;
             };
             let lo = b.lower.map(bucket).unwrap_or(0);
@@ -698,7 +706,12 @@ fn expected_spans(
 fn dated_boundaries() -> Vec<i64> {
     ["1100-07", "1200", "1500", "1800"]
         .iter()
-        .map(|s| ros_madair_handlers::date_bounds("edtf", s).unwrap().lower.unwrap())
+        .map(|s| {
+            ros_madair_handlers::date_bounds("edtf", s)
+                .unwrap()
+                .lower
+                .unwrap()
+        })
         .collect()
 }
 
@@ -814,7 +827,7 @@ fn concept_bucket_labels_follow_the_callers_languages() {
             (LATE, "de", "pref", "Spätmittelalter"),
             (POST, "ga-IE", "pref", "Iar-Mheánaoiseach"), // a regional tag answers its language
             (MED, "", "pref", "Meánaoiseach (gan teanga)"), // no language stated
-            // BRONZE: in the catalogue only. ODD: in neither.
+                                                          // BRONZE: in the catalogue only. ODD: in neither.
         ],
     );
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
@@ -825,7 +838,13 @@ fn concept_bucket_labels_follow_the_callers_languages() {
     let in_langs = |langs: &[&str]| -> BTreeMap<String, Option<String>> {
         let r = duck
             .facet_counts_in_languages(
-                &q, root, &linked, &default_registry(), &run.expansion, &[concept("period")], langs,
+                &q,
+                root,
+                &linked,
+                &default_registry(),
+                &run.expansion,
+                &[concept("period")],
+                langs,
             )
             .expect("facets");
         r.facets[0]
@@ -843,28 +862,54 @@ fn concept_bucket_labels_follow_the_callers_languages() {
     let plain = run.facet(&q, concept("period"));
     let counted = |langs: &[&str]| {
         duck.facet_counts_in_languages(
-            &q, root, &linked, &default_registry(), &run.expansion, &[concept("period")], langs,
+            &q,
+            root,
+            &linked,
+            &default_registry(),
+            &run.expansion,
+            &[concept("period")],
+            langs,
         )
         .unwrap()
     };
     assert_eq!(got(&counted(&["ga"]).facets[0]), got(&plain));
-    assert_eq!(counted(&[]).facets[0], plain, "no languages: the plain answer, labels and all");
+    assert_eq!(
+        counted(&[]).facets[0],
+        plain,
+        "no languages: the plain answer, labels and all"
+    );
 
     let ga = in_langs(&["ga"]);
     assert_eq!(label(&ga, EARLY), "An Mheánaois Luath");
     assert_eq!(label(&ga, POST), "Iar-Mheánaoiseach");
     assert_eq!(label(&ga, LATE), "Late medieval", "no Irish label: English");
-    assert_eq!(label(&ga, MED), "Meánaoiseach (gan teanga)", "only an untagged label: that one");
-    assert_eq!(label(&ga, BRONZE), "Bronze Age", "not in the labels view: the catalogue's");
+    assert_eq!(
+        label(&ga, MED),
+        "Meánaoiseach (gan teanga)",
+        "only an untagged label: that one"
+    );
+    assert_eq!(
+        label(&ga, BRONZE),
+        "Bronze Age",
+        "not in the labels view: the catalogue's"
+    );
     assert_eq!(ga[ODD], None, "in neither: no label");
 
     let en = in_langs(&["en"]);
     assert_eq!(label(&en, EARLY), "Early medieval");
-    assert_eq!(label(&en, POST), "Iar-Mheánaoiseach", "no English label: the lowest tag it has");
+    assert_eq!(
+        label(&en, POST),
+        "Iar-Mheánaoiseach",
+        "no English label: the lowest tag it has"
+    );
 
     let de_ga = in_langs(&["de", "ga"]);
     assert_eq!(label(&de_ga, LATE), "Spätmittelalter");
-    assert_eq!(label(&de_ga, EARLY), "An Mheánaois Luath", "no German: the next language asked");
+    assert_eq!(
+        label(&de_ga, EARLY),
+        "An Mheánaois Luath",
+        "no German: the next language asked"
+    );
 }
 
 #[test]
@@ -881,13 +926,23 @@ fn the_hydration_label_map_follows_the_callers_languages() {
     let duck = DuckReader::open_layers(&[head.as_path()]).unwrap();
     let plain = duck.concept_labels().unwrap();
     assert_eq!(plain[EARLY], "Early medieval");
-    assert_eq!(duck.concept_labels_in(&[]).unwrap(), plain, "no languages: the catalogue's map");
+    assert_eq!(
+        duck.concept_labels_in(&[]).unwrap(),
+        plain,
+        "no languages: the catalogue's map"
+    );
     let ga = duck.concept_labels_in(&["ga"]).unwrap();
     assert_eq!(ga[EARLY], "An Mheánaois Luath");
     assert_eq!(ga[LATE], "Late medieval", "no Irish label: English");
-    assert_eq!(ga[BRONZE], "Bronze Age", "not in the labels view: the catalogue's label stays");
+    assert_eq!(
+        ga[BRONZE], "Bronze Age",
+        "not in the labels view: the catalogue's label stays"
+    );
     assert_eq!(ga.len(), plain.len(), "the same ids, relabelled");
-    assert_eq!(duck.concept_labels_in(&["en"]).unwrap()[EARLY], "Early medieval");
+    assert_eq!(
+        duck.concept_labels_in(&["en"]).unwrap()[EARLY],
+        "Early medieval"
+    );
 }
 
 #[test]
@@ -1823,9 +1878,20 @@ fn the_shorter_plans_answer_as_the_reference_plan_on_one_layer() {
             let ids: Vec<String> = (1..=8).map(site).collect();
             let state = compose(&[&base_recs()]);
             check_spanning(r.facets.last().unwrap(), &ids, &state, "one layer");
-            let counts: Vec<u64> = r.facets.last().unwrap().buckets.iter().map(|b| b.count).collect();
+            let counts: Vec<u64> = r
+                .facets
+                .last()
+                .unwrap()
+                .buckets
+                .iter()
+                .map(|b| b.count)
+                .collect();
             assert_eq!(counts, vec![2, 2, 2, 3, 1]);
-            assert_eq!(r.facets.last().unwrap().missing, 3, "sites 5 and 8, and the unreadable set of site 7");
+            assert_eq!(
+                r.facets.last().unwrap().missing,
+                3,
+                "sites 5 and 8, and the unreadable set of site 7"
+            );
         }
     }
 }
@@ -1854,7 +1920,11 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
         // The open-ended value is closed (its NULL bound must be shadowed), and
         // the open-start one of site 3 is replaced by a set nothing reads.
         rec(G_SITE, site(6), &[(DATED, vec![json!("1990/2000")])]),
-        rec(G_SITE, site(3), &[(DATED, vec![json!("[1100,1200]"), json!("1700-21")])]),
+        rec(
+            G_SITE,
+            site(3),
+            &[(DATED, vec![json!("[1100,1200]"), json!("1700-21")])],
+        ),
         rec(
             G_SITE,
             site(9),
@@ -1877,7 +1947,11 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
     // Two full heads: still the entry table, composed across the layers (site 9
     // and wreck 4 are entry rows of the overlay only).
     assert_eq!(duck.entry_table_is_universe(), Ok(()));
-    assert!(default_reads_entry_table(&duck, &query(G_SITE, None), &specs));
+    assert!(default_reads_entry_table(
+        &duck,
+        &query(G_SITE, None),
+        &specs
+    ));
     let mut unfiltered = None;
     for (name, q) in plan_queries() {
         let r = assert_plans_agree(&duck, &q, &specs, name);
@@ -1915,7 +1989,14 @@ fn the_shorter_plans_answer_as_the_reference_plan_under_an_overlay() {
     // The spanning date facet under the overlay: site 4's value cleared, site
     // 6's open end closed, site 3's open start gone, site 9's interval added.
     check_spanning(r.facets.last().unwrap(), &ids, &state, "overlay");
-    let counts: Vec<u64> = r.facets.last().unwrap().buckets.iter().map(|b| b.count).collect();
+    let counts: Vec<u64> = r
+        .facets
+        .last()
+        .unwrap()
+        .buckets
+        .iter()
+        .map(|b| b.count)
+        .collect();
     assert_eq!(counts, vec![1, 1, 2, 3, 1]);
 }
 
@@ -2027,7 +2108,11 @@ fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
     // One tiered layer in the stack: the default keeps the tile-based base set.
     let why = duck.entry_table_is_universe().unwrap_err();
     assert!(why.contains("layer 1 is a tiered head"), "{why}");
-    assert!(!default_reads_entry_table(&duck, &query(G_SITE, None), &[concept("period")]));
+    assert!(!default_reads_entry_table(
+        &duck,
+        &query(G_SITE, None),
+        &[concept("period")]
+    ));
     let models = Models::load();
     let (root, linked) = models.around(G_SITE);
     let registry = default_registry();
@@ -2077,24 +2162,69 @@ fn the_shorter_plans_hold_over_a_full_head_under_a_tiered_one() {
     ];
     let (wreck_graph, wreck_linked) = models.around(G_WRECK);
     for (plan, run) in plans {
-        let e = run(&duck, &query(G_SITE, None), root, &linked, &registry, &expansion, &[concept("secret")])
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("denied") && e.contains("out of scope"), "{plan}: {e}");
-        let e = run(&duck, &query(G_WRECK, None), wreck_graph, &wreck_linked, &registry, &expansion, &[concept("era")])
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("denied") && e.contains("excluded model"), "{plan}: {e}");
-        let e = run(&duck, &query(by_class(E_SITE), None), root, &linked, &registry, &expansion, &[FacetSpec::Model])
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("denied") && e.contains("excluded model"), "{plan}: {e}");
+        let e = run(
+            &duck,
+            &query(G_SITE, None),
+            root,
+            &linked,
+            &registry,
+            &expansion,
+            &[concept("secret")],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("denied") && e.contains("out of scope"),
+            "{plan}: {e}"
+        );
+        let e = run(
+            &duck,
+            &query(G_WRECK, None),
+            wreck_graph,
+            &wreck_linked,
+            &registry,
+            &expansion,
+            &[concept("era")],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("denied") && e.contains("excluded model"),
+            "{plan}: {e}"
+        );
+        let e = run(
+            &duck,
+            &query(by_class(E_SITE), None),
+            root,
+            &linked,
+            &registry,
+            &expansion,
+            &[FacetSpec::Model],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("denied") && e.contains("excluded model"),
+            "{plan}: {e}"
+        );
     }
     // The model facet of the kept model, under every plan.
     for (plan, run) in plans {
-        let r = run(&duck, &query(G_SITE, None), root, &linked, &registry, &expansion, &[FacetSpec::Model])
-            .unwrap_or_else(|e| panic!("{plan}: {e}"));
-        assert_eq!(got(&r.facets[0]), (vec![(G_SITE.to_string(), 8)], 1, 0), "{plan}");
+        let r = run(
+            &duck,
+            &query(G_SITE, None),
+            root,
+            &linked,
+            &registry,
+            &expansion,
+            &[FacetSpec::Model],
+        )
+        .unwrap_or_else(|e| panic!("{plan}: {e}"));
+        assert_eq!(
+            got(&r.facets[0]),
+            (vec![(G_SITE.to_string(), 8)], 1, 0),
+            "{plan}"
+        );
     }
 }
 
@@ -2132,8 +2262,15 @@ fn a_tiered_head_keeps_the_tile_based_total() {
     // Sites 5 and 8 had nothing but the cut fields; site 7 keeps `built`.
     let ids = Run::new(&duck).ids(&q);
     assert_eq!(ids.len(), 6, "{ids:?}");
-    assert_eq!(r.total, 6, "the total is the matching set, not the entry rows");
-    assert_eq!(duck.entry_resource_ids().unwrap().len(), 14, "every record has an entry row");
+    assert_eq!(
+        r.total, 6,
+        "the total is the matching set, not the entry rows"
+    );
+    assert_eq!(
+        duck.entry_resource_ids().unwrap().len(),
+        14,
+        "every record has an entry row"
+    );
 
     // A tier with a MODEL cut only (no field cut, so the compiler would honour
     // the flag): still tiered, still the tiles.
@@ -2148,10 +2285,17 @@ fn a_tiered_head_keeps_the_tile_based_total() {
         false,
     );
     let duck = DuckReader::open_layers(&[model_cut.as_path()]).unwrap();
-    assert!(duck.entry_table_is_universe().unwrap_err().contains("tiered head"));
+    assert!(duck
+        .entry_table_is_universe()
+        .unwrap_err()
+        .contains("tiered head"));
     assert!(!default_reads_entry_table(&duck, &q, &specs));
     assert_eq!(assert_plans_agree(&duck, &q, &specs, "model cut").total, 8);
-    assert_eq!(duck.entry_resource_ids().unwrap().len(), 11, "the wrecks have no entry row");
+    assert_eq!(
+        duck.entry_resource_ids().unwrap().len(),
+        11,
+        "the wrecks have no entry row"
+    );
 }
 
 /// An OFFLINE SLICE: its entry table also lists the reference-grade resources
@@ -2187,7 +2331,11 @@ fn a_slice_keeps_the_tile_based_total() {
         &out,
     )
     .expect("export");
-    assert_eq!((cut.seed, cut.hop1, cut.refs), (1, 1, 2), "site 4; parish 2; sites 3 and 5");
+    assert_eq!(
+        (cut.seed, cut.hop1, cut.refs),
+        (1, 1, 2),
+        "site 4; parish 2; sites 3 and 5"
+    );
 
     let specs = [
         concept("period"),
@@ -2209,12 +2357,19 @@ fn a_slice_keeps_the_tile_based_total() {
             if name == "concept filter" {
                 continue; // needs the catalog, which this head does not carry
             }
-            assert!(!default_reads_entry_table(&duck, &q, &specs), "{how}: {name}");
+            assert!(
+                !default_reads_entry_table(&duck, &q, &specs),
+                "{how}: {name}"
+            );
             let r = assert_default_agrees(&duck, &q, &specs, &format!("{how}: {name}"));
             if name == "no where" {
                 assert_eq!(Run::new(&duck).ids(&q), vec![site(4)], "{how}");
                 assert_eq!(r.total, 1, "{how}: site 4 is the one Site with tiles");
-                assert_eq!(got(&r.facets[4]), (vec![(G_SITE.to_string(), 1)], 1, 0), "{how}");
+                assert_eq!(
+                    got(&r.facets[4]),
+                    (vec![(G_SITE.to_string(), 1)], 1, 0),
+                    "{how}"
+                );
                 // What the default would have said from the entry table.
                 let models = Models::load();
                 let (root, linked) = models.around(G_SITE);
@@ -2239,7 +2394,10 @@ fn a_slice_keeps_the_tile_based_total() {
     assert!(why.contains("layer 1 is an offline slice"), "{why}");
     let q = query(G_SITE, None);
     assert!(!default_reads_entry_table(&duck, &q, &specs));
-    assert_eq!(assert_plans_agree(&duck, &q, &specs, "full under slice").total, 8);
+    assert_eq!(
+        assert_plans_agree(&duck, &q, &specs, "full under slice").total,
+        8
+    );
 }
 
 /// A reader opened from a bare glob read no manifest: the default is the
@@ -2275,7 +2433,8 @@ fn http_the_default_base_set_follows_the_judged_manifests() {
     };
     let base = trust_fixture::Server::start(&emit("http-u-base", &base_recs(), None, false));
     let over = trust_fixture::Server::start(&emit("http-u-over", &overlay, None, false));
-    let tiered = trust_fixture::Server::start(&emit("http-u-tier", &base_recs(), Some(tier), false));
+    let tiered =
+        trust_fixture::Server::start(&emit("http-u-tier", &base_recs(), Some(tier), false));
     let specs = [
         concept("period"),
         link("parish", None),
@@ -2287,20 +2446,38 @@ fn http_the_default_base_set_follows_the_judged_manifests() {
     let one = DuckReader::open_http(&base.url).unwrap();
     assert_eq!(one.entry_table_is_universe(), Ok(()));
     assert!(default_reads_entry_table(&one, &q, &specs));
-    assert_eq!(assert_plans_agree(&one, &q, &specs, "http, one head").total, 8);
+    assert_eq!(
+        assert_plans_agree(&one, &q, &specs, "http, one head").total,
+        8
+    );
 
     let two = DuckReader::open_http_layers(&[base.url.as_str(), over.url.as_str()]).unwrap();
     assert_eq!(two.entry_table_is_universe(), Ok(()));
     assert!(default_reads_entry_table(&two, &q, &specs));
-    assert_eq!(assert_plans_agree(&two, &q, &specs, "http, base + overlay").total, 9);
+    assert_eq!(
+        assert_plans_agree(&two, &q, &specs, "http, base + overlay").total,
+        9
+    );
 
     let alone = DuckReader::open_http(&tiered.url).unwrap();
-    assert!(alone.entry_table_is_universe().unwrap_err().contains("layer 0 is a tiered head"));
+    assert!(alone
+        .entry_table_is_universe()
+        .unwrap_err()
+        .contains("layer 0 is a tiered head"));
     assert!(!default_reads_entry_table(&alone, &q, &specs));
-    assert_eq!(assert_plans_agree(&alone, &q, &specs, "http, tiered").total, 8);
+    assert_eq!(
+        assert_plans_agree(&alone, &q, &specs, "http, tiered").total,
+        8
+    );
 
     let stacked = DuckReader::open_http_layers(&[base.url.as_str(), tiered.url.as_str()]).unwrap();
-    assert!(stacked.entry_table_is_universe().unwrap_err().contains("layer 1 is a tiered head"));
+    assert!(stacked
+        .entry_table_is_universe()
+        .unwrap_err()
+        .contains("layer 1 is a tiered head"));
     assert!(!default_reads_entry_table(&stacked, &q, &specs));
-    assert_eq!(assert_plans_agree(&stacked, &q, &specs, "http, full under tiered").total, 8);
+    assert_eq!(
+        assert_plans_agree(&stacked, &q, &specs, "http, full under tiered").total,
+        8
+    );
 }

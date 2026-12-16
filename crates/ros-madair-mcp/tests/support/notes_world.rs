@@ -69,7 +69,12 @@ pub const SECRET: u8 = 4;
 pub const TIES: u8 = 5;
 
 /// One field group: number, alias, cardinality, its fields `(alias, datatype, config)`.
-struct Ng(u8, &'static str, &'static str, Vec<(&'static str, &'static str, Value)>);
+struct Ng(
+    u8,
+    &'static str,
+    &'static str,
+    Vec<(&'static str, &'static str, Value)>,
+);
 
 fn model(graph: &str, name: &str, groups: Vec<Ng>) -> Value {
     let root_id = format!("{}f00000-0000-4000-8000-0000000000a1", &graph[..2]);
@@ -81,7 +86,9 @@ fn model(graph: &str, name: &str, groups: Vec<Ng>) -> Value {
         nodes.push(json!({"nodeid": ng, "nodegroup_id": ng, "name": alias, "alias": alias, "datatype": "semantic",
             "graph_id": graph, "istopnode": false, "is_collector": true, "isrequired": false, "issearchable": true,
             "exportable": false, "sortorder": 0, "config": {}}));
-        nodegroups.push(json!({"nodegroupid": ng, "cardinality": cardinality, "parentnodegroup_id": null}));
+        nodegroups.push(
+            json!({"nodegroupid": ng, "cardinality": cardinality, "parentnodegroup_id": null}),
+        );
         edges.push(json!({"edgeid": format!("{alias}-up"), "domainnode_id": root_id, "rangenode_id": ng, "graph_id": graph}));
         for (k, (field, datatype, config)) in fields.into_iter().enumerate() {
             let id = node(graph, n, k as u8 + 1);
@@ -97,22 +104,54 @@ fn model(graph: &str, name: &str, groups: Vec<Ng>) -> Value {
 pub fn graphs() -> Vec<(&'static str, Value)> {
     let text = |alias: &'static str| vec![(alias, "string", json!({}))];
     vec![
-        (G_DOC, model(G_DOC, "Document", vec![
-            Ng(NAME, "name_group", "1", text("name")),
-            Ng(DESCRIPTION, "description_group", "1", text("description")),
-            Ng(REFERS_TO, "refers_to_group", "n", vec![("refers_to", "resource-instance-list", json!({"graphs": [{"graphid": G_NPC}, {"graphid": G_DOC}]}))]),
-            Ng(STATUS, "status_group", "1", text("status")),
-        ])),
-        (G_NPC, model(G_NPC, "NPC", vec![
-            Ng(NAME, "name_group", "1", text("name")),
-            Ng(DESCRIPTION, "description_group", "1", text("description")),
-            Ng(EPITHETS, "epithets", "n", text("epithet")),
-            Ng(SECRET, "secret_group", "1", text("secret")),
-            Ng(TIES, "ties", "n", vec![
-                ("tie_with", "resource-instance", json!({"graphs": [{"graphid": G_NPC}]})),
-                ("tie_kind", "string", json!({})),
-            ]),
-        ])),
+        (
+            G_DOC,
+            model(
+                G_DOC,
+                "Document",
+                vec![
+                    Ng(NAME, "name_group", "1", text("name")),
+                    Ng(DESCRIPTION, "description_group", "1", text("description")),
+                    Ng(
+                        REFERS_TO,
+                        "refers_to_group",
+                        "n",
+                        vec![(
+                            "refers_to",
+                            "resource-instance-list",
+                            json!({"graphs": [{"graphid": G_NPC}, {"graphid": G_DOC}]}),
+                        )],
+                    ),
+                    Ng(STATUS, "status_group", "1", text("status")),
+                ],
+            ),
+        ),
+        (
+            G_NPC,
+            model(
+                G_NPC,
+                "NPC",
+                vec![
+                    Ng(NAME, "name_group", "1", text("name")),
+                    Ng(DESCRIPTION, "description_group", "1", text("description")),
+                    Ng(EPITHETS, "epithets", "n", text("epithet")),
+                    Ng(SECRET, "secret_group", "1", text("secret")),
+                    Ng(
+                        TIES,
+                        "ties",
+                        "n",
+                        vec![
+                            (
+                                "tie_with",
+                                "resource-instance",
+                                json!({"graphs": [{"graphid": G_NPC}]}),
+                            ),
+                            ("tie_kind", "string", json!({})),
+                        ],
+                    ),
+                ],
+            ),
+        ),
     ]
 }
 
@@ -131,9 +170,20 @@ fn a_tile(graph: &str, record: &str, n: u8, data: Value) -> Value {
 }
 
 fn resource(graph: &str, id: &str, name: &str, description: &str, mut tiles: Vec<Value>) -> Value {
-    tiles.insert(0, a_tile(graph, id, NAME, json!({node(graph, NAME, 1): text(name)})));
+    tiles.insert(
+        0,
+        a_tile(graph, id, NAME, json!({node(graph, NAME, 1): text(name)})),
+    );
     if !description.is_empty() {
-        tiles.insert(1, a_tile(graph, id, DESCRIPTION, json!({node(graph, DESCRIPTION, 1): text(description)})));
+        tiles.insert(
+            1,
+            a_tile(
+                graph,
+                id,
+                DESCRIPTION,
+                json!({node(graph, DESCRIPTION, 1): text(description)}),
+            ),
+        );
     }
     json!({"resourceinstance": {"resourceinstanceid": id, "graph_id": graph, "name": name, "legacyid": null,
             "descriptors": {"en": {"name": name, "description": description, "map_popup": ""}}},
@@ -143,15 +193,47 @@ fn resource(graph: &str, id: &str, name: &str, description: &str, mut tiles: Vec
 pub fn resources() -> Vec<(&'static str, Vec<Value>)> {
     let (d, n) = (G_DOC, G_NPC);
     vec![
-        ("npc", vec![
-            resource(n, &npc(1), "Sister Alda", "A novice of the Chapter.", vec![]),
-            resource(n, &npc(2), "Hroth", "A raider with antlers.", vec![a_tile(n, &npc(2), SECRET, json!({node(n, SECRET, 1): text("wears a real skull")}))]),
-            resource(n, &npc(3), "Old Marta", "", vec![]),
-            resource(n, &npc(4), "Brother Alder", "The bell-keeper.", vec![]),
-        ]),
-        ("document", vec![resource(d, &doc(1), "The Tally Stick", "A notched stick.", vec![
-            a_tile(d, &doc(1), REFERS_TO, json!({node(d, REFERS_TO, 1): link(&[npc(3)])})),
-        ])]),
+        (
+            "npc",
+            vec![
+                resource(
+                    n,
+                    &npc(1),
+                    "Sister Alda",
+                    "A novice of the Chapter.",
+                    vec![],
+                ),
+                resource(
+                    n,
+                    &npc(2),
+                    "Hroth",
+                    "A raider with antlers.",
+                    vec![a_tile(
+                        n,
+                        &npc(2),
+                        SECRET,
+                        json!({node(n, SECRET, 1): text("wears a real skull")}),
+                    )],
+                ),
+                resource(n, &npc(3), "Old Marta", "", vec![]),
+                resource(n, &npc(4), "Brother Alder", "The bell-keeper.", vec![]),
+            ],
+        ),
+        (
+            "document",
+            vec![resource(
+                d,
+                &doc(1),
+                "The Tally Stick",
+                "A notched stick.",
+                vec![a_tile(
+                    d,
+                    &doc(1),
+                    REFERS_TO,
+                    json!({node(d, REFERS_TO, 1): link(&[npc(3)])}),
+                )],
+            )],
+        ),
     ]
 }
 
@@ -159,12 +241,20 @@ fn emit(tag: &str, tier: Option<ros_madair_emit::TierFilter>) -> (PathBuf, PathB
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (g, v) in graphs() {
-        std::fs::write(dir.join("graphs").join(format!("{g}.json")), serde_json::to_vec(&v).unwrap()).unwrap();
+        std::fs::write(
+            dir.join("graphs").join(format!("{g}.json")),
+            serde_json::to_vec(&v).unwrap(),
+        )
+        .unwrap();
     }
     for (slug, rs) in resources() {
         let rdir = dir.join("resources").join(slug);
         std::fs::create_dir_all(&rdir).unwrap();
-        std::fs::write(rdir.join("r.json"), serde_json::to_vec(&json!({"business_data": {"resources": rs}})).unwrap()).unwrap();
+        std::fs::write(
+            rdir.join("r.json"),
+            serde_json::to_vec(&json!({"business_data": {"resources": rs}})).unwrap(),
+        )
+        .unwrap();
     }
     let out = scratch(&format!("{tag}-out"));
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -198,7 +288,11 @@ pub fn full() -> &'static (PathBuf, PathBuf) {
 pub fn player() -> &'static (PathBuf, PathBuf) {
     static HEAD: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     HEAD.get_or_init(|| {
-        let tier = ros_madair_emit::TierFilter { name: "player".into(), exclude_nodegroups: HashSet::from([group(G_NPC, SECRET)]), ..Default::default() };
+        let tier = ros_madair_emit::TierFilter {
+            name: "player".into(),
+            exclude_nodegroups: HashSet::from([group(G_NPC, SECRET)]),
+            ..Default::default()
+        };
         emit("notes-world-player", Some(tier))
     })
 }

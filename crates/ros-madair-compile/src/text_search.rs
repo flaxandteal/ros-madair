@@ -21,12 +21,11 @@ use ros_madair_query::{Descriptor, Expr, ModelRef, OntologyExpansion, Query, Tex
 
 use crate::layering::{Layer, Stack};
 use crate::text::term_cond;
-use ros_madair_handlers::compose::LayerCompose;
 use crate::{graphs_of_class, sql_lit, CompileError};
+use ros_madair_handlers::compose::LayerCompose;
 
 /// The columns of a postings row, in store order.
-pub const TEXT_COLS: &str =
-    "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl, tile_id";
+pub const TEXT_COLS: &str = "term, resource_id, graph_id, nodegroup_id, node_id, tf, dl, tile_id";
 
 /// BM25 term-frequency saturation.
 pub const BM25_K1: f64 = 1.2;
@@ -218,7 +217,10 @@ pub fn text_index_select(layers: &[TextLayer], excluded: &HashSet<String>) -> Op
         let mut join = String::new();
         if layer.has_tile_id {
             if !loose.is_empty() {
-                conds.push(format!("(base.tile_id IS NOT NULL OR {})", not_in(&loose, "")));
+                conds.push(format!(
+                    "(base.tile_id IS NOT NULL OR {})",
+                    not_in(&loose, "")
+                ));
             }
             // The tile-keyed part: a left anti-join on the small set of restated
             // tiles (a NULL tile id matches nothing).
@@ -530,7 +532,14 @@ pub fn query_text_fields(
     let mut out = Vec::new();
     if let Some(expr) = &query.r#where {
         let scopes = scope(&query.model, Some(graph), graphs, expansion);
-        walk(expr, &scopes, graphs, expansion, excluded_nodegroups, &mut out);
+        walk(
+            expr,
+            &scopes,
+            graphs,
+            expansion,
+            excluded_nodegroups,
+            &mut out,
+        );
     }
     out
 }
@@ -622,7 +631,11 @@ pub fn check_fields(
             FIELD_DESCRIPTION => descriptor_name(&Descriptor::Description).to_string(),
             id => graphs
                 .iter()
-                .filter(|g| store.as_deref().is_none_or(|s| g.graphid == s || !is_model(s)))
+                .filter(|g| {
+                    store
+                        .as_deref()
+                        .is_none_or(|s| g.graphid == s || !is_model(s))
+                })
                 .find_map(|g| g.get_node_by_id(id))
                 .and_then(|n| n.alias.clone())
                 .map(|alias| format!("'{alias}'"))
@@ -761,9 +774,9 @@ pub fn search_sql(spec: &SearchSpec<'_>) -> Result<Option<String>, CompileError>
                          `filter`) so it can be resolved"
                     ))
                 })?;
-                let node = graph.find_node_by_alias(path).ok_or_else(|| {
-                    CompileError(format!("search: unknown field alias '{path}'"))
-                })?;
+                let node = graph
+                    .find_node_by_alias(path)
+                    .ok_or_else(|| CompileError(format!("search: unknown field alias '{path}'")))?;
                 if !is_text_datatype(&node.datatype) {
                     return Err(CompileError(format!(
                         "search: '{path}' is a '{}' node, not a string field",
@@ -822,7 +835,11 @@ pub fn search_sql(spec: &SearchSpec<'_>) -> Result<Option<String>, CompileError>
                  sum(tf)::DOUBLE AS tf, {dl}(dl)::DOUBLE AS dl \
                  FROM text_index WHERE {scope}{cond} \
                  GROUP BY resource_id, nodegroup_id, node_id",
-                dl = if spec.split_postings { "max" } else { "any_value" }
+                dl = if spec.split_postings {
+                    "max"
+                } else {
+                    "any_value"
+                }
             )
         } else {
             format!(
@@ -917,7 +934,10 @@ mod tests {
         let base = sql.split("UNION ALL\n").next().unwrap();
         // By tile id; by pair only for the cardinality-1 nodegroups and the
         // descriptors.
-        assert!(base.contains("SELECT resource_id AS _rm_r, tileid AS _rm_t FROM T1"), "{base}");
+        assert!(
+            base.contains("SELECT resource_id AS _rm_r, tileid AS _rm_t FROM T1"),
+            "{base}"
+        );
         assert!(base.contains("ht._rm_t = base.tile_id"), "{base}");
         assert!(
             base.contains("SELECT resource_id, nodegroup_id FROM T1 WHERE nodegroup_id IN ('one')"),
@@ -938,7 +958,12 @@ mod tests {
         let sql = text_index_select(&layers, &HashSet::new()).unwrap();
         let base = sql.split("UNION ALL\n").next().unwrap();
         assert!(base.contains("NULL::VARCHAR AS tile_id"), "{base}");
-        assert!(base.contains("AND NOT EXISTS (SELECT 1 FROM (SELECT resource_id, nodegroup_id FROM T1) h"), "{base}");
+        assert!(
+            base.contains(
+                "AND NOT EXISTS (SELECT 1 FROM (SELECT resource_id, nodegroup_id FROM T1) h"
+            ),
+            "{base}"
+        );
         assert!(!base.contains("_rm_t"), "{base}");
     }
 
@@ -959,7 +984,10 @@ mod tests {
         // Only the base contributes rows, and the overlay's tiles + entries hide them.
         assert_eq!(sql.matches("read_parquet(['b/text_g.parquet']").count(), 1);
         assert!(sql.contains("FROM T1") && sql.contains("FROM R1"), "{sql}");
-        assert!(!sql.contains("T0"), "a layer is not shadowed by itself: {sql}");
+        assert!(
+            !sql.contains("T0"),
+            "a layer is not shadowed by itself: {sql}"
+        );
         assert!(!sql.to_uppercase().contains("OVER ("), "no window: {sql}");
     }
 
@@ -971,9 +999,12 @@ mod tests {
     #[test]
     fn excluded_nodegroups_are_cut_from_the_view() {
         let excluded: HashSet<String> = ["ng-secret".to_string()].into();
-        let sql =
-            text_index_select(&[layer(&["text_g.parquet"], &["g"], None, None)], &excluded).unwrap();
-        assert!(sql.contains("base.nodegroup_id NOT IN ('ng-secret')"), "{sql}");
+        let sql = text_index_select(&[layer(&["text_g.parquet"], &["g"], None, None)], &excluded)
+            .unwrap();
+        assert!(
+            sql.contains("base.nodegroup_id NOT IN ('ng-secret')"),
+            "{sql}"
+        );
     }
 
     #[test]
@@ -1006,7 +1037,10 @@ mod tests {
             &mut TextCoverage::default(),
         )
         .expect("refused");
-        assert!(why.contains("'other-9'") && why.contains(TOKENIZER_ID), "{why}");
+        assert!(
+            why.contains("'other-9'") && why.contains(TOKENIZER_ID),
+            "{why}"
+        );
 
         let why = read_footers(
             0,
@@ -1054,7 +1088,10 @@ mod tests {
                     stores
                         .iter()
                         .map(|(store, nodes)| {
-                            (store.to_string(), nodes.iter().map(|n| n.to_string()).collect())
+                            (
+                                store.to_string(),
+                                nodes.iter().map(|n| n.to_string()).collect(),
+                            )
                         })
                         .collect()
                 })
@@ -1069,18 +1106,33 @@ mod tests {
 
     #[test]
     fn a_footer_says_what_it_indexes_and_an_old_one_is_read_from_its_statistics() {
-        let files = vec!["h/text_g.parquet".to_string(), "h/text_old.parquet".to_string()];
+        let files = vec![
+            "h/text_g.parquet".to_string(),
+            "h/text_old.parquet".to_string(),
+        ];
         let mut coverage = TextCoverage::default();
         let refusal = read_footers(
             1,
             &files,
             vec![
                 (files[0].clone(), KV_TOKENIZER.into(), TOKENIZER_ID.into()),
-                (files[0].clone(), KV_STATS.into(), r#"{"docs":1,"fields":{"n-title":{"docs":1,"len":2}}}"#.into()),
+                (
+                    files[0].clone(),
+                    KV_STATS.into(),
+                    r#"{"docs":1,"fields":{"n-title":{"docs":1,"len":2}}}"#.into(),
+                ),
                 // `n-notes` is indexed although no resource has a value for it.
-                (files[0].clone(), KV_FIELDS.into(), r#"["__description","__name","n-notes","n-title"]"#.into()),
+                (
+                    files[0].clone(),
+                    KV_FIELDS.into(),
+                    r#"["__description","__name","n-notes","n-title"]"#.into(),
+                ),
                 (files[1].clone(), KV_TOKENIZER.into(), TOKENIZER_ID.into()),
-                (files[1].clone(), KV_STATS.into(), r#"{"docs":1,"fields":{"n-title":{"docs":1,"len":2}}}"#.into()),
+                (
+                    files[1].clone(),
+                    KV_STATS.into(),
+                    r#"{"docs":1,"fields":{"n-title":{"docs":1,"len":2}}}"#.into(),
+                ),
             ],
             &mut TextStats::default(),
             &mut coverage,
@@ -1105,7 +1157,15 @@ mod tests {
         let layers = [text_layer("g")];
         let coverage = covering(&[&[("g", &["__name", "__description", "g-title"])]]);
         let check = |fields: &[TextField]| {
-            check_search_fields(&layers, &coverage, fields, Some(&g), Some(&g), &[&g], &HashSet::new())
+            check_search_fields(
+                &layers,
+                &coverage,
+                fields,
+                Some(&g),
+                Some(&g),
+                &[&g],
+                &HashSet::new(),
+            )
         };
         // Indexed: nothing to report.
         assert_eq!(check(&["title".into()]), Ok(vec![]));
@@ -1113,9 +1173,14 @@ mod tests {
         assert_eq!(check(&[]), Ok(vec![]));
         // Not indexed: refused, never "no hits".
         let why = check(&["notes".into()]).unwrap_err();
-        assert!(why.starts_with("text search refused: 'notes' is not in the text index"), "{why}");
         assert!(
-            why.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'."#),
+            why.starts_with("text search refused: 'notes' is not in the text index"),
+            "{why}"
+        );
+        assert!(
+            why.contains(
+                r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'."#
+            ),
             "{why}"
         );
         assert!(why.contains("--text-fields notes"), "{why}");
@@ -1135,15 +1200,36 @@ mod tests {
         // Nor is a field the tier cut: the lowering refuses it as `denied`.
         let cut: HashSet<String> = ["g-ng-notes".to_string()].into();
         assert_eq!(
-            check_search_fields(&layers, &coverage, &["notes".into()], Some(&g), Some(&g), &[&g], &cut),
+            check_search_fields(
+                &layers,
+                &coverage,
+                &["notes".into()],
+                Some(&g),
+                Some(&g),
+                &[&g],
+                &cut
+            ),
             Ok(vec![])
         );
         // Another model's store beside it says nothing about this model's field,
         // even when the caller did not supply that model's graph.
-        let two = [layer(&["text_g.parquet", "text_h.parquet"], &["g", "h"], None, None)];
+        let two = [layer(
+            &["text_g.parquet", "text_h.parquet"],
+            &["g", "h"],
+            None,
+            None,
+        )];
         let coverage = covering(&[&[("g", &["g-title"]), ("h", &["h-notes"])]]);
         assert_eq!(
-            check_search_fields(&two, &coverage, &["title".into()], Some(&g), Some(&g), &[&g], &HashSet::new()),
+            check_search_fields(
+                &two,
+                &coverage,
+                &["title".into()],
+                Some(&g),
+                Some(&g),
+                &[&g],
+                &HashSet::new()
+            ),
             Ok(vec![])
         );
     }
@@ -1168,7 +1254,15 @@ mod tests {
             &[],
             &[("h", &["__name"])],
         ]);
-        let gaps = check_search_fields(&layers, &coverage, &["notes".into()], Some(&g), Some(&g), &graphs, &HashSet::new());
+        let gaps = check_search_fields(
+            &layers,
+            &coverage,
+            &["notes".into()],
+            Some(&g),
+            Some(&g),
+            &graphs,
+            &HashSet::new(),
+        );
         assert_eq!(
             gaps,
             Ok(vec![TextFieldGap {
@@ -1177,11 +1271,25 @@ mod tests {
                 field: "notes".into()
             }])
         );
-        assert_eq!(text_gaps(&layers), vec![TextGap { layer: 2, store: "g".into() }]);
+        assert_eq!(
+            text_gaps(&layers),
+            vec![TextGap {
+                layer: 2,
+                store: "g".into()
+            }]
+        );
         // A descriptor with no model restriction stands for every model's.
         let coverage = covering(&[&[("g", &["g-title"])], &[], &[], &[("h", &["__name"])]]);
         assert_eq!(
-            check_search_fields(&layers, &coverage, &[TextField::name()], None, None, &graphs, &HashSet::new()),
+            check_search_fields(
+                &layers,
+                &coverage,
+                &[TextField::name()],
+                None,
+                None,
+                &graphs,
+                &HashSet::new()
+            ),
             Ok(vec![TextFieldGap {
                 layer: 0,
                 store: "g".into(),
@@ -1192,7 +1300,15 @@ mod tests {
         // are layer-level gaps).
         let bare = [layer(&[], &["g"], None, None)];
         assert_eq!(
-            check_search_fields(&bare, &covering(&[&[]]), &["notes".into()], Some(&g), Some(&g), &graphs, &HashSet::new()),
+            check_search_fields(
+                &bare,
+                &covering(&[&[]]),
+                &["notes".into()],
+                Some(&g),
+                Some(&g),
+                &graphs,
+                &HashSet::new()
+            ),
             Ok(vec![])
         );
         // An offline slice's store is named after the slice, not a model: it is
@@ -1200,11 +1316,27 @@ mod tests {
         let slice = [text_layer("slice")];
         let coverage = covering(&[&[("slice", &["__name", "g-title"])]]);
         assert_eq!(
-            check_search_fields(&slice, &coverage, &["title".into()], Some(&g), Some(&g), &graphs, &HashSet::new()),
+            check_search_fields(
+                &slice,
+                &coverage,
+                &["title".into()],
+                Some(&g),
+                Some(&g),
+                &graphs,
+                &HashSet::new()
+            ),
             Ok(vec![])
         );
-        let why = check_search_fields(&slice, &coverage, &["notes".into()], Some(&g), Some(&g), &graphs, &HashSet::new())
-            .unwrap_err();
+        let why = check_search_fields(
+            &slice,
+            &coverage,
+            &["notes".into()],
+            Some(&g),
+            Some(&g),
+            &graphs,
+            &HashSet::new(),
+        )
+        .unwrap_err();
         assert!(why.contains("'notes' is not in the text index"), "{why}");
         assert!(why.contains("'title'"), "{why}");
     }
@@ -1232,7 +1364,15 @@ mod tests {
             limit: None,
         };
         let check = |w: Expr| {
-            check_query_fields(&layers, &coverage, &query(w), &g, &graphs, &OntologyExpansion::default(), &HashSet::new())
+            check_query_fields(
+                &layers,
+                &coverage,
+                &query(w),
+                &g,
+                &graphs,
+                &OntologyExpansion::default(),
+                &HashSet::new(),
+            )
         };
         assert_eq!(check(text(&[])), Ok(vec![]));
         assert_eq!(check(text(&["title"])), Ok(vec![]));
@@ -1254,7 +1394,10 @@ mod tests {
         assert_eq!(check(hop(text(&["notes"]))), Ok(vec![]));
         let why = check(hop(text(&["title"]))).unwrap_err();
         assert!(why.contains("'title' is not in the text index"), "{why}");
-        assert!(why.contains("Indexed: {\"descriptor\": \"name\"}, 'notes'."), "{why}");
+        assert!(
+            why.contains("Indexed: {\"descriptor\": \"name\"}, 'notes'."),
+            "{why}"
+        );
     }
 
     #[test]
@@ -1284,21 +1427,45 @@ mod tests {
         let sql = search_sql(&spec("Aonach Mó", true, 5)).unwrap().unwrap();
         assert!(sql.contains("term = 'aonach'"), "{sql}");
         assert!(sql.contains("term >= 'mo' AND term < 'mp'"), "{sql}");
-        assert!(sql.contains(&format!("node_id IN ('{FIELD_NAME}')")), "{sql}");
-        assert!(sql.contains("resource_id IN (SELECT resource_id FROM x)"), "{sql}");
+        assert!(
+            sql.contains(&format!("node_id IN ('{FIELD_NAME}')")),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("resource_id IN (SELECT resource_id FROM x)"),
+            "{sql}"
+        );
         assert!(sql.contains("2.5::DOUBLE"), "avgdl inline: {sql}");
         assert!(sql.contains("greatest(10.0, df.df)"), "{sql}");
         assert!(sql.trim_end().ends_with("LIMIT 5"), "{sql}");
         // An exact term reads each posting as the field's; only the prefix arm
         // is grouped …
-        assert_eq!(sql.matches("GROUP BY resource_id, nodegroup_id, node_id").count(), 1, "{sql}");
+        assert_eq!(
+            sql.matches("GROUP BY resource_id, nodegroup_id, node_id")
+                .count(),
+            1,
+            "{sql}"
+        );
         assert!(sql.contains("tf::DOUBLE AS tf, dl::DOUBLE AS dl"), "{sql}");
         // … unless a field may have several postings per term (per tile, or per
         // layer under a contributing one): then every arm sums them.
-        let split = SearchSpec { split_postings: true, ..spec("Aonach Mó", true, 5) };
+        let split = SearchSpec {
+            split_postings: true,
+            ..spec("Aonach Mó", true, 5)
+        };
         let sql = search_sql(&split).unwrap().unwrap();
-        assert_eq!(sql.matches("GROUP BY resource_id, nodegroup_id, node_id").count(), 2, "{sql}");
-        assert_eq!(sql.matches("sum(tf)::DOUBLE AS tf, max(dl)::DOUBLE AS dl").count(), 2, "{sql}");
+        assert_eq!(
+            sql.matches("GROUP BY resource_id, nodegroup_id, node_id")
+                .count(),
+            2,
+            "{sql}"
+        );
+        assert_eq!(
+            sql.matches("sum(tf)::DOUBLE AS tf, max(dl)::DOUBLE AS dl")
+                .count(),
+            2,
+            "{sql}"
+        );
     }
 
     #[test]
@@ -1308,12 +1475,18 @@ mod tests {
             layer(&["b/text_g.parquet"], &["g"], Some("T0"), None),
             layer(&["o/text_g.parquet"], &["g"], Some("T1"), None),
         ];
-        assert!(!split_postings(&layers), "no tile ids, edit layers: one posting per field");
+        assert!(
+            !split_postings(&layers),
+            "no tile ids, edit layers: one posting per field"
+        );
         layers[0].tile_ids_set = true;
         assert!(split_postings(&layers), "a layer writes postings per tile");
         layers[0].tile_ids_set = false;
         layers[1].compose.mode = ComposeMode::Contribute;
-        assert!(split_postings(&layers), "a contributing layer adds postings to a field");
+        assert!(
+            split_postings(&layers),
+            "a contributing layer adds postings to a field"
+        );
         // The base's own declaration has nothing below it to add to.
         layers[1].compose.mode = ComposeMode::Edit;
         layers[0].compose.mode = ComposeMode::Contribute;

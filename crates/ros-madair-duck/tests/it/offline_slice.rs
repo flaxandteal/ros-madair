@@ -91,7 +91,10 @@ fn excise_slice_requeries_identically() {
         hop_offline, hop_online,
         "offline slice must answer the first hop identically to the live corpus"
     );
-    eprintln!("OK: offline hop == online hop ({} resources)", hop_online.len());
+    eprintln!(
+        "OK: offline hop == online hop ({} resources)",
+        hop_online.len()
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -122,7 +125,12 @@ fn free_second_hop_via_cache() {
         .entry_resource_ids()
         .unwrap()
         .into_iter()
-        .find(|id| !composed.neighbours(std::slice::from_ref(id)).unwrap_or_default().is_empty())
+        .find(|id| {
+            !composed
+                .neighbours(std::slice::from_ref(id))
+                .unwrap_or_default()
+                .is_empty()
+        })
         .expect("a keyholder with at least one link");
     let kh_nbrs = composed.neighbours(std::slice::from_ref(&kh)).unwrap();
     eprintln!("keyholder {kh} → {} neighbours", kh_nbrs.len());
@@ -132,17 +140,27 @@ fn free_second_hop_via_cache() {
     closure.extend(kh_nbrs.iter().cloned());
     let tmp = std::env::temp_dir().join(format!("ros-free2hop-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    composed.excise(&closure, &[], None, &tmp, "slice").expect("excise");
+    composed
+        .excise(&closure, &[], None, &tmp, "slice")
+        .expect("excise");
 
     // Re-open the slice OFFLINE and read the keyholder's tile data.
-    let slice = DuckReader::open(tmp.join("tiles_slice.parquet").to_str().unwrap()).expect("open slice");
+    let slice =
+        DuckReader::open(tmp.join("tiles_slice.parquet").to_str().unwrap()).expect("open slice");
     let blobs = slice.resource_data_blobs(&kh).unwrap();
     let data = blobs.join("\n");
-    eprintln!("keyholder slice data ({}B): {}", data.len(), data.chars().take(400).collect::<String>());
+    eprintln!(
+        "keyholder slice data ({}B): {}",
+        data.len(),
+        data.chars().take(400).collect::<String>()
+    );
 
     // The free 2-hop: the keyholder's __cache rode into the slice AND names a linked
     // (2-hop) resource — so the card can show "→ Org X" with no extra fetch.
-    assert!(data.contains("__cache"), "keyholder __cache must survive into the slice");
+    assert!(
+        data.contains("__cache"),
+        "keyholder __cache must survive into the slice"
+    );
     let names_a_neighbour = kh_nbrs.iter().any(|n| data.contains(n.as_str()));
     assert!(
         names_a_neighbour,
@@ -169,14 +187,22 @@ fn free_second_hop_over_r2_layers() {
         .entry_resource_ids()
         .unwrap()
         .into_iter()
-        .find(|id| !composed.neighbours(std::slice::from_ref(id)).unwrap_or_default().is_empty())
+        .find(|id| {
+            !composed
+                .neighbours(std::slice::from_ref(id))
+                .unwrap_or_default()
+                .is_empty()
+        })
         .expect("a keyholder with a link");
     let nbrs = composed.neighbours(std::slice::from_ref(&kh)).unwrap();
     eprintln!("keyholder {kh} → {} neighbours (over R2)", nbrs.len());
 
     // (1) LIVE over R2: the keyholder's cache is intact and names a 2-hop resource.
     let live = composed.resource_data_blobs(&kh).unwrap().join("\n");
-    assert!(live.contains("__cache"), "keyholder __cache intact read-over-R2");
+    assert!(
+        live.contains("__cache"),
+        "keyholder __cache intact read-over-R2"
+    );
     assert!(
         nbrs.iter().any(|n| live.contains(n.as_str())),
         "cache names a 2-hop resource (live over R2)"
@@ -187,10 +213,16 @@ fn free_second_hop_over_r2_layers() {
     closure.extend(nbrs.iter().cloned());
     let tmp = std::env::temp_dir().join(format!("ros-r2free2hop-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    composed.excise(&closure, &[], None, &tmp, "slice").expect("excise");
-    let slice = DuckReader::open(tmp.join("tiles_slice.parquet").to_str().unwrap()).expect("open slice");
+    composed
+        .excise(&closure, &[], None, &tmp, "slice")
+        .expect("excise");
+    let slice =
+        DuckReader::open(tmp.join("tiles_slice.parquet").to_str().unwrap()).expect("open slice");
     let off = slice.resource_data_blobs(&kh).unwrap().join("\n");
-    assert!(off.contains("__cache"), "keyholder __cache survived into the offline slice");
+    assert!(
+        off.contains("__cache"),
+        "keyholder __cache survived into the offline slice"
+    );
     assert!(
         nbrs.iter().any(|n| off.contains(n.as_str())),
         "offline slice cache still names the 2-hop (free second hop, over R2)"
@@ -210,8 +242,8 @@ fn export_offline_local_layers() {
     use ros_madair_duck::{export_offline_layers, LayerSpec};
     use std::path::{Path, PathBuf};
 
-    let base_dir =
-        std::env::var("ROS_TEST_HEADS_DIR").unwrap_or_else(|_| "/tmp/claude-1000/func-heads".into());
+    let base_dir = std::env::var("ROS_TEST_HEADS_DIR")
+        .unwrap_or_else(|_| "/tmp/claude-1000/func-heads".into());
     let building = Path::new(&base_dir).join("building_head");
     let contact = Path::new(&base_dir).join("contact_head");
     if !contact.join("manifest.json").exists() || !building.join("manifest.json").exists() {
@@ -229,8 +261,12 @@ fn export_offline_local_layers() {
     ];
     let tmp = std::env::temp_dir().join(format!("ros-local-export-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let s = export_offline_layers(&specs, bbox, 5000, 0, &tmp).expect("export_offline_layers local");
-    eprintln!("LOCAL export: seed={} hop1={} refs={}", s.seed, s.hop1, s.refs);
+    let s =
+        export_offline_layers(&specs, bbox, 5000, 0, &tmp).expect("export_offline_layers local");
+    eprintln!(
+        "LOCAL export: seed={} hop1={} refs={}",
+        s.seed, s.hop1, s.refs
+    );
     assert_eq!(s.layer_dirs.len(), 2, "two local layers → two slice dirs");
     assert!(s.seed > 0, "seed non-empty");
     assert!(s.hop1 > 0, "1-hop keyholders present (no httpfs used)");
@@ -250,7 +286,10 @@ fn export_offline_local_layers() {
         })
         .expect("a keyholder tile with __cache in the slice");
     let data = slice.resource_data_blobs(&kh).unwrap().join("\n");
-    assert!(data.contains("__cache"), "free 2-hop cache survived into the local slice");
+    assert!(
+        data.contains("__cache"),
+        "free 2-hop cache survived into the local slice"
+    );
     eprintln!("OK: local-layers export — free 2-hop in the offline slice, no httpfs");
     let _ = std::fs::remove_dir_all(&tmp);
 }
@@ -289,10 +328,18 @@ fn cache_gives_second_hop_free() {
         eprintln!("--- 1-hop {kh}  ({} 2-hop candidates)", two.len());
         eprintln!(
             "    render_summary: {}",
-            rs.as_deref().unwrap_or("<none>").chars().take(300).collect::<String>()
+            rs.as_deref()
+                .unwrap_or("<none>")
+                .chars()
+                .take(300)
+                .collect::<String>()
         );
         if let Some(b) = blobs.first() {
-            eprintln!("    data[0] ({}B): {}", b.len(), b.chars().take(500).collect::<String>());
+            eprintln!(
+                "    data[0] ({}B): {}",
+                b.len(),
+                b.chars().take(500).collect::<String>()
+            );
         }
         for t in &two {
             let by_id = hay.contains(t.as_str());
@@ -333,13 +380,17 @@ fn export_offline_signature_and_grades() {
     // a hub to ~69k, which the cap must tame and FLAG).
     let tmp = std::env::temp_dir().join(format!("ros-export-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let s = ros_madair_duck::export_offline(&[R2_BASE], bbox, 300, 500, &tmp).expect("export_offline");
+    let s =
+        ros_madair_duck::export_offline(&[R2_BASE], bbox, 300, 500, &tmp).expect("export_offline");
     eprintln!(
         "export: seed={} hop1={} refs={} capped={}",
         s.seed, s.hop1, s.refs, s.refs_capped
     );
     assert_eq!(s.layer_dirs.len(), 1, "one layer in → one slice dir out");
-    assert!(s.refs_capped, "the 2-hop hub fan-out (~69k) must trip the cap");
+    assert!(
+        s.refs_capped,
+        "the 2-hop hub fan-out (~69k) must trip the cap"
+    );
     assert_eq!(s.refs, 500, "capped to hop2_ref_cap");
 
     // unit 2: the derived-provenance manifest at the slice root.
@@ -349,14 +400,22 @@ fn export_offline_signature_and_grades() {
     assert_eq!(v["hop2_ref_cap"], 500);
     assert!(v["region"].is_array(), "records the seed region");
     assert!(
-        v["derived_from"][0]["snapshot_id"].as_str().is_some_and(|x| !x.is_empty()),
+        v["derived_from"][0]["snapshot_id"]
+            .as_str()
+            .is_some_and(|x| !x.is_empty()),
         "records each source snapshot_id (derived_from)"
     );
     assert!(
-        v["layers"][0]["artifacts"][0]["sha256"].as_str().is_some_and(|x| !x.is_empty()),
+        v["layers"][0]["artifacts"][0]["sha256"]
+            .as_str()
+            .is_some_and(|x| !x.is_empty()),
         "self-attests the slice's own artifact hashes"
     );
-    eprintln!("manifest OK: derived_from={} snap={}", v["derived_from"].as_array().map(|a| a.len()).unwrap_or(0), v["derived_from"][0]["snapshot_id"]);
+    eprintln!(
+        "manifest OK: derived_from={} snap={}",
+        v["derived_from"].as_array().map(|a| a.len()).unwrap_or(0),
+        v["derived_from"][0]["snapshot_id"]
+    );
 
     // Re-open the LAYERED slice OFFLINE via the dynamic composition.
     let layer_paths: Vec<&Path> = s.layer_dirs.iter().map(|p| p.as_path()).collect();
@@ -375,12 +434,18 @@ fn export_offline_signature_and_grades() {
 
     // Seed (region) is full grade: in the drawn bbox, so it has tiles.
     for id in &seed {
-        assert!(tile_rs.contains(id), "seed {id} must have tiles (full grade)");
+        assert!(
+            tile_rs.contains(id),
+            "seed {id} must have tiles (full grade)"
+        );
     }
     // Reference grade EXISTS and is tile-free: entries named in `resources` with no
     // tiles are exactly the 2-hop references (named, linkable, located — not hydratable).
     let ref_grade: Vec<&String> = entry_rs.difference(&tile_rs).collect();
-    eprintln!("reference-grade entries (named, no tiles): {}", ref_grade.len());
+    eprintln!(
+        "reference-grade entries (named, no tiles): {}",
+        ref_grade.len()
+    );
     assert!(
         !ref_grade.is_empty(),
         "the 2-hop references must be present at reference grade (named, no tiles)"

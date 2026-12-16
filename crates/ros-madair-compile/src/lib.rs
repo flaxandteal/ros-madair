@@ -27,15 +27,15 @@ pub use ros_madair_query::OntologyExpansion;
 
 mod text;
 pub use text::term_cond as text_term_cond;
+pub mod concept_labels;
 pub mod layering;
 pub mod text_search;
-pub mod concept_labels;
 use ros_madair_query::{ConceptOp, Expr, FieldRef, ModelRef, Query};
 
 pub mod facet;
 pub use facet::{
-    compile_facets, compile_facets_over, entry_universe, quantize_ordered,
-    quantize_ordered_bounds, reference_grade, Capabilities, EntryLayer, FacetPlan, FacetRow,
+    compile_facets, compile_facets_over, entry_universe, quantize_ordered, quantize_ordered_bounds,
+    reference_grade, Capabilities, EntryLayer, FacetPlan, FacetRow,
 };
 
 /// The query could not be lowered to DuckDB SQL: a typed/schema error — an unknown
@@ -2628,10 +2628,26 @@ mod tests {
         // rather than failing: presence needs no index.
         let g = graph();
         let registry = ros_madair_handlers::default_registry();
-        let bare = |e: &Expr| compile_expr(e, &g, &[&g], &registry, false, false, false, false, false, false);
+        let bare = |e: &Expr| {
+            compile_expr(
+                e,
+                &g,
+                &[&g],
+                &registry,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+            )
+        };
         assert_eq!(bare(&has("related")).unwrap(), tile_scan(NG_LINK, "n-link"));
         // An unknown path is the usual path error.
-        assert!(bare(&has("nope")).unwrap_err().0.contains("unknown path alias 'nope'"));
+        assert!(bare(&has("nope"))
+            .unwrap_err()
+            .0
+            .contains("unknown path alias 'nope'"));
         // Inside on_tile: the SAME tile holds the value (correlated on `t`). A
         // link field is read from the edge table there too…
         let on_tile = lower(&Expr::OnTile(vec![has("related"), links_to("x")]));
@@ -2651,10 +2667,21 @@ mod tests {
         // …and two fields of different nodegroups cannot share a tile.
         let e = compile_expr(
             &Expr::OnTile(vec![has("related"), has("label")]),
-            &g, &[&g], &registry, false, true, false, false, false, false,
+            &g,
+            &[&g],
+            &registry,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
         )
         .unwrap_err();
-        assert!(e.0.contains("on_tile children must share one nodegroup"), "{e}");
+        assert!(
+            e.0.contains("on_tile children must share one nodegroup"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -2670,22 +2697,51 @@ mod tests {
             limit: None,
         };
         let compile = |w: Expr| {
-            compile_query(&q(w), &g, &[&g], &ros_madair_handlers::default_registry(), false, true, false, false, false, false, &cut)
+            compile_query(
+                &q(w),
+                &g,
+                &[&g],
+                &ros_madair_handlers::default_registry(),
+                false,
+                true,
+                false,
+                false,
+                false,
+                false,
+                &cut,
+            )
         };
-        let has = Expr::HasValue { path: "label".into() };
-        for w in [has.clone(), Expr::Not(Box::new(has.clone())), Expr::All(vec![links_to("x"), Expr::Not(Box::new(has))])] {
+        let has = Expr::HasValue {
+            path: "label".into(),
+        };
+        for w in [
+            has.clone(),
+            Expr::Not(Box::new(has.clone())),
+            Expr::All(vec![links_to("x"), Expr::Not(Box::new(has))]),
+        ] {
             let e = compile(w).unwrap_err();
-            assert!(e.0.starts_with("denied: 'label' is out of scope for this tier"), "{e}");
+            assert!(
+                e.0.starts_with("denied: 'label' is out of scope for this tier"),
+                "{e}"
+            );
         }
         // A field the tier keeps still compiles.
-        assert!(compile(Expr::HasValue { path: "related".into() }).is_ok());
+        assert!(compile(Expr::HasValue {
+            path: "related".into()
+        })
+        .is_ok());
     }
 
     #[test]
     fn has_value_round_trips_through_json() {
         let e: Expr = serde_json::from_str(r#"{"not": {"has_value": {"path": "label"}}}"#).unwrap();
-        assert!(matches!(&e, Expr::Not(inner) if matches!(&**inner, Expr::HasValue { path } if path == "label")));
-        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"not":{"has_value":{"path":"label"}}}"#);
+        assert!(
+            matches!(&e, Expr::Not(inner) if matches!(&**inner, Expr::HasValue { path } if path == "label"))
+        );
+        assert_eq!(
+            serde_json::to_string(&e).unwrap(),
+            r#"{"not":{"has_value":{"path":"label"}}}"#
+        );
     }
 
     #[test]
@@ -3706,8 +3762,19 @@ mod tests {
             value: "it's".into(),
         };
         let lower = |e: &Expr| {
-            compile_expr(e, &g, &[&g], &registry, true, false, true, false, false, false)
-                .expect("compiles")
+            compile_expr(
+                e,
+                &g,
+                &[&g],
+                &registry,
+                true,
+                false,
+                true,
+                false,
+                false,
+                false,
+            )
+            .expect("compiles")
         };
         const SUBTREE: &str = "SELECT c.concept_id FROM concepts x \
                                JOIN concepts c ON c.dfs_enter BETWEEN x.dfs_enter AND x.dfs_leave \
@@ -3734,13 +3801,19 @@ mod tests {
             "{on_tile}"
         );
         // One statement, no window, and no scalar read of the catalogue.
-        for sql in [lower(&Expr::OnTile(vec![Expr::Concept {
-            path: "topic".into(),
-            op: ConceptOp::DescendantOrSelfOf,
-            value: "x".into(),
-        }])), on_tile] {
+        for sql in [
+            lower(&Expr::OnTile(vec![Expr::Concept {
+                path: "topic".into(),
+                op: ConceptOp::DescendantOrSelfOf,
+                value: "x".into(),
+            }])),
+            on_tile,
+        ] {
             assert!(!sql.contains("OVER ("), "{sql}");
-            assert!(!sql.contains("(SELECT dfs_enter") && !sql.contains("(SELECT dfs_leave"), "{sql}");
+            assert!(
+                !sql.contains("(SELECT dfs_enter") && !sql.contains("(SELECT dfs_leave"),
+                "{sql}"
+            );
         }
     }
 }

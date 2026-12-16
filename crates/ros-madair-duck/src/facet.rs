@@ -68,15 +68,7 @@ impl DuckReader {
         expansion: &OntologyExpansion,
         specs: &[FacetSpec],
     ) -> Result<FacetResults, DuckError> {
-        self.facet_counts_planned(
-            query,
-            graph,
-            linked,
-            registry,
-            expansion,
-            specs,
-            Base::Auto,
-        )
+        self.facet_counts_planned(query, graph, linked, registry, expansion, specs, Base::Auto)
     }
 
     /// [`facet_counts_linked_expanding`](Self::facet_counts_linked_expanding)
@@ -98,8 +90,21 @@ impl DuckReader {
         specs: &[FacetSpec],
         languages: &[&str],
     ) -> Result<FacetResults, DuckError> {
-        let languages: &[&str] = if self.has_concept_labels { languages } else { &[] };
-        self.facet_counts_run(query, graph, linked, registry, expansion, specs, Base::Auto, languages)
+        let languages: &[&str] = if self.has_concept_labels {
+            languages
+        } else {
+            &[]
+        };
+        self.facet_counts_run(
+            query,
+            graph,
+            linked,
+            registry,
+            expansion,
+            specs,
+            Base::Auto,
+            languages,
+        )
     }
 
     /// Whether this reader's entry table (`resources`) lists exactly the

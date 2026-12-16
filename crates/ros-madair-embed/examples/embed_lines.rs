@@ -49,6 +49,11 @@ fn main() -> Result<(), String> {
     });
     std::fs::write(format!("{}.json", args[2]), meta.to_string())
         .map_err(|e| format!("{}.json: {e}", args[2]))?;
-    eprintln!("{} texts, dim {}, {:.2} s", vectors.len(), embedder.space().dim, seconds);
+    eprintln!(
+        "{} texts, dim {}, {:.2} s",
+        vectors.len(),
+        embedder.space().dim,
+        seconds
+    );
     Ok(())
 }

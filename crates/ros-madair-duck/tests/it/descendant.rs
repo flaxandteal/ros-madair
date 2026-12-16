@@ -178,7 +178,9 @@ fn a_concept_in_two_collections_single_layer_and_layered() {
     let g = graph();
     let set = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| s.to_string()).collect() };
     let ids = |reader: &DuckReader, v: &str| {
-        let mut r = reader.resolve_ids(&descendant_of(v), &g, &registry).unwrap();
+        let mut r = reader
+            .resolve_ids(&descendant_of(v), &g, &registry)
+            .unwrap();
         r.sort();
         r
     };
@@ -189,7 +191,11 @@ fn a_concept_in_two_collections_single_layer_and_layered() {
     .unwrap();
     let layered = DuckReader::open_layers(&[dir.as_path()]).unwrap();
     for (what, reader) in [("single-layer", &single), ("layered", &layered)] {
-        assert_eq!(ids(reader, "root"), set(&["r1", "r2", "r3", "r4"]), "{what}");
+        assert_eq!(
+            ids(reader, "root"),
+            set(&["r1", "r2", "r3", "r4"]),
+            "{what}"
+        );
         assert_eq!(ids(reader, "a"), set(&["r1", "r4"]), "{what}");
         assert_eq!(ids(reader, "b"), set(&["r2"]), "{what}");
         assert_eq!(
@@ -197,7 +203,15 @@ fn a_concept_in_two_collections_single_layer_and_layered() {
             set(&["r1", "r5"]),
             "{what}: the second collection's ancestor reaches the shared concept"
         );
-        assert_eq!(ids(reader, "a1"), set(&["r1"]), "{what}: the shared concept as the value");
-        assert_eq!(reader.concept_label("a1").unwrap().as_deref(), Some("A1"), "{what}");
+        assert_eq!(
+            ids(reader, "a1"),
+            set(&["r1"]),
+            "{what}: the shared concept as the value"
+        );
+        assert_eq!(
+            reader.concept_label("a1").unwrap().as_deref(),
+            Some("A1"),
+            "{what}"
+        );
     }
 }

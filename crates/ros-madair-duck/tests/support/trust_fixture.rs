@@ -161,9 +161,12 @@ pub fn manifest_of(dir: &Path) -> Manifest {
 pub fn edit_manifest(dir: &Path, edit: impl FnOnce(&mut Manifest)) {
     let mut m = manifest_of(dir);
     edit(&mut m);
-    fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&m).unwrap(),
+    )
+    .unwrap();
 }
-
 
 pub fn err_of<T>(r: Result<T, ros_madair_duck::DuckError>) -> String {
     match r {
@@ -247,4 +250,3 @@ impl Drop for Server {
         let _ = self.child.wait();
     }
 }
-

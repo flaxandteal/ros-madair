@@ -105,7 +105,10 @@ fn args() -> Args {
         e2e: a.iter().any(|x| x == "--e2e"),
         explain: a.iter().any(|x| x == "--explain"),
         threads: get("--threads").map(|s| s.parse().expect("--threads N")),
-        repeats: get("--repeats").and_then(|s| s.parse().ok()).unwrap_or(1).max(1),
+        repeats: get("--repeats")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1)
+            .max(1),
         repeat_only: get("--repeat-only")
             .map(|s| s.split(',').map(String::from).collect())
             .unwrap_or_else(|| vec!["Q1".into(), "Q2".into(), "Q5".into()]),
@@ -210,9 +213,9 @@ impl Hop {
     fn sql(&self, probe: &str) -> String {
         let (out, pc) = (self.out_col(), self.probe_col());
         match self.kind {
-            Kind::Backlink => format!(
-                "SELECT DISTINCT {out} AS resource_id FROM edges_rev WHERE {pc} {probe}"
-            ),
+            Kind::Backlink => {
+                format!("SELECT DISTINCT {out} AS resource_id FROM edges_rev WHERE {pc} {probe}")
+            }
             _ => format!(
                 "SELECT DISTINCT {out} AS resource_id FROM edges \
                  WHERE src_node = '{}' AND src_nodegroup = '{}' AND {pc} {probe}",
@@ -264,9 +267,7 @@ fn ir_subst(v: &Value, schema: &Schema, params: &Value) -> Value {
                 .collect(),
         ),
         Value::Array(a) => Value::Array(a.iter().map(|x| ir_subst(x, schema, params)).collect()),
-        Value::String(t) if t.starts_with("$C1.") => {
-            params["C1"]["bbox"][&t[4..]].clone()
-        }
+        Value::String(t) if t.starts_with("$C1.") => params["C1"]["bbox"][&t[4..]].clone(),
         _ => v.clone(),
     }
 }
@@ -337,13 +338,23 @@ fn ir_chain(e: &Value, model: &str, schema: &Schema, notes: &mut Vec<String>) ->
                 match ir_chain(ch, model, schema, &mut sub) {
                     Some(c) if best.as_ref().map(|b| c.len() > b.len()).unwrap_or(true) => {
                         if let Some(b) = &best {
-                            notes.push(format!("{tag}: shorter chain of {} hops not modelled", b.len()));
+                            notes.push(format!(
+                                "{tag}: shorter chain of {} hops not modelled",
+                                b.len()
+                            ));
                         }
                         best = Some(c);
                     }
-                    Some(c) => notes.push(format!("{tag}: shorter chain of {} hops not modelled", c.len())),
-                    None => notes.push(format!("{tag}: residual term `{}` not modelled",
-                        ch.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default())),
+                    Some(c) => notes.push(format!(
+                        "{tag}: shorter chain of {} hops not modelled",
+                        c.len()
+                    )),
+                    None => notes.push(format!(
+                        "{tag}: residual term `{}` not modelled",
+                        ch.as_object()
+                            .and_then(|o| o.keys().next().cloned())
+                            .unwrap_or_default()
+                    )),
                 }
                 notes.extend(sub);
             }
@@ -468,7 +479,9 @@ fn load_head(head: &Path) -> Head {
     for a in m["artifacts"].as_array().expect("artifacts") {
         let p = a["path"].as_str().unwrap().to_string();
         let local = head.join(&p);
-        fileset += std::fs::metadata(&local).map(|m| m.len() as i64).unwrap_or(0);
+        fileset += std::fs::metadata(&local)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
         // same prefix order as `http_layer_stores`
         let view = if p.starts_with("tiles_") {
             Some(0)
@@ -665,7 +678,10 @@ fn model_hop(
                 .map(|c| cs.get(*c).map(|x| x.size).unwrap_or(0))
                 .sum();
             if h.kind != Kind::Backlink {
-                let ok = cs.get("src_node").map(|c| in_range(c, &h.node)).unwrap_or(false)
+                let ok = cs
+                    .get("src_node")
+                    .map(|c| in_range(c, &h.node))
+                    .unwrap_or(false)
                     && cs
                         .get("src_nodegroup")
                         .map(|c| in_range(c, &h.ng))
@@ -786,7 +802,9 @@ fn lazy_hop(
         let mut probes: HashMap<&str, HashMap<i64, bool>> = HashMap::new();
         // The open phase reads the last max(16 KiB, footer) bytes of each file and the
         // external file cache keeps them: a Bloom block inside that tail costs no GET.
-        let fsize = std::fs::metadata(&f.path).map(|m| m.len() as i64).unwrap_or(0);
+        let fsize = std::fs::metadata(&f.path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
         let cached_from = fsize - f.footer.max(16384);
         let mut keep: Vec<i64> = vec![];
         let mut blooms: Vec<(i64, String, i64)> = vec![];
@@ -892,7 +910,9 @@ fn lazy_hop(
         // plus the Bloom-filter block. Charged as a pseudo-chunk `~tail`.
         let last = *f.rows.keys().last().unwrap();
         let last_start = f.rgs[&last].values().map(|c| c.start).min().unwrap();
-        let size = std::fs::metadata(&f.path).map(|m| m.len() as i64).unwrap_or(0);
+        let size = std::fs::metadata(&f.path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
         let footer_start = size - f.footer;
         // ...but only when the last row group is not itself being read this hop (then
         // its chunks are fetched individually and the run-on does not happen).
@@ -907,7 +927,12 @@ fn lazy_hop(
                     && f.rgs[rg][c].start + f.rgs[rg][c].size == last_start
             });
         if hit {
-            out.push((file_base + fi, last, "~tail".to_string(), footer_start - last_start));
+            out.push((
+                file_base + fi,
+                last,
+                "~tail".to_string(),
+                footer_start - last_start,
+            ));
         }
     }
     out
@@ -962,7 +987,11 @@ fn http_conn(base: &str, head: &Head) -> Connection {
             .map(|p| format!("'{base}/{p}'"))
             .collect::<Vec<_>>()
             .join(", ");
-        let opts = if *hive { ", hive_partitioning=true" } else { "" };
+        let opts = if *hive {
+            ", hive_partitioning=true"
+        } else {
+            ""
+        };
         conn.execute_batch(&format!(
             "CREATE VIEW {view} AS SELECT * FROM read_parquet([{list}]{opts}, union_by_name=true);"
         ))
@@ -979,7 +1008,13 @@ fn compile_ir(ir: &Value, seed: &str, schema: &Schema, params: &Value, head: &He
     let q: ros_madair_query::Query = serde_json::from_str(&txt).expect("IR parse");
     let graph = &schema.graphs[q.model.as_id().expect("a model, not a class")];
     let all: Vec<&alizarin_core::graph::StaticGraph> = std::iter::once(graph)
-        .chain(schema.graphs.iter().filter(|(g, _)| **g != q.model).map(|(_, v)| v))
+        .chain(
+            schema
+                .graphs
+                .iter()
+                .filter(|(g, _)| **g != q.model)
+                .map(|(_, v)| v),
+        )
         .collect();
     let has = |n: &str| head.views.iter().any(|(v, _, _)| *v == n);
     let sql = ros_madair_compile::compile_query(
@@ -1078,8 +1113,12 @@ fn wire_between(log: &[Value], from: &str, to: &str) -> Wire {
         }
         if let Some(rg) = r["range"].as_str() {
             let sp: Vec<&str> = rg.trim_start_matches("bytes=").split('-').collect();
-            if let (Ok(a), Ok(b)) = (sp[0].parse::<i64>(), sp.get(1).unwrap_or(&"").parse::<i64>()) {
-                w.ranges.push((r["path"].as_str().unwrap_or("").to_string(), a, b));
+            if let (Ok(a), Ok(b)) = (
+                sp[0].parse::<i64>(),
+                sp.get(1).unwrap_or(&"").parse::<i64>(),
+            ) {
+                w.ranges
+                    .push((r["path"].as_str().unwrap_or("").to_string(), a, b));
             }
         }
     }
@@ -1108,7 +1147,9 @@ fn attribute(w: &Wire, by_path: &HashMap<String, &FileMeta>) -> Attr {
             at.other += b - a + 1;
             continue;
         };
-        let size = std::fs::metadata(&f.path).map(|m| m.len() as i64).unwrap_or(0);
+        let size = std::fs::metadata(&f.path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
         let fstart = size - f.footer;
         let mut covered = 0i64;
         let (mut in_chunk, mut in_bloom) = (0i64, 0i64);
@@ -1206,7 +1247,6 @@ fn kb(b: i64) -> String {
 
 // ---------------------------------------------------------------- main
 
-
 /// Corpus fingerprint = sha256(stats.json bytes ‖ seeds.json bytes) — what
 /// `make_corpus.sh` writes into `READY`, computed the way `hop_bench.rs` does it.
 /// `None` when the corpus has no stats.json / seeds.json (a scratch head).
@@ -1291,7 +1331,10 @@ fn main() {
     match (&fingerprint, &ready) {
         (Some(f), Some(r)) if f == r => eprintln!("corpus fingerprint {f} = READY"),
         (Some(f), Some(r)) => {
-            eprintln!("ABORT: corpus fingerprint {f} != READY {r} ({})", corpus_dir.display());
+            eprintln!(
+                "ABORT: corpus fingerprint {f} != READY {r} ({})",
+                corpus_dir.display()
+            );
             std::process::exit(3)
         }
         _ if a.allow_unready => eprintln!(
@@ -1314,7 +1357,9 @@ fn main() {
     // connection to SET threads on).
     let default_threads: i64 = Connection::open_in_memory()
         .unwrap()
-        .query_row("SELECT current_setting('threads')::BIGINT", [], |r| r.get(0))
+        .query_row("SELECT current_setting('threads')::BIGINT", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     let threads = a.threads.unwrap_or(default_threads);
     let e2e = a.e2e && threads == default_threads;
@@ -1344,7 +1389,13 @@ fn main() {
         base += n;
     }
     for (store, (_, fs)) in &metas {
-        for col in ["src_resource", "src_tile", "target_resource", "src_node", "src_nodegroup"] {
+        for col in [
+            "src_resource",
+            "src_tile",
+            "target_resource",
+            "src_node",
+            "src_nodegroup",
+        ] {
             let (mut n, mut with) = (0, 0);
             for f in fs {
                 for cs in f.rgs.values() {
@@ -1398,7 +1449,13 @@ fn main() {
                 .collect(),
             None => pick_seeds(&local, q, a.max_seeds),
         };
-        eprintln!("\n== {} ({} hops, {} seeds, seed model {})", q.id, q.hops.len(), seeds.len(), q.seed_model);
+        eprintln!(
+            "\n== {} ({} hops, {} seeds, seed model {})",
+            q.id,
+            q.hops.len(),
+            seeds.len(),
+            q.seed_model
+        );
         let model_hops: Vec<Hop> = if seeds.len() == 1 && seeds[0].is_empty() {
             vec![]
         } else {
@@ -1432,8 +1489,8 @@ fn main() {
                         lazy_rgs.insert((*fi, *rg));
                     }
                     // a run-on tail is skipped if the last row group was already fetched
-                    let tail_dup = c == "~tail"
-                        && lazy_seen.iter().any(|(sf, sr, _)| sf == fi && sr == rg);
+                    let tail_dup =
+                        c == "~tail" && lazy_seen.iter().any(|(sf, sr, _)| sf == fi && sr == rg);
                     if !tail_dup
                         && !lazy_seen.contains(&(*fi, *rg, "~tail".to_string()))
                         && lazy_seen.insert((*fi, *rg, c.clone()))
@@ -1452,10 +1509,21 @@ fn main() {
                     head_files += files.len() as i64;
                 }
                 if a.explain {
-                    eprintln!("  model {} {} hop {}: {} pieces", q.id, sh(seed), k + 1, lazy.len());
+                    eprintln!(
+                        "  model {} {} hop {}: {} pieces",
+                        q.id,
+                        sh(seed),
+                        k + 1,
+                        lazy.len()
+                    );
                     for (fi, rg, c, b) in &lazy {
                         let (_, fs) = &metas[h.store()];
-                        let name = fs[fi - fbase].path.file_name().unwrap().to_string_lossy().to_string();
+                        let name = fs[fi - fbase]
+                            .path
+                            .file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .to_string();
                         eprintln!("      {:<40} {b}", format!("{}#{rg}:{c}", short(&name)));
                     }
                 }
@@ -1568,7 +1636,12 @@ fn main() {
                         ids(&conn, sql)
                     });
                     if !ir_mode {
-                        assert_eq!(got.len(), rows_local[k - 1], "http and local disagree on {} hop {k}", q.id);
+                        assert_eq!(
+                            got.len(),
+                            rows_local[k - 1],
+                            "http and local disagree on {} hop {k}",
+                            q.id
+                        );
                     }
                     http_rows.push(got.len());
                     labels.push(lab);
@@ -1579,7 +1652,11 @@ fn main() {
                 let mut full_rows = None;
                 if let Some(ir) = &q.full_ir {
                     let sql = compile_ir(ir, seed, &schema, &params, &head);
-                    let reps = if a.repeat_only.contains(&q.id) { a.repeats } else { 1 };
+                    let reps = if a.repeat_only.contains(&q.id) {
+                        a.repeats
+                    } else {
+                        1
+                    };
                     for r in 0..reps {
                         let l = |p: &str| format!("{run_tag}/{}/{sid}/full{r}/{p}", q.id);
                         let (got, lab) = bracket(url, &l, || {
@@ -1613,8 +1690,7 @@ fn main() {
                 };
                 let mut e2e_lab = None;
                 if let Some(query) = query {
-                    let graph =
-                        &schema.graphs[query.model.as_id().expect("a model, not a class")];
+                    let graph = &schema.graphs[query.model.as_id().expect("a model, not a class")];
                     let linked: Vec<&alizarin_core::graph::StaticGraph> = schema
                         .graphs
                         .iter()
@@ -1623,17 +1699,33 @@ fn main() {
                         .collect();
                     let l = |p: &str| format!("{run_tag}/{}/{sid}/e2e/{p}", q.id);
                     let (got, lab) = bracket(url, &l, || {
-                        let reader = ros_madair_duck::DuckReader::open_http(url).expect("open_http");
+                        let reader =
+                            ros_madair_duck::DuckReader::open_http(url).expect("open_http");
                         mark(url, &l("query"));
                         reader
-                            .resolve_ids_linked(&query, graph, &linked, &ros_madair_handlers::default_registry())
+                            .resolve_ids_linked(
+                                &query,
+                                graph,
+                                &linked,
+                                &ros_madair_handlers::default_registry(),
+                            )
                             .expect("resolve_ids_linked")
                     });
                     let want = full_rows.unwrap_or_else(|| *rows_local.last().unwrap());
-                    assert_eq!(got.len(), want, "DuckReader::open_http disagrees with the replica on {}", q.id);
+                    assert_eq!(
+                        got.len(),
+                        want,
+                        "DuckReader::open_http disagrees with the replica on {}",
+                        q.id
+                    );
                     e2e_lab = Some(lab);
                 }
-                pending.push(Pending { rec_idx: results.len() - 1, labels, e2e: e2e_lab, full });
+                pending.push(Pending {
+                    rec_idx: results.len() - 1,
+                    labels,
+                    e2e: e2e_lab,
+                    full,
+                });
             }
         }
     }
@@ -1648,12 +1740,19 @@ fn main() {
             }
         }
         let per_store = |w: &Wire| {
-            w.per_file.iter().fold(serde_json::Map::new(), |mut m, (f, (b, _))| {
-                let k = f.trim_start_matches('/').split('_').next().unwrap_or("").to_string();
-                let e = m.entry(k).or_insert(json!(0));
-                *e = json!(e.as_i64().unwrap() + b);
-                m
-            })
+            w.per_file
+                .iter()
+                .fold(serde_json::Map::new(), |mut m, (f, (b, _))| {
+                    let k = f
+                        .trim_start_matches('/')
+                        .split('_')
+                        .next()
+                        .unwrap_or("")
+                        .to_string();
+                    let e = m.entry(k).or_insert(json!(0));
+                    *e = json!(e.as_i64().unwrap() + b);
+                    m
+                })
         };
         for p in &pending {
             let rec = &mut results[p.rec_idx];
@@ -1671,13 +1770,20 @@ fn main() {
                 model_cum += mb;
                 hop["bytes"] = json!(hb);
                 hop["requests"] = json!(qw.gets + qw.heads - prev.gets - prev.heads);
-                hop["wire_model_ratio"] = if mb > 0 { json!(hb as f64 / mb as f64) } else { Value::Null };
+                hop["wire_model_ratio"] = if mb > 0 {
+                    json!(hb as f64 / mb as f64)
+                } else {
+                    Value::Null
+                };
                 hop["http_prefix_bytes"] = json!(qw.bytes);
                 hop["http_prefix_header_bytes"] = json!(qw.header_bytes);
                 hop["http_prefix_requests"] = json!(qw.gets + qw.heads);
                 hop["http_prefix_heads"] = json!(qw.heads);
-                hop["prefix_wire_model_ratio"] =
-                    if model_cum > 0 { json!(qw.bytes as f64 / model_cum as f64) } else { Value::Null };
+                hop["prefix_wire_model_ratio"] = if model_cum > 0 {
+                    json!(qw.bytes as f64 / model_cum as f64)
+                } else {
+                    Value::Null
+                };
                 hop["http_prefix_per_file"] = json!(qw
                     .per_file
                     .iter()
@@ -1724,13 +1830,20 @@ fn main() {
             // A one-hop query with no residual terms IS its chain: hop 1 = the full query.
             let pure1 = p.labels.is_empty()
                 && rec["hops"].as_array().map(|h| h.len()) == Some(1)
-                && rec["model_notes"].as_array().map(|n| n.is_empty()).unwrap_or(true);
+                && rec["model_notes"]
+                    .as_array()
+                    .map(|n| n.is_empty())
+                    .unwrap_or(true);
             if let (true, Some(t)) = (pure1, &total) {
                 let hop = &mut rec["hops"][0];
                 let mb = hop["model_bytes"].as_i64().unwrap_or(0);
                 hop["bytes"] = json!(t.bytes);
                 hop["requests"] = json!(t.gets + t.heads);
-                hop["wire_model_ratio"] = if mb > 0 { json!(t.bytes as f64 / mb as f64) } else { Value::Null };
+                hop["wire_model_ratio"] = if mb > 0 {
+                    json!(t.bytes as f64 / mb as f64)
+                } else {
+                    Value::Null
+                };
                 hop["prefix_wire_model_ratio"] = hop["wire_model_ratio"].clone();
                 let at = attribute(t, &by_path);
                 hop["bloom_gets_wire"] = json!(at.bloom_gets);
@@ -1784,8 +1897,14 @@ fn main() {
                 opt(&h["bytes"]),
                 format!("{}/{}", h["row_groups_read"], h["band_row_groups"]),
                 h["model_requests"],
-                h["requests"].as_i64().map(|x| x.to_string()).unwrap_or("-".into()),
-                h["wire_model_ratio"].as_f64().map(|x| format!("{x:.2}")).unwrap_or("-".into()),
+                h["requests"]
+                    .as_i64()
+                    .map(|x| x.to_string())
+                    .unwrap_or("-".into()),
+                h["wire_model_ratio"]
+                    .as_f64()
+                    .map(|x| format!("{x:.2}"))
+                    .unwrap_or("-".into()),
             );
         }
         eprintln!(
@@ -1813,7 +1932,11 @@ fn main() {
         }
     }
     if let Some(o) = &a.out {
-        std::fs::write(o, serde_json::to_vec_pretty(&Value::Array(results)).unwrap()).unwrap();
+        std::fs::write(
+            o,
+            serde_json::to_vec_pretty(&Value::Array(results)).unwrap(),
+        )
+        .unwrap();
         eprintln!("wrote {}", o.display());
     }
 }
@@ -1826,7 +1949,11 @@ fn p50(mut v: Vec<f64>) -> Value {
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let n = v.len();
-    json!(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
+    json!(if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2.0
+    })
 }
 
 /// Median of byte / count values, rounded to an integer.
@@ -1876,19 +2003,57 @@ fn summarize() {
         all.extend(v.as_array().expect("array").iter().cloned());
     }
     let pick = |r: &Value, keys: &[&str]| -> Value {
-        Value::Object(keys.iter().filter_map(|k| r.get(*k).map(|v| (k.to_string(), v.clone()))).collect())
+        Value::Object(
+            keys.iter()
+                .filter_map(|k| r.get(*k).map(|v| (k.to_string(), v.clone())))
+                .collect(),
+        )
     };
     let mut rows: Vec<Value> = vec![];
     for r in &all {
-        let mut row = pick(r, &["query", "scale_edges", "seed", "threads", "corpus_fingerprint",
-            "total_bytes", "total_bytes_min", "total_bytes_max", "model_total_bytes",
-            "requests", "model_requests", "header_bytes", "open_bytes", "fileset_bytes",
-            "fraction_of_fileset", "wire_by_store", "wire_model_ratio", "rows_out",
-            "http_rows_out", "http_validated", "duckdb"]);
+        let mut row = pick(
+            r,
+            &[
+                "query",
+                "scale_edges",
+                "seed",
+                "threads",
+                "corpus_fingerprint",
+                "total_bytes",
+                "total_bytes_min",
+                "total_bytes_max",
+                "model_total_bytes",
+                "requests",
+                "model_requests",
+                "header_bytes",
+                "open_bytes",
+                "fileset_bytes",
+                "fraction_of_fileset",
+                "wire_by_store",
+                "wire_model_ratio",
+                "rows_out",
+                "http_rows_out",
+                "http_validated",
+                "duckdb",
+            ],
+        );
         // per-seed hops: the SPEC fields + the model and frontier (labels, ratios and
         // per-hop requests are in the summary rows and the full-detail file)
-        row["hops"] = json!(r["hops"].as_array().unwrap().iter().map(|h| pick(h, &["store",
-            "bytes", "model_bytes", "row_groups_read", "row_groups_total", "frontier_in"]))
+        row["hops"] = json!(r["hops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| pick(
+                h,
+                &[
+                    "store",
+                    "bytes",
+                    "model_bytes",
+                    "row_groups_read",
+                    "row_groups_total",
+                    "frontier_in"
+                ]
+            ))
             .collect::<Vec<_>>());
         if let Some(e) = r.get("e2e_open_http") {
             row["e2e_open_http"] = e.clone();
@@ -1898,7 +2063,10 @@ fn summarize() {
     // groups in first-seen order
     let mut keys: Vec<(String, i64)> = vec![];
     for r in &all {
-        let k = (r["query"].as_str().unwrap().to_string(), r["threads"].as_i64().unwrap_or(0));
+        let k = (
+            r["query"].as_str().unwrap().to_string(),
+            r["threads"].as_i64().unwrap_or(0),
+        );
         if !keys.contains(&k) {
             keys.push(k);
         }
@@ -1917,11 +2085,17 @@ fn summarize() {
         for r in &rs {
             for (s, _) in r["wire_by_store"].as_object().into_iter().flatten() {
                 stores.entry(s.clone()).or_insert_with(|| {
-                    p50i(nums(&rs, |x| x["wire_by_store"][s.as_str()].as_f64().or(Some(0.0))))
+                    p50i(nums(&rs, |x| {
+                        x["wire_by_store"][s.as_str()].as_f64().or(Some(0.0))
+                    }))
                 });
             }
         }
-        let nh = rs.iter().map(|r| r["hops"].as_array().unwrap().len()).max().unwrap_or(0);
+        let nh = rs
+            .iter()
+            .map(|r| r["hops"].as_array().unwrap().len())
+            .max()
+            .unwrap_or(0);
         let mut hops = vec![];
         for k in 0..nh {
             let hk = |key: &'static str| move |r: &Value| r["hops"][k][key].as_f64();
@@ -1962,13 +2136,21 @@ fn summarize() {
     let mut body = b"[\n".to_vec();
     for (i, r) in rows.iter().enumerate() {
         body.extend(serde_json::to_vec(r).unwrap());
-        body.extend(if i + 1 < rows.len() { &b",\n"[..] } else { &b"\n"[..] });
+        body.extend(if i + 1 < rows.len() {
+            &b",\n"[..]
+        } else {
+            &b"\n"[..]
+        });
     }
     body.extend(b"]\n");
     match out {
         Some(o) => {
             std::fs::write(&o, body).unwrap();
-            eprintln!("summarized {} records from {sources:?} -> {}", all.len(), o.display());
+            eprintln!(
+                "summarized {} records from {sources:?} -> {}",
+                all.len(),
+                o.display()
+            );
         }
         None => std::io::stdout().write_all(&body).unwrap(),
     }

@@ -1214,7 +1214,11 @@ fn explain_expr(expr: &Expr, resolver: &PathResolver, graph: &StaticGraph) -> St
             "{} contains {} '{query}'",
             match fields.as_slice() {
                 [] => "its text".to_string(),
-                fs => fs.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(" or "),
+                fs => fs
+                    .iter()
+                    .map(|f| f.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or "),
             },
             match mode {
                 TextMode::Terms => "every word of",
@@ -1324,16 +1328,41 @@ mod tests {
         };
         // Read many times: the map's iteration order differs, the answer must not.
         for _ in 0..32 {
-            let g = graph(serde_json::json!({"ga": "Duine", "en": "Person", "ga-IE": "Duine (IE)", "de": "Person (de)"}));
+            let g = graph(
+                serde_json::json!({"ga": "Duine", "en": "Person", "ga-IE": "Duine (IE)", "de": "Person (de)"}),
+            );
             assert_eq!(graph_name_in(&g, &[]), "Person", "no preference: English");
-            assert_eq!(graph_name_in(&g, &["ga"]), "Duine", "the exact tag before a regional one");
-            assert_eq!(graph_name_in(&g, &["gd", "de"]), "Person (de)", "the first language it has");
-            assert_eq!(graph_name_in(&g, &["gd"]), "Person", "none of them: English");
+            assert_eq!(
+                graph_name_in(&g, &["ga"]),
+                "Duine",
+                "the exact tag before a regional one"
+            );
+            assert_eq!(
+                graph_name_in(&g, &["gd", "de"]),
+                "Person (de)",
+                "the first language it has"
+            );
+            assert_eq!(
+                graph_name_in(&g, &["gd"]),
+                "Person",
+                "none of them: English"
+            );
             let no_english = graph(serde_json::json!({"ga": "Duine", "de": "Mensch"}));
-            assert_eq!(graph_name_in(&no_english, &[]), "Mensch", "no English: the lowest tag");
-            assert_eq!(graph_name_in(&no_english, &["ga-IE"]), "Mensch", "a regional tag does not take its parent's");
+            assert_eq!(
+                graph_name_in(&no_english, &[]),
+                "Mensch",
+                "no English: the lowest tag"
+            );
+            assert_eq!(
+                graph_name_in(&no_english, &["ga-IE"]),
+                "Mensch",
+                "a regional tag does not take its parent's"
+            );
         }
-        assert_eq!(graph_name_in(&graph(serde_json::json!("Plain")), &["ga"]), "Plain");
+        assert_eq!(
+            graph_name_in(&graph(serde_json::json!("Plain")), &["ga"]),
+            "Plain"
+        );
     }
     use std::fs;
     use std::path::PathBuf;

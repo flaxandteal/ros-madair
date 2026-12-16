@@ -87,7 +87,14 @@ fn note_graph() -> Value {
     let mut nodes = vec![root.clone()];
     let mut edges = Vec::new();
     for (i, (ng, n, alias, dt)) in fields.iter().enumerate() {
-        nodes.push(node(G_N, ng, ng, &format!("{alias}_group"), "semantic", true));
+        nodes.push(node(
+            G_N,
+            ng,
+            ng,
+            &format!("{alias}_group"),
+            "semantic",
+            true,
+        ));
         nodes.push(node(G_N, n, ng, alias, dt, false));
         edges.push(edge(G_N, &format!("ne{i}a"), N_ROOT, ng));
         edges.push(edge(G_N, &format!("ne{i}b"), ng, n));
@@ -129,7 +136,13 @@ fn localized(en: &str) -> Value {
 }
 
 /// A resource with the given `(nodegroup, node, value)` tiles.
-fn resource(g: &str, r: &str, name: &str, description: &str, tiles: &[(&str, &str, Value)]) -> Value {
+fn resource(
+    g: &str,
+    r: &str,
+    name: &str,
+    description: &str,
+    tiles: &[(&str, &str, Value)],
+) -> Value {
     let tiles: Vec<Value> = tiles
         .iter()
         .enumerate()
@@ -156,9 +169,13 @@ fn n1() -> Value {
         "Aonach Mór flood report",
         "Ríomhaire logs from the river",
         &[
-            (NG_BODY, N_BODY, json!({
+            (
+                NG_BODY,
+                N_BODY,
+                json!({
                 "en": {"value": "The river burst its banks near the old mill", "direction": "ltr"},
-                "ga": {"value": "Bhris an abhainn", "direction": "ltr"}})),
+                "ga": {"value": "Bhris an abhainn", "direction": "ltr"}}),
+            ),
             (NG_SECRET, N_SECRET, localized("zebrafish keycode")),
             (NG_KIND, N_KIND, json!(K_A)),
             (NG_ABOUT, N_ABOUT, json!([{"resourceId": P1}])),
@@ -173,7 +190,11 @@ fn n2() -> Value {
         "Mill inspection",
         "",
         &[
-            (NG_BODY, N_BODY, localized("mill mill mill wheel inspection")),
+            (
+                NG_BODY,
+                N_BODY,
+                localized("mill mill mill wheel inspection"),
+            ),
             (NG_SECRET, N_SECRET, localized("quokka")),
             (NG_KIND, N_KIND, json!(K_B)),
             (NG_ABOUT, N_ABOUT, json!([{"resourceId": P2}])),
@@ -188,9 +209,14 @@ fn n3() -> Value {
         "River survey",
         "",
         &[
-            (NG_BODY, N_BODY, localized(
-                "A survey of the river and the mill race, with a great many other words \
-                 about hedges, culverts, bridges, weirs, sluices and footpaths besides")),
+            (
+                NG_BODY,
+                N_BODY,
+                localized(
+                    "A survey of the river and the mill race, with a great many other words \
+                 about hedges, culverts, bridges, weirs, sluices and footpaths besides",
+                ),
+            ),
             (NG_KIND, N_KIND, json!(K_A)),
             (NG_ABOUT, N_ABOUT, json!([{"resourceId": P2}])),
         ],
@@ -210,8 +236,20 @@ fn n4() -> Value {
 }
 fn people() -> Vec<Value> {
     vec![
-        resource(G_P, P1, "Máire Ní Bhriain", "", &[(NG_PNAME, N_PNAME, localized("Máire Ní Bhriain"))]),
-        resource(G_P, P2, "Miller Jones", "", &[(NG_PNAME, N_PNAME, localized("Miller Jones"))]),
+        resource(
+            G_P,
+            P1,
+            "Máire Ní Bhriain",
+            "",
+            &[(NG_PNAME, N_PNAME, localized("Máire Ní Bhriain"))],
+        ),
+        resource(
+            G_P,
+            P2,
+            "Miller Jones",
+            "",
+            &[(NG_PNAME, N_PNAME, localized("Miller Jones"))],
+        ),
     ]
 }
 
@@ -232,8 +270,16 @@ fn emit(
 ) -> PathBuf {
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    std::fs::write(dir.join("graphs").join("note.json"), note_graph().to_string()).unwrap();
-    std::fs::write(dir.join("graphs").join("person.json"), person_graph().to_string()).unwrap();
+    std::fs::write(
+        dir.join("graphs").join("note.json"),
+        note_graph().to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("graphs").join("person.json"),
+        person_graph().to_string(),
+    )
+    .unwrap();
     for (name, resources) in [("note", notes), ("person", people)] {
         if resources.is_empty() {
             continue;
@@ -269,7 +315,13 @@ fn emit(
 }
 
 fn base(tag: &str) -> PathBuf {
-    emit(tag, vec![n1(), n2(), n3(), n4()], people(), all_strings(), None)
+    emit(
+        tag,
+        vec![n1(), n2(), n3(), n4()],
+        people(),
+        all_strings(),
+        None,
+    )
 }
 
 fn open(dirs: &[&Path]) -> DuckReader {
@@ -336,7 +388,9 @@ fn all_terms(head: &Path) -> HashSet<String> {
     let mut out = HashSet::new();
     let glob = format!("{}/text_*.parquet", head.display());
     let n: i64 = conn
-        .query_row(&format!("SELECT count(*) FROM glob('{glob}')"), [], |r| r.get(0))
+        .query_row(&format!("SELECT count(*) FROM glob('{glob}')"), [], |r| {
+            r.get(0)
+        })
         .unwrap();
     if n == 0 {
         return out;
@@ -392,7 +446,10 @@ fn single_term_and_and_prefix() {
     assert!(notes(&duck, text("mil")).is_empty());
     assert_eq!(notes(&duck, prefix("mil")), ids(&[N1, N2, N3]));
     assert_eq!(notes(&duck, prefix("flood ri")), ids(&[N1]));
-    assert!(notes(&duck, prefix("floo river")).is_empty(), "first term is whole-word");
+    assert!(
+        notes(&duck, prefix("floo river")).is_empty(),
+        "first term is whole-word"
+    );
     assert_eq!(notes(&duck, prefix("வெள்")), ids(&[N4]));
 
     // Model scope: the same word in another model does not leak in.
@@ -405,14 +462,29 @@ fn single_term_and_and_prefix() {
 fn field_restriction() {
     let head = base("fields");
     let duck = open(&[&head]);
-    assert_eq!(notes(&duck, text_in("river", vec![TextField::name()])), ids(&[N3]));
-    assert_eq!(notes(&duck, text_in("river", vec![TextField::description()])), ids(&[N1]));
-    assert_eq!(notes(&duck, text_in("river", vec!["body".into()])), ids(&[N1, N3]));
     assert_eq!(
-        notes(&duck, text_in("river", vec![TextField::name(), TextField::description()])),
+        notes(&duck, text_in("river", vec![TextField::name()])),
+        ids(&[N3])
+    );
+    assert_eq!(
+        notes(&duck, text_in("river", vec![TextField::description()])),
+        ids(&[N1])
+    );
+    assert_eq!(
+        notes(&duck, text_in("river", vec!["body".into()])),
         ids(&[N1, N3])
     );
-    assert_eq!(notes(&duck, text_in("zebrafish", vec!["secret".into()])), ids(&[N1]));
+    assert_eq!(
+        notes(
+            &duck,
+            text_in("river", vec![TextField::name(), TextField::description()])
+        ),
+        ids(&[N1, N3])
+    );
+    assert_eq!(
+        notes(&duck, text_in("zebrafish", vec!["secret".into()])),
+        ids(&[N1])
+    );
     assert!(notes(&duck, text_in("zebrafish", vec!["body".into()])).is_empty());
     // With a restriction, every term must be found within the allowed fields.
     assert!(notes(&duck, text_in("flood banks", vec!["body".into()])).is_empty());
@@ -420,13 +492,28 @@ fn field_restriction() {
     let (n, p) = (note(), person());
     let reg = default_registry();
     // A non-string node, an unknown alias, an empty query: clear errors.
-    let e = err(duck.resolve_ids_linked(&query(G_N, text_in("x", vec!["kind".into()])), &n, &[&p], &reg));
+    let e = err(duck.resolve_ids_linked(
+        &query(G_N, text_in("x", vec!["kind".into()])),
+        &n,
+        &[&p],
+        &reg,
+    ));
     assert!(e.contains("not a string field"), "{e}");
-    let e = err(duck.resolve_ids_linked(&query(G_N, text_in("x", vec!["nope".into()])), &n, &[&p], &reg));
+    let e = err(duck.resolve_ids_linked(
+        &query(G_N, text_in("x", vec!["nope".into()])),
+        &n,
+        &[&p],
+        &reg,
+    ));
     assert!(e.contains("unknown path alias"), "{e}");
     let e = err(duck.resolve_ids_linked(&query(G_N, text("—!?")), &n, &[&p], &reg));
     assert!(e.contains("no searchable term"), "{e}");
-    let e = err(duck.resolve_ids_linked(&query(G_N, Expr::OnTile(vec![text("river")])), &n, &[&p], &reg));
+    let e = err(duck.resolve_ids_linked(
+        &query(G_N, Expr::OnTile(vec![text("river")])),
+        &n,
+        &[&p],
+        &reg,
+    ));
     assert!(e.contains("on_tile"), "{e}");
 }
 
@@ -440,14 +527,29 @@ fn text_composes_with_structured_filters_and_hops() {
         value: k.into(),
     };
     // Text AND a concept filter.
-    assert_eq!(notes(&duck, Expr::All(vec![text("mill"), kind(K_A)])), ids(&[N1, N3]));
-    assert_eq!(notes(&duck, Expr::All(vec![text("mill"), kind(K_B)])), ids(&[N2]));
-    assert_eq!(notes(&duck, Expr::All(vec![text("flood"), kind(K_B)])), ids(&[N4]));
+    assert_eq!(
+        notes(&duck, Expr::All(vec![text("mill"), kind(K_A)])),
+        ids(&[N1, N3])
+    );
+    assert_eq!(
+        notes(&duck, Expr::All(vec![text("mill"), kind(K_B)])),
+        ids(&[N2])
+    );
+    assert_eq!(
+        notes(&duck, Expr::All(vec![text("flood"), kind(K_B)])),
+        ids(&[N4])
+    );
     // Any / Not.
-    assert_eq!(notes(&duck, Expr::Any(vec![text("wheel"), text("வெள்ளம்")])), ids(&[N2, N4]));
+    assert_eq!(
+        notes(&duck, Expr::Any(vec![text("wheel"), text("வெள்ளம்")])),
+        ids(&[N2, N4])
+    );
     assert_eq!(notes(&duck, Expr::Not(Box::new(text("mill")))), ids(&[N4]));
     assert_eq!(
-        notes(&duck, Expr::All(vec![text("mill"), Expr::Not(Box::new(text("river")))])),
+        notes(
+            &duck,
+            Expr::All(vec![text("mill"), Expr::Not(Box::new(text("river")))])
+        ),
         ids(&[N2])
     );
     // Inside a hop: notes about a person whose text matches (scope = Person).
@@ -475,18 +577,28 @@ fn text_composes_with_structured_filters_and_hops() {
 #[test]
 fn a_reader_without_a_text_index_refuses_text_queries() {
     let head = emit("noindex", vec![n1(), n2()], people(), None, None);
-    assert!(all_terms(&head).is_empty(), "index off writes no text store");
+    assert!(
+        all_terms(&head).is_empty(),
+        "index off writes no text store"
+    );
     let duck = open(&[&head]);
     assert!(!duck.has_text_index());
     assert_eq!(
         duck.text_unindexed(),
         &[
-            TextGap { layer: 0, store: G_N.into() },
-            TextGap { layer: 0, store: G_P.into() }
+            TextGap {
+                layer: 0,
+                store: G_N.into()
+            },
+            TextGap {
+                layer: 0,
+                store: G_P.into()
+            }
         ]
     );
     let (n, p) = (note(), person());
-    let e = err(duck.resolve_ids_linked(&query(G_N, text("river")), &n, &[&p], &default_registry()));
+    let e =
+        err(duck.resolve_ids_linked(&query(G_N, text("river")), &n, &[&p], &default_registry()));
     assert!(e.contains("needs the native text index"), "{e}");
     // …also when the Text leaf is buried in a hop.
     let buried = Expr::OnLink {
@@ -505,7 +617,13 @@ fn a_reader_without_a_text_index_refuses_text_queries() {
 #[test]
 fn only_configured_fields_are_indexed() {
     // Descriptors only (the bare `--text-index`).
-    let head = emit("desc", vec![n1(), n2()], people(), Some(TextIndexConfig::default()), None);
+    let head = emit(
+        "desc",
+        vec![n1(), n2()],
+        people(),
+        Some(TextIndexConfig::default()),
+        None,
+    );
     let terms = all_terms(&head);
     assert!(terms.contains("aonach") && terms.contains("riomhaire"));
     assert!(!terms.contains("burst") && !terms.contains("zebrafish"));
@@ -539,7 +657,13 @@ fn body_only() -> Option<TextIndexConfig> {
 /// and listing what is indexed. It used to answer "no hits" / match nothing.
 #[test]
 fn a_field_that_is_not_indexed_is_refused_not_answered_with_nothing() {
-    let head = emit("unindexed", vec![n1(), n2(), n3(), n4()], people(), body_only(), None);
+    let head = emit(
+        "unindexed",
+        vec![n1(), n2(), n3(), n4()],
+        people(),
+        body_only(),
+        None,
+    );
     let duck = open(&[&head]);
     let (n, p) = (note(), person());
     let reg = default_registry();
@@ -550,7 +674,9 @@ fn a_field_that_is_not_indexed_is_refused_not_answered_with_nothing() {
         );
         // What IS indexed, in the request's terms.
         assert!(
-            e.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'body'."#),
+            e.contains(
+                r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'body'."#
+            ),
             "{e}"
         );
         assert!(e.contains("--text-fields secret"), "{e}");
@@ -574,7 +700,11 @@ fn a_field_that_is_not_indexed_is_refused_not_answered_with_nothing() {
     assert_eq!(answer.hits.len(), 2);
     assert_eq!(
         answer.unindexed_fields,
-        vec![TextFieldGap { layer: 0, store: G_N.into(), field: "secret".into() }]
+        vec![TextFieldGap {
+            layer: 0,
+            store: G_N.into(),
+            field: "secret".into()
+        }]
     );
     assert!(!answer.is_complete());
 
@@ -583,28 +713,43 @@ fn a_field_that_is_not_indexed_is_refused_not_answered_with_nothing() {
     let q = |e: Expr| query(G_N, e);
     let secret = || text_in("zebrafish", vec!["secret".into()]);
     refused(&err(duck.resolve_ids_linked(&q(secret()), &n, &[&p], &reg)));
-    refused(&err(duck.resolve_ids_linked(&q(Expr::Not(Box::new(secret()))), &n, &[&p], &reg)));
-    refused(&err(duck.count_records_linked(&q(secret()), &n, &[&p], &reg)));
+    refused(&err(duck.resolve_ids_linked(
+        &q(Expr::Not(Box::new(secret()))),
+        &n,
+        &[&p],
+        &reg,
+    )));
+    refused(&err(duck.count_records_linked(
+        &q(secret()),
+        &n,
+        &[&p],
+        &reg,
+    )));
     refused(&err(duck.resolve_ids_linked(
         &q(Expr::All(vec![text("river"), secret()])),
         &n,
         &[&p],
-        &reg
+        &reg,
     )));
     // As a search's structured filter, and under a facet.
     refused(&err(duck.search(
         "river",
         &SearchOptions {
-            filter: Some(SearchFilter { query: &q(secret()), graph: &n, linked: &[&p], registry: &reg }),
+            filter: Some(SearchFilter {
+                query: &q(secret()),
+                graph: &n,
+                linked: &[&p],
+                registry: &reg,
+            }),
             ..Default::default()
-        }
+        },
     )));
     refused(&err(duck.facet_counts_linked(
         &q(secret()),
         &n,
         &[&p],
         &reg,
-        &[ros_madair_query::FacetSpec::Model]
+        &[ros_madair_query::FacetSpec::Model],
     )));
     // Inside a hop the model in scope is the hop's: Person indexes `pname`.
     let hop = Expr::OnLink {
@@ -615,10 +760,18 @@ fn a_field_that_is_not_indexed_is_refused_not_answered_with_nothing() {
     assert_eq!(notes(&duck, hop), ids(&[N2, N3]));
     // The gaps of a query that IS answered are there to ask for.
     let partial = q(text_in("river", vec!["body".into(), "secret".into()]));
-    assert_eq!(notes(&duck, partial.r#where.clone().unwrap()), ids(&[N1, N3]));
     assert_eq!(
-        duck.text_field_gaps(&partial, &n, &[&p], &Default::default()).unwrap(),
-        vec![TextFieldGap { layer: 0, store: G_N.into(), field: "secret".into() }]
+        notes(&duck, partial.r#where.clone().unwrap()),
+        ids(&[N1, N3])
+    );
+    assert_eq!(
+        duck.text_field_gaps(&partial, &n, &[&p], &Default::default())
+            .unwrap(),
+        vec![TextFieldGap {
+            layer: 0,
+            store: G_N.into(),
+            field: "secret".into()
+        }]
     );
 
     // "No such field" and "not a string field" stay their own errors.
@@ -653,7 +806,11 @@ fn an_indexed_field_with_no_values_answers_no_hits() {
     let answer = duck
         .search(
             "zebrafish",
-            &SearchOptions { fields: vec!["secret".into()], model: Some(&n), ..Default::default() },
+            &SearchOptions {
+                fields: vec!["secret".into()],
+                model: Some(&n),
+                ..Default::default()
+            },
         )
         .unwrap();
     assert!(answer.hits.is_empty());
@@ -675,13 +832,24 @@ fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
     }
     let over = emit("part-over", vec![edited], vec![], body_only(), None);
     let duck = open(&[&head, &over]);
-    assert!(duck.text_unindexed().is_empty(), "both layers have a text store");
+    assert!(
+        duck.text_unindexed().is_empty(),
+        "both layers have a text store"
+    );
     let n = note();
-    let gap = vec![TextFieldGap { layer: 1, store: G_N.into(), field: "secret".into() }];
+    let gap = vec![TextFieldGap {
+        layer: 1,
+        store: G_N.into(),
+        field: "secret".into(),
+    }];
     let search = |q: &str| {
         duck.search(
             q,
-            &SearchOptions { fields: vec!["secret".into()], model: Some(&n), ..Default::default() },
+            &SearchOptions {
+                fields: vec!["secret".into()],
+                model: Some(&n),
+                ..Default::default()
+            },
         )
         .unwrap()
     };
@@ -690,7 +858,10 @@ fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
     assert!(answer.hits.is_empty());
     assert_eq!(answer.unindexed_fields, gap);
     assert!(!answer.is_complete());
-    assert!(search("zebrafish").hits.is_empty(), "the base's posting is hidden");
+    assert!(
+        search("zebrafish").hits.is_empty(),
+        "the base's posting is hidden"
+    );
     // The base still answers for what the overlay did not touch.
     let answer = search("quokka");
     assert_eq!(answer.hits.len(), 1);
@@ -699,7 +870,11 @@ fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
     let answer = duck
         .search(
             "river",
-            &SearchOptions { fields: vec!["body".into()], model: Some(&n), ..Default::default() },
+            &SearchOptions {
+                fields: vec!["body".into()],
+                model: Some(&n),
+                ..Default::default()
+            },
         )
         .unwrap();
     assert!(answer.is_complete());
@@ -707,7 +882,8 @@ fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
     let q = query(G_N, text_in("quokka", vec!["secret".into()]));
     assert_eq!(notes(&duck, q.r#where.clone().unwrap()).len(), 1);
     assert_eq!(
-        duck.text_field_gaps(&q, &n, &[&person()], &Default::default()).unwrap(),
+        duck.text_field_gaps(&q, &n, &[&person()], &Default::default())
+            .unwrap(),
         gap
     );
 }
@@ -719,7 +895,13 @@ fn a_field_only_some_layers_index_is_answered_with_the_gap_reported() {
 /// field and the Person model.
 #[test]
 fn denied_wins_over_not_indexed_in_a_stack() {
-    let full = emit("deny-full", vec![n1(), n2(), n3(), n4()], people(), body_only(), None);
+    let full = emit(
+        "deny-full",
+        vec![n1(), n2(), n3(), n4()],
+        people(),
+        body_only(),
+        None,
+    );
     let tiered = emit(
         "deny-tier",
         vec![n1(), n2(), n3(), n4()],
@@ -732,12 +914,19 @@ fn denied_wins_over_not_indexed_in_a_stack() {
     let reg = default_registry();
     let denied = |e: String| {
         assert!(e.contains("denied") && e.contains("out of scope"), "{e}");
-        assert!(!e.contains("not in the text index") && !e.contains("Indexed:"), "{e}");
+        assert!(
+            !e.contains("not in the text index") && !e.contains("Indexed:"),
+            "{e}"
+        );
     };
     // `secret` is not indexed AND its nodegroup is cut.
     denied(err(duck.search(
         "zebrafish",
-        &SearchOptions { fields: vec!["secret".into()], model: Some(&n), ..Default::default() },
+        &SearchOptions {
+            fields: vec!["secret".into()],
+            model: Some(&n),
+            ..Default::default()
+        },
     )));
     denied(err(duck.resolve_ids_linked(
         &query(G_N, text_in("zebrafish", vec!["secret".into()])),
@@ -749,7 +938,11 @@ fn denied_wins_over_not_indexed_in_a_stack() {
     // the descriptor is not what the refusal is about either.
     denied(err(duck.search(
         "miller",
-        &SearchOptions { fields: vec!["pname".into()], model: Some(&p), ..Default::default() },
+        &SearchOptions {
+            fields: vec!["pname".into()],
+            model: Some(&p),
+            ..Default::default()
+        },
     )));
     denied(err(duck.resolve_ids_linked(
         &query(G_P, text_in("miller", vec!["pname".into()])),
@@ -762,7 +955,12 @@ fn denied_wins_over_not_indexed_in_a_stack() {
     denied(err(duck.search(
         "river",
         &SearchOptions {
-            filter: Some(SearchFilter { query: &on_person, graph: &p, linked: &[&n], registry: &reg }),
+            filter: Some(SearchFilter {
+                query: &on_person,
+                graph: &p,
+                linked: &[&n],
+                registry: &reg,
+            }),
             ..Default::default()
         },
     )));
@@ -771,12 +969,24 @@ fn denied_wins_over_not_indexed_in_a_stack() {
         model: G_P.into(),
         r#where: Box::new(text_in("miller", vec!["pname".into()])),
     };
-    denied(err(duck.resolve_ids_linked(&query(G_N, hop), &n, &[&p], &reg)));
+    denied(err(duck.resolve_ids_linked(
+        &query(G_N, hop),
+        &n,
+        &[&p],
+        &reg,
+    )));
     // What is in scope still answers, and an unrestricted search returns no
     // record of the cut model.
-    assert_eq!(notes(&duck, text_in("river", vec!["body".into()])), ids(&[N1, N3]));
+    assert_eq!(
+        notes(&duck, text_in("river", vec!["body".into()])),
+        ids(&[N1, N3])
+    );
     let answer = duck.search("miller", &SearchOptions::default()).unwrap();
-    assert!(answer.hits.iter().all(|h| h.graph_id == G_N), "{:?}", answer.hits);
+    assert!(
+        answer.hits.iter().all(|h| h.graph_id == G_N),
+        "{:?}",
+        answer.hits
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -789,7 +999,13 @@ fn ranked_search_orders_by_bm25_with_a_stable_tie_break() {
     let duck = open(&[&head]);
     let n = note();
     let answer = duck
-        .search("mill", &SearchOptions { model: Some(&n), ..Default::default() })
+        .search(
+            "mill",
+            &SearchOptions {
+                model: Some(&n),
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert!(answer.is_complete());
     let order: Vec<&str> = answer.hits.iter().map(|h| h.resource_id.as_str()).collect();
@@ -797,49 +1013,108 @@ fn ranked_search_orders_by_bm25_with_a_stable_tie_break() {
     // body. N3: once in a long body. Shorter field and higher tf rank higher.
     assert_eq!(order, vec![N2, N1, N3]);
     assert!(answer.hits.windows(2).all(|w| w[0].score >= w[1].score));
-    assert!(answer.hits.iter().all(|h| h.score > 0.0 && h.graph_id == G_N));
+    assert!(answer
+        .hits
+        .iter()
+        .all(|h| h.score > 0.0 && h.graph_id == G_N));
     // Deterministic: the same call returns the same hits and scores.
     assert_eq!(
         answer,
-        duck.search("mill", &SearchOptions { model: Some(&n), ..Default::default() }).unwrap()
+        duck.search(
+            "mill",
+            &SearchOptions {
+                model: Some(&n),
+                ..Default::default()
+            }
+        )
+        .unwrap()
     );
 
     // No model: hits span models and say which.
     let answer = duck
-        .search("mil", &SearchOptions { prefix: true, ..Default::default() })
+        .search(
+            "mil",
+            &SearchOptions {
+                prefix: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     let got: HashSet<(&str, &str)> = answer
         .hits
         .iter()
         .map(|h| (h.resource_id.as_str(), h.graph_id.as_str()))
         .collect();
-    assert_eq!(got, HashSet::from([(N1, G_N), (N2, G_N), (N3, G_N), (P2, G_P)]));
+    assert_eq!(
+        got,
+        HashSet::from([(N1, G_N), (N2, G_N), (N3, G_N), (P2, G_P)])
+    );
 
     // AND, limit, fields.
     assert_eq!(top(&duck, "river mill", &SearchOptions::default()).len(), 2);
     assert_eq!(
-        top(&duck, "mill", &SearchOptions { limit: 1, model: Some(&n), ..Default::default() }),
+        top(
+            &duck,
+            "mill",
+            &SearchOptions {
+                limit: 1,
+                model: Some(&n),
+                ..Default::default()
+            }
+        ),
         vec![N2.to_string()]
     );
     assert_eq!(
-        top(&duck, "river", &SearchOptions { fields: vec![TextField::name()], ..Default::default() }),
+        top(
+            &duck,
+            "river",
+            &SearchOptions {
+                fields: vec![TextField::name()],
+                ..Default::default()
+            }
+        ),
         vec![N3.to_string()]
     );
     assert_eq!(
-        top(&duck, "zebrafish", &SearchOptions {
-            fields: vec!["secret".into()], model: Some(&n), ..Default::default() }),
+        top(
+            &duck,
+            "zebrafish",
+            &SearchOptions {
+                fields: vec!["secret".into()],
+                model: Some(&n),
+                ..Default::default()
+            }
+        ),
         vec![N1.to_string()]
     );
     assert!(top(&duck, "", &SearchOptions::default()).is_empty());
     assert!(top(&duck, "nonesuch", &SearchOptions::default()).is_empty());
 
     // Equal scores fall back to resource id: two identical notes.
-    let twin = |r: &str| resource(G_N, r, "Twin", "", &[(NG_BODY, N_BODY, localized("identical words"))]);
-    let head = emit("ties", vec![twin(N2), twin(N1), twin(N3)], vec![], all_strings(), None);
+    let twin = |r: &str| {
+        resource(
+            G_N,
+            r,
+            "Twin",
+            "",
+            &[(NG_BODY, N_BODY, localized("identical words"))],
+        )
+    };
+    let head = emit(
+        "ties",
+        vec![twin(N2), twin(N1), twin(N3)],
+        vec![],
+        all_strings(),
+        None,
+    );
     let duck = open(&[&head]);
     let answer = duck.search("identical", &SearchOptions::default()).unwrap();
     assert_eq!(
-        answer.hits.iter().map(|h| h.resource_id.as_str()).collect::<Vec<_>>(),
+        answer
+            .hits
+            .iter()
+            .map(|h| h.resource_id.as_str())
+            .collect::<Vec<_>>(),
         vec![N1, N2, N3]
     );
     assert!(answer.hits.windows(2).all(|w| w[0].score == w[1].score));
@@ -851,26 +1126,45 @@ fn ranked_search_with_a_structured_filter() {
     let duck = open(&[&head]);
     let (n, p) = (note(), person());
     let reg = default_registry();
-    let kind_a = query(G_N, Expr::Concept {
-        path: "kind".into(),
-        op: ConceptOp::Is,
-        value: K_A.into(),
-    });
+    let kind_a = query(
+        G_N,
+        Expr::Concept {
+            path: "kind".into(),
+            op: ConceptOp::Is,
+            value: K_A.into(),
+        },
+    );
     let opts = SearchOptions {
-        filter: Some(SearchFilter { query: &kind_a, graph: &n, linked: &[&p], registry: &reg }),
+        filter: Some(SearchFilter {
+            query: &kind_a,
+            graph: &n,
+            linked: &[&p],
+            registry: &reg,
+        }),
         ..Default::default()
     };
     // "mill" matches N1, N2, N3; only N1 and N3 are kind A. N2 (the top hit
     // unfiltered) is gone, and the order of the rest is unchanged.
-    assert_eq!(top(&duck, "mill", &opts), vec![N1.to_string(), N3.to_string()]);
+    assert_eq!(
+        top(&duck, "mill", &opts),
+        vec![N1.to_string(), N3.to_string()]
+    );
     // A filter that is itself a hop.
-    let about_miller = query(G_N, Expr::OnLink {
-        path: "about".into(),
-        model: G_P.into(),
-        r#where: Box::new(text("miller")),
-    });
+    let about_miller = query(
+        G_N,
+        Expr::OnLink {
+            path: "about".into(),
+            model: G_P.into(),
+            r#where: Box::new(text("miller")),
+        },
+    );
     let opts = SearchOptions {
-        filter: Some(SearchFilter { query: &about_miller, graph: &n, linked: &[&p], registry: &reg }),
+        filter: Some(SearchFilter {
+            query: &about_miller,
+            graph: &n,
+            linked: &[&p],
+            registry: &reg,
+        }),
         ..Default::default()
     };
     assert_eq!(top(&duck, "river", &opts), vec![N3.to_string()]);
@@ -890,12 +1184,22 @@ fn an_overlay_that_edits_text_replaces_the_base_tokens() {
     let duck = open(&[&head, &over]);
     assert!(duck.text_unindexed().is_empty());
     assert!(notes(&duck, text("burst")).is_empty(), "old token gone");
-    assert!(notes(&duck, text("abhainn")).is_empty(), "old token (other language) gone");
+    assert!(
+        notes(&duck, text("abhainn")).is_empty(),
+        "old token (other language) gone"
+    );
     assert_eq!(notes(&duck, text("canal")), ids(&[N1]), "new token found");
     // Untouched resources fall through to the base.
-    assert_eq!(notes(&duck, text("river")), ids(&[N1, N3]), "N1 via its description still");
+    assert_eq!(
+        notes(&duck, text("river")),
+        ids(&[N1, N3]),
+        "N1 via its description still"
+    );
     assert_eq!(notes(&duck, text("wheel")), ids(&[N2]));
-    assert_eq!(top(&duck, "canal", &SearchOptions::default()), vec![N1.to_string()]);
+    assert_eq!(
+        top(&duck, "canal", &SearchOptions::default()),
+        vec![N1.to_string()]
+    );
     assert!(top(&duck, "burst", &SearchOptions::default()).is_empty());
     // The base alone still has the old token (the overlay did the hiding).
     assert_eq!(notes(&open(&[&head]), text("burst")), ids(&[N1]));
@@ -906,13 +1210,25 @@ fn an_overlay_that_clears_text_hides_the_base_tokens() {
     let head = base("clear-base");
     // N1 re-emitted with ONLY its body tile, now empty: the overlay has a tile
     // for (N1, body) but not one token for it.
-    let cleared = resource(G_N, N1, "Aonach Mór flood report", "", &[(NG_BODY, N_BODY, Value::Null)]);
+    let cleared = resource(
+        G_N,
+        N1,
+        "Aonach Mór flood report",
+        "",
+        &[(NG_BODY, N_BODY, Value::Null)],
+    );
     let over = emit("clear-over", vec![cleared], vec![], all_strings(), None);
     let duck = open(&[&head, &over]);
-    assert!(notes(&duck, text("burst")).is_empty(), "cleared field's token gone");
+    assert!(
+        notes(&duck, text("burst")).is_empty(),
+        "cleared field's token gone"
+    );
     assert!(notes(&duck, text("banks")).is_empty());
     // The description was cleared too (the overlay re-emits the entry row).
-    assert!(notes(&duck, text("riomhaire")).is_empty(), "cleared descriptor's token gone");
+    assert!(
+        notes(&duck, text("riomhaire")).is_empty(),
+        "cleared descriptor's token gone"
+    );
     assert_eq!(notes(&duck, text("river")), ids(&[N3]));
     // The name is unchanged and still found — from the overlay's postings.
     assert_eq!(notes(&duck, text("aonach")), ids(&[N1]));
@@ -929,17 +1245,32 @@ fn an_overlay_without_a_text_index_is_reported_not_silently_unsearchable() {
     let over = emit("gap-over", vec![edited], vec![], None, None);
     let duck = open(&[&head, &over]);
     assert!(duck.has_text_index());
-    assert_eq!(duck.text_unindexed(), &[TextGap { layer: 1, store: G_N.into() }]);
+    assert_eq!(
+        duck.text_unindexed(),
+        &[TextGap {
+            layer: 1,
+            store: G_N.into()
+        }]
+    );
     // The base's now-stale tokens are hidden even though the overlay offers none…
     assert!(notes(&duck, text("burst")).is_empty());
-    assert!(notes(&duck, text("canal")).is_empty(), "the overlay's text is not indexed");
+    assert!(
+        notes(&duck, text("canal")).is_empty(),
+        "the overlay's text is not indexed"
+    );
     // …the rest of the base is searchable…
     assert_eq!(notes(&duck, text("river")), ids(&[N3]));
     // …and a search says its answer is not exhaustive.
     let answer = duck.search("canal", &SearchOptions::default()).unwrap();
     assert!(answer.hits.is_empty());
     assert!(!answer.is_complete());
-    assert_eq!(answer.unindexed, vec![TextGap { layer: 1, store: G_N.into() }]);
+    assert_eq!(
+        answer.unindexed,
+        vec![TextGap {
+            layer: 1,
+            store: G_N.into()
+        }]
+    );
     let answer = duck.search("river", &SearchOptions::default()).unwrap();
     assert_eq!(answer.hits.len(), 1);
     assert!(!answer.is_complete());
@@ -985,11 +1316,20 @@ fn a_tiered_head_carries_no_token_of_an_excluded_field() {
         assert!(terms.contains(t), "control: {t} is in the full head");
     }
     // Tiered: the secret nodegroup is cut. Its tokens are ABSENT from the store.
-    let tiered = emit("tier-cut", notes_in(), people(), all_strings(), Some(tier(&[NG_SECRET], &[])));
+    let tiered = emit(
+        "tier-cut",
+        notes_in(),
+        people(),
+        all_strings(),
+        Some(tier(&[NG_SECRET], &[])),
+    );
     let terms = all_terms(&tiered);
     assert!(terms.contains("river"), "the kept fields are indexed");
     for t in ["zebrafish", "keycode", "quokka"] {
-        assert!(!terms.contains(t), "{t} must be absent from the tiered text store");
+        assert!(
+            !terms.contains(t),
+            "{t} must be absent from the tiered text store"
+        );
     }
     // …no posting of the nodegroup or the node at all…
     let conn = duckdb::Connection::open_in_memory().unwrap();
@@ -1016,8 +1356,14 @@ fn a_tiered_head_carries_no_token_of_an_excluded_field() {
         let bytes = std::fs::read(head.join(format!("text_{G_N}.parquet"))).unwrap();
         bytes.windows(9).any(|w| w == b"zebrafish")
     };
-    assert!(has_bytes(&full), "control: the raw-byte probe sees the token in the full head");
-    assert!(!has_bytes(&tiered), "the tiered text store contains the excluded token's bytes");
+    assert!(
+        has_bytes(&full),
+        "control: the raw-byte probe sees the token in the full head"
+    );
+    assert!(
+        !has_bytes(&tiered),
+        "the tiered text store contains the excluded token's bytes"
+    );
     // Behaviour: an unrestricted search finds nothing; naming the field is refused.
     assert!(notes(&duck, text("zebrafish")).is_empty());
     assert!(top(&duck, "zebrafish", &SearchOptions::default()).is_empty());
@@ -1029,15 +1375,24 @@ fn a_tiered_head_carries_no_token_of_an_excluded_field() {
         &default_registry(),
     ));
     assert!(e.contains("denied") && e.contains(NG_SECRET), "{e}");
-    let e = err(duck.search("zebrafish", &SearchOptions {
-        fields: vec!["secret".into()],
-        model: Some(&n),
-        ..Default::default()
-    }));
+    let e = err(duck.search(
+        "zebrafish",
+        &SearchOptions {
+            fields: vec!["secret".into()],
+            model: Some(&n),
+            ..Default::default()
+        },
+    ));
     assert!(e.contains("denied"), "{e}");
 
     // A model the tier excludes has no text store, and its words are nowhere.
-    let no_people = emit("tier-model", notes_in(), people(), all_strings(), Some(tier(&[], &[G_P])));
+    let no_people = emit(
+        "tier-model",
+        notes_in(),
+        people(),
+        all_strings(),
+        Some(tier(&[], &[G_P])),
+    );
     assert!(!no_people.join(format!("text_{G_P}.parquet")).exists());
     let terms = all_terms(&no_people);
     assert!(!terms.contains("bhriain") && !terms.contains("miller") && !terms.contains("jones"));
@@ -1049,13 +1404,27 @@ fn the_readers_excluded_nodegroups_apply_to_text_rows() {
     // tokens, but the stack's tier cut (the union over the layers) applies to the
     // text rows at query time, exactly as it does to the other predicates.
     let full = base("mixed-full");
-    let tiered = emit("mixed-tier", vec![n3()], vec![], all_strings(), Some(tier(&[NG_SECRET], &[])));
-    assert_eq!(notes(&open(&[&full]), text("zebrafish")), ids(&[N1]), "control");
+    let tiered = emit(
+        "mixed-tier",
+        vec![n3()],
+        vec![],
+        all_strings(),
+        Some(tier(&[NG_SECRET], &[])),
+    );
+    assert_eq!(
+        notes(&open(&[&full]), text("zebrafish")),
+        ids(&[N1]),
+        "control"
+    );
     let duck = open(&[&full, &tiered]);
     assert!(notes(&duck, text("zebrafish")).is_empty());
     assert!(notes(&duck, prefix("zeb")).is_empty());
     assert!(top(&duck, "quokka", &SearchOptions::default()).is_empty());
-    assert_eq!(notes(&duck, text("burst")), ids(&[N1]), "kept fields still answer");
+    assert_eq!(
+        notes(&duck, text("burst")),
+        ids(&[N1]),
+        "kept fields still answer"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1067,7 +1436,11 @@ fn a_signed_head_with_the_index_verifies_and_a_tampered_text_store_is_refused() 
     let head = base("signed");
     let manifest: ros_madair_format::Manifest =
         serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest.format_version, ros_madair_format::FORMAT_VERSION, "the index needs no format bump");
+    assert_eq!(
+        manifest.format_version,
+        ros_madair_format::FORMAT_VERSION,
+        "the index needs no format bump"
+    );
     for g in [G_N, G_P] {
         let name = format!("text_{g}.parquet");
         assert!(
@@ -1077,7 +1450,10 @@ fn a_signed_head_with_the_index_verifies_and_a_tampered_text_store_is_refused() 
     }
     let key = scratch("signed-key").join("signing.key");
     ros_madair_emit::sign_head(&head, &key).expect("sign_head");
-    assert!(matches!(verify_snapshot(&head).unwrap(), HeadTrust::Verified { .. }));
+    assert!(matches!(
+        verify_snapshot(&head).unwrap(),
+        HeadTrust::Verified { .. }
+    ));
     let duck = DuckReader::open_layers_with_policy(
         &[head.as_path()],
         &ros_madair_duck::TrustPolicy::strict_any_signer(),
@@ -1092,9 +1468,15 @@ fn a_signed_head_with_the_index_verifies_and_a_tampered_text_store_is_refused() 
     let mid = bytes.len() / 2;
     bytes[mid] ^= 0xff;
     std::fs::write(&path, &bytes).unwrap();
-    assert!(matches!(verify_snapshot(&head).unwrap(), HeadTrust::Failed { .. }));
+    assert!(matches!(
+        verify_snapshot(&head).unwrap(),
+        HeadTrust::Failed { .. }
+    ));
     let e = err(DuckReader::open_layers(&[head.as_path()]));
-    assert!(e.contains("altered") || e.contains("verif") || e.contains("refus"), "{e}");
+    assert!(
+        e.contains("altered") || e.contains("verif") || e.contains("refus"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -1108,7 +1490,10 @@ fn an_unlisted_text_store_beside_a_signed_head_is_refused() {
         head.join("text_planted.parquet"),
     )
     .unwrap();
-    assert!(matches!(verify_snapshot(&head).unwrap(), HeadTrust::Failed { .. }));
+    assert!(matches!(
+        verify_snapshot(&head).unwrap(),
+        HeadTrust::Failed { .. }
+    ));
     assert!(DuckReader::open_layers(&[head.as_path()]).is_err());
 }
 
@@ -1131,7 +1516,8 @@ fn a_store_built_with_another_tokeniser_is_refused_not_mismatched() {
     std::fs::remove_file(head.join("manifest.json")).unwrap();
     let duck = open(&[&head]);
     let (n, p) = (note(), person());
-    let e = err(duck.resolve_ids_linked(&query(G_N, text("river")), &n, &[&p], &default_registry()));
+    let e =
+        err(duck.resolve_ids_linked(&query(G_N, text("river")), &n, &[&p], &default_registry()));
     assert!(e.contains("rm-stem-9") && e.contains("rm-fold-1"), "{e}");
     let e = err(duck.search("river", &SearchOptions::default()));
     assert!(e.contains("rm-stem-9"), "{e}");
@@ -1147,13 +1533,17 @@ fn a_store_built_with_another_tokeniser_is_refused_not_mismatched() {
 fn an_offline_slice_stays_searchable_with_its_own_statistics() {
     let head = base("slice");
     let out = scratch("slice-out");
-    let summary = export_offline_layers(&[LayerSpec::Local(head.clone())], BBOX, 100, 0, &out).unwrap();
+    let summary =
+        export_offline_layers(&[LayerSpec::Local(head.clone())], BBOX, 100, 0, &out).unwrap();
     assert_eq!(summary.seed, 2, "N1 and N2 have geometry in the box");
 
     // The text store is one of the slice's listed, hashed files.
     let manifest: ros_madair_format::DerivedManifest =
         serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
-    assert!(manifest.layers[0].artifacts.iter().any(|a| a.path == "text_slice.parquet"));
+    assert!(manifest.layers[0]
+        .artifacts
+        .iter()
+        .any(|a| a.path == "text_slice.parquet"));
     assert_eq!(verify_slice(&out).unwrap(), HeadTrust::Unsigned);
 
     let slice = open(&[&out]);
@@ -1170,7 +1560,14 @@ fn an_offline_slice_stays_searchable_with_its_own_statistics() {
     assert!(notes(&slice, text("வெள்ளம்")).is_empty());
     let n = note();
     assert_eq!(
-        top(&slice, "mill", &SearchOptions { model: Some(&n), ..Default::default() }),
+        top(
+            &slice,
+            "mill",
+            &SearchOptions {
+                model: Some(&n),
+                ..Default::default()
+            }
+        ),
         vec![N2.to_string(), N1.to_string()]
     );
 
@@ -1187,7 +1584,10 @@ fn an_offline_slice_stays_searchable_with_its_own_statistics() {
     let mid = bytes.len() / 2;
     bytes[mid] ^= 0xff;
     std::fs::write(&path, &bytes).unwrap();
-    assert!(matches!(verify_slice(&out).unwrap(), HeadTrust::Failed { .. }));
+    assert!(matches!(
+        verify_slice(&out).unwrap(),
+        HeadTrust::Failed { .. }
+    ));
     assert!(DuckReader::open_layers(&[out.as_path()]).is_err());
 }
 
@@ -1199,7 +1599,13 @@ fn a_slice_of_an_unindexed_head_says_it_is_unindexed() {
     assert!(!out.join("layer-0").join("text_slice.parquet").exists());
     let slice = open(&[&out]);
     assert!(!slice.has_text_index());
-    assert_eq!(slice.text_unindexed(), &[TextGap { layer: 0, store: "slice".into() }]);
+    assert_eq!(
+        slice.text_unindexed(),
+        &[TextGap {
+            layer: 0,
+            store: "slice".into()
+        }]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1222,10 +1628,19 @@ fn the_http_openers_compose_the_text_index_from_the_judged_manifests() {
     let mut edited = n1();
     edited["tiles"][0]["data"][N_BODY] = localized("The canal froze over");
     copy_dir(
-        &emit("http-over", vec![edited.clone()], vec![], all_strings(), None),
+        &emit(
+            "http-over",
+            vec![edited.clone()],
+            vec![],
+            all_strings(),
+            None,
+        ),
         &root.join("over"),
     );
-    copy_dir(&emit("http-bare", vec![edited], vec![], None, None), &root.join("bare"));
+    copy_dir(
+        &emit("http-bare", vec![edited], vec![], None, None),
+        &root.join("bare"),
+    );
     let server = fx::Server::start(&root);
     let url = |layer: &str| format!("{}/{layer}", server.url);
 
@@ -1237,7 +1652,14 @@ fn the_http_openers_compose_the_text_index_from_the_judged_manifests() {
     assert_eq!(notes(&duck, prefix("riomh")), ids(&[N1]));
     let n = note();
     assert_eq!(
-        top(&duck, "mill", &SearchOptions { model: Some(&n), ..Default::default() }),
+        top(
+            &duck,
+            "mill",
+            &SearchOptions {
+                model: Some(&n),
+                ..Default::default()
+            }
+        ),
         vec![N2.to_string(), N1.to_string(), N3.to_string()]
     );
 
@@ -1250,7 +1672,13 @@ fn the_http_openers_compose_the_text_index_from_the_judged_manifests() {
 
     // Layered over an overlay with no index: hidden, and reported.
     let duck = DuckReader::open_http_layers(&[&url("base"), &url("bare")]).expect("layers");
-    assert_eq!(duck.text_unindexed(), &[TextGap { layer: 1, store: G_N.into() }]);
+    assert_eq!(
+        duck.text_unindexed(),
+        &[TextGap {
+            layer: 1,
+            store: G_N.into()
+        }]
+    );
     assert!(notes(&duck, text("burst")).is_empty());
     assert!(notes(&duck, text("canal")).is_empty());
     assert_eq!(notes(&duck, text("river")), ids(&[N3]));

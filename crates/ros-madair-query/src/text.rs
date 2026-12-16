@@ -181,7 +181,11 @@ mod tests {
 
     #[test]
     fn uses_text_sees_through_composition() {
-        let t = Expr::Text { query: "x".into(), fields: vec![], mode: TextMode::Terms };
+        let t = Expr::Text {
+            query: "x".into(),
+            fields: vec![],
+            mode: TextMode::Terms,
+        };
         assert!(uses_text(&t));
         assert!(uses_text(&Expr::All(vec![
             Expr::Resource { ids: vec![] },
@@ -191,6 +195,8 @@ mod tests {
                 r#where: Box::new(t.clone()),
             })),
         ])));
-        assert!(!uses_text(&Expr::All(vec![Expr::Backlink { target: "t".into() }])));
+        assert!(!uses_text(&Expr::All(vec![Expr::Backlink {
+            target: "t".into()
+        }])));
     }
 }

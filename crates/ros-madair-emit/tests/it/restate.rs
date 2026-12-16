@@ -68,13 +68,32 @@ fn write_input(dir: &Path, restate: Option<Value>) {
     let point = json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
         "geometry": {"type": "Point", "coordinates": [3.0, 4.0]}}]});
     let resources = vec![
-        record(R1, "One", vec![tile(R1, 1, NG_KIND, json!({N_KIND: VALUE}))]),
-        record(R2, "Two", vec![tile(R2, 1, NG_KIND, json!({N_KIND: VALUE})), tile(R2, 2, NG_GEOM, json!({N_GEOM: point}))]),
+        record(
+            R1,
+            "One",
+            vec![tile(R1, 1, NG_KIND, json!({N_KIND: VALUE}))],
+        ),
+        record(
+            R2,
+            "Two",
+            vec![
+                tile(R2, 1, NG_KIND, json!({N_KIND: VALUE})),
+                tile(R2, 2, NG_GEOM, json!({N_GEOM: point})),
+            ],
+        ),
     ];
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     std::fs::create_dir_all(dir.join("resources/thing")).unwrap();
-    std::fs::write(dir.join("graphs").join(format!("{GRAPH}.json")), graph.to_string()).unwrap();
-    std::fs::write(dir.join("resources/thing/r.json"), json!({"business_data": {"resources": resources}}).to_string()).unwrap();
+    std::fs::write(
+        dir.join("graphs").join(format!("{GRAPH}.json")),
+        graph.to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("resources/thing/r.json"),
+        json!({"business_data": {"resources": resources}}).to_string(),
+    )
+    .unwrap();
     if let Some(r) = restate {
         std::fs::write(dir.join(ros_madair_emit::RESTATE_FILE), r.to_string()).unwrap();
     }
@@ -97,7 +116,8 @@ fn emit(input: &Path, out: &Path) -> Result<(), String> {
 }
 
 fn snapshot(out: &Path) -> String {
-    let m: Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
     m["snapshot_id"].as_str().unwrap().to_string()
 }
 
@@ -110,7 +130,13 @@ fn rows(out: &Path, sql: &str) -> Vec<Vec<Option<String>>> {
         let _ = probe.query([]).unwrap();
         probe.column_count()
     };
-    let found = stmt.query_map([], |r| (0..n).map(|i| r.get::<_, Option<String>>(i)).collect::<Result<Vec<_>, _>>()).unwrap();
+    let found = stmt
+        .query_map([], |r| {
+            (0..n)
+                .map(|i| r.get::<_, Option<String>>(i))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap();
     found.map(|r| r.unwrap()).collect()
 }
 
@@ -125,7 +151,13 @@ fn an_overlay_restates_value_ids_and_entry_rows() {
     assert_eq!(rows(&plain, concepts), [[Some(VALUE.to_string())]]);
     let entry = "SELECT resource_id, geo_descriptor, render_summary, render_fields FROM read_parquet('{out}/resources_*.parquet') ORDER BY resource_id";
     let own_pin = Some(r#"{"type":"Point","coordinates":[3,4]}"#.to_string());
-    assert_eq!(rows(&plain, entry), [vec![Some(R1.into()), None, None, None], vec![Some(R2.into()), own_pin.clone(), None, None]]);
+    assert_eq!(
+        rows(&plain, entry),
+        [
+            vec![Some(R1.into()), None, None, None],
+            vec![Some(R2.into()), own_pin.clone(), None, None]
+        ]
+    );
     // The same input emits the same head: nothing about an emit without the file moved.
     let again = scratch("plain-again");
     emit(&plain_in, &again).unwrap();
@@ -133,27 +165,49 @@ fn an_overlay_restates_value_ids_and_entry_rows() {
 
     let pin = r#"{"type":"Point","coordinates":[10,50]}"#;
     let restated_in = scratch("restated-in");
-    write_input(&restated_in, Some(json!({
+    write_input(
+        &restated_in,
+        Some(json!({
         "value_concepts": {VALUE: CONCEPT},
         "entries": {
             R1: {"geo_descriptor": pin, "render_summary": r#"{"n":[{"id":"x","title":"X"}]}"#, "render_fields": r#"{"status":"Burned"}"#},
             R2: {"geo_descriptor": pin, "render_fields": r#"{"status":"Open"}"#},
-        }})));
+        }})),
+    );
     let restated = scratch("restated-out");
     emit(&restated_in, &restated).unwrap();
     // The value id is indexed under its concept; no vocabulary file is written for it.
     assert_eq!(rows(&restated, concepts), [[Some(CONCEPT.to_string())]]);
-    assert!(!restated.join("concept_catalog.parquet").exists() && !restated.join("concept_labels.parquet").exists());
+    assert!(
+        !restated.join("concept_catalog.parquet").exists()
+            && !restated.join("concept_labels.parquet").exists()
+    );
     // R1 has no geometry here: the restated pin. R2 has one: its own. Render columns as given.
     assert_eq!(
         rows(&restated, entry),
         [
-            vec![Some(R1.into()), Some(pin.into()), Some(r#"{"n":[{"id":"x","title":"X"}]}"#.into()), Some(r#"{"status":"Burned"}"#.into())],
-            vec![Some(R2.into()), own_pin, None, Some(r#"{"status":"Open"}"#.into())],
+            vec![
+                Some(R1.into()),
+                Some(pin.into()),
+                Some(r#"{"n":[{"id":"x","title":"X"}]}"#.into()),
+                Some(r#"{"status":"Burned"}"#.into())
+            ],
+            vec![
+                Some(R2.into()),
+                own_pin,
+                None,
+                Some(r#"{"status":"Open"}"#.into())
+            ],
         ]
     );
     // A restated pin makes no grid row: the grid is of this layer's own geometry.
-    assert_eq!(rows(&restated, "SELECT DISTINCT resource_id FROM read_parquet('{out}/grid_*.parquet')"), [[Some(R2.to_string())]]);
+    assert_eq!(
+        rows(
+            &restated,
+            "SELECT DISTINCT resource_id FROM read_parquet('{out}/grid_*.parquet')"
+        ),
+        [[Some(R2.to_string())]]
+    );
     // The tiles are the same whether or not anything was restated.
     let tiles = "SELECT tileid, data FROM read_parquet('{out}/tiles_*.parquet') ORDER BY tileid";
     assert_eq!(rows(&plain, tiles), rows(&restated, tiles));

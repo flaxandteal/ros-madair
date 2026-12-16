@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use alizarin_core::graph::StaticGraph;
 use ros_madair_duck::{
-    DuckReader, FanStats, FieldBand, ModelSummary, OntologyExpansion, PathShape, Reach,
-    ShapeStep, SummaryAnswer, SummaryRow,
+    DuckReader, FanStats, FieldBand, ModelSummary, OntologyExpansion, PathShape, Reach, ShapeStep,
+    SummaryAnswer, SummaryRow,
 };
 use ros_madair_handlers::default_registry;
 use ros_madair_query::{by_class, by_property, Expr, FieldRef, Measure, ModelRef, Query};
@@ -180,12 +180,7 @@ fn graphs(annotated: bool) -> Vec<(&'static str, Value)> {
         ),
         (
             G_PERSON,
-            model(
-                G_PERSON,
-                "Person",
-                c(&[E21]),
-                &[("member_of", p(P107I))],
-            ),
+            model(G_PERSON, "Person", c(&[E21]), &[("member_of", p(P107I))]),
         ),
         (G_ORG, model(G_ORG, "Organisation", c(&[E74]), &[])),
     ]
@@ -386,7 +381,9 @@ fn resources_by_model(dir: &Path) -> Vec<(String, u64)> {
         ))
         .unwrap();
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+        })
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
@@ -446,12 +443,7 @@ fn load_graphs(annotated: bool) -> Vec<StaticGraph> {
 
 /// The engine's answer: ids of `model` (a graph id or `by_class`) matching `w`,
 /// with `scope` as the graph in hand.
-fn engine_ids(
-    duck: &DuckReader,
-    scope: &str,
-    model: impl Into<ModelRef>,
-    w: Expr,
-) -> Vec<String> {
+fn engine_ids(duck: &DuckReader, scope: &str, model: impl Into<ModelRef>, w: Expr) -> Vec<String> {
     let all = load_graphs(true);
     let root = all.iter().find(|g| g.graphid == scope).unwrap();
     let linked: Vec<&StaticGraph> = all.iter().filter(|g| g.graphid != scope).collect();
@@ -566,13 +558,7 @@ fn the_head_carries_a_summary_that_matches_its_edges() {
             "observed, narrower than the range"
         );
         assert_eq!(
-            (
-                r.edge_count,
-                r.src_count,
-                r.tgt_count,
-                r.max_out,
-                r.max_in
-            ),
+            (r.edge_count, r.src_count, r.tgt_count, r.max_out, r.max_in),
             (3, 2, 2, 2, 2)
         );
 
@@ -637,7 +623,10 @@ fn a_head_with_no_link_edges_gets_an_empty_summary() {
     assert_eq!((rows, columns), (4, 16));
 
     let duck = open_layers(&[head.as_path()]);
-    assert_eq!(duck.relationships(None, None, None), SummaryAnswer::Known(vec![]));
+    assert_eq!(
+        duck.relationships(None, None, None),
+        SummaryAnswer::Known(vec![])
+    );
     assert_eq!(duck.can_reach(&shape(None, &[ShapeStep::any()])), Reach::No);
     assert_eq!(duck.fan_out(&nid(G_PERSON, 1)), SummaryAnswer::Known(None));
     let models = known(duck.models(None));
@@ -654,10 +643,18 @@ fn models_are_declared_with_or_without_edges() {
     let duck = open_layers(&[head.as_path()]);
     let models = known(duck.models(None));
     let ids: Vec<&str> = models.iter().map(|m| m.graph_id.as_str()).collect();
-    assert_eq!(ids, [G_SURVEY, G_ORG, G_PERSON, G_EVENT], "ordered by graph id");
+    assert_eq!(
+        ids,
+        [G_SURVEY, G_ORG, G_PERSON, G_EVENT],
+        "ordered by graph id"
+    );
     // Resource counts are the full query over the resource files.
     assert_eq!(populated(&models), resources_by_model(&head));
-    assert_eq!(model_of(&models, G_ORG).classes, strs(&[E74]), "no edges leave an Org");
+    assert_eq!(
+        model_of(&models, G_ORG).classes,
+        strs(&[E74]),
+        "no edges leave an Org"
+    );
     assert_eq!(model_of(&models, G_EVENT).classes, strs(&[E5, E7]));
     assert_eq!(model_of(&models, G_EVENT).resource_counts, [(0, 3)]);
 
@@ -668,8 +665,12 @@ fn models_are_declared_with_or_without_edges() {
     assert_eq!(of(known(duck.models(Some(E7)))), [G_SURVEY, G_EVENT]);
     assert!(known(duck.models(Some(E39))).is_empty());
     let mut x = OntologyExpansion::default();
-    x.sub_classes.insert(E39.into(), vec![E21.into(), E74.into()]);
-    assert_eq!(of(known(duck.models_expanding(Some(E39), &x))), [G_ORG, G_PERSON]);
+    x.sub_classes
+        .insert(E39.into(), vec![E21.into(), E74.into()]);
+    assert_eq!(
+        of(known(duck.models_expanding(Some(E39), &x))),
+        [G_ORG, G_PERSON]
+    );
 
     // On disk a model row has NULL in every relationship column; the reader's
     // relationship calls see none of them.
@@ -693,7 +694,9 @@ fn models_are_declared_with_or_without_edges() {
     assert_eq!((model_rows, clean), (4, 4));
     let rows = known(duck.relationships(None, None, None));
     assert_eq!(rows.len(), 6);
-    assert!(rows.iter().all(|r| !r.src_node.is_empty() && r.edge_count > 0));
+    assert!(rows
+        .iter()
+        .all(|r| !r.src_node.is_empty() && r.edge_count > 0));
     assert!(known(duck.relationships(Some(E74), None, None)).is_empty());
     assert_eq!(duck.fan_out(""), SummaryAnswer::Known(None));
     assert_eq!(duck.fan_in(""), SummaryAnswer::Known(None));
@@ -719,11 +722,18 @@ fn a_tiered_head_summarises_only_what_it_carries() {
     // The surveyor group was withheld: no row, no band, no fan statistics.
     assert!(rows.iter().all(|r| r.src_node != nid(G_SURVEY, 1)));
     assert!(rows.iter().all(|r| r.src_graph != G_SURVEY));
-    assert_eq!(known(duck.fields_for(P14, None)).len(), 1, "only Event's field");
+    assert_eq!(
+        known(duck.fields_for(P14, None)).len(),
+        1,
+        "only Event's field"
+    );
     assert_eq!(duck.fan_out(&nid(G_SURVEY, 1)), SummaryAnswer::Known(None));
     // P2 was withheld: member_of counts P1 -> O2 only.
     let member = row(&rows, &nid(G_PERSON, 1), Some(G_ORG));
-    assert_eq!((member.edge_count, member.src_count, member.tgt_count), (1, 1, 1));
+    assert_eq!(
+        (member.edge_count, member.src_count, member.tgt_count),
+        (1, 1, 1)
+    );
     // Resource counts exclude the cut; Survey is still declared (it has resources).
     let models = known(duck.models(None));
     assert_eq!(populated(&models), resources_by_model(&head));
@@ -748,11 +758,17 @@ fn a_tiered_head_summarises_only_what_it_carries() {
     let rows = known(duck.relationships(None, None, None));
     assert_eq!(counts_of(&rows), head_counts(&head));
     assert!(rows.iter().all(|r| r.tgt_graph.as_deref() != Some(G_ORG)));
-    assert!(rows.iter().all(|r| r.src_node != nid(G_PERSON, 1)), "member_of -> Org only: {rows:?}");
+    assert!(
+        rows.iter().all(|r| r.src_node != nid(G_PERSON, 1)),
+        "member_of -> Org only: {rows:?}"
+    );
     let untiered = known(open_layers(&[base().as_path()]).relationships(None, None, None));
     let outside = row(&rows, &nid(G_EVENT, 1), None);
     assert!(outside.is_external());
-    assert_eq!(outside.edge_count, row(&untiered, &nid(G_EVENT, 1), None).edge_count);
+    assert_eq!(
+        outside.edge_count,
+        row(&untiered, &nid(G_EVENT, 1), None).edge_count
+    );
 }
 
 // ---- reader calls vs the full query ---------------------------------------------
@@ -812,17 +828,29 @@ fn relationships_agree_with_the_full_query() {
         edge_scalar(&head, "count(*)", "true")
     );
     // A class nothing has, and a property with no edges, are KNOWN to be empty.
-    assert_eq!(duck.relationships(Some(E74), None, None), SummaryAnswer::Known(vec![]));
-    assert_eq!(duck.relationships(None, Some(ASSISTED), None), SummaryAnswer::Known(vec![]));
+    assert_eq!(
+        duck.relationships(Some(E74), None, None),
+        SummaryAnswer::Known(vec![])
+    );
+    assert_eq!(
+        duck.relationships(None, Some(ASSISTED), None),
+        SummaryAnswer::Known(vec![])
+    );
 
     // Expansion: the caller's map, as in the compiler. P11 has no field of its
     // own; listing P14 under it matches P14's fields. Likewise E39 over E21 / E74.
     assert!(known(duck.relationships(None, Some(P11), None)).is_empty());
     let mut x = OntologyExpansion::default();
     x.sub_properties.insert(P11.into(), vec![P14.into()]);
-    x.sub_classes.insert(E39.into(), vec![E21.into(), E74.into()]);
+    x.sub_classes
+        .insert(E39.into(), vec![E21.into(), E74.into()]);
     assert_eq!(
-        total(known(duck.relationships_expanding(None, Some(P11), Some(E39), &x))),
+        total(known(duck.relationships_expanding(
+            None,
+            Some(P11),
+            Some(E39),
+            &x
+        ))),
         edge_scalar(
             &head,
             "count(*)",
@@ -934,7 +962,11 @@ fn can_reach_agrees_with_the_full_query() {
             on_link(
                 by_property(P14),
                 by_class(E21),
-                Box::new(on_link(by_property(P107I), by_class(last_class), everything())),
+                Box::new(on_link(
+                    by_property(P107I),
+                    by_class(last_class),
+                    everything(),
+                )),
             ),
         )
     };
@@ -1063,7 +1095,10 @@ fn layers_concatenate_and_counts_are_upper_bounds() {
     );
     assert_eq!(actual, [S2, EV1], "S1 now points at an Organisation");
     assert_eq!(summed_sources, 3);
-    assert!(summed_sources > actual.len() as u64, "an upper bound, not exact");
+    assert!(
+        summed_sources > actual.len() as u64,
+        "an upper bound, not exact"
+    );
 
     let out = known(duck.fan_out(&nid(G_SURVEY, 1))).unwrap();
     // Composed truth: S1 -> O2; S2 -> O1, P2. The summed rows say 4 + 1.
@@ -1193,7 +1228,12 @@ fn a_class_only_one_layer_declares_is_unioned_at_open() {
         .map(|(g, v)| match g {
             G_PERSON => (
                 g,
-                model(G_PERSON, "Person", &[E21, E39], &[("member_of", Some(P107I))]),
+                model(
+                    G_PERSON,
+                    "Person",
+                    &[E21, E39],
+                    &[("member_of", Some(P107I))],
+                ),
             ),
             _ => (g, v),
         })
@@ -1219,7 +1259,10 @@ fn a_class_only_one_layer_declares_is_unioned_at_open() {
     // The base alone states Person = [E21]: an exact no.
     let base_only = open_layers(&[b.as_path()]);
     assert_eq!(base_only.can_reach(&to_an_actor), Reach::No);
-    assert_eq!(model_of(&known(base_only.models(None)), G_PERSON).classes, strs(&[E21]));
+    assert_eq!(
+        model_of(&known(base_only.models(None)), G_PERSON).classes,
+        strs(&[E21])
+    );
 
     // Stacked: Person is [E21, E39], on the model AND on every row that names it.
     let stacked = open_layers(&[b.as_path(), o.as_path()]);
@@ -1231,7 +1274,10 @@ fn a_class_only_one_layer_declares_is_unioned_at_open() {
     // Organisation is in both layers (O1 twice): the sum is an upper bound.
     let org = model_of(&models, G_ORG);
     assert_eq!(org.resource_counts, [(0, 2), (1, 1)]);
-    assert!(org.resource_count() > 2, "2 distinct Organisations in the stack");
+    assert!(
+        org.resource_count() > 2,
+        "2 distinct Organisations in the stack"
+    );
     assert_eq!(
         known(stacked.models(Some(E39)))
             .iter()
@@ -1248,7 +1294,10 @@ fn a_class_only_one_layer_declares_is_unioned_at_open() {
         row(&rows, &nid(G_PERSON, 1), Some(G_ORG)).src_model_class,
         strs(&[E21, E39])
     );
-    assert_eq!(known(stacked.relationships(None, Some(P14), Some(E39))).len(), 2);
+    assert_eq!(
+        known(stacked.relationships(None, Some(P14), Some(E39))).len(),
+        2
+    );
     // ...so the shape that needs the overlay's class is NOT ruled out.
     assert_eq!(stacked.can_reach(&to_an_actor), Reach::Yes);
     assert_eq!(stacked.can_reach(&actors_in_a_group), Reach::Yes);
@@ -1297,7 +1346,10 @@ fn unannotated_models_still_get_rows_keyed_by_field() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .unwrap();
-    assert_eq!((empty_lists, null_property, classless, external), (6, 6, 5, 1));
+    assert_eq!(
+        (empty_lists, null_property, classless, external),
+        (6, 6, 5, 1)
+    );
 
     // Field-keyed calls work exactly as before.
     let out = known(duck.fan_out(&nid(G_SURVEY, 1))).unwrap();
@@ -1312,7 +1364,10 @@ fn unannotated_models_still_get_rows_keyed_by_field() {
     );
     // ...but the structure still prunes: a hop out of an Organisation (reached
     // only via member_of; it has no link fields) has no row.
-    let three = shape(None, &[ShapeStep::any(), ShapeStep::any(), ShapeStep::any()]);
+    let three = shape(
+        None,
+        &[ShapeStep::any(), ShapeStep::any(), ShapeStep::any()],
+    );
     assert_eq!(duck.can_reach(&three), Reach::Yes, "EV3's external target");
     let head = emit_with(
         "bare-closed",
@@ -1345,13 +1400,7 @@ fn a_slice_recomputes_its_summary_from_its_own_contents() {
     // S1 and S2 in full, P2 in full, O1 by reference; P3 and O2 are left out.
     let slice = scratch("slice");
     let written = source
-        .excise(
-            &strs(&[S1, S2, P2]),
-            &strs(&[O1]),
-            None,
-            &slice,
-            "slice",
-        )
+        .excise(&strs(&[S1, S2, P2]), &strs(&[O1]), None, &slice, "slice")
         .expect("excise");
     assert!(
         written.contains(&slice.join("summary.parquet")),
@@ -1523,7 +1572,10 @@ fn the_summary_loads_over_http_at_open() {
         let at_open = requests(log);
         assert!(!at_open.is_empty(), "the summary is fetched at open");
         let total_requests = |log: &Path| -> usize {
-            std::fs::read_to_string(log).unwrap_or_default().lines().count()
+            std::fs::read_to_string(log)
+                .unwrap_or_default()
+                .lines()
+                .count()
         };
         let total_at_open = total_requests(log);
 
@@ -1545,7 +1597,9 @@ fn the_summary_loads_over_http_at_open() {
         eprintln!(
             "summary over http: {} request(s), {bytes} body bytes, file is {} bytes",
             at_open.len(),
-            std::fs::metadata(head.join("summary.parquet")).unwrap().len()
+            std::fs::metadata(head.join("summary.parquet"))
+                .unwrap()
+                .len()
         );
 
         // The layered HTTP reader loads one per layer.
@@ -1585,16 +1639,24 @@ fn the_http_openers_refuse_another_format_version() {
     }
     assert_eq!(ros_madair_format::FORMAT_VERSION, 8);
     with_range_server(&root, |url, _log| {
-        let (v7, v8, v0) = (format!("{url}/v7"), format!("{url}/v8"), format!("{url}/v0"));
-        let refused = |r: Result<DuckReader, ros_madair_duck::DuckError>, layer: &str, found: u32| {
-            let err = r.err().expect("another format version is refused").to_string();
-            assert!(err.contains(&format!("layer {layer}")), "{err}");
-            assert!(
-                err.contains(&format!("FORMAT_VERSION {found} is not supported")),
-                "{err}"
-            );
-            assert!(err.contains("(expected 8)"), "{err}");
-        };
+        let (v7, v8, v0) = (
+            format!("{url}/v7"),
+            format!("{url}/v8"),
+            format!("{url}/v0"),
+        );
+        let refused =
+            |r: Result<DuckReader, ros_madair_duck::DuckError>, layer: &str, found: u32| {
+                let err = r
+                    .err()
+                    .expect("another format version is refused")
+                    .to_string();
+                assert!(err.contains(&format!("layer {layer}")), "{err}");
+                assert!(
+                    err.contains(&format!("FORMAT_VERSION {found} is not supported")),
+                    "{err}"
+                );
+                assert!(err.contains("(expected 8)"), "{err}");
+            };
         // The current version opens (retry while the server comes up).
         let mut opened = None;
         for _ in 0..50 {
@@ -1612,12 +1674,24 @@ fn the_http_openers_refuse_another_format_version() {
 
         refused(DuckReader::open_http(&v7), &v7, 7);
         refused(DuckReader::open_http(&v0), &v0, 0);
-        refused(DuckReader::open_http_layers(&[v7.as_str(), v8.as_str()]), &v7, 7);
-        refused(DuckReader::open_http_layers(&[v8.as_str(), v7.as_str()]), &v7, 7);
+        refused(
+            DuckReader::open_http_layers(&[v7.as_str(), v8.as_str()]),
+            &v7,
+            7,
+        );
+        refused(
+            DuckReader::open_http_layers(&[v8.as_str(), v7.as_str()]),
+            &v7,
+            7,
+        );
         // ...and so is an export that would pull a slice from it.
         let out = scratch("http-versions-export");
-        let export = ros_madair_duck::export_offline(&[v7.as_str()], [-1.0, -1.0, 1.0, 1.0], 10, 0, &out);
-        assert!(export.is_err(), "export_offline over an old remote head is refused");
+        let export =
+            ros_madair_duck::export_offline(&[v7.as_str()], [-1.0, -1.0, 1.0, 1.0], 10, 0, &out);
+        assert!(
+            export.is_err(),
+            "export_offline over an old remote head is refused"
+        );
     });
 }
 
@@ -1716,7 +1790,9 @@ fn report_summary_size_and_emit_time() {
         "report: {edges} edges, {} resources; whole emit (incl. writing the input JSON) \
          {emit_secs:.2}s; summary.parquet {} bytes, {} rows",
         SOURCES * 2 + PEOPLE + ORGS,
-        std::fs::metadata(head.join("summary.parquet")).unwrap().len(),
+        std::fs::metadata(head.join("summary.parquet"))
+            .unwrap()
+            .len(),
         rows.len()
     );
 }

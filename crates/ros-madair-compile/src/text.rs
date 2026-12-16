@@ -263,7 +263,11 @@ mod tests {
         )
         .unwrap();
         assert!(sql.contains("node_id IN ('__name', 'n-name')"), "{sql}");
-        let sql = compile(text("x", vec![TextField::description()], TextMode::Terms), &[]).unwrap();
+        let sql = compile(
+            text("x", vec![TextField::description()], TextMode::Terms),
+            &[],
+        )
+        .unwrap();
         assert!(sql.contains("node_id = '__description'"), "{sql}");
         let err = compile(text("x", vec!["related".into()], TextMode::Terms), &[]).unwrap_err();
         assert!(err.0.contains("not a string field"), "{err}");
@@ -286,8 +290,15 @@ mod tests {
 
     #[test]
     fn the_tier_refuses_a_named_excluded_field_but_not_an_unrestricted_search() {
-        let err = compile(text("x", vec!["label".into()], TextMode::Terms), &["ng-name"]).unwrap_err();
-        assert!(err.0.starts_with("denied:") && err.0.contains("ng-name"), "{err}");
+        let err = compile(
+            text("x", vec!["label".into()], TextMode::Terms),
+            &["ng-name"],
+        )
+        .unwrap_err();
+        assert!(
+            err.0.starts_with("denied:") && err.0.contains("ng-name"),
+            "{err}"
+        );
         // Buried under Not / All it is still refused.
         let buried = Expr::All(vec![Expr::Not(Box::new(text(
             "x",
@@ -296,7 +307,11 @@ mod tests {
         )))]);
         assert!(compile(buried, &["ng-name"]).is_err());
         assert!(compile(text("x", vec![], TextMode::Terms), &["ng-name"]).is_ok());
-        assert!(compile(text("x", vec![TextField::name()], TextMode::Terms), &["ng-name"]).is_ok());
+        assert!(compile(
+            text("x", vec![TextField::name()], TextMode::Terms),
+            &["ng-name"]
+        )
+        .is_ok());
     }
 
     #[test]

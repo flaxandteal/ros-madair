@@ -87,7 +87,10 @@ impl GuessSpec {
         self.guess.to_vec()
     }
     pub fn hints(&self) -> Vec<String> {
-        self.under.as_ref().map(OneOrMany::to_vec).unwrap_or_default()
+        self.under
+            .as_ref()
+            .map(OneOrMany::to_vec)
+            .unwrap_or_default()
     }
     /// A plain string that did not resolve as an exact reference, read as a guess.
     pub fn from_plain(text: &str) -> Self {
@@ -125,12 +128,14 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for Slot<T> {
                 .map(Slot::Guess)
                 .map_err(|e| D::Error::custom(format!("bad guess: {e}")));
         }
-        serde_json::from_value::<T>(v.clone()).map(Slot::Exact).map_err(|_| {
-            D::Error::custom(format!(
+        serde_json::from_value::<T>(v.clone())
+            .map(Slot::Exact)
+            .map_err(|_| {
+                D::Error::custom(format!(
                 "expected an exact reference (a string, or the IR's one-key object) or a guess \
                  {{\"guess\": \"name\" | [\"name\", \"other name\"], \"under\": …}}; got {v}"
             ))
-        })
+            })
     }
 }
 
@@ -182,9 +187,13 @@ pub enum GExpr {
         target: Option<String>,
     },
     /// The record holds a value on the field `path`, whatever its type.
-    HasValue { path: FieldSlot },
+    HasValue {
+        path: FieldSlot,
+    },
     /// The record holds NO value on the field `path`: `not has_value`.
-    Missing { path: FieldSlot },
+    Missing {
+        path: FieldSlot,
+    },
     Range {
         path: FieldSlot,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,10 +211,16 @@ pub enum GExpr {
     },
     /// The field's value lies wholly before `value` (a date: it ends before
     /// `value` begins; a number: it is smaller).
-    Before { path: FieldSlot, value: Scalar },
+    Before {
+        path: FieldSlot,
+        value: Scalar,
+    },
     /// The field's value lies wholly after `value` (a date: it begins after
     /// `value` ends; a number: it is larger).
-    After { path: FieldSlot, value: Scalar },
+    After {
+        path: FieldSlot,
+        value: Scalar,
+    },
     Bbox {
         path: FieldSlot,
         min_lng: f64,
@@ -357,9 +372,20 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(q.model, Slot::Exact(ModelRef::Id("site".into())));
-        let Some(GExpr::All(parts)) = &q.r#where else { panic!() };
-        assert!(matches!(&parts[0], GExpr::Concept { path: Slot::Exact(FieldRef::Alias(a)), op: Some(ConceptOpIn::Is), value: Slot::Exact(v) } if a == "period" && v == "c-1"));
-        assert!(matches!(&parts[1], GExpr::OnLink { path: Slot::Exact(FieldRef::Property(_)), model: Some(Slot::Exact(ModelRef::Class(_))), .. }));
+        let Some(GExpr::All(parts)) = &q.r#where else {
+            panic!()
+        };
+        assert!(
+            matches!(&parts[0], GExpr::Concept { path: Slot::Exact(FieldRef::Alias(a)), op: Some(ConceptOpIn::Is), value: Slot::Exact(v) } if a == "period" && v == "c-1")
+        );
+        assert!(matches!(
+            &parts[1],
+            GExpr::OnLink {
+                path: Slot::Exact(FieldRef::Property(_)),
+                model: Some(Slot::Exact(ModelRef::Class(_))),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -375,7 +401,14 @@ mod tests {
         let Slot::Guess(m) = &q.model else { panic!() };
         assert_eq!(m.names(), ["monument"]);
         assert_eq!(m.class.as_deref(), Some("E22"));
-        let Some(GExpr::Concept { path: Slot::Guess(p), op, value: Slot::Guess(v) }) = &q.r#where else { panic!() };
+        let Some(GExpr::Concept {
+            path: Slot::Guess(p),
+            op,
+            value: Slot::Guess(v),
+        }) = &q.r#where
+        else {
+            panic!()
+        };
         assert_eq!(p.property.as_deref(), Some("P45_consists_of"));
         assert_eq!(*op, Some(ConceptOpIn::DescendantOrSelfOf));
         assert_eq!(v.names(), ["quicksilver", "mercury"]);
@@ -384,11 +417,16 @@ mod tests {
 
     #[test]
     fn a_malformed_slot_says_what_is_accepted() {
-        let e = serde_json::from_value::<QueryRequest>(json!({"model": {"gess": "x"}})).unwrap_err();
+        let e =
+            serde_json::from_value::<QueryRequest>(json!({"model": {"gess": "x"}})).unwrap_err();
         assert!(e.to_string().contains("expected an exact reference"), "{e}");
-        let e = serde_json::from_value::<QueryRequest>(json!({"model": {"guess": "x", "unde": "y"}})).unwrap_err();
+        let e =
+            serde_json::from_value::<QueryRequest>(json!({"model": {"guess": "x", "unde": "y"}}))
+                .unwrap_err();
         assert!(e.to_string().contains("unknown field `unde`"), "{e}");
-        let e = serde_json::from_value::<QueryRequest>(json!({"model": "m", "where": {"concpt": {}}})).unwrap_err();
+        let e =
+            serde_json::from_value::<QueryRequest>(json!({"model": "m", "where": {"concpt": {}}}))
+                .unwrap_err();
         assert!(e.to_string().contains("unknown variant"), "{e}");
     }
 }

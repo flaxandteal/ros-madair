@@ -119,7 +119,10 @@ pub fn schema_term_strings(
         let t = &graph.name.translations;
         let mut all: Vec<(&String, &String)> = t.iter().collect();
         all.sort();
-        t.get("en").cloned().or_else(|| all.first().map(|(_, v)| (*v).clone())).unwrap_or_default()
+        t.get("en")
+            .cloned()
+            .or_else(|| all.first().map(|(_, v)| (*v).clone()))
+            .unwrap_or_default()
     };
     out.label(&name);
     out.label(&slug_words(&name));

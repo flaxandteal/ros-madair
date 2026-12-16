@@ -136,20 +136,40 @@ pub struct VectorsConfig {
 
 /// Read `--vectors-model` / `--vectors-threads` (or their environment
 /// variables) out of the same arguments [`parse`] takes.
-pub fn vectors(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<VectorsConfig, String> {
+pub fn vectors(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<VectorsConfig, String> {
     let (mut model, mut threads): (Option<String>, Option<String>) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--vectors-model" => model = Some(it.next().cloned().ok_or("--vectors-model needs a directory")?),
-            "--vectors-threads" => threads = Some(it.next().cloned().ok_or("--vectors-threads needs a number")?),
+            "--vectors-model" => {
+                model = Some(
+                    it.next()
+                        .cloned()
+                        .ok_or("--vectors-model needs a directory")?,
+                )
+            }
+            "--vectors-threads" => {
+                threads = Some(
+                    it.next()
+                        .cloned()
+                        .ok_or("--vectors-threads needs a number")?,
+                )
+            }
             _ => {}
         }
     }
-    let model = model.or_else(|| env("RM_MCP_VECTORS_MODEL")).filter(|m| !m.trim().is_empty());
+    let model = model
+        .or_else(|| env("RM_MCP_VECTORS_MODEL"))
+        .filter(|m| !m.trim().is_empty());
     let threads = threads.or_else(|| env("RM_MCP_VECTORS_THREADS"));
     let threads = match threads {
-        Some(t) => t.trim().parse::<usize>().map_err(|_| format!("--vectors-threads: '{t}' is not a number"))?,
+        Some(t) => t
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| format!("--vectors-threads: '{t}' is not a number"))?,
         None => 0,
     };
     Ok(VectorsConfig {
@@ -183,23 +203,49 @@ pub struct MemoryConfig {
 /// Read `--memory` / `--memory-key` / `--memory-fields` / `--memory-text-cap`
 /// / `--memory-name-cap` (or their environment variables) out of the same
 /// arguments [`parse`] takes.
-pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<MemoryConfig, String> {
+pub fn memory(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<MemoryConfig, String> {
     let (mut dir, mut key): (Option<String>, Option<String>) = (None, None);
     let mut name: Option<String> = None;
-    let (mut fields, mut text_cap, mut name_cap): (Option<String>, Option<String>, Option<String>) = (None, None, None);
+    let (mut fields, mut text_cap, mut name_cap): (Option<String>, Option<String>, Option<String>) =
+        (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--memory" => dir = Some(it.next().cloned().ok_or("--memory needs a directory")?),
-            "--memory-key" => key = Some(it.next().cloned().ok_or("--memory-key needs a key file")?),
+            "--memory-key" => {
+                key = Some(it.next().cloned().ok_or("--memory-key needs a key file")?)
+            }
             "--memory-name" => name = Some(it.next().cloned().ok_or("--memory-name needs a name")?),
-            "--memory-fields" => fields = Some(it.next().cloned().ok_or("--memory-fields needs on or off")?),
-            "--memory-text-cap" => text_cap = Some(it.next().cloned().ok_or("--memory-text-cap needs a number of characters")?),
-            "--memory-name-cap" => name_cap = Some(it.next().cloned().ok_or("--memory-name-cap needs a number of characters")?),
+            "--memory-fields" => {
+                fields = Some(
+                    it.next()
+                        .cloned()
+                        .ok_or("--memory-fields needs on or off")?,
+                )
+            }
+            "--memory-text-cap" => {
+                text_cap = Some(
+                    it.next()
+                        .cloned()
+                        .ok_or("--memory-text-cap needs a number of characters")?,
+                )
+            }
+            "--memory-name-cap" => {
+                name_cap = Some(
+                    it.next()
+                        .cloned()
+                        .ok_or("--memory-name-cap needs a number of characters")?,
+                )
+            }
             _ => {}
         }
     }
-    let said = |flag: Option<String>, var: &str| flag.or_else(|| env(var)).filter(|d| !d.trim().is_empty());
+    let said = |flag: Option<String>, var: &str| {
+        flag.or_else(|| env(var)).filter(|d| !d.trim().is_empty())
+    };
     let dir = said(dir, "RM_MCP_MEMORY");
     let key = said(key, "RM_MCP_MEMORY_KEY");
     let name = said(name, "RM_MCP_MEMORY_NAME");
@@ -214,14 +260,27 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
             None => Ok(None),
             Some(v) => match v.trim().parse::<usize>() {
                 Ok(n) if n > 0 => Ok(Some(n)),
-                _ => Err(format!("{flag}: '{v}' is not a number of characters (1 or more)")),
+                _ => Err(format!(
+                    "{flag}: '{v}' is not a number of characters (1 or more)"
+                )),
             },
         }
     };
-    let text_cap = chars("--memory-text-cap", said(text_cap, "RM_MCP_MEMORY_TEXT_CAP"))?;
-    let name_cap = chars("--memory-name-cap", said(name_cap, "RM_MCP_MEMORY_NAME_CAP"))?;
+    let text_cap = chars(
+        "--memory-text-cap",
+        said(text_cap, "RM_MCP_MEMORY_TEXT_CAP"),
+    )?;
+    let name_cap = chars(
+        "--memory-name-cap",
+        said(name_cap, "RM_MCP_MEMORY_NAME_CAP"),
+    )?;
     if dir.is_none() {
-        for (given, flag) in [(key.is_some(), "--memory-key"), (name.is_some(), "--memory-name"), (fields.is_some(), "--memory-fields"), (text_cap.is_some(), "--memory-text-cap")] {
+        for (given, flag) in [
+            (key.is_some(), "--memory-key"),
+            (name.is_some(), "--memory-name"),
+            (fields.is_some(), "--memory-fields"),
+            (text_cap.is_some(), "--memory-text-cap"),
+        ] {
             if given {
                 return Err(format!("{flag} was given without --memory"));
             }
@@ -230,7 +289,14 @@ pub fn memory(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<M
     if name_cap.is_some() && text_cap.is_none() {
         return Err("--memory-name-cap was given without --memory-text-cap".into());
     }
-    Ok(MemoryConfig { dir: dir.map(PathBuf::from), key: key.map(PathBuf::from), fields, text_cap, name_cap, name })
+    Ok(MemoryConfig {
+        dir: dir.map(PathBuf::from),
+        key: key.map(PathBuf::from),
+        fields,
+        text_cap,
+        name_cap,
+        name,
+    })
 }
 
 /// The branch library, if any: where it is and what it is validated against.
@@ -246,28 +312,48 @@ pub struct BranchConfig {
 /// the same arguments [`parse`] takes. A library without an ontology is an
 /// error (nothing unvalidated is offered), and so is either without
 /// `--memory` (a graft is a write to the memory layer).
-pub fn branches(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<BranchConfig, String> {
+pub fn branches(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<BranchConfig, String> {
     let (mut dir, mut ontology): (Option<String>, Vec<String>) = (None, Vec::new());
     let mut memory = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--branches" => dir = Some(it.next().cloned().ok_or("--branches needs a directory")?),
-            "--ontology" => ontology.push(it.next().cloned().ok_or("--ontology needs an RDFS file")?),
+            "--ontology" => {
+                ontology.push(it.next().cloned().ok_or("--ontology needs an RDFS file")?)
+            }
             "--memory" => memory = true,
             _ => {}
         }
     }
-    let dir = dir.or_else(|| env("RM_MCP_BRANCHES")).filter(|d| !d.trim().is_empty());
+    let dir = dir
+        .or_else(|| env("RM_MCP_BRANCHES"))
+        .filter(|d| !d.trim().is_empty());
     if ontology.is_empty() {
-        ontology = env("RM_MCP_ONTOLOGY").map(|s| s.split(':').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
+        ontology = env("RM_MCP_ONTOLOGY")
+            .map(|s| {
+                s.split(':')
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
     }
     memory |= env("RM_MCP_MEMORY").is_some_and(|m| !m.trim().is_empty());
-    if let (Some(_), true) = (&dir, ontology.is_empty()) { return Err("--branches was given without --ontology: a branch is offered only when every class and property in it has been checked against the base's ontology".into()) }
+    if let (Some(_), true) = (&dir, ontology.is_empty()) {
+        return Err("--branches was given without --ontology: a branch is offered only when every class and property in it has been checked against the base's ontology".into());
+    }
     if dir.is_some() && !memory {
         return Err("--branches was given without --memory".into());
     }
-    Ok(BranchConfig { dir: dir.map(PathBuf::from), ontology: ontology.into_iter().map(PathBuf::from).collect() })
+    Ok(BranchConfig {
+        dir: dir.map(PathBuf::from),
+        ontology: ontology.into_iter().map(PathBuf::from).collect(),
+    })
 }
 
 /// `--full-source` / `RM_MCP_FULL_SOURCE=1`: every answer carries the whole
@@ -278,12 +364,19 @@ pub fn full_source(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> boo
 }
 
 /// `--base-form-hint on|off|auto` / `RM_MCP_BASE_FORM_HINT`: see [`crate::lang`].
-pub fn base_form_hint(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<crate::lang::HintMode, String> {
+pub fn base_form_hint(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<crate::lang::HintMode, String> {
     let mut given: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--base-form-hint" {
-            given = Some(it.next().cloned().ok_or("--base-form-hint needs on, off or auto")?);
+            given = Some(
+                it.next()
+                    .cloned()
+                    .ok_or("--base-form-hint needs on, off or auto")?,
+            );
         }
     }
     match given.or_else(|| env("RM_MCP_BASE_FORM_HINT")) {
@@ -314,10 +407,20 @@ pub fn cut(args: &[String]) -> Result<CutConfig, String> {
     let mut c = CutConfig::default();
     let mut memory = false;
     let mut any = None;
-    let list = |v: String| -> Vec<String> { v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect() };
+    let list = |v: String| -> Vec<String> {
+        v.split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect()
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut value = |flag: &str| it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        let mut value = |flag: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
         match a.as_str() {
             "--memory" => memory = true,
             "--cut-memory-to" => c.out = Some(value(a)?.into()),
@@ -344,11 +447,17 @@ pub fn cut(args: &[String]) -> Result<CutConfig, String> {
 
 /// Parse `args` (without the program name), falling back to `env`.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
-    let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) = (vec![], vec![], vec![]);
-    let (mut strict, mut lang, mut expansion): (bool, Option<String>, Option<String>) = (false, None, None);
+    let (mut layers, mut graphs, mut signers): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) =
+        (vec![], vec![], vec![]);
+    let (mut strict, mut lang, mut expansion): (bool, Option<String>, Option<String>) =
+        (false, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut value = |flag: &str| it.next().cloned().ok_or_else(|| format!("{flag} needs a value\n{USAGE}"));
+        let mut value = |flag: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))
+        };
         match a.as_str() {
             "--layer" | "-l" => layers.push(value("--layer")?.into()),
             "--graphs" | "-g" => graphs.push(value("--graphs")?.into()),
@@ -360,9 +469,23 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--expansion" => expansion = Some(value("--expansion")?),
             // The semantic channel's flags are read by `vectors`; here they
             // are only stepped over.
-            "--vectors-model" | "--vectors-threads" | "--memory" | "--memory-key" | "--memory-name" | "--memory-fields" | "--memory-text-cap" | "--memory-name-cap"
-            | "--base-form-hint" | "--branches" | "--ontology" | "--cut-memory-to" | "--cut-for" | "--cut-exclude-models" | "--cut-exclude-nodegroups"
-            | "--cut-tier-name" | "--cut-key" => {
+            "--vectors-model"
+            | "--vectors-threads"
+            | "--memory"
+            | "--memory-key"
+            | "--memory-name"
+            | "--memory-fields"
+            | "--memory-text-cap"
+            | "--memory-name-cap"
+            | "--base-form-hint"
+            | "--branches"
+            | "--ontology"
+            | "--cut-memory-to"
+            | "--cut-for"
+            | "--cut-exclude-models"
+            | "--cut-exclude-nodegroups"
+            | "--cut-tier-name"
+            | "--cut-key" => {
                 value(a)?;
             }
             "--help" | "-h" => return Err(USAGE.to_string()),
@@ -370,16 +493,32 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
         }
     }
     let split = |s: String, sep: char| -> Vec<String> {
-        s.split(sep).map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect()
+        s.split(sep)
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect()
     };
     if layers.is_empty() {
-        layers = env("RM_MCP_LAYERS").map(|s| split(s, ':')).unwrap_or_default().into_iter().map(PathBuf::from).collect();
+        layers = env("RM_MCP_LAYERS")
+            .map(|s| split(s, ':'))
+            .unwrap_or_default()
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
     }
     if graphs.is_empty() {
-        graphs = env("RM_MCP_GRAPHS").map(|s| split(s, ':')).unwrap_or_default().into_iter().map(PathBuf::from).collect();
+        graphs = env("RM_MCP_GRAPHS")
+            .map(|s| split(s, ':'))
+            .unwrap_or_default()
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
     }
     if signers.is_empty() {
-        signers = env("RM_MCP_SIGNERS").map(|s| split(s, ',')).unwrap_or_default();
+        signers = env("RM_MCP_SIGNERS")
+            .map(|s| split(s, ','))
+            .unwrap_or_default();
     }
     strict |= env("RM_MCP_STRICT").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let lang = lang.or_else(|| env("RM_MCP_LANG"));
@@ -393,7 +532,11 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
     let policy = if !signers.is_empty() {
         let keys = signers
             .iter()
-            .map(|k| SignerKey::from_multibase(k).or_else(|_| SignerKey::from_base64(k)).map_err(|e| format!("--signer {k}: {e}")))
+            .map(|k| {
+                SignerKey::from_multibase(k)
+                    .or_else(|_| SignerKey::from_base64(k))
+                    .map_err(|e| format!("--signer {k}: {e}"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         TrustPolicy::strict(keys)
     } else if strict {
@@ -402,7 +545,9 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
         TrustPolicy::permissive()
     };
     let expansion = match expansion {
-        Some(path) => parse_expansion(&std::fs::read_to_string(&path).map_err(|e| format!("reading {path}: {e}"))?)?,
+        Some(path) => parse_expansion(
+            &std::fs::read_to_string(&path).map_err(|e| format!("reading {path}: {e}"))?,
+        )?,
         None => OntologyExpansion::default(),
     };
     Ok(Config {
@@ -427,9 +572,29 @@ mod tests {
     fn memory_options_flag_and_environment() {
         let none = |_: &str| None;
         let m = memory(&args(&["--memory", "/m"]), &none).unwrap();
-        assert_eq!((m.fields, m.text_cap, m.name_cap), (None, None, None), "no cap and the default field list unless said");
-        let m = memory(&args(&["--memory", "/m", "--memory-fields", "off", "--memory-text-cap", "10", "--memory-name-cap", "40"]), &none).unwrap();
-        assert_eq!((m.fields, m.text_cap, m.name_cap), (Some(false), Some(10), Some(40)));
+        assert_eq!(
+            (m.fields, m.text_cap, m.name_cap),
+            (None, None, None),
+            "no cap and the default field list unless said"
+        );
+        let m = memory(
+            &args(&[
+                "--memory",
+                "/m",
+                "--memory-fields",
+                "off",
+                "--memory-text-cap",
+                "10",
+                "--memory-name-cap",
+                "40",
+            ]),
+            &none,
+        )
+        .unwrap();
+        assert_eq!(
+            (m.fields, m.text_cap, m.name_cap),
+            (Some(false), Some(10), Some(40))
+        );
         let env = |k: &str| match k {
             "RM_MCP_MEMORY" => Some("/m".to_string()),
             "RM_MCP_MEMORY_TEXT_CAP" => Some("12".to_string()),
@@ -437,9 +602,17 @@ mod tests {
             _ => None,
         };
         let m = memory(&args(&[]), &env).unwrap();
-        assert_eq!((m.fields, m.text_cap, m.name_cap), (Some(true), Some(12), None));
+        assert_eq!(
+            (m.fields, m.text_cap, m.name_cap),
+            (Some(true), Some(12), None)
+        );
         // The flag wins over the environment.
-        assert_eq!(memory(&args(&["--memory-text-cap", "30"]), &env).unwrap().text_cap, Some(30));
+        assert_eq!(
+            memory(&args(&["--memory-text-cap", "30"]), &env)
+                .unwrap()
+                .text_cap,
+            Some(30)
+        );
         for bad in [
             &["--memory", "/m", "--memory-text-cap", "0"][..],
             &["--memory", "/m", "--memory-text-cap", "ten"],
@@ -451,19 +624,60 @@ mod tests {
             assert!(memory(&args(bad), &none).is_err(), "{bad:?}");
         }
         // `parse` steps over the flags and their values.
-        let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--memory", "/m", "--memory-fields", "on", "--memory-text-cap", "10", "--memory-name-cap", "60"]), &none);
+        let parsed = parse(
+            &args(&[
+                "--layer",
+                "/x",
+                "--graphs",
+                "/g",
+                "--memory",
+                "/m",
+                "--memory-fields",
+                "on",
+                "--memory-text-cap",
+                "10",
+                "--memory-name-cap",
+                "60",
+            ]),
+            &none,
+        );
         assert!(parsed.is_ok(), "{:?}", parsed.err());
     }
 
     #[test]
     fn branch_options_flag_and_environment() {
         let none = |_: &str| None;
-        assert_eq!(branches(&args(&["--memory", "/m"]), &none).unwrap(), BranchConfig::default());
+        assert_eq!(
+            branches(&args(&["--memory", "/m"]), &none).unwrap(),
+            BranchConfig::default()
+        );
         // An ontology without a library is allowed: it widens class and property matching.
         let alone = branches(&args(&["--ontology", "/o"]), &none).unwrap();
-        assert_eq!((alone.dir, alone.ontology), (None, vec![PathBuf::from("/o")]));
-        let b = branches(&args(&["--memory", "/m", "--branches", "/b", "--ontology", "/o1", "--ontology", "/o2"]), &none).unwrap();
-        assert_eq!((b.dir, b.ontology), (Some(PathBuf::from("/b")), vec![PathBuf::from("/o1"), PathBuf::from("/o2")]));
+        assert_eq!(
+            (alone.dir, alone.ontology),
+            (None, vec![PathBuf::from("/o")])
+        );
+        let b = branches(
+            &args(&[
+                "--memory",
+                "/m",
+                "--branches",
+                "/b",
+                "--ontology",
+                "/o1",
+                "--ontology",
+                "/o2",
+            ]),
+            &none,
+        )
+        .unwrap();
+        assert_eq!(
+            (b.dir, b.ontology),
+            (
+                Some(PathBuf::from("/b")),
+                vec![PathBuf::from("/o1"), PathBuf::from("/o2")]
+            )
+        );
         let env = |k: &str| match k {
             "RM_MCP_MEMORY" => Some("/m".to_string()),
             "RM_MCP_BRANCHES" => Some("/eb".to_string()),
@@ -471,9 +685,18 @@ mod tests {
             _ => None,
         };
         let b = branches(&args(&[]), &env).unwrap();
-        assert_eq!((b.dir, b.ontology), (Some(PathBuf::from("/eb")), vec![PathBuf::from("/e1"), PathBuf::from("/e2")]));
+        assert_eq!(
+            (b.dir, b.ontology),
+            (
+                Some(PathBuf::from("/eb")),
+                vec![PathBuf::from("/e1"), PathBuf::from("/e2")]
+            )
+        );
         // The flag wins over the environment.
-        assert_eq!(branches(&args(&["--branches", "/b"]), &env).unwrap().dir, Some(PathBuf::from("/b")));
+        assert_eq!(
+            branches(&args(&["--branches", "/b"]), &env).unwrap().dir,
+            Some(PathBuf::from("/b"))
+        );
         for bad in [
             &["--memory", "/m", "--branches", "/b"][..],
             &["--branches", "/b", "--ontology", "/o"],
@@ -482,7 +705,21 @@ mod tests {
             assert!(branches(&args(bad), &none).is_err(), "{bad:?}");
         }
         // `parse` steps over the flags and their values.
-        let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--memory", "/m", "--branches", "/b", "--ontology", "/o"]), &none);
+        let parsed = parse(
+            &args(&[
+                "--layer",
+                "/x",
+                "--graphs",
+                "/g",
+                "--memory",
+                "/m",
+                "--branches",
+                "/b",
+                "--ontology",
+                "/o",
+            ]),
+            &none,
+        );
         assert!(parsed.is_ok(), "{:?}", parsed.err());
     }
 
@@ -490,16 +727,28 @@ mod tests {
     fn base_form_hint_flag_and_environment() {
         let none = |_: &str| None;
         assert_eq!(base_form_hint(&args(&[]), &none), Ok(HintMode::Auto));
-        assert_eq!(base_form_hint(&args(&["--base-form-hint", "on"]), &none), Ok(HintMode::On));
-        assert_eq!(base_form_hint(&args(&["--base-form-hint", "off"]), &none), Ok(HintMode::Off));
+        assert_eq!(
+            base_form_hint(&args(&["--base-form-hint", "on"]), &none),
+            Ok(HintMode::On)
+        );
+        assert_eq!(
+            base_form_hint(&args(&["--base-form-hint", "off"]), &none),
+            Ok(HintMode::Off)
+        );
         assert!(base_form_hint(&args(&["--base-form-hint"]), &none).is_err());
         assert!(base_form_hint(&args(&["--base-form-hint", "sometimes"]), &none).is_err());
         let env = |k: &str| (k == "RM_MCP_BASE_FORM_HINT").then(|| "off".to_string());
         assert_eq!(base_form_hint(&args(&[]), &env), Ok(HintMode::Off));
         // The flag wins over the environment.
-        assert_eq!(base_form_hint(&args(&["--base-form-hint", "auto"]), &env), Ok(HintMode::Auto));
+        assert_eq!(
+            base_form_hint(&args(&["--base-form-hint", "auto"]), &env),
+            Ok(HintMode::Auto)
+        );
         // `parse` steps over the flag and its value.
-        let parsed = parse(&args(&["--layer", "/x", "--graphs", "/g", "--base-form-hint", "on"]), &none);
+        let parsed = parse(
+            &args(&["--layer", "/x", "--graphs", "/g", "--base-form-hint", "on"]),
+            &none,
+        );
         assert!(parsed.is_ok(), "{:?}", parsed.err());
     }
 }

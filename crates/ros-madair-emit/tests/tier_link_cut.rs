@@ -96,9 +96,7 @@ fn building_graph() -> Value {
     .enumerate()
     .map(|(n, (from, to))| json!({"edgeid": format!("e{n}"), "domainnode_id": from, "rangenode_id": to, "graph_id": g}))
     .collect();
-    let ng = |id: &str, card: &str, parent: Value| {
-        json!({"nodegroupid": id, "cardinality": card, "parentnodegroup_id": parent})
-    };
+    let ng = |id: &str, card: &str, parent: Value| json!({"nodegroupid": id, "cardinality": card, "parentnodegroup_id": parent});
     let root = json!({"nodeid": ROOT_B, "name": "Building", "alias": "building",
                       "datatype": "semantic", "graph_id": g, "istopnode": true});
     json!({"graph": [{
@@ -156,10 +154,20 @@ fn write_corpus(dir: &Path) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (file, graph) in [
         ("building.json", building_graph()),
-        ("person.json", simple_graph(G_PERSON, ROOT_P, "Person", NG_PNAME, N_PNAME)),
-        ("org.json", simple_graph(G_ORG, ROOT_O, "Org", NG_ONAME, N_ONAME)),
+        (
+            "person.json",
+            simple_graph(G_PERSON, ROOT_P, "Person", NG_PNAME, N_PNAME),
+        ),
+        (
+            "org.json",
+            simple_graph(G_ORG, ROOT_O, "Org", NG_ONAME, N_ONAME),
+        ),
     ] {
-        std::fs::write(dir.join("graphs").join(file), serde_json::to_vec(&graph).unwrap()).unwrap();
+        std::fs::write(
+            dir.join("graphs").join(file),
+            serde_json::to_vec(&graph).unwrap(),
+        )
+        .unwrap();
     }
     let text = |s: &str| json!({"en": {"value": s, "direction": "ltr"}});
     let tile = |id: &str, ng: &str, parent: Value, rid: &str, data: Value| {
@@ -174,7 +182,19 @@ fn write_corpus(dir: &Path) {
         })
     };
     let named = |g: &str, id: &str, name: &str, ng: &str, n: &str| {
-        resource(g, id, name, "", vec![tile(&format!("e5{}", &id[2..]), ng, Value::Null, id, json!({n: text(name)}))])
+        resource(
+            g,
+            id,
+            name,
+            "",
+            vec![tile(
+                &format!("e5{}", &id[2..]),
+                ng,
+                Value::Null,
+                id,
+                json!({n: text(name)}),
+            )],
+        )
     };
     let rdir = dir.join("resources").join("all");
     std::fs::create_dir_all(&rdir).unwrap();
@@ -278,13 +298,20 @@ fn files_containing(head: &Path, token: &str) -> BTreeSet<String> {
 
 fn rows(head: &Path, file: &str, sql: &str) -> Vec<Vec<Option<String>>> {
     let conn = Connection::open_in_memory().unwrap();
-    let sql = sql.replace("{f}", &format!("read_parquet('{}')", head.join(file).display()));
+    let sql = sql.replace(
+        "{f}",
+        &format!("read_parquet('{}')", head.join(file).display()),
+    );
     let mut st = conn.prepare(&sql).unwrap();
     let mut out = Vec::new();
     let mut found = st.query([]).unwrap();
     while let Some(r) = found.next().unwrap() {
         let n = r.as_ref().column_count();
-        out.push((0..n).map(|i| r.get::<_, Option<String>>(i).unwrap()).collect());
+        out.push(
+            (0..n)
+                .map(|i| r.get::<_, Option<String>>(i).unwrap())
+                .collect(),
+        );
     }
     out
 }
@@ -297,21 +324,36 @@ fn s(v: &str) -> Option<String> {
 fn the_excluded_records_ids_are_in_no_file_of_the_tiered_head() {
     let (full, tiered) = heads("absent");
     for (what, token) in [
-        ("a Person linked from a list beside permitted targets, and from a parent tile", P1),
-        ("a Person linked from a closed field and from a mixed-target field", P2),
+        (
+            "a Person linked from a list beside permitted targets, and from a parent tile",
+            P1,
+        ),
+        (
+            "a Person linked from a closed field and from a mixed-target field",
+            P2,
+        ),
         ("a Person's name, as the cached title of a link", "Zqperson"),
     ] {
-        assert!(!files_containing(&full, token).is_empty(), "control: {token} ({what}) is in the untiered head");
+        assert!(
+            !files_containing(&full, token).is_empty(),
+            "control: {token} ({what}) is in the untiered head"
+        );
         assert_eq!(files_containing(&tiered, token), BTreeSet::new(), "{what}");
     }
     // The excluded model's id is in the manifest's own declaration and nowhere
     // else; the marker says the links were cut.
-    assert_eq!(files_containing(&tiered, G_PERSON), BTreeSet::from(["manifest.json".to_string()]));
+    assert_eq!(
+        files_containing(&tiered, G_PERSON),
+        BTreeSet::from(["manifest.json".to_string()])
+    );
     let manifest = |head: &Path| -> Value {
         serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap()).unwrap()
     };
     assert_eq!(manifest(&tiered)["tier"]["links_cut"], json!(true));
-    assert_eq!(manifest(&tiered)["format_version"], manifest(&full)["format_version"]);
+    assert_eq!(
+        manifest(&tiered)["format_version"],
+        manifest(&full)["format_version"]
+    );
     // The nodegroup the closed field leaves empty has no tile and is not
     // listed: its id is nowhere in the head, the manifest included (it is not
     // one of the tier's `exclude_nodegroups`).
@@ -326,16 +368,29 @@ fn permitted_and_unknown_targets_stay_and_emptied_tiles_go() {
     let (full, tiered) = heads("values");
     let tiles = format!("tiles_{G_BUILDING}.parquet");
     let data = |head: &Path, tile: &str| -> Option<Value> {
-        rows(head, &tiles, &format!("SELECT data FROM {{f}} WHERE tileid = '{tile}'"))
-            .first()
-            .map(|r| serde_json::from_str(r[0].as_deref().unwrap()).unwrap())
+        rows(
+            head,
+            &tiles,
+            &format!("SELECT data FROM {{f}} WHERE tileid = '{tile}'"),
+        )
+        .first()
+        .map(|r| serde_json::from_str(r[0].as_deref().unwrap()).unwrap())
     };
     // A list with mixed targets keeps the permitted one and the one whose model
     // is unknown, in order.
     let main = data(&tiered, T_MAIN).expect("the tile stays");
-    assert_eq!(main[N_OWNERS], json!([{"resourceId": ORG}, {"resourceId": ELSEWHERE}]));
+    assert_eq!(
+        main[N_OWNERS],
+        json!([{"resourceId": ORG}, {"resourceId": ELSEWHERE}])
+    );
     assert_eq!(main[N_KIND]["en"]["value"], "granary");
-    assert_eq!(data(&full, T_MAIN).unwrap()[N_OWNERS].as_array().unwrap().len(), 3);
+    assert_eq!(
+        data(&full, T_MAIN).unwrap()[N_OWNERS]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     // The related-resource cache, when the emitter builds one for the tile,
     // names no cut target (`a_cache_the_input_carries_is_cut_too` covers a
     // cache the input brings).
@@ -351,9 +406,16 @@ fn permitted_and_unknown_targets_stay_and_emptied_tiles_go() {
     assert_eq!(note[N_CONTACT], Value::Null);
     assert_eq!(note[N_NOTE]["en"]["value"], "ring twice");
     // An emptied tile with a child stays, so the child keeps its parent.
-    assert_eq!(data(&tiered, T_PARENT).expect("the parent stays")[N_VIA], Value::Null);
     assert_eq!(
-        rows(&tiered, &tiles, &format!("SELECT parenttile_id FROM {{f}} WHERE tileid = '{T_CHILD}'")),
+        data(&tiered, T_PARENT).expect("the parent stays")[N_VIA],
+        Value::Null
+    );
+    assert_eq!(
+        rows(
+            &tiered,
+            &tiles,
+            &format!("SELECT parenttile_id FROM {{f}} WHERE tileid = '{T_CHILD}'")
+        ),
         vec![vec![s(T_PARENT)]]
     );
 
@@ -363,13 +425,24 @@ fn permitted_and_unknown_targets_stay_and_emptied_tiles_go() {
         vec![s(HALL), s(N_OWNERS), s(ELSEWHERE)],
         vec![s(BARN), s(N_OWNERS), s(ORG)],
     ];
-    for file in [format!("edges_{G_BUILDING}.parquet"), format!("redges_{G_BUILDING}.parquet")] {
+    for file in [
+        format!("edges_{G_BUILDING}.parquet"),
+        format!("redges_{G_BUILDING}.parquet"),
+    ] {
         assert_eq!(
-            rows(&tiered, &file, "SELECT src_resource, src_node, target_resource FROM {f} ORDER BY 1, 2, 3"),
+            rows(
+                &tiered,
+                &file,
+                "SELECT src_resource, src_node, target_resource FROM {f} ORDER BY 1, 2, 3"
+            ),
             kept,
             "{file}"
         );
-        assert_eq!(rows(&full, &file, "SELECT count(*)::VARCHAR FROM {f}"), vec![vec![s("9")]], "{file}");
+        assert_eq!(
+            rows(&full, &file, "SELECT count(*)::VARCHAR FROM {f}"),
+            vec![vec![s("9")]],
+            "{file}"
+        );
     }
     // The relationship summary: one row per kept (field, target model) — the
     // Org, and the target outside the head — and none reaching Person.
@@ -391,7 +464,11 @@ fn a_descriptor_rendered_from_a_cut_link_is_dropped() {
     assert_eq!(
         rows(&full, &entries, q),
         vec![
-            vec![s(HALL), s("granary of Zqperson One"), s("kept by Zqperson Two")],
+            vec![
+                s(HALL),
+                s("granary of Zqperson One"),
+                s("kept by Zqperson Two")
+            ],
             vec![s(BARN), s("barn of Zqorg"), s("kept by someone")],
         ]
     );
@@ -400,7 +477,10 @@ fn a_descriptor_rendered_from_a_cut_link_is_dropped() {
     // description's template names the CLOSED field: dropped for every record.
     assert_eq!(
         rows(&tiered, &entries, q),
-        vec![vec![s(HALL), None, None], vec![s(BARN), s("barn of Zqorg"), None]]
+        vec![
+            vec![s(HALL), None, None],
+            vec![s(BARN), s("barn of Zqorg"), None]
+        ]
     );
     assert_eq!(files_containing(&tiered, "kept by"), BTreeSet::new());
     assert_eq!(files_containing(&tiered, "granary of"), BTreeSet::new());
@@ -427,11 +507,17 @@ fn a_cache_the_input_carries_is_cut_too() {
     let tiered = scratch("cache-tiered");
     emit(&input, &tiered, Some(&tier()));
     std::env::remove_var("ROS_MADAIR_EMIT_RENDER_CACHE");
-    assert!(!files_containing(&full, "Zqperson One").is_empty(), "control");
+    assert!(
+        !files_containing(&full, "Zqperson One").is_empty(),
+        "control"
+    );
     for token in ["Zqperson", P1, P2] {
         assert_eq!(files_containing(&tiered, token), BTreeSet::new(), "{token}");
     }
-    assert!(!files_containing(&tiered, "Zqorg").is_empty(), "the permitted title stays");
+    assert!(
+        !files_containing(&tiered, "Zqorg").is_empty(),
+        "the permitted title stays"
+    );
 }
 
 #[test]
@@ -449,36 +535,70 @@ fn a_tier_without_excluded_models_is_not_touched_and_not_marked() {
             include_resources: None,
         }),
     );
-    let m: Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
     assert!(m["tier"].get("links_cut").is_none(), "{}", m["tier"]);
-    assert!(!files_containing(&out, P1).is_empty(), "links into kept models stay");
+    assert!(
+        !files_containing(&out, P1).is_empty(),
+        "links into kept models stay"
+    );
 }
 
 #[test]
 fn tier_graph_removes_a_closed_link_field_and_keeps_a_mixed_one() {
-    let cut = ros_madair_emit::tier_graph(&building_graph(), &tier()).unwrap().expect("a kept model");
+    let cut = ros_madair_emit::tier_graph(&building_graph(), &tier())
+        .unwrap()
+        .expect("a kept model");
     let g = &cut["graph"][0];
-    let node_ids: Vec<&str> = g["nodes"].as_array().unwrap().iter().filter_map(|n| n["nodeid"].as_str()).collect();
+    let node_ids: Vec<&str> = g["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["nodeid"].as_str())
+        .collect();
     // The closed field is gone, and with it its nodegroup, which it leaves
     // with nothing but its grouping node.
-    assert!(!node_ids.contains(&N_KEEPER) && !node_ids.contains(&NG_KEEPER), "{node_ids:?}");
-    assert!(!g["edges"].to_string().contains(N_KEEPER) && !g["edges"].to_string().contains(NG_KEEPER));
-    let nodegroups: Vec<&str> =
-        g["nodegroups"].as_array().unwrap().iter().filter_map(|n| n["nodegroupid"].as_str()).collect();
+    assert!(
+        !node_ids.contains(&N_KEEPER) && !node_ids.contains(&NG_KEEPER),
+        "{node_ids:?}"
+    );
+    assert!(
+        !g["edges"].to_string().contains(N_KEEPER) && !g["edges"].to_string().contains(NG_KEEPER)
+    );
+    let nodegroups: Vec<&str> = g["nodegroups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["nodegroupid"].as_str())
+        .collect();
     assert_eq!(nodegroups, [NG_MAIN, NG_CONTACT, NG_PARENT, NG_CHILD]);
     // A field that also declares a kept model stays, without the excluded one.
-    let contact = g["nodes"].as_array().unwrap().iter().find(|n| n["nodeid"] == N_CONTACT).unwrap();
-    assert_eq!(contact["config"]["graphs"], json!([{"graphid": G_ORG, "name": "Org"}]));
+    let contact = g["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["nodeid"] == N_CONTACT)
+        .unwrap();
+    assert_eq!(
+        contact["config"]["graphs"],
+        json!([{"graphid": G_ORG, "name": "Org"}])
+    );
     // A field that declares nothing stays as it is.
     assert!(node_ids.contains(&N_OWNERS) && node_ids.contains(&N_VIA));
     // The descriptor template naming the closed field goes; the others stay
     // (the name's template names a field that is only cut value by value).
     let types = &g["functions_x_graphs"][0]["config"]["descriptor_types"];
     assert!(types.get("description").is_none(), "{types}");
-    assert!(types.get("name").is_some() && types.get("slug").is_some(), "{types}");
+    assert!(
+        types.get("name").is_some() && types.get("slug").is_some(),
+        "{types}"
+    );
     assert!(!cut.to_string().contains(G_PERSON));
     // The excluded model has no graph at all.
-    assert!(ros_madair_emit::tier_graph(&simple_graph(G_PERSON, ROOT_P, "Person", NG_PNAME, N_PNAME), &tier())
-        .unwrap()
-        .is_none());
+    assert!(ros_madair_emit::tier_graph(
+        &simple_graph(G_PERSON, ROOT_P, "Person", NG_PNAME, N_PNAME),
+        &tier()
+    )
+    .unwrap()
+    .is_none());
 }

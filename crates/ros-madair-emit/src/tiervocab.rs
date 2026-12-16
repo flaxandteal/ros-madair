@@ -137,14 +137,16 @@ pub(crate) fn open_observations(
     let mut has_list: HashMap<(&str, &str), bool> = HashMap::new();
     let mut out = HashSet::new();
     for (slug, node_id, concept) in staged {
-        let listed = *has_list.entry((slug.as_str(), node_id.as_str())).or_insert_with(|| {
-            models
-                .iter()
-                .filter(|m| m.slug == *slug)
-                .flat_map(|m| m.graph.nodes_slice())
-                .find(|n| n.nodeid == *node_id)
-                .is_some_and(|n| node_collections(n).any(known))
-        });
+        let listed = *has_list
+            .entry((slug.as_str(), node_id.as_str()))
+            .or_insert_with(|| {
+                models
+                    .iter()
+                    .filter(|m| m.slug == *slug)
+                    .flat_map(|m| m.graph.nodes_slice())
+                    .find(|n| n.nodeid == *node_id)
+                    .is_some_and(|n| node_collections(n).any(known))
+            });
         if !listed {
             out.insert(concept.clone());
         }
@@ -291,7 +293,9 @@ mod tests {
         p
     }
     fn p(xs: &[(&str, &str)]) -> Vec<(String, String)> {
-        xs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        xs.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
     }
 
     #[test]
@@ -312,11 +316,17 @@ mod tests {
         );
         let x = rows.iter().find(|r| r.concept_id == "x").unwrap();
         assert_eq!(x.value_ids, vec!["v-c1-x".to_string()]);
-        let full_x = full_shape.iter().find(|r| r.0 == "c1" && r.1 == "x").unwrap();
+        let full_x = full_shape
+            .iter()
+            .find(|r| r.0 == "c1" && r.1 == "x")
+            .unwrap();
         assert_eq!(full_x.4, vec!["v-c1-x".to_string(), "v-c2-x".to_string()]);
         // Not renumbered: every surviving row has the full catalogue's interval.
         for r in shape(&rows) {
-            let f = full_shape.iter().find(|f| f.0 == r.0 && f.1 == r.1).unwrap();
+            let f = full_shape
+                .iter()
+                .find(|f| f.0 == r.0 && f.1 == r.1)
+                .unwrap();
             assert_eq!((r.2, r.3), (f.2, f.3));
         }
 
@@ -330,10 +340,20 @@ mod tests {
         let rows = cut_catalog(full(), &cache, &set(&["c1"]), &set(&["x"]));
         assert_eq!(
             pairs(&rows),
-            p(&[("c1", "a"), ("c1", "b"), ("c1", "root"), ("c1", "x"), ("c2", "other"), ("c2", "x")])
+            p(&[
+                ("c1", "a"),
+                ("c1", "b"),
+                ("c1", "root"),
+                ("c1", "x"),
+                ("c2", "other"),
+                ("c2", "x")
+            ])
         );
         for r in rows.iter().filter(|r| r.concept_id == "x") {
-            assert_eq!(r.value_ids, vec!["v-c1-x".to_string(), "v-c2-x".to_string()]);
+            assert_eq!(
+                r.value_ids,
+                vec!["v-c1-x".to_string(), "v-c2-x".to_string()]
+            );
         }
 
         // Nothing declared, `x` open: x and its ancestors in BOTH collections;
@@ -341,17 +361,32 @@ mod tests {
         let rows = cut_catalog(full(), &cache, &set(&[]), &set(&["x", "not-in-any"]));
         assert_eq!(
             pairs(&rows),
-            p(&[("c1", "a"), ("c1", "root"), ("c1", "x"), ("c2", "other"), ("c2", "x")])
+            p(&[
+                ("c1", "a"),
+                ("c1", "root"),
+                ("c1", "x"),
+                ("c2", "other"),
+                ("c2", "x")
+            ])
         );
         for r in rows.iter().filter(|r| r.concept_id == "x") {
-            assert_eq!(r.value_ids, vec!["v-c1-x".to_string(), "v-c2-x".to_string()]);
+            assert_eq!(
+                r.value_ids,
+                vec!["v-c1-x".to_string(), "v-c2-x".to_string()]
+            );
         }
 
         // Both: c2 whole, plus `b` and its ancestor in c1.
         let rows = cut_catalog(full(), &cache, &set(&["c2", "absent"]), &set(&["b"]));
         assert_eq!(
             pairs(&rows),
-            p(&[("c1", "b"), ("c1", "root"), ("c2", "lone"), ("c2", "other"), ("c2", "x")])
+            p(&[
+                ("c1", "b"),
+                ("c1", "root"),
+                ("c2", "lone"),
+                ("c2", "other"),
+                ("c2", "x")
+            ])
         );
 
         // Everything declared = the full catalogue, value ids included.

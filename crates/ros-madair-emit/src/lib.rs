@@ -194,15 +194,14 @@ pub use ros_madair_handlers::default_registry;
 
 // Slice 1 of the DuckDB+Parquet substrate: the additive tile-row Parquet writer.
 // `crate::` disambiguates the local module from the extern `parquet` crate.
+pub use crate::facts::MEMORY_FACTS_INPUT;
+pub use crate::memory::{EmitOutOfMemory, StageSettings};
 pub use crate::parquet::{
     compose_declaration, emit_parquet, emit_parquet_composing, emit_parquet_with_progress,
-    write_model_parquet, ClusterConfig, ClusterDim,
-    ParquetModelSummary, TierFilter,
+    write_model_parquet, ClusterConfig, ClusterDim, ParquetModelSummary, TierFilter,
 };
-pub use crate::memory::{EmitOutOfMemory, StageSettings};
-pub use crate::facts::MEMORY_FACTS_INPUT;
 pub use crate::restate::RESTATE_FILE;
-pub use ros_madair_format::MEMORY_FACTS_FILE;
 pub use crate::text::TextIndexConfig;
 pub use crate::tiergraph::tier_graph;
+pub use ros_madair_format::MEMORY_FACTS_FILE;
 pub use ros_madair_format::TERM_VECTORS_FILE;

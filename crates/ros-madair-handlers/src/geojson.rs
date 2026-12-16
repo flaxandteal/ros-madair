@@ -61,13 +61,21 @@ struct Walk {
 
 impl Walk {
     fn position(&mut self, v: &Value, at: &str) -> Result<[f64; 2], String> {
-        let a = v.as_array().ok_or_else(|| format!("{at}: a position must be [longitude, latitude], got {}", brief(v)))?;
+        let a = v.as_array().ok_or_else(|| {
+            format!(
+                "{at}: a position must be [longitude, latitude], got {}",
+                brief(v)
+            )
+        })?;
         if a.len() < 2 || a.len() > 3 {
             return Err(format!("{at}: a position must be [longitude, latitude] (optionally an altitude), got {} numbers", a.len()));
         }
         let mut n = [0.0f64; 2];
         for (i, x) in a.iter().enumerate() {
-            let f = x.as_f64().filter(|f| f.is_finite()).ok_or_else(|| format!("{at}: coordinate {} is not a finite number", brief(x)))?;
+            let f = x
+                .as_f64()
+                .filter(|f| f.is_finite())
+                .ok_or_else(|| format!("{at}: coordinate {} is not a finite number", brief(x)))?;
             if i < 2 {
                 n[i] = f;
             }
@@ -84,13 +92,20 @@ impl Walk {
         }
         self.bbox = Some(match self.bbox {
             None => [n[0], n[1], n[0], n[1]],
-            Some(b) => [b[0].min(n[0]), b[1].min(n[1]), b[2].max(n[0]), b[3].max(n[1])],
+            Some(b) => [
+                b[0].min(n[0]),
+                b[1].min(n[1]),
+                b[2].max(n[0]),
+                b[3].max(n[1]),
+            ],
         });
         Ok(n)
     }
 
     fn line(&mut self, v: &Value, at: &str, ring: bool) -> Result<(), String> {
-        let a = v.as_array().ok_or_else(|| format!("{at}: expected a list of positions, got {}", brief(v)))?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| format!("{at}: expected a list of positions, got {}", brief(v)))?;
         let need = if ring { 4 } else { 2 };
         if a.len() < need {
             return Err(format!(
@@ -106,13 +121,17 @@ impl Walk {
             first.get_or_insert(last);
         }
         if ring && first != Some(last) {
-            return Err(format!("{at}: the ring is not closed (its last position must repeat its first)"));
+            return Err(format!(
+                "{at}: the ring is not closed (its last position must repeat its first)"
+            ));
         }
         Ok(())
     }
 
     fn list<'v>(v: &'v Value, at: &str, what: &str) -> Result<&'v Vec<Value>, String> {
-        let a = v.as_array().ok_or_else(|| format!("{at}: expected a list of {what}, got {}", brief(v)))?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| format!("{at}: expected a list of {what}, got {}", brief(v)))?;
         if a.is_empty() {
             return Err(format!("{at}: an empty list of {what}"));
         }
@@ -120,19 +139,30 @@ impl Walk {
     }
 
     fn geometry(&mut self, v: &Value, at: &str, depth: usize) -> Result<(), String> {
-        let o = v.as_object().ok_or_else(|| format!("{at}: a geometry must be an object, got {}", brief(v)))?;
-        let kind = o.get("type").and_then(Value::as_str).ok_or_else(|| format!("{at}: a geometry needs a \"type\""))?;
+        let o = v
+            .as_object()
+            .ok_or_else(|| format!("{at}: a geometry must be an object, got {}", brief(v)))?;
+        let kind = o
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{at}: a geometry needs a \"type\""))?;
         if kind == "GeometryCollection" {
             if depth >= MAX_DEPTH {
-                return Err(format!("{at}: GeometryCollections nested more than {MAX_DEPTH} deep"));
+                return Err(format!(
+                    "{at}: GeometryCollections nested more than {MAX_DEPTH} deep"
+                ));
             }
-            let parts = o.get("geometries").ok_or_else(|| format!("{at}: a GeometryCollection needs \"geometries\""))?;
+            let parts = o
+                .get("geometries")
+                .ok_or_else(|| format!("{at}: a GeometryCollection needs \"geometries\""))?;
             for (i, g) in Self::list(parts, at, "geometries")?.iter().enumerate() {
                 self.geometry(g, &format!("{at}.geometries[{i}]"), depth + 1)?;
             }
             return Ok(());
         }
-        let c = o.get("coordinates").ok_or_else(|| format!("{at}: a {kind} needs \"coordinates\""))?;
+        let c = o
+            .get("coordinates")
+            .ok_or_else(|| format!("{at}: a {kind} needs \"coordinates\""))?;
         let at_c = format!("{at}.coordinates");
         match kind {
             "Point" => {
@@ -184,16 +214,29 @@ fn brief(v: &Value) -> String {
 }
 
 fn feature(walk: &mut Walk, v: &Value, at: &str) -> Result<Value, String> {
-    let o = v.as_object().ok_or_else(|| format!("{at}: a feature must be an object, got {}", brief(v)))?;
+    let o = v
+        .as_object()
+        .ok_or_else(|| format!("{at}: a feature must be an object, got {}", brief(v)))?;
     if o.get("type").and_then(Value::as_str) != Some("Feature") {
-        return Err(format!("{at}: expected a Feature, got type {}", o.get("type").map(brief).unwrap_or_else(|| "(none)".into())));
+        return Err(format!(
+            "{at}: expected a Feature, got type {}",
+            o.get("type").map(brief).unwrap_or_else(|| "(none)".into())
+        ));
     }
-    let g = o.get("geometry").filter(|g| !g.is_null()).ok_or_else(|| format!("{at}: the feature has no geometry, so it locates nothing"))?;
+    let g = o
+        .get("geometry")
+        .filter(|g| !g.is_null())
+        .ok_or_else(|| format!("{at}: the feature has no geometry, so it locates nothing"))?;
     walk.geometry(g, &format!("{at}.geometry"), 0)?;
     let properties = match o.get("properties") {
         None | Some(Value::Null) => json!({}),
         Some(p @ Value::Object(_)) => p.clone(),
-        Some(p) => return Err(format!("{at}.properties: must be an object, got {}", brief(p))),
+        Some(p) => {
+            return Err(format!(
+                "{at}.properties: must be an object, got {}",
+                brief(p)
+            ))
+        }
     };
     let mut out = Map::new();
     out.insert("type".into(), json!("Feature"));
@@ -213,11 +256,21 @@ pub fn feature_collection(value: &Value) -> Result<(Value, Extent), String> {
     let o = value
         .as_object()
         .ok_or_else(|| format!("a geometry must be a GeoJSON object (a Geometry, a Feature or a FeatureCollection), got {}", brief(value)))?;
-    let kind = o.get("type").and_then(Value::as_str).ok_or("the GeoJSON object has no \"type\"")?;
-    let mut walk = Walk { positions: 0, bbox: None, types: Vec::new() };
+    let kind = o
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or("the GeoJSON object has no \"type\"")?;
+    let mut walk = Walk {
+        positions: 0,
+        bbox: None,
+        types: Vec::new(),
+    };
     let features: Vec<Value> = match kind {
         "FeatureCollection" => {
-            let list = o.get("features").and_then(Value::as_array).ok_or("a FeatureCollection needs a \"features\" list")?;
+            let list = o
+                .get("features")
+                .and_then(Value::as_array)
+                .ok_or("a FeatureCollection needs a \"features\" list")?;
             if list.is_empty() {
                 return Err("the FeatureCollection has no features, so it locates nothing".into());
             }
@@ -242,7 +295,12 @@ pub fn feature_collection(value: &Value) -> Result<(Value, Extent), String> {
     if bytes > MAX_BYTES {
         return Err(format!("the geometry is {bytes} bytes as stored; at most {MAX_BYTES} may be stored in one value"));
     }
-    let extent = Extent { features: stored["features"].as_array().map_or(0, Vec::len), positions: walk.positions, bbox, types: walk.types };
+    let extent = Extent {
+        features: stored["features"].as_array().map_or(0, Vec::len),
+        positions: walk.positions,
+        bbox,
+        types: walk.types,
+    };
     Ok((stored, extent))
 }
 
@@ -277,11 +335,25 @@ mod tests {
     fn a_geometry_a_feature_and_a_collection_all_become_a_collection() {
         let point = json!({"type": "Point", "coordinates": [-6.2, 53.3]});
         let (fc, extent) = feature_collection(&point).unwrap();
-        assert_eq!(fc, json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": point}]}));
-        assert_eq!(extent, Extent { features: 1, positions: 1, bbox: [-6.2, 53.3, -6.2, 53.3], types: vec!["Point".into()] });
+        assert_eq!(
+            fc,
+            json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": point}]})
+        );
+        assert_eq!(
+            extent,
+            Extent {
+                features: 1,
+                positions: 1,
+                bbox: [-6.2, 53.3, -6.2, 53.3],
+                types: vec!["Point".into()]
+            }
+        );
         let feature = json!({"type": "Feature", "id": 7, "properties": {"name": "ford"}, "geometry": point, "junk": 1});
         let (fc, _) = feature_collection(&feature).unwrap();
-        assert_eq!(fc["features"][0], json!({"type": "Feature", "id": 7, "properties": {"name": "ford"}, "geometry": point}));
+        assert_eq!(
+            fc["features"][0],
+            json!({"type": "Feature", "id": 7, "properties": {"name": "ford"}, "geometry": point})
+        );
         // Idempotent: what is stored is accepted again, unchanged.
         assert_eq!(feature_collection(&fc).unwrap().0, fc);
         let poly = json!({"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 1], [0, 0]]]});
@@ -291,28 +363,57 @@ mod tests {
         assert_eq!(fc["features"][0]["properties"], json!({}));
         assert_eq!(extent.bbox, [-6.2, 0.0, 2.0, 53.3]);
         assert_eq!(extent.types, ["Polygon", "Point"]);
-        assert_eq!(summary(&both).unwrap(), json!({"geometry": "Polygon, Point", "features": 2, "positions": 5, "bbox": [-6.2, 0.0, 2.0, 53.3]}));
+        assert_eq!(
+            summary(&both).unwrap(),
+            json!({"geometry": "Polygon, Point", "features": 2, "positions": 5, "bbox": [-6.2, 0.0, 2.0, 53.3]})
+        );
     }
 
     #[test]
     fn what_is_not_well_formed_is_refused_with_where() {
         assert!(refused(json!("POINT(1 2)")).contains("must be a GeoJSON object"));
         assert!(refused(json!({"coordinates": [1, 2]})).contains("no \"type\""));
-        assert!(refused(json!({"type": "Circle", "coordinates": [1, 2]})).contains("not a GeoJSON geometry type"));
+        assert!(refused(json!({"type": "Circle", "coordinates": [1, 2]}))
+            .contains("not a GeoJSON geometry type"));
         assert!(refused(json!({"type": "Point"})).contains("needs \"coordinates\""));
         assert!(refused(json!({"type": "Point", "coordinates": [1]})).contains("got 1 numbers"));
-        assert!(refused(json!({"type": "Point", "coordinates": ["1", 2]})).contains("not a finite number"));
-        assert!(refused(json!({"type": "Point", "coordinates": [53.3, -186.2]})).contains("latitude in -90..90"));
-        assert!(refused(json!({"type": "Point", "coordinates": [200, 5]})).contains("longitude in -180..180"));
-        assert!(refused(json!({"type": "LineString", "coordinates": [[0, 0]]})).contains("at least 2 positions"));
-        let open = refused(json!({"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 1], [0, 1]]]}));
-        assert!(open.contains("geometry.coordinates[0]") && open.contains("not closed"), "{open}");
-        assert!(refused(json!({"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [0, 0]]]})).contains("at least 4 positions"));
-        assert!(refused(json!({"type": "Polygon", "coordinates": []})).contains("empty list of rings"));
-        assert!(refused(json!({"type": "FeatureCollection", "features": []})).contains("no features"));
-        assert!(refused(json!({"type": "Feature", "properties": {}, "geometry": null})).contains("no geometry"));
+        assert!(refused(json!({"type": "Point", "coordinates": ["1", 2]}))
+            .contains("not a finite number"));
+        assert!(
+            refused(json!({"type": "Point", "coordinates": [53.3, -186.2]}))
+                .contains("latitude in -90..90")
+        );
+        assert!(refused(json!({"type": "Point", "coordinates": [200, 5]}))
+            .contains("longitude in -180..180"));
+        assert!(
+            refused(json!({"type": "LineString", "coordinates": [[0, 0]]}))
+                .contains("at least 2 positions")
+        );
+        let open =
+            refused(json!({"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 1], [0, 1]]]}));
+        assert!(
+            open.contains("geometry.coordinates[0]") && open.contains("not closed"),
+            "{open}"
+        );
+        assert!(
+            refused(json!({"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [0, 0]]]}))
+                .contains("at least 4 positions")
+        );
+        assert!(
+            refused(json!({"type": "Polygon", "coordinates": []})).contains("empty list of rings")
+        );
+        assert!(
+            refused(json!({"type": "FeatureCollection", "features": []})).contains("no features")
+        );
+        assert!(
+            refused(json!({"type": "Feature", "properties": {}, "geometry": null}))
+                .contains("no geometry")
+        );
         assert!(refused(json!({"type": "FeatureCollection", "features": [{"type": "Point", "coordinates": [0, 0]}]})).contains("expected a Feature"));
-        assert!(refused(json!({"type": "GeometryCollection", "geometries": []})).contains("empty list of geometries"));
+        assert!(
+            refused(json!({"type": "GeometryCollection", "geometries": []}))
+                .contains("empty list of geometries")
+        );
         let mut nested = json!({"type": "Point", "coordinates": [0, 0]});
         for _ in 0..=MAX_DEPTH {
             nested = json!({"type": "GeometryCollection", "geometries": [nested]});
@@ -320,16 +421,21 @@ mod tests {
         assert!(refused(nested).contains("nested more than"));
         // NaN and infinity cannot be written in JSON; a null where a number
         // belongs is what a serialiser makes of them.
-        assert!(refused(json!({"type": "Point", "coordinates": [null, 2]})).contains("not a finite number"));
+        assert!(refused(json!({"type": "Point", "coordinates": [null, 2]}))
+            .contains("not a finite number"));
     }
 
     #[test]
     fn the_size_limits_are_enforced() {
-        let line: Vec<Value> = (0..=MAX_POSITIONS).map(|i| json!([(i % 360) as f64 - 180.0, 0])).collect();
+        let line: Vec<Value> = (0..=MAX_POSITIONS)
+            .map(|i| json!([(i % 360) as f64 - 180.0, 0]))
+            .collect();
         assert!(refused(json!({"type": "LineString", "coordinates": line})).contains("more than"));
         let many: Vec<Value> =
             (0..=MAX_FEATURES).map(|_| json!({"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [0, 0]}})).collect();
-        assert!(refused(json!({"type": "FeatureCollection", "features": many})).contains("at most"));
+        assert!(
+            refused(json!({"type": "FeatureCollection", "features": many})).contains("at most")
+        );
         let fat = json!({"type": "Feature", "properties": {"blob": "x".repeat(MAX_BYTES)}, "geometry": {"type": "Point", "coordinates": [0, 0]}});
         assert!(refused(fat).contains("bytes as stored"));
     }

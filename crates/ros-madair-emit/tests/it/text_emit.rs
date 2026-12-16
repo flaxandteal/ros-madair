@@ -49,9 +49,34 @@ const RESOURCES: usize = 600;
 const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "0c061afc5e4949c6";
 
 const WORDS: &[&str] = &[
-    "abhainn", "Áth", "baile", "Béal", "caisleán", "droichead", "éan", "fada", "gleann",
-    "inis", "loch", "Mór", "óg", "ríomhaire", "sliabh", "tír", "uisce", "flood", "mill",
-    "river", "bridge", "சென்னை", "வெள்ளம்", "survey", "report", "notes", "old", "new",
+    "abhainn",
+    "Áth",
+    "baile",
+    "Béal",
+    "caisleán",
+    "droichead",
+    "éan",
+    "fada",
+    "gleann",
+    "inis",
+    "loch",
+    "Mór",
+    "óg",
+    "ríomhaire",
+    "sliabh",
+    "tír",
+    "uisce",
+    "flood",
+    "mill",
+    "river",
+    "bridge",
+    "சென்னை",
+    "வெள்ளம்",
+    "survey",
+    "report",
+    "notes",
+    "old",
+    "new",
 ];
 
 fn scratch(tag: &str) -> PathBuf {
@@ -239,7 +264,11 @@ fn index_on_is_deterministic_and_changes_nothing_else() {
     let text_file = format!("text_{GRAPH}.parquet");
     for (name, hash) in &off {
         if name != "manifest.json" {
-            assert_eq!(on.get(name), Some(hash), "{name} must not change with the index on");
+            assert_eq!(
+                on.get(name),
+                Some(hash),
+                "{name} must not change with the index on"
+            );
         }
     }
     let added: Vec<&String> = on.keys().filter(|k| !off.contains_key(*k)).collect();
@@ -269,7 +298,9 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
 
     // Schema, exactly.
     let mut stmt = conn
-        .prepare(&format!("SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM read_parquet('{file}'))"))
+        .prepare(&format!(
+            "SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM read_parquet('{file}'))"
+        ))
         .unwrap();
     let schema: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -289,7 +320,10 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
         ("tile_id", "VARCHAR"),
     ];
     assert_eq!(
-        schema.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>(),
+        schema
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect::<Vec<_>>(),
         want
     );
 
@@ -315,10 +349,28 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
         "rows are in key order"
     );
     // Folded tokens only; a fada-less probe finds the fada word.
-    assert_eq!(one(&format!("SELECT count(*) FROM read_parquet('{file}') WHERE term = 'Mór'")), 0);
-    assert!(one(&format!("SELECT count(*) FROM read_parquet('{file}') WHERE term = 'mor'")) > 0);
-    assert!(one(&format!("SELECT count(*) FROM read_parquet('{file}') WHERE term = 'சென்னை'")) > 0);
-    assert_eq!(one(&format!("SELECT count(*) FROM read_parquet('{file}') WHERE graph_id <> '{GRAPH}'")), 0);
+    assert_eq!(
+        one(&format!(
+            "SELECT count(*) FROM read_parquet('{file}') WHERE term = 'Mór'"
+        )),
+        0
+    );
+    assert!(
+        one(&format!(
+            "SELECT count(*) FROM read_parquet('{file}') WHERE term = 'mor'"
+        )) > 0
+    );
+    assert!(
+        one(&format!(
+            "SELECT count(*) FROM read_parquet('{file}') WHERE term = 'சென்னை'"
+        )) > 0
+    );
+    assert_eq!(
+        one(&format!(
+            "SELECT count(*) FROM read_parquet('{file}') WHERE graph_id <> '{GRAPH}'"
+        )),
+        0
+    );
 
     // Several row groups whose `term` ranges do not overlap (beyond a shared
     // boundary term): the zone map a term probe prunes on.
@@ -333,9 +385,18 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
         .unwrap()
         .map(|x| x.unwrap())
         .collect();
-    assert!(ranges.len() >= 3, "expected several row groups, got {}", ranges.len());
+    assert!(
+        ranges.len() >= 3,
+        "expected several row groups, got {}",
+        ranges.len()
+    );
     for w in ranges.windows(2) {
-        assert!(w[0].1 <= w[1].0, "row-group term ranges overlap: {:?} then {:?}", w[0], w[1]);
+        assert!(
+            w[0].1 <= w[1].0,
+            "row-group term ranges overlap: {:?} then {:?}",
+            w[0],
+            w[1]
+        );
     }
 
     // A cardinality-n field: the two body tiles' tokens are ONE posting per term,
@@ -347,7 +408,9 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
         1
     );
     assert_eq!(
-        one(&format!("SELECT any_value(dl) FROM read_parquet('{file}') WHERE node_id = '{N_BODY}'")),
+        one(&format!(
+            "SELECT any_value(dl) FROM read_parquet('{file}') WHERE node_id = '{N_BODY}'"
+        )),
         21
     );
     assert_eq!(
@@ -370,8 +433,12 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
         )
         .unwrap()
     };
-    assert_eq!(kv("rm.text.tokenizer"), ros_madair_format::text::TOKENIZER_ID);
-    let stats: ros_madair_format::text::TextStats = serde_json::from_str(&kv("rm.text.stats")).unwrap();
+    assert_eq!(
+        kv("rm.text.tokenizer"),
+        ros_madair_format::text::TOKENIZER_ID
+    );
+    let stats: ros_madair_format::text::TextStats =
+        serde_json::from_str(&kv("rm.text.stats")).unwrap();
     assert_eq!(stats.docs as usize, RESOURCES);
     assert_eq!(
         stats.fields.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -392,7 +459,11 @@ fn the_store_is_term_sorted_with_prunable_row_groups_and_footer_statistics() {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!((f.docs as i64, f.len as i64), (docs, len), "stats of {node}");
+        assert_eq!(
+            (f.docs as i64, f.len as i64),
+            (docs, len),
+            "stats of {node}"
+        );
     }
 }
 

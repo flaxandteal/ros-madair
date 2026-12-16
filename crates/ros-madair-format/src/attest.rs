@@ -506,9 +506,7 @@ fn check_attestation_as(att: &Attestation, kind: SubjectKind, id: &str) -> Resul
         .ok_or_else(|| format!("unrecognised predicate {:?}", stmt.predicate_type))?;
     match (kind, role) {
         (SubjectKind::Head, Role::Slice) => {
-            return Err(
-                "an offline-slice (device) attestation cannot vouch for a head".to_string(),
-            )
+            return Err("an offline-slice (device) attestation cannot vouch for a head".to_string())
         }
         (SubjectKind::Slice, r) if r != Role::Slice => {
             return Err(format!(
@@ -624,7 +622,10 @@ pub fn signers(bundle: &AttestationBundle, snapshot_id: &str) -> Vec<SignerKey> 
 /// attestation in `bundle` whose subject binds `slice_id` under
 /// [`SLICE_DIGEST_KEY`]. `Err` (the most specific reason seen) when there is
 /// none. A publisher attestation (authored / derived / endorsed) never counts.
-pub fn verify_slice_bundle(bundle: &AttestationBundle, slice_id: &str) -> Result<Vec<SignerKey>, String> {
+pub fn verify_slice_bundle(
+    bundle: &AttestationBundle,
+    slice_id: &str,
+) -> Result<Vec<SignerKey>, String> {
     let mut out: Vec<SignerKey> = Vec::new();
     let mut reason = if bundle.attestations.is_empty() {
         "no attestations present".to_string()
@@ -799,7 +800,13 @@ pub(crate) fn check_head_with(
         manifest_bytes: Some(manifest_bytes.to_vec()),
         attestations_bytes: attestations.map(|b| b.to_vec()),
     };
-    out.trust = judge(&manifest, attestations, mismatch_reason, artifacts_for_id, &mut out.signers);
+    out.trust = judge(
+        &manifest,
+        attestations,
+        mismatch_reason,
+        artifacts_for_id,
+        &mut out.signers,
+    );
     out.manifest = Some(manifest);
     out
 }
@@ -1012,7 +1019,9 @@ impl TrustPolicy {
             HeadTrust::Verified { .. } => self.admit_signers(signers, "signed"),
             HeadTrust::Slice { by, from } => {
                 if !self.allow_slices {
-                    return Err("an offline slice — the trust policy does not accept slices".to_string());
+                    return Err(
+                        "an offline slice — the trust policy does not accept slices".to_string()
+                    );
                 }
                 if let Some(devices) = &self.pinned_devices {
                     if !by.iter().any(|k| devices.contains(k)) {
@@ -1185,7 +1194,10 @@ mod tests {
             layer: None,
             handlers: vec![],
             models: vec![],
-            artifacts: vec![ArtifactEntry::hashed("tiles_a.parquet".to_string(), b"tiles")],
+            artifacts: vec![ArtifactEntry::hashed(
+                "tiles_a.parquet".to_string(),
+                b"tiles",
+            )],
             budgets: crate::Budgets {
                 max_result_rows: 1,
                 max_group_count: 1,
@@ -1236,7 +1248,10 @@ mod tests {
         e.artifacts[0].sha256 = hex64('0');
         edits.push(("artifact hash swapped", e));
         let mut e = m.clone();
-        e.artifacts.push(ArtifactEntry::hashed("tiles_evil.parquet".to_string(), b"evil"));
+        e.artifacts.push(ArtifactEntry::hashed(
+            "tiles_evil.parquet".to_string(),
+            b"evil",
+        ));
         edits.push(("artifact added", e));
         let mut e = m.clone();
         e.artifacts[0].path = "tiles_other.parquet".to_string();
@@ -1289,7 +1304,10 @@ mod tests {
         // Unsigned comes before any consistency check (stub manifests).
         let mut stub = m.clone();
         stub.artifacts.clear();
-        assert_eq!(check_head_bytes(&bytes(&stub), None).trust, HeadTrust::Unsigned);
+        assert_eq!(
+            check_head_bytes(&bytes(&stub), None).trust,
+            HeadTrust::Unsigned
+        );
     }
 
     #[test]
@@ -1299,9 +1317,17 @@ mod tests {
         assert!(matches!(c.trust, HeadTrust::Verified { .. }));
         let err = c.admit(&TrustPolicy::strict([signer_key(1)])).unwrap_err();
         assert!(err.contains(&signer_key(2).key_id()), "{err}");
-        assert!(c.admit(&TrustPolicy::strict([signer_key(1), signer_key(2)])).is_ok());
-        assert!(c.admit(&TrustPolicy::strict([])).is_err(), "empty pin set: fail closed");
-        assert!(c.admit(&TrustPolicy::permissive()).is_ok(), "trust on first use");
+        assert!(c
+            .admit(&TrustPolicy::strict([signer_key(1), signer_key(2)]))
+            .is_ok());
+        assert!(
+            c.admit(&TrustPolicy::strict([])).is_err(),
+            "empty pin set: fail closed"
+        );
+        assert!(
+            c.admit(&TrustPolicy::permissive()).is_ok(),
+            "trust on first use"
+        );
     }
 
     #[test]
@@ -1313,18 +1339,24 @@ mod tests {
         assert!(c.admit(&TrustPolicy::strict_any_signer()).is_err());
         let missing = HeadCheck::without_manifest(ManifestStatus::Missing);
         assert!(missing.admit(&TrustPolicy::permissive()).is_ok());
-        assert!(missing.admit(&TrustPolicy::strict([signer_key(1)])).is_err());
+        assert!(missing
+            .admit(&TrustPolicy::strict([signer_key(1)]))
+            .is_err());
     }
 
     #[test]
     fn failed_is_refused_by_every_policy() {
-        let failed = HeadTrust::Failed { reason: "x".to_string() };
+        let failed = HeadTrust::Failed {
+            reason: "x".to_string(),
+        };
         for p in [
             TrustPolicy::permissive(),
             TrustPolicy::strict_any_signer(),
             TrustPolicy::strict([signer_key(1)]),
         ] {
-            assert!(p.admit(&ManifestStatus::Present, &failed, &[signer_key(1)]).is_err());
+            assert!(p
+                .admit(&ManifestStatus::Present, &failed, &[signer_key(1)])
+                .is_err());
         }
     }
 
@@ -1370,9 +1402,16 @@ mod tests {
         let a = slice_id(br#"{"kind":"offline-slice"}"#);
         assert_eq!(a.len(), 64);
         assert_eq!(a, slice_id(br#"{"kind":"offline-slice"}"#));
-        assert_ne!(a, slice_id(br#"{"kind": "offline-slice"}"#), "whitespace is a change");
+        assert_ne!(
+            a,
+            slice_id(br#"{"kind": "offline-slice"}"#),
+            "whitespace is a change"
+        );
         // Domain-separated: not the bare sha256 of the bytes.
-        assert_ne!(a, crate::hex(&Sha256::digest(br#"{"kind":"offline-slice"}"#)));
+        assert_ne!(
+            a,
+            crate::hex(&Sha256::digest(br#"{"kind":"offline-slice"}"#))
+        );
     }
 
     /// The two kinds of signature are disjoint in both directions, on the role AND
@@ -1381,9 +1420,15 @@ mod tests {
     fn slice_and_head_attestations_never_stand_in_for_each_other() {
         let id = "abcdabcdabcdabcd";
         let good_slice = bundle_with(1, PREDICATE_SLICE, SLICE_DIGEST_KEY, id);
-        assert_eq!(verify_slice_bundle(&good_slice, id).unwrap(), vec![signer_key(1)]);
+        assert_eq!(
+            verify_slice_bundle(&good_slice, id).unwrap(),
+            vec![signer_key(1)]
+        );
         assert!(verify_slice_bundle(&good_slice, "another-slice").is_err());
-        assert!(!verify_bundle(&good_slice, id).is_trusted(), "a slice signature is no head vouch");
+        assert!(
+            !verify_bundle(&good_slice, id).is_trusted(),
+            "a slice signature is no head vouch"
+        );
         assert!(signers(&good_slice, id).is_empty());
 
         // Slice ROLE but bound as a snapshot id: still not a head vouch, and not a
@@ -1400,7 +1445,9 @@ mod tests {
                 assert!(err.contains("cannot vouch for an offline slice"), "{err}");
             }
         }
-        assert!(verify_bundle(&bundle_with(1, PREDICATE_AUTHORED, DIGEST_KEY, id), id).is_trusted());
+        assert!(
+            verify_bundle(&bundle_with(1, PREDICATE_AUTHORED, DIGEST_KEY, id), id).is_trusted()
+        );
     }
 
     #[test]
@@ -1440,7 +1487,10 @@ mod tests {
             let t = slice_state(trust, vec![]);
             assert!(admit(&TrustPolicy::permissive(), &t).is_ok(), "{trust:?}");
             assert!(admit(&strict, &t).is_err(), "{trust:?}");
-            assert!(admit(&TrustPolicy::strict_any_signer(), &t).is_err(), "{trust:?}");
+            assert!(
+                admit(&TrustPolicy::strict_any_signer(), &t).is_err(),
+                "{trust:?}"
+            );
         }
         // The switch.
         let mut no_slices = TrustPolicy::permissive();

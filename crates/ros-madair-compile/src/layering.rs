@@ -109,7 +109,10 @@ pub struct Hides {
 }
 
 fn in_list(ids: &[String]) -> String {
-    ids.iter().map(|id| format!("'{}'", sql_lit(id))).collect::<Vec<_>>().join(", ")
+    ids.iter()
+        .map(|id| format!("'{}'", sql_lit(id)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// THE resolution of a layer's mode into what it hides below it — the set form
@@ -127,14 +130,17 @@ pub fn hides(compose: &LayerCompose, src: &str, keys: StoreKeys<'_>) -> Hides {
     // pairs it applies to. Today the layer's one mode covers every pair.
     match compose.mode {
         ComposeMode::Edit => {
-            out.pairs.push(format!("SELECT {r} AS _rm_r, {ng} AS _rm_ng FROM {src}"));
+            out.pairs
+                .push(format!("SELECT {r} AS _rm_r, {ng} AS _rm_ng FROM {src}"));
         }
         ComposeMode::Contribute => {
             if let Some(tile) = keys.tile {
-                out.tiles.push(format!("SELECT {r} AS _rm_r, {tile} AS _rm_t FROM {src}"));
+                out.tiles
+                    .push(format!("SELECT {r} AS _rm_r, {tile} AS _rm_t FROM {src}"));
             } else {
                 // No tile id to compose by: the layer's rows replace the pair.
-                out.pairs.push(format!("SELECT {r} AS _rm_r, {ng} AS _rm_ng FROM {src}"));
+                out.pairs
+                    .push(format!("SELECT {r} AS _rm_r, {ng} AS _rm_ng FROM {src}"));
             }
             if keys.tile.is_some() && !compose.single_nodegroups.is_empty() {
                 out.pairs.push(format!(
@@ -234,7 +240,11 @@ impl Stack {
         let probes: Vec<String> = self
             .layers
             .iter()
-            .filter(|l| self.layers.iter().any(|k| k.rank > l.rank && k.compose.contributes()))
+            .filter(|l| {
+                self.layers
+                    .iter()
+                    .any(|k| k.rank > l.rank && k.compose.contributes())
+            })
             .filter_map(|l| {
                 let tiles = l.tiles.as_ref()?;
                 Some(format!(
@@ -267,7 +277,12 @@ impl Stack {
     /// What the layers above `rank` hide in a store keyed by `keys`, given the
     /// `(rank, source)` of the layers that hold the SAME store (`own`; empty
     /// for a store whose own keys never hide, like the text postings).
-    pub(crate) fn hidden_above(&self, rank: usize, keys: StoreKeys<'_>, own: &[(usize, String)]) -> Hides {
+    pub(crate) fn hidden_above(
+        &self,
+        rank: usize,
+        keys: StoreKeys<'_>,
+        own: &[(usize, String)],
+    ) -> Hides {
         let mut all = Hides::default();
         for (r, src) in own.iter().filter(|(r, _)| *r > rank) {
             let compose = self
@@ -284,7 +299,10 @@ impl Stack {
             if let Some(tiles) = &layer.tiles {
                 // The hiding layer's tiles always carry a tile id; the hidden
                 // store may not, in which case it is hidden by pair.
-                let by = StoreKeys { tile: keys.tile.and(TILE_KEYS.tile), ..TILE_KEYS };
+                let by = StoreKeys {
+                    tile: keys.tile.and(TILE_KEYS.tile),
+                    ..TILE_KEYS
+                };
                 let h = hides(&layer.compose, tiles, by);
                 all.pairs.extend(h.pairs);
                 all.tiles.extend(h.tiles);
@@ -292,7 +310,10 @@ impl Stack {
         }
         if keys.tile.is_some()
             && self.uses_hidden_tiles()
-            && self.layers.iter().any(|l| l.rank > rank && l.compose.contributes())
+            && self
+                .layers
+                .iter()
+                .any(|l| l.rank > rank && l.compose.contributes())
         {
             all.tiles.push(format!(
                 "SELECT resource_id AS _rm_r, tile_id AS _rm_t FROM {HIDDEN_TILES} \
@@ -350,7 +371,10 @@ impl Stack {
                 if conds.is_empty() {
                     format!("SELECT * FROM {src} base")
                 } else {
-                    format!("SELECT base.* FROM {src} base{joins} WHERE {}", conds.join(" AND "))
+                    format!(
+                        "SELECT base.* FROM {src} base{joins} WHERE {}",
+                        conds.join(" AND ")
+                    )
                 }
             })
             .collect::<Vec<_>>()
@@ -389,7 +413,10 @@ impl Stack {
                 } else {
                     // `*` must not pick up the join's key columns.
                     let cols = if cols == "*" { "base.*" } else { cols };
-                    format!("SELECT {cols} FROM {src} base{joins} WHERE {}", conds.join(" AND "))
+                    format!(
+                        "SELECT {cols} FROM {src} base{joins} WHERE {}",
+                        conds.join(" AND ")
+                    )
                 }
             })
             .collect::<Vec<_>>()
@@ -498,8 +525,14 @@ mod tests {
         assert!(stack.any_contributing());
         assert!(!stack.uses_hidden_tiles());
         let tiles = stack.tiles_select();
-        assert!(tiles.contains("SELECT resource_id AS _rm_r, tileid AS _rm_t FROM t1"), "{tiles}");
-        assert!(tiles.contains("FROM t1 WHERE nodegroup_id IN ('one')"), "{tiles}");
+        assert!(
+            tiles.contains("SELECT resource_id AS _rm_r, tileid AS _rm_t FROM t1"),
+            "{tiles}"
+        );
+        assert!(
+            tiles.contains("FROM t1 WHERE nodegroup_id IN ('one')"),
+            "{tiles}"
+        );
         assert!(!tiles.contains("OVER ("), "no window: {tiles}");
         // The base under an edit layer above a contributing one is hidden by both.
         let stack = Stack::new(vec![
@@ -509,7 +542,10 @@ mod tests {
         ]);
         let base = stack.tiles_select();
         let base = base.split("UNION ALL BY NAME").next().unwrap();
-        assert!(base.contains("_rm_t FROM t1") && base.contains("_rm_ng FROM t2"), "{base}");
+        assert!(
+            base.contains("_rm_t FROM t1") && base.contains("_rm_ng FROM t2"),
+            "{base}"
+        );
     }
 
     #[test]
@@ -521,14 +557,31 @@ mod tests {
         assert!(stack.uses_hidden_tiles());
         let prep = stack.prepare_sql();
         assert_eq!(prep.len(), 3);
-        assert!(prep[0].contains("FROM t1 WHERE nodegroup_id IN ('kid')"), "{}", prep[0]);
-        assert!(prep[1].contains("FROM t0 b JOIN _rm_nested_keys"), "{}", prep[1]);
-        assert!(!prep[1].contains("FROM t1 b"), "the top layer hides nothing of itself");
+        assert!(
+            prep[0].contains("FROM t1 WHERE nodegroup_id IN ('kid')"),
+            "{}",
+            prep[0]
+        );
+        assert!(
+            prep[1].contains("FROM t0 b JOIN _rm_nested_keys"),
+            "{}",
+            prep[1]
+        );
+        assert!(
+            !prep[1].contains("FROM t1 b"),
+            "the top layer hides nothing of itself"
+        );
         assert!(stack.tiles_select().contains(HIDDEN_TILES));
         // A store with no tile id falls back to the pair.
-        let keys = StoreKeys { tile: None, ..MELT_KEYS };
+        let keys = StoreKeys {
+            tile: None,
+            ..MELT_KEYS
+        };
         let h = stack.hidden_above(0, keys, &[]);
         assert!(h.tiles.is_empty(), "{h:?}");
-        assert_eq!(h.pairs, ["SELECT resource_id AS _rm_r, nodegroup_id AS _rm_ng FROM t1"]);
+        assert_eq!(
+            h.pairs,
+            ["SELECT resource_id AS _rm_r, nodegroup_id AS _rm_ng FROM t1"]
+        );
     }
 }

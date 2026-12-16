@@ -54,12 +54,18 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use alizarin_core::graph::{StaticGraph, StaticNode};
-use alizarin_core::graph_mutator::{apply_mutations, generate_uuid_v5, AddNodeParams, AliasClash, Cardinality, GraphMutation, MutatorOptions, NodeOptions};
+use alizarin_core::graph_mutator::{
+    apply_mutations, generate_uuid_v5, AddNodeParams, AliasClash, Cardinality, GraphMutation,
+    MutatorOptions, NodeOptions,
+};
 use ros_madair_resolve::onto::{distinct_matches, readable};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::branch::{alias_or_id, classes_of, short, short_type, shorts, Ontology, Targets, NOT_WRITTEN, PROPERTIES_NAMED};
+use crate::branch::{
+    alias_or_id, classes_of, short, short_type, shorts, Ontology, Targets, NOT_WRITTEN,
+    PROPERTIES_NAMED,
+};
 use crate::memory::{Extend, SchemaChange};
 use crate::session::Session;
 
@@ -154,28 +160,59 @@ pub fn alias_from(name: &str) -> String {
 /// has it, else the one term a short form (`E41`, `E41 Appellation`,
 /// `crm:E41_Appellation`) names among the ontology's, matched as
 /// `crate::fields` matches one.
-fn settle<'a>(given: &str, known: impl IntoIterator<Item = &'a str>, what: &str, plural: &str) -> Result<String, String> {
+fn settle<'a>(
+    given: &str,
+    known: impl IntoIterator<Item = &'a str>,
+    what: &str,
+    plural: &str,
+) -> Result<String, String> {
     let given = given.trim();
     if given.is_empty() {
-        return Err(format!("\"{what}\" is required: the ontology {what} of the new field"));
+        return Err(format!(
+            "\"{what}\" is required: the ontology {what} of the new field"
+        ));
     }
     let found = distinct_matches(given, known);
     match found[..] {
         [one] => Ok(one.to_string()),
         [] => Err(format!("the ontology has no {what} '{given}'")),
-        _ => Err(format!("'{given}' names {} different {plural} of the ontology ({}): give the full IRI", found.len(), found.join(", "))),
+        _ => Err(format!(
+            "'{given}' names {} different {plural} of the ontology ({}): give the full IRI",
+            found.len(),
+            found.join(", ")
+        )),
     }
 }
 
 /// `alias (E53 Place)`, for an answer or a refusal.
 fn node_said(node: &StaticNode) -> String {
     let classes: Vec<String> = classes_of(node).iter().map(|c| readable(c)).collect();
-    format!("{} ({})", alias_or_id(node), if classes.is_empty() { "no class".to_string() } else { classes.join(", ") })
+    format!(
+        "{} ({})",
+        alias_or_id(node),
+        if classes.is_empty() {
+            "no class".to_string()
+        } else {
+            classes.join(", ")
+        }
+    )
 }
 
 fn nodes_said(nodes: &[&StaticNode]) -> String {
-    let shown: Vec<String> = nodes.iter().take(NODES_NAMED).map(|n| node_said(n)).collect();
-    format!("{}{}", shown.join(", "), if nodes.len() > shown.len() { format!(" and {} more", nodes.len() - shown.len()) } else { String::new() })
+    let shown: Vec<String> = nodes
+        .iter()
+        .take(NODES_NAMED)
+        .map(|n| node_said(n))
+        .collect();
+    format!(
+        "{}{}",
+        shown.join(", "),
+        if nodes.len() > shown.len() {
+            format!(" and {} more", nodes.len() - shown.len())
+        } else {
+            String::new()
+        }
+    )
 }
 
 /// "Valid from A to B: …", in the words of a field (`Ontology::valid_said`
@@ -183,7 +220,11 @@ fn nodes_said(nodes: &[&StaticNode]) -> String {
 fn valid_said(ontology: &Ontology, domain: &[String], range: &[String]) -> String {
     let valid = ontology.valid_between(domain, range);
     if valid.is_empty() {
-        return format!("The ontology has no property that runs from {} to {}", shorts(domain), shorts(range));
+        return format!(
+            "The ontology has no property that runs from {} to {}",
+            shorts(domain),
+            shorts(range)
+        );
     }
     let shown = &valid[..valid.len().min(PROPERTIES_NAMED)];
     format!(
@@ -191,7 +232,11 @@ fn valid_said(ontology: &Ontology, domain: &[String], range: &[String]) -> Strin
         shorts(domain),
         shorts(range),
         shown.join(", "),
-        if shown.len() < valid.len() { format!(" and {} more", valid.len() - shown.len()) } else { String::new() }
+        if shown.len() < valid.len() {
+            format!(" and {} more", valid.len() - shown.len())
+        } else {
+            String::new()
+        }
     )
 }
 
@@ -207,7 +252,9 @@ fn withheld(graph: &StaticGraph, node: &StaticNode, excluded: &HashSet<String>) 
         if steps > graph.nodegroups_slice().len() {
             break;
         }
-        group = graph.get_nodegroup_by_id(&g).and_then(|n| n.parentnodegroup_id.clone());
+        group = graph
+            .get_nodegroup_by_id(&g)
+            .and_then(|n| n.parentnodegroup_id.clone());
     }
     false
 }
@@ -216,7 +263,13 @@ fn withheld(graph: &StaticGraph, node: &StaticNode, excluded: &HashSet<String>) 
 /// `property`: the root and the field groups (`semantic` nodes) that have a
 /// class, are not withheld by the tier (`excluded`), and for which the
 /// ontology allows the edge. The root first, then in the graph's node order.
-pub fn valid_parents<'a>(ontology: &Ontology, graph: &'a StaticGraph, excluded: &HashSet<String>, property: &str, class: &str) -> Vec<&'a StaticNode> {
+pub fn valid_parents<'a>(
+    ontology: &Ontology,
+    graph: &'a StaticGraph,
+    excluded: &HashSet<String>,
+    property: &str,
+    class: &str,
+) -> Vec<&'a StaticNode> {
     let root = graph.get_root();
     let range = [class.to_string()];
     let ok = |n: &StaticNode| {
@@ -227,22 +280,38 @@ pub fn valid_parents<'a>(ontology: &Ontology, graph: &'a StaticGraph, excluded: 
     if ok(root) {
         out.push(root);
     }
-    out.extend(
-        graph
-            .nodes_slice()
-            .iter()
-            .filter(|n| n.nodeid != root.nodeid && n.datatype == "semantic" && !withheld(graph, n, excluded) && ok(n)),
-    );
+    out.extend(graph.nodes_slice().iter().filter(|n| {
+        n.nodeid != root.nodeid
+            && n.datatype == "semantic"
+            && !withheld(graph, n, excluded)
+            && ok(n)
+    }));
     out
 }
 
 /// "In NPC, P1 to E41 Appellation is valid under: …", for a refusal.
-fn valid_under_said(ontology: &Ontology, graph: &StaticGraph, model: &str, excluded: &HashSet<String>, property: &str, class: &str) -> String {
+fn valid_under_said(
+    ontology: &Ontology,
+    graph: &StaticGraph,
+    model: &str,
+    excluded: &HashSet<String>,
+    property: &str,
+    class: &str,
+) -> String {
     let valid = valid_parents(ontology, graph, excluded, property, class);
     if valid.is_empty() {
-        format!("In {model}, {} to {} is valid under: no node", short(property), short(class))
+        format!(
+            "In {model}, {} to {} is valid under: no node",
+            short(property),
+            short(class)
+        )
     } else {
-        format!("In {model}, {} to {} is valid under: {}", short(property), short(class), nodes_said(&valid))
+        format!(
+            "In {model}, {} to {} is valid under: {}",
+            short(property),
+            short(class),
+            nodes_said(&valid)
+        )
     }
 }
 
@@ -292,11 +361,25 @@ pub fn node_id_for(graph_id: &str, alias: &str) -> String {
 /// Decide one extension of `host`: the one statement of what is refused, for
 /// the tool and for replay. `exact`: replay, where a node of this alias that
 /// IS this extension (a handed graph that already carries it) is accepted.
-pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &str, def: &Definition, exact: bool) -> Result<Planned, String> {
+pub fn plan(
+    ontology: &Ontology,
+    targets: &Targets,
+    host: &StaticGraph,
+    model: &str,
+    def: &Definition,
+    exact: bool,
+) -> Result<Planned, String> {
     let alias = &def.alias;
     let root = host.get_root();
-    let Some(parent) = (if def.at_node == root.nodeid { Some(root) } else { host.nodes_slice().iter().find(|n| n.nodeid == def.at_node) }) else {
-        return Err(format!("model {model} has no node {} to add '{alias}' under", def.at_node));
+    let Some(parent) = (if def.at_node == root.nodeid {
+        Some(root)
+    } else {
+        host.nodes_slice().iter().find(|n| n.nodeid == def.at_node)
+    }) else {
+        return Err(format!(
+            "model {model} has no node {} to add '{alias}' under",
+            def.at_node
+        ));
     };
     let is_root = parent.nodeid == root.nodeid;
     let at_said = alias_or_id(parent).to_string();
@@ -306,16 +389,31 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
     let node_id = node_id_for(&host.graphid, alias);
     // What a field group of the node's own would be, by alizarin's rule.
     let own_group = def.many || parent.is_root();
-    let group_id = if own_group { Some(node_id.clone()) } else { parent.nodegroup_id.clone() };
-    if let Some(have) = host.nodes_slice().iter().find(|n| n.alias.as_deref() == Some(alias.as_str())) {
-        let into: Vec<(&str, Option<&str>)> =
-            host.edges_slice().iter().filter(|e| e.rangenode_id == have.nodeid).map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref())).collect();
+    let group_id = if own_group {
+        Some(node_id.clone())
+    } else {
+        parent.nodegroup_id.clone()
+    };
+    if let Some(have) = host
+        .nodes_slice()
+        .iter()
+        .find(|n| n.alias.as_deref() == Some(alias.as_str()))
+    {
+        let into: Vec<(&str, Option<&str>)> = host
+            .edges_slice()
+            .iter()
+            .filter(|e| e.rangenode_id == have.nodeid)
+            .map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref()))
+            .collect();
         let same = have.nodeid == node_id
             && have.datatype == def.datatype
             && classes_of(have) == [def.class.clone()]
             && have.nodegroup_id == group_id
             && into == [(parent.nodeid.as_str(), Some(def.property.as_str()))]
-            && (!own_group || host.get_nodegroup_by_id(&node_id).is_some_and(|g| g.cardinality.as_deref() == Some(if def.many { "n" } else { "1" })));
+            && (!own_group
+                || host.get_nodegroup_by_id(&node_id).is_some_and(|g| {
+                    g.cardinality.as_deref() == Some(if def.many { "n" } else { "1" })
+                }));
         if exact && same {
             return Ok(Planned::Present(node_id, group_id.unwrap_or_default()));
         }
@@ -324,7 +422,9 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
             if same { ", and it is this same field (set it with `remember`)" } else { "" }
         ));
     }
-    if host.nodes_slice().iter().any(|n| n.nodeid == node_id) || host.get_nodegroup_by_id(&node_id).is_some() {
+    if host.nodes_slice().iter().any(|n| n.nodeid == node_id)
+        || host.get_nodegroup_by_id(&node_id).is_some()
+    {
         return Err(format!("model {model} already has a node or field group with the id a field '{alias}' is given ({node_id}), under another name"));
     }
     let parent_classes = classes_of(parent);
@@ -335,8 +435,19 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
             "'{at_said}' of model {model} has no ontology class, so no property from it to '{alias}' can be checked against the ontology, and nothing unchecked is added"
         ));
     }
-    if let Err(why) = ontology.check(&parent_classes, &def.property, std::slice::from_ref(&def.class)).or_else(|why| if checked { Err(why) } else { Ok(()) }) {
-        let declared = if ontology.declared(&def.property).is_some() { format!("{}; here", ontology.declared_said(&def.property)) } else { "Here".to_string() };
+    if let Err(why) = ontology
+        .check(
+            &parent_classes,
+            &def.property,
+            std::slice::from_ref(&def.class),
+        )
+        .or_else(|why| if checked { Err(why) } else { Ok(()) })
+    {
+        let declared = if ontology.declared(&def.property).is_some() {
+            format!("{}; here", ontology.declared_said(&def.property))
+        } else {
+            "Here".to_string()
+        };
         return Err(format!(
             "{why}. {declared} it would run from '{at_said}' of {model} ({}) to the new field '{alias}' ({}). {}",
             shorts(&parent_classes),
@@ -354,7 +465,9 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         }
     };
     let config = match def.datatype.as_str() {
-        "resource-instance" | "resource-instance-list" => Some(json!({"graphs": def.to.iter().map(|g| json!({"graphid": g})).collect::<Vec<_>>()})),
+        "resource-instance" | "resource-instance-list" => Some(
+            json!({"graphs": def.to.iter().map(|g| json!({"graphid": g})).collect::<Vec<_>>()}),
+        ),
         _ => None,
     };
     let before = host.nodes_slice().len();
@@ -362,13 +475,20 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         parent_alias,
         alias: alias.clone(),
         name: def.name.clone(),
-        cardinality: if def.many { Cardinality::N } else { Cardinality::One },
+        cardinality: if def.many {
+            Cardinality::N
+        } else {
+            Cardinality::One
+        },
         datatype: def.datatype.clone(),
         ontology_class: Some(vec![def.class.clone()]),
         parent_property: def.property.clone(),
         description: None,
         config,
-        options: NodeOptions { hascustomalias: Some(true), ..Default::default() },
+        options: NodeOptions {
+            hascustomalias: Some(true),
+            ..Default::default()
+        },
     });
     let (target_graphs, target_concepts) = targets.given();
     let options = MutatorOptions {
@@ -382,11 +502,15 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         target_concepts,
         ..Default::default()
     };
-    let mut extended = apply_mutations(host, vec![mutation], options).map_err(|e| format!("alizarin refused to add '{alias}' to {model}: {e}"))?;
+    let mut extended = apply_mutations(host, vec![mutation], options)
+        .map_err(|e| format!("alizarin refused to add '{alias}' to {model}: {e}"))?;
     extended.build_indices();
     let added = &extended.nodes_slice()[before..];
     let [made] = added else {
-        return Err(format!("alizarin added {} nodes for the one field '{alias}': not added", added.len()));
+        return Err(format!(
+            "alizarin added {} nodes for the one field '{alias}': not added",
+            added.len()
+        ));
     };
     // The ids are a function of the graph id and the alias: checked, not assumed.
     if made.nodeid != node_id || made.nodegroup_id != group_id {
@@ -404,22 +528,53 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
 /// What differs between two definitions of one alias, in words; empty when
 /// they are the same field.
 fn differences(graph: &StaticGraph, mine: &Definition, theirs: &Extend) -> Vec<String> {
-    let said = |id: &str| graph.nodes_slice().iter().find(|n| n.nodeid == id).map(alias_or_id).unwrap_or(id).to_string();
+    let said = |id: &str| {
+        graph
+            .nodes_slice()
+            .iter()
+            .find(|n| n.nodeid == id)
+            .map(alias_or_id)
+            .unwrap_or(id)
+            .to_string()
+    };
     let mut out = Vec::new();
     if mine.at_node != theirs.at_node {
-        out.push(format!("under '{}' (here: '{}')", theirs.at_alias.clone().unwrap_or_else(|| said(&theirs.at_node)), said(&mine.at_node)));
+        out.push(format!(
+            "under '{}' (here: '{}')",
+            theirs
+                .at_alias
+                .clone()
+                .unwrap_or_else(|| said(&theirs.at_node)),
+            said(&mine.at_node)
+        ));
     }
     if mine.class != theirs.class {
-        out.push(format!("of class {} (here: {})", short(&theirs.class), short(&mine.class)));
+        out.push(format!(
+            "of class {} (here: {})",
+            short(&theirs.class),
+            short(&mine.class)
+        ));
     }
     if mine.property != theirs.property {
-        out.push(format!("by {} (here: {})", short(&theirs.property), short(&mine.property)));
+        out.push(format!(
+            "by {} (here: {})",
+            short(&theirs.property),
+            short(&mine.property)
+        ));
     }
     if mine.datatype != theirs.datatype {
-        out.push(format!("of type {} (here: {})", type_said(&theirs.datatype), type_said(&mine.datatype)));
+        out.push(format!(
+            "of type {} (here: {})",
+            type_said(&theirs.datatype),
+            type_said(&mine.datatype)
+        ));
     }
     if mine.many != theirs.many {
-        out.push(format!("holding {} (here: {})", if theirs.many { "several" } else { "one" }, if mine.many { "several" } else { "one" }));
+        out.push(format!(
+            "holding {} (here: {})",
+            if theirs.many { "several" } else { "one" },
+            if mine.many { "several" } else { "one" }
+        ));
     }
     out
 }
@@ -453,26 +608,48 @@ impl Session {
 
     /// One extension of the journal, the `n`th: the model it is into, and
     /// the extended graph (`None` when the model already carries the node).
-    pub(crate) fn replay_extension(&self, n: usize, x: &Extend) -> Result<(usize, Option<Box<StaticGraph>>), String> {
+    pub(crate) fn replay_extension(
+        &self,
+        n: usize,
+        x: &Extend,
+    ) -> Result<(usize, Option<Box<StaticGraph>>), String> {
         let said = format!(
             "the memory journal's extension {} (field '{}' added to model {}, {})",
             n,
             x.alias,
-            self.model_index(&x.graph_id).map(|m| self.models[m].name.clone()).unwrap_or_else(|| x.graph_id.clone()),
+            self.model_index(&x.graph_id)
+                .map(|m| self.models[m].name.clone())
+                .unwrap_or_else(|| x.graph_id.clone()),
             crate::memory::iso_utc(x.at)
         );
-        let fail = |why: String| format!("{said} cannot be replayed: {why}. The layer's facts under the added field cannot be read without it, so the memory is not attached");
+        let fail = |why: String| {
+            format!("{said} cannot be replayed: {why}. The layer's facts under the added field cannot be read without it, so the memory is not attached")
+        };
         let Some(checked) = &self.ontology else {
-            return Err(fail("this server was started without the ontology (--ontology)".into()));
+            return Err(fail(
+                "this server was started without the ontology (--ontology)".into(),
+            ));
         };
         let Some(m) = self.model_index(&x.graph_id) else {
-            return Err(fail(format!("this server was given no model graph {}", x.graph_id)));
+            return Err(fail(format!(
+                "this server was given no model graph {}",
+                x.graph_id
+            )));
         };
         if let Some(denied) = self.denied_model(m) {
             return Err(fail(denied));
         }
         let model = &self.models[m];
-        let (graph, node, group) = match plan(&checked.ontology, &Targets::as_made(), &model.graph, &model.name, &Definition::of(x), true).map_err(fail)? {
+        let (graph, node, group) = match plan(
+            &checked.ontology,
+            &Targets::as_made(),
+            &model.graph,
+            &model.name,
+            &Definition::of(x),
+            true,
+        )
+        .map_err(fail)?
+        {
             Planned::Present(node, group) => (None, node, group),
             Planned::Apply(graph, node, group) => (Some(graph), node, group),
         };
@@ -503,11 +680,27 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
         }
         let ontology: &Ontology = &checked.ontology;
         let because = crate::memory::reason("because", req.because.as_ref())?;
-        let readable_models = || -> Vec<&str> { s.models.iter().enumerate().filter(|(i, _)| s.denied_model(*i).is_none()).map(|(_, x)| x.name.as_str()).collect() };
-        let find_model = |said: &str| s.models.iter().position(|x| x.graph_id == said || x.slug.eq_ignore_ascii_case(said) || x.name.eq_ignore_ascii_case(said));
+        let readable_models = || -> Vec<&str> {
+            s.models
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.denied_model(*i).is_none())
+                .map(|(_, x)| x.name.as_str())
+                .collect()
+        };
+        let find_model = |said: &str| {
+            s.models.iter().position(|x| {
+                x.graph_id == said
+                    || x.slug.eq_ignore_ascii_case(said)
+                    || x.name.eq_ignore_ascii_case(said)
+            })
+        };
         let into = req.into.trim();
         let Some(m) = find_model(into) else {
-            return Err(refuse(format!("no model '{into}'. Models: {}", readable_models().join(", "))));
+            return Err(refuse(format!(
+                "no model '{into}'. Models: {}",
+                readable_models().join(", ")
+            )));
         };
         if let Some(denied) = s.denied_model(m) {
             return Err(format!("{denied}. {NOT_WRITTEN}"));
@@ -518,14 +711,23 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
         // The field itself: label, alias, type, link targets.
         let name = req.name.split_whitespace().collect::<Vec<_>>().join(" ");
         if name.is_empty() || name.chars().count() > NAME_CHARS {
-            return Err(refuse(format!("\"name\" is the field's label, 1 to {NAME_CHARS} characters (\"Nickname\")")));
+            return Err(refuse(format!(
+                "\"name\" is the field's label, 1 to {NAME_CHARS} characters (\"Nickname\")"
+            )));
         }
-        let alias = match req.alias.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        let alias = match req
+            .alias
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+        {
             Some(a) => a.to_string(),
             None => alias_from(&name),
         };
         let well_formed = alias.chars().next().is_some_and(char::is_alphabetic)
-            && alias.chars().all(|c| c == '_' || (c.is_alphanumeric() && !c.is_uppercase()))
+            && alias
+                .chars()
+                .all(|c| c == '_' || (c.is_alphanumeric() && !c.is_uppercase()))
             && alias.chars().count() <= ALIAS_CHARS;
         if !well_formed {
             return Err(refuse(format!(
@@ -537,18 +739,34 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
         let wanted: Vec<String> = match &req.to {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::String(t)) => vec![t.clone()],
-            Some(Value::Array(list)) if list.iter().all(Value::is_string) => list.iter().filter_map(Value::as_str).map(String::from).collect(),
-            Some(other) => return Err(refuse(format!("\"to\" is a model's name, or a list of them; got {other}"))),
+            Some(Value::Array(list)) if list.iter().all(Value::is_string) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect(),
+            Some(other) => {
+                return Err(refuse(format!(
+                    "\"to\" is a model's name, or a list of them; got {other}"
+                )))
+            }
         };
         let mut to: Vec<String> = Vec::new();
         if datatype == "resource-instance" {
             if wanted.is_empty() {
-                return Err(refuse(format!("a link needs \"to\": the model (or models) its records are of. Models: {}", readable_models().join(", "))));
+                return Err(refuse(format!(
+                    "a link needs \"to\": the model (or models) its records are of. Models: {}",
+                    readable_models().join(", ")
+                )));
             }
             for t in &wanted {
                 // A withheld model is worded as one that is not there.
-                let Some(target) = find_model(t.trim()).filter(|i| s.denied_model(*i).is_none()) else {
-                    return Err(refuse(format!("\"to\": no model '{}'. Models: {}", t.trim(), readable_models().join(", "))));
+                let Some(target) = find_model(t.trim()).filter(|i| s.denied_model(*i).is_none())
+                else {
+                    return Err(refuse(format!(
+                        "\"to\": no model '{}'. Models: {}",
+                        t.trim(),
+                        readable_models().join(", ")
+                    )));
                 };
                 let id = s.models[target].graph_id.clone();
                 if !to.contains(&id) {
@@ -556,25 +774,51 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
                 }
             }
         } else if !wanted.is_empty() {
-            return Err(refuse(format!("\"to\" names what a link points at, and \"type\" is '{}'", req.kind.trim())));
+            return Err(refuse(format!(
+                "\"to\" names what a link points at, and \"type\" is '{}'",
+                req.kind.trim()
+            )));
         }
 
         // Class and property, in full.
-        let class = settle(&req.class, ontology.class_names(), "class", "classes").map_err(&refuse)?;
-        let property = settle(&req.property, ontology.property_names(), "property", "properties").map_err(&refuse)?;
+        let class =
+            settle(&req.class, ontology.class_names(), "class", "classes").map_err(&refuse)?;
+        let property = settle(
+            &req.property,
+            ontology.property_names(),
+            "property",
+            "properties",
+        )
+        .map_err(&refuse)?;
 
         // A link's class is what its records are: checked here, where the models have names.
         let targets: Vec<&str> = to.iter().map(String::as_str).collect();
-        if let Some(why) = crate::branch::link_class_refusal_of(ontology, s, &alias, std::slice::from_ref(&class), &targets) {
+        if let Some(why) = crate::branch::link_class_refusal_of(
+            ontology,
+            s,
+            &alias,
+            std::slice::from_ref(&class),
+            &targets,
+        ) {
             return Err(refuse(why));
         }
 
         // Where it goes.
         let root = model.graph.get_root();
-        let (parent, chosen): (&StaticNode, Option<String>) = match req.at.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        let (parent, chosen): (&StaticNode, Option<String>) = match req
+            .at
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+        {
             Some(a) if root.alias.as_deref() == Some(a) || root.nodeid == a => (root, None),
             Some(a) => {
-                let Some(node) = model.graph.nodes_slice().iter().find(|n| n.alias.as_deref() == Some(a) || n.nodeid == a) else {
+                let Some(node) = model
+                    .graph
+                    .nodes_slice()
+                    .iter()
+                    .find(|n| n.alias.as_deref() == Some(a) || n.nodeid == a)
+                else {
                     return Err(refuse(format!(
                         "model {} has no node '{a}'. Add the field to the model itself (\"at\": \"{}\") or under a field group, by its alias as `browse` lists it. {}",
                         model.name,
@@ -583,7 +827,11 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
                     )));
                 };
                 // A node of a field group the tier withholds: as any tool says it.
-                if let Some(ng) = node.nodegroup_id.as_deref().filter(|ng| excluded.contains(*ng)) {
+                if let Some(ng) = node
+                    .nodegroup_id
+                    .as_deref()
+                    .filter(|ng| excluded.contains(*ng))
+                {
                     return Err(format!("denied: '{a}' is out of scope for this tier (nodegroup '{ng}' was excluded at emit). {NOT_WRITTEN}"));
                 }
                 if withheld(&model.graph, node, excluded) {
@@ -619,22 +867,64 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
                 }
             }
         };
-        let def = Definition { at_node: parent.nodeid.clone(), alias: alias.clone(), name: name.clone(), class: class.clone(), property: property.clone(), datatype: datatype.to_string(), many: req.many, to: to.clone() };
-        let planned = plan(ontology, &Targets::of(s), &model.graph, &model.name, &def, false).map_err(|why| {
+        let def = Definition {
+            at_node: parent.nodeid.clone(),
+            alias: alias.clone(),
+            name: name.clone(),
+            class: class.clone(),
+            property: property.clone(),
+            datatype: datatype.to_string(),
+            many: req.many,
+            to: to.clone(),
+        };
+        let planned = plan(
+            ontology,
+            &Targets::of(s),
+            &model.graph,
+            &model.name,
+            &def,
+            false,
+        )
+        .map_err(|why| {
             // A refusal of the edge also says where in this model it WOULD be valid.
-            if model.graph.nodes_slice().iter().any(|n| n.alias.as_deref() == Some(alias.as_str())) || ontology.check(&classes_of(parent), &property, std::slice::from_ref(&class)).is_ok() {
+            if model
+                .graph
+                .nodes_slice()
+                .iter()
+                .any(|n| n.alias.as_deref() == Some(alias.as_str()))
+                || ontology
+                    .check(&classes_of(parent), &property, std::slice::from_ref(&class))
+                    .is_ok()
+            {
                 refuse(why)
             } else {
-                refuse(format!("{why}. {}", valid_under_said(ontology, &model.graph, &model.name, excluded, &property, &class)))
+                refuse(format!(
+                    "{why}. {}",
+                    valid_under_said(
+                        ontology,
+                        &model.graph,
+                        &model.name,
+                        excluded,
+                        &property,
+                        &class
+                    )
+                ))
             }
         })?;
         let Planned::Apply(graph, node_id, nodegroup_id) = planned else {
-            return Err(refuse(format!("model {} already has a node '{alias}'", model.name)));
+            return Err(refuse(format!(
+                "model {} already has a node '{alias}'",
+                model.name
+            )));
         };
 
         // What the layers below say they added to this model under this alias.
         let mut also: Vec<String> = Vec::new();
-        for lx in s.layer_extensions().iter().filter(|lx| lx.extend.graph_id == model.graph_id && lx.extend.alias == alias) {
+        for lx in s
+            .layer_extensions()
+            .iter()
+            .filter(|lx| lx.extend.graph_id == model.graph_id && lx.extend.alias == alias)
+        {
             let label = s.layer_label(lx.layer).to_string();
             let differs = differences(&model.graph, &def, &lx.extend);
             if !differs.is_empty() {
@@ -675,7 +965,11 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             },
         });
         if !to.is_empty() {
-            said["to"] = json!(to.iter().filter_map(|g| s.model_index(g)).map(|i| s.models[i].name.clone()).collect::<Vec<_>>());
+            said["to"] = json!(to
+                .iter()
+                .filter_map(|g| s.model_index(g))
+                .map(|i| s.models[i].name.clone())
+                .collect::<Vec<_>>());
         }
         if let Some(c) = chosen {
             said["chosen"] = json!(c);
@@ -685,10 +979,15 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
         }
         if !also.is_empty() {
             said["same_field_as"] = json!(also);
-            said["matches"] = json!(format!("the same field as layer {} added: its values and yours read as one field", also.join(", ")));
+            said["matches"] = json!(format!(
+                "the same field as layer {} added: its values and yours read as one field",
+                also.join(", ")
+            ));
         }
         if req.dry_run {
-            return Ok(json!({"would_extend": said, "dry_run": "nothing was written", "source": s.source(false)}));
+            return Ok(
+                json!({"would_extend": said, "dry_run": "nothing was written", "source": s.source(false)}),
+            );
         }
         let line = Extend {
             graph_id: model.graph_id.clone(),
@@ -700,7 +999,9 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             property,
             datatype: datatype.to_string(),
             many: req.many,
-            models_as_made: s.models_as_made(std::iter::once(model.graph_id.as_str()).chain(to.iter().map(String::as_str))),
+            models_as_made: s.models_as_made(
+                std::iter::once(model.graph_id.as_str()).chain(to.iter().map(String::as_str)),
+            ),
             to,
             node_id,
             nodegroup_id,
@@ -714,14 +1015,15 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
     // model goes in first and comes out again if the write fails.
     let old = s.replace_model(m, *graph);
     s.models_changed();
-    let (cost, reload_ms) = match s.write_memory_changing(Vec::new(), &[], Some(SchemaChange::Extend(line))) {
-        Ok(done) => done,
-        Err(e) => {
-            s.models[m] = old;
-            s.models_changed();
-            return Err(e);
-        }
-    };
+    let (cost, reload_ms) =
+        match s.write_memory_changing(Vec::new(), &[], Some(SchemaChange::Extend(line))) {
+            Ok(done) => done,
+            Err(e) => {
+                s.models[m] = old;
+                s.models_changed();
+                return Err(e);
+            }
+        };
     let mem = s.memory.as_ref().unwrap();
     let round = |x: f64| (x * 10.0).round() / 10.0;
     Ok(json!({

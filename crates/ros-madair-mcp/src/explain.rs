@@ -7,7 +7,9 @@
 //! - [`relate`]: candidates offered for a choice where one is a broader term of
 //!   another say so, since choosing the broader one includes the narrower.
 
-use ros_madair_resolve::{decide_ranked, ranked, score, Candidate, Guess, Index, IndexVectors, Params, Scores, Status};
+use ros_madair_resolve::{
+    decide_ranked, ranked, score, Candidate, Guess, Index, IndexVectors, Params, Scores, Status,
+};
 use serde_json::{json, Map, Value};
 
 use crate::semantic::SemanticState;
@@ -62,7 +64,15 @@ pub fn alternatives(
             guess = guess.under(h.clone());
         }
         let outcome = match semantic {
-            Some(s) => s.resolve_alone(index, vectors, &guess, params, in_scope, adjust, CANDIDATE_CAP),
+            Some(s) => s.resolve_alone(
+                index,
+                vectors,
+                &guess,
+                params,
+                in_scope,
+                adjust,
+                CANDIDATE_CAP,
+            ),
             None => {
                 let mut scores = score(index, &guess, params);
                 adjust(&mut scores);
@@ -85,10 +95,20 @@ pub fn alternatives(
                 o.insert("guess".into(), json!(name));
                 o.insert(
                     "ambiguous".into(),
-                    Value::Array(outcome.candidates.iter().take(AMBIGUOUS_SHOWN).map(|c| brief(c.item)).collect()),
+                    Value::Array(
+                        outcome
+                            .candidates
+                            .iter()
+                            .take(AMBIGUOUS_SHOWN)
+                            .map(|c| brief(c.item))
+                            .collect(),
+                    ),
                 );
                 if outcome.candidates.len() > AMBIGUOUS_SHOWN {
-                    o.insert("more".into(), json!(outcome.candidates.len() - AMBIGUOUS_SHOWN));
+                    o.insert(
+                        "more".into(),
+                        json!(outcome.candidates.len() - AMBIGUOUS_SHOWN),
+                    );
                 }
                 other.push(Value::Object(o));
             }
@@ -111,14 +131,27 @@ pub fn alternatives(
 /// term of another (`contains`: the narrower candidates' ids) and each that is
 /// a narrower term of another (`within`), and say what that means.
 pub fn relate(scope: &Scope, report: &mut SlotReport) {
-    let at: Vec<Option<usize>> = report.candidates.iter().map(|c| scope.index.position(&c.id)).collect();
+    let at: Vec<Option<usize>> = report
+        .candidates
+        .iter()
+        .map(|c| scope.index.position(&c.id))
+        .collect();
     let n = at.len();
     let mut contains: Vec<Vec<String>> = vec![Vec::new(); n];
     let mut within: Vec<Vec<String>> = vec![Vec::new(); n];
     for a in 0..n {
         for b in 0..n {
-            let (Some(ia), Some(ib)) = (at[a], at[b]) else { continue };
-            if a != b && ia != ib && scope.index.ancestors(ib).iter().any(|x| x.item as usize == ia) {
+            let (Some(ia), Some(ib)) = (at[a], at[b]) else {
+                continue;
+            };
+            if a != b
+                && ia != ib
+                && scope
+                    .index
+                    .ancestors(ib)
+                    .iter()
+                    .any(|x| x.item as usize == ia)
+            {
                 contains[a].push(report.candidates[b].id.clone());
                 within[b].push(report.candidates[a].id.clone());
             }

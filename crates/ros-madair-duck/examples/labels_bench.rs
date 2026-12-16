@@ -56,7 +56,10 @@ fn main() {
                 [],
             )
             .unwrap();
-        println!("wrote {n} rows to {}", overlay.join("concept_labels.parquet").display());
+        println!(
+            "wrote {n} rows to {}",
+            overlay.join("concept_labels.parquet").display()
+        );
         return;
     }
     if args.is_empty() {
@@ -117,7 +120,11 @@ fn main() {
         .unwrap();
     for row in st
         .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })
         .unwrap()
     {
@@ -128,7 +135,10 @@ fn main() {
     let t = Instant::now();
     let duck = DuckReader::open_layers(&dirs).expect("open_layers");
     println!("open_layers     {:.1} ms ({} layer(s))", ms(t), dirs.len());
-    assert!(duck.has_concept_labels(), "no layer carries concept_labels.parquet");
+    assert!(
+        duck.has_concept_labels(),
+        "no layer carries concept_labels.parquet"
+    );
     let t = Instant::now();
     let collections = duck.collections().unwrap();
     println!("collections()   {:.1} ms -> {}", ms(t), collections.len());

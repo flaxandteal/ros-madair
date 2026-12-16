@@ -47,12 +47,19 @@ fn the_remote_judgement_refuses_an_altered_manifest() {
     // The attack that matters most remotely: drop the tier's exclusions.
     edit_manifest(&head, |m| m.tier = None);
     let (m, a) = bytes_of(&head);
-    let msg = err_of(judge_remote_head("h", &m, a.as_deref(), &TrustPolicy::default()));
+    let msg = err_of(judge_remote_head(
+        "h",
+        &m,
+        a.as_deref(),
+        &TrustPolicy::default(),
+    ));
     assert!(msg.contains("altered"), "{msg}");
 
     // …or point a listed artifact somewhere else.
     let (head, _) = signed_head("j-altered2", false);
-    edit_manifest(&head, |m| m.artifacts[0].path = "tiles_other.parquet".into());
+    edit_manifest(&head, |m| {
+        m.artifacts[0].path = "tiles_other.parquet".into()
+    });
     let (m, a) = bytes_of(&head);
     assert!(judge_remote_head("h", &m, a.as_deref(), &TrustPolicy::default()).is_err());
 }
@@ -63,7 +70,12 @@ fn the_remote_judgement_refuses_an_attestation_for_another_head() {
     let (other, _) = signed_head("j-swap-b", false); // a different, validly signed head
     let (m, _) = bytes_of(&head);
     let (_, other_att) = bytes_of(&other);
-    let msg = err_of(judge_remote_head("h", &m, other_att.as_deref(), &TrustPolicy::default()));
+    let msg = err_of(judge_remote_head(
+        "h",
+        &m,
+        other_att.as_deref(),
+        &TrustPolicy::default(),
+    ));
     assert!(msg.contains("different head"), "{msg}");
 }
 
@@ -74,11 +86,21 @@ fn the_remote_judgement_applies_the_policy_to_unsigned_and_unpinned_heads() {
     // attestations.json removed: Unsigned — the default opens it, strict refuses.
     let check = judge_remote_head("h", &m, None, &TrustPolicy::default()).unwrap();
     assert_eq!(check.trust, HeadTrust::Unsigned);
-    let msg = err_of(judge_remote_head("h", &m, None, &TrustPolicy::strict([signer])));
+    let msg = err_of(judge_remote_head(
+        "h",
+        &m,
+        None,
+        &TrustPolicy::strict([signer]),
+    ));
     assert!(msg.contains("unsigned"), "{msg}");
     // Signed, but not by the pinned key.
     let (_, other) = signed_head("j-policy-other", false);
-    let msg = err_of(judge_remote_head("h", &m, a.as_deref(), &TrustPolicy::strict([other])));
+    let msg = err_of(judge_remote_head(
+        "h",
+        &m,
+        a.as_deref(),
+        &TrustPolicy::strict([other]),
+    ));
     assert!(msg.contains("pinned"), "{msg}");
 }
 
@@ -90,7 +112,12 @@ fn the_remote_judgement_applies_the_exact_version_rule_and_needs_a_manifest() {
     let msg = err_of(judge_remote_head("h", &m, None, &TrustPolicy::default()));
     assert!(msg.contains("FORMAT_VERSION"), "{msg}");
     // Not a Manifest at all: refused whatever the policy allows locally.
-    let msg = err_of(judge_remote_head("h", b"{\"artifacts\":[]}", None, &TrustPolicy::permissive()));
+    let msg = err_of(judge_remote_head(
+        "h",
+        b"{\"artifacts\":[]}",
+        None,
+        &TrustPolicy::permissive(),
+    ));
     assert!(msg.contains("manifest"), "{msg}");
 }
 
@@ -101,7 +128,13 @@ fn the_remote_judgement_does_not_see_data_file_bytes() {
     let tiles = fs::read_dir(&head)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("tiles_"))
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("tiles_")
+        })
         .unwrap();
     let mut b = fs::read(&tiles).unwrap();
     b.extend_from_slice(b"tampered");
@@ -139,8 +172,14 @@ fn assert_records_verified_source(out: &Path, source: &Path, label: &str, signer
     assert_eq!(src.snapshot_id, manifest_of(source).snapshot_id);
     assert_eq!(src.signer_key_ids, vec![signer.key_id()]);
     assert_eq!(src.signers, vec![signer.multibase()]);
-    assert_eq!(src.manifest_file.as_deref(), Some("layer-0/source-manifest.json"));
-    assert_eq!(src.attestations_file.as_deref(), Some("layer-0/source-attestations.json"));
+    assert_eq!(
+        src.manifest_file.as_deref(),
+        Some("layer-0/source-manifest.json")
+    );
+    assert_eq!(
+        src.attestations_file.as_deref(),
+        Some("layer-0/source-attestations.json")
+    );
     // The evidence is the source's exact bytes, listed and hashed like the rest.
     assert_eq!(
         fs::read(out.join("layer-0/source-manifest.json")).unwrap(),
@@ -150,7 +189,11 @@ fn assert_records_verified_source(out: &Path, source: &Path, label: &str, signer
         fs::read(out.join("layer-0/source-attestations.json")).unwrap(),
         fs::read(source.join("attestations.json")).unwrap()
     );
-    let listed: Vec<&str> = m.layers[0].artifacts.iter().map(|a| a.path.as_str()).collect();
+    let listed: Vec<&str> = m.layers[0]
+        .artifacts
+        .iter()
+        .map(|a| a.path.as_str())
+        .collect();
     assert!(listed.contains(&"source-manifest.json"), "{listed:?}");
     assert!(listed.contains(&"source-attestations.json"), "{listed:?}");
     assert!(listed.contains(&"tiles_slice.parquet"), "{listed:?}");
@@ -192,9 +235,19 @@ fn a_cut_from_a_failing_local_source_is_refused_and_writes_nothing() {
     // Alter the signed manifest.
     edit_manifest(&head, |m| m.base_uri = "https://evil.example/".into());
     let out = scratch("cut-bad-slice");
-    let msg = err_of(export_offline_layers(&[LayerSpec::Local(head)], BBOX, 100, 0, &out));
+    let msg = err_of(export_offline_layers(
+        &[LayerSpec::Local(head)],
+        BBOX,
+        100,
+        0,
+        &out,
+    ));
     assert!(msg.contains("verification failed"), "{msg}");
-    assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "nothing was written");
+    assert_eq!(
+        fs::read_dir(&out).unwrap().count(),
+        0,
+        "nothing was written"
+    );
 }
 
 #[test]
@@ -207,7 +260,10 @@ fn an_unsigned_source_is_cut_by_default_recorded_as_unsigned_and_refused_under_s
     assert_eq!(src.trust, "unsigned");
     assert!(src.signers.is_empty() && src.signer_key_ids.is_empty());
     assert_eq!(src.snapshot_id, manifest_of(&head).snapshot_id);
-    assert_eq!(src.manifest_file.as_deref(), Some("layer-0/source-manifest.json"));
+    assert_eq!(
+        src.manifest_file.as_deref(),
+        Some("layer-0/source-manifest.json")
+    );
     assert_eq!(src.attestations_file, None);
     assert!(!out.join("layer-0/source-attestations.json").exists());
     assert_slice_files_hash(&out, &m);
@@ -248,8 +304,13 @@ fn a_re_export_clears_what_the_previous_one_left() {
     export_offline_layers(&[LayerSpec::Local(head)], BBOX, 100, 0, &out).unwrap();
     assert!(!out.join("layer-0/edges_stale.parquet").exists());
     let m = slice_manifest(&out);
-    let listed: HashSet<String> = m.layers[0].artifacts.iter().map(|a| a.path.clone()).collect();
-    let extra = ros_madair_format::verify::unlisted_data_files(&out.join("layer-0"), &listed).unwrap();
+    let listed: HashSet<String> = m.layers[0]
+        .artifacts
+        .iter()
+        .map(|a| a.path.clone())
+        .collect();
+    let extra =
+        ros_madair_format::verify::unlisted_data_files(&out.join("layer-0"), &listed).unwrap();
     assert!(extra.is_empty(), "{extra:?}");
 }
 
@@ -264,7 +325,13 @@ fn http_a_signed_remote_head_opens_reports_its_signer_and_reads_only_listed_file
         fs::read_dir(&head)
             .unwrap()
             .map(|e| e.unwrap().path())
-            .find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("tiles_"))
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("tiles_")
+            })
             .unwrap(),
         head.join("tiles_evil.parquet"),
     )
@@ -279,7 +346,11 @@ fn http_a_signed_remote_head_opens_reports_its_signer_and_reads_only_listed_file
     assert_eq!(trust[0].signers, vec![signer]);
     assert_eq!(trust[0].snapshot_id, manifest_of(&head).snapshot_id);
     assert_eq!(duck.entry_resource_ids().unwrap().len(), 3);
-    assert_eq!(duck.count_tiles().unwrap(), 6, "the unlisted file's rows are not read");
+    assert_eq!(
+        duck.count_tiles().unwrap(),
+        6,
+        "the unlisted file's rows are not read"
+    );
     assert_eq!(server.requests("/tiles_evil.parquet"), 0, "never requested");
     // Each of the two small files is fetched whole, once.
     assert_eq!(server.gets("/manifest.json"), 1);
@@ -288,10 +359,14 @@ fn http_a_signed_remote_head_opens_reports_its_signer_and_reads_only_listed_file
     DuckReader::open_http_with_policy(&server.url, &TrustPolicy::strict([signer]))
         .expect("the pinned signer's head opens");
     let (_, other) = signed_head("h-ok-other", false);
-    let msg = err_of(DuckReader::open_http_with_policy(&server.url, &TrustPolicy::strict([other])));
+    let msg = err_of(DuckReader::open_http_with_policy(
+        &server.url,
+        &TrustPolicy::strict([other]),
+    ));
     assert!(msg.contains("pinned"), "{msg}");
 
-    let layered = DuckReader::open_http_layers(&[server.url.as_str(), server.url.as_str()]).unwrap();
+    let layered =
+        DuckReader::open_http_layers(&[server.url.as_str(), server.url.as_str()]).unwrap();
     assert_eq!(layered.layer_trust().len(), 2);
     assert_eq!(layered.layer_trust()[1].signers, vec![signer]);
 }
@@ -306,7 +381,11 @@ fn http_a_remote_head_with_an_altered_manifest_is_refused() {
     assert!(msg.contains("altered"), "{msg}");
     let msg = err_of(DuckReader::open_http_layers(&[server.url.as_str()]));
     assert!(msg.contains("altered"), "{msg}");
-    assert_eq!(server.requests("/summary.parquet"), 0, "refused before any data file is read");
+    assert_eq!(
+        server.requests("/summary.parquet"),
+        0,
+        "refused before any data file is read"
+    );
 }
 
 #[test]
@@ -314,7 +393,11 @@ fn http_a_remote_head_with_an_altered_manifest_is_refused() {
 fn http_a_remote_head_with_a_mismatched_attestation_is_refused() {
     let (head, _) = signed_head("h-swap", true);
     let (other, _) = signed_head("h-swap-other", false);
-    fs::copy(other.join("attestations.json"), head.join("attestations.json")).unwrap();
+    fs::copy(
+        other.join("attestations.json"),
+        head.join("attestations.json"),
+    )
+    .unwrap();
     let server = Server::start(&head);
     let msg = err_of(DuckReader::open_http(&server.url));
     assert!(msg.contains("different head"), "{msg}");
@@ -327,10 +410,14 @@ fn http_a_remote_head_without_attestations_is_unsigned_by_default_and_refused_un
     let (head, signer) = signed_head("h-stripped", false);
     fs::remove_file(head.join("attestations.json")).unwrap();
     let server = Server::start(&head);
-    let duck = DuckReader::open_http(&server.url).expect("the default policy opens an unsigned head");
+    let duck =
+        DuckReader::open_http(&server.url).expect("the default policy opens an unsigned head");
     assert_eq!(duck.layer_trust()[0].trust, HeadTrust::Unsigned);
     assert!(duck.layer_trust()[0].signers.is_empty());
-    for policy in [TrustPolicy::strict([signer]), TrustPolicy::strict_any_signer()] {
+    for policy in [
+        TrustPolicy::strict([signer]),
+        TrustPolicy::strict_any_signer(),
+    ] {
         let msg = err_of(DuckReader::open_http_with_policy(&server.url, &policy));
         assert!(msg.contains("unsigned"), "{msg}");
         assert!(DuckReader::open_http_layers_with_policy(&[server.url.as_str()], &policy).is_err());
@@ -364,7 +451,10 @@ fn http_tier_exclusions_are_enforced_as_they_are_locally() {
             .unwrap()
             .resolve_ids(&keyholder_query(), &graph, &default_registry()),
     );
-    assert!(local.to_lowercase().contains("denied") && local.contains("out of scope"), "{local}");
+    assert!(
+        local.to_lowercase().contains("denied") && local.contains("out of scope"),
+        "{local}"
+    );
 
     let server = Server::start(&head);
     let single = DuckReader::open_http(&server.url).unwrap();
@@ -380,7 +470,13 @@ fn http_tier_exclusions_are_enforced_as_they_are_locally() {
         measures: vec![Measure::SelectIds],
         limit: None,
     };
-    assert_eq!(single.resolve_ids(&all, &graph, &default_registry()).unwrap().len(), 3);
+    assert_eq!(
+        single
+            .resolve_ids(&all, &graph, &default_registry())
+            .unwrap()
+            .len(),
+        3
+    );
 }
 
 #[test]
@@ -390,9 +486,19 @@ fn http_a_cut_from_a_failing_remote_source_is_refused() {
     edit_manifest(&head, |m| m.tier = None);
     let server = Server::start(&head);
     let out = scratch("h-cut-bad-slice");
-    let msg = err_of(export_offline_layers(&[LayerSpec::Http(server.url.clone())], BBOX, 100, 0, &out));
+    let msg = err_of(export_offline_layers(
+        &[LayerSpec::Http(server.url.clone())],
+        BBOX,
+        100,
+        0,
+        &out,
+    ));
     assert!(msg.contains("altered"), "{msg}");
-    assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "nothing was written");
+    assert_eq!(
+        fs::read_dir(&out).unwrap().count(),
+        0,
+        "nothing was written"
+    );
 
     // A good but unsigned source is refused under a strict policy.
     let unsigned = emit("h-cut-unsigned", false);
@@ -447,5 +553,8 @@ fn http_an_unreachable_host_is_an_error_not_an_unsigned_head() {
     let url = format!("http://127.0.0.1:{port}");
     let msg = err_of(DuckReader::open_http(&url));
     assert!(msg.contains("could not fetch"), "{msg}");
-    assert!(!msg.contains("no manifest.json"), "not misread as a 404: {msg}");
+    assert!(
+        !msg.contains("no manifest.json"),
+        "not misread as a 404: {msg}"
+    );
 }

@@ -322,7 +322,14 @@ impl Compiler {
             text,
             options_json,
             index,
-            [has_catalog, has_edges, has_concept_index, has_ordered, has_grid, spatial],
+            [
+                has_catalog,
+                has_edges,
+                has_concept_index,
+                has_ordered,
+                has_grid,
+                spatial,
+            ],
         )
         .map_err(|e| JsError::new(&e))
     }
@@ -398,7 +405,9 @@ fn entry_universe_of(layers_json: &str) -> Result<(Result<(), String>, bool), St
             Some(v) => Some(
                 v.as_u64()
                     .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-                    .ok_or_else(|| format!("layers JSON: layer {i}: `entryRows` must be a count"))?,
+                    .ok_or_else(|| {
+                        format!("layers JSON: layer {i}: `entryRows` must be a count")
+                    })?,
             ),
         };
         let manifest = match layer.get("manifest") {
@@ -421,8 +430,8 @@ fn entry_universe_of(layers_json: &str) -> Result<(Result<(), String>, bool), St
 /// the Parquet footers. `undefined` for an empty list (the count is then 0).
 #[wasm_bindgen(js_name = entryRowsSql)]
 pub fn entry_rows_sql(files_json: &str) -> Result<Option<String>, JsError> {
-    let files: Vec<String> = serde_json::from_str(files_json)
-        .map_err(|e| JsError::new(&format!("files JSON: {e}")))?;
+    let files: Vec<String> =
+        serde_json::from_str(files_json).map_err(|e| JsError::new(&format!("files JSON: {e}")))?;
     if files.is_empty() {
         return Ok(None);
     }
@@ -668,7 +677,9 @@ impl TextIndex {
                 row.get(name)
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
-                    .ok_or_else(|| format!("footer row: `{name}` is missing or not a string: {row}"))
+                    .ok_or_else(|| {
+                        format!("footer row: `{name}` is missing or not a string: {row}")
+                    })
             };
             decoded.push((col("file_name")?, col("key")?, col("value")?));
         }
@@ -777,7 +788,10 @@ impl FacetPlan {
 fn parse_languages(languages_json: &str) -> Result<Vec<String>, String> {
     let v: Vec<String> = serde_json::from_str(languages_json)
         .map_err(|e| format!("languages JSON (an array of language tags): {e}"))?;
-    Ok(v.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+    Ok(v.into_iter()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect())
 }
 
 /// The text of a translatable string in the first of `languages` it has, else
@@ -818,7 +832,9 @@ fn pick_translation(
 pub fn preferred_labels_sql(languages_json: &str) -> Result<String, JsError> {
     let languages = parse_languages(languages_json).map_err(|e| JsError::new(&e))?;
     let refs: Vec<&str> = languages.iter().map(String::as_str).collect();
-    Ok(ros_madair_compile::concept_labels::preferred_labels_select(&refs))
+    Ok(ros_madair_compile::concept_labels::preferred_labels_select(
+        &refs,
+    ))
 }
 
 impl Compiler {
@@ -835,7 +851,9 @@ impl Compiler {
             return Ok(plan);
         }
         let refs: Vec<&str> = self.languages.iter().map(String::as_str).collect();
-        Ok(FacetPlan { inner: plan.inner.with_label_languages(&refs) })
+        Ok(FacetPlan {
+            inner: plan.inner.with_label_languages(&refs),
+        })
     }
 
     /// The value behind [`Compiler::schema_labels`].
@@ -853,7 +871,9 @@ impl Compiler {
             let mut fields = serde_json::Map::new();
             let mut groups = serde_json::Map::new();
             for n in &g.nodes {
-                let Some(alias) = n.alias.as_deref().filter(|a| !a.is_empty()) else { continue };
+                let Some(alias) = n.alias.as_deref().filter(|a| !a.is_empty()) else {
+                    continue;
+                };
                 let widget = g
                     .cards_x_nodes_x_widgets
                     .iter()
@@ -873,7 +893,9 @@ impl Compiler {
                         .and_then(|c| named(&c.name.translations, "card"));
                     groups.insert(
                         n.nodeid.clone(),
-                        card.unwrap_or_else(|| json!({"name": n.name, "lang": null, "from": "node"})),
+                        card.unwrap_or_else(
+                            || json!({"name": n.name, "lang": null, "from": "node"}),
+                        ),
                     );
                 }
             }
@@ -933,7 +955,11 @@ impl Compiler {
     ) -> Result<Vec<ros_madair_compile::text_search::TextFieldGap>, String> {
         let query: Query =
             serde_json::from_str(query_json).map_err(|e| format!("query JSON: {e}"))?;
-        if !query.r#where.as_ref().is_some_and(ros_madair_query::uses_text) {
+        if !query
+            .r#where
+            .as_ref()
+            .is_some_and(ros_madair_query::uses_text)
+        {
             return Ok(Vec::new());
         }
         index.check()?;
@@ -957,7 +983,13 @@ impl Compiler {
         options_json: &str,
         index: &TextIndex,
         caps: Option<[bool; 6]>,
-    ) -> Result<(Option<String>, Vec<ros_madair_compile::text_search::TextFieldGap>), String> {
+    ) -> Result<
+        (
+            Option<String>,
+            Vec<ros_madair_compile::text_search::TextFieldGap>,
+        ),
+        String,
+    > {
         index.check()?;
         let opts: serde_json::Value = if options_json.trim().is_empty() {
             serde_json::json!({})
@@ -979,7 +1011,9 @@ impl Compiler {
         };
         let prefix = match opts.get("prefix") {
             None | Some(serde_json::Value::Null) => false,
-            Some(v) => v.as_bool().ok_or("options JSON: `prefix` must be a boolean")?,
+            Some(v) => v
+                .as_bool()
+                .ok_or("options JSON: `prefix` must be a boolean")?,
         };
         let limit = match opts.get("limit") {
             None | Some(serde_json::Value::Null) => 20,
@@ -991,12 +1025,16 @@ impl Compiler {
         let model = match opts.get("model") {
             None | Some(serde_json::Value::Null) => None,
             Some(v) => {
-                let id = v.as_str().ok_or("options JSON: `model` must be a graph id")?;
+                let id = v
+                    .as_str()
+                    .ok_or("options JSON: `model` must be a graph id")?;
                 Some(
                     self.graphs
                         .iter()
                         .find(|g| g.graphid == id)
-                        .ok_or_else(|| format!("model '{id}' is not among the supplied graph(s)"))?,
+                        .ok_or_else(|| {
+                            format!("model '{id}' is not among the supplied graph(s)")
+                        })?,
                 )
             }
         };
@@ -1096,7 +1134,9 @@ impl Compiler {
         let upper = match end {
             None | Some("lower") => false,
             Some("upper") => true,
-            Some(other) => return Err(format!("end must be \"lower\" or \"upper\", not '{other}'")),
+            Some(other) => {
+                return Err(format!("end must be \"lower\" or \"upper\", not '{other}'"))
+            }
         };
         ros_madair_compile::facet::quantize_ordered_bounds(graph, alias, &self.registry, raw)
             .map(|(lo, hi)| if upper { hi } else { lo }.to_string())
@@ -1306,32 +1346,35 @@ impl LayerStack {
         let arr = val
             .as_array()
             .ok_or("layers JSON: expected an array of layer objects")?;
-        let src = |layer: &serde_json::Value, key: &str, hive: bool| -> Result<Option<String>, String> {
-            let urls: Vec<String> = match layer.get(key) {
-                None | Some(serde_json::Value::Null) => Vec::new(),
-                Some(serde_json::Value::Array(a)) => a
-                    .iter()
-                    .map(|u| {
-                        u.as_str()
-                            .map(str::to_string)
-                            .ok_or_else(|| format!("layers JSON: `{key}` must hold strings"))
-                    })
-                    .collect::<Result<_, _>>()?,
-                Some(_) => return Err(format!("layers JSON: `{key}` must be an array")),
+        let src =
+            |layer: &serde_json::Value, key: &str, hive: bool| -> Result<Option<String>, String> {
+                let urls: Vec<String> = match layer.get(key) {
+                    None | Some(serde_json::Value::Null) => Vec::new(),
+                    Some(serde_json::Value::Array(a)) => a
+                        .iter()
+                        .map(|u| {
+                            u.as_str()
+                                .map(str::to_string)
+                                .ok_or_else(|| format!("layers JSON: `{key}` must hold strings"))
+                        })
+                        .collect::<Result<_, _>>()?,
+                    Some(_) => return Err(format!("layers JSON: `{key}` must be an array")),
+                };
+                if urls.is_empty() {
+                    return Ok(None);
+                }
+                let list = file_list(&urls);
+                Ok(Some(if hive {
+                    format!("read_parquet({list}, hive_partitioning=true, union_by_name=true)")
+                } else {
+                    format!("read_parquet({list}, union_by_name=true)")
+                }))
             };
-            if urls.is_empty() {
-                return Ok(None);
-            }
-            let list = file_list(&urls);
-            Ok(Some(if hive {
-                format!("read_parquet({list}, hive_partitioning=true, union_by_name=true)")
-            } else {
-                format!("read_parquet({list}, union_by_name=true)")
-            }))
-        };
         let mut layers = Vec::with_capacity(arr.len());
-        let mut stores: Vec<(&'static str, Vec<(usize, String)>)> =
-            STACK_STORES.iter().map(|(_, view)| (*view, Vec::new())).collect();
+        let mut stores: Vec<(&'static str, Vec<(usize, String)>)> = STACK_STORES
+            .iter()
+            .map(|(_, view)| (*view, Vec::new()))
+            .collect();
         for (rank, layer) in arr.iter().enumerate() {
             let hive = layer
                 .get("tilesHive")
@@ -1348,14 +1391,20 @@ impl LayerStack {
                 }
             }
         }
-        Ok(LayerStack { stack: Stack::new(layers), stores })
+        Ok(LayerStack {
+            stack: Stack::new(layers),
+            stores,
+        })
     }
 
     fn views(&self) -> Vec<String> {
         use ros_madair_compile::layering::{shadow_set_union, EDGE_KEYS, MELT_KEYS};
         let mut out = Vec::new();
         if self.stack.layers().iter().any(|l| l.tiles.is_some()) {
-            out.push(format!("CREATE VIEW tiles AS {}", self.stack.tiles_select()));
+            out.push(format!(
+                "CREATE VIEW tiles AS {}",
+                self.stack.tiles_select()
+            ));
         }
         for (view, layers) in &self.stores {
             if layers.is_empty() {
@@ -1399,8 +1448,10 @@ fn concept_labels_view(layers_json: &str) -> Result<Option<String>, String> {
             _ => return Err("layers JSON: a layer is a URL, an array of URLs, or null".into()),
         });
     }
-    Ok(ros_madair_compile::concept_labels::concept_labels_select(&layers)
-        .map(|select| format!("CREATE VIEW concept_labels AS {select}")))
+    Ok(
+        ros_madair_compile::concept_labels::concept_labels_select(&layers)
+            .map(|select| format!("CREATE VIEW concept_labels AS {select}")),
+    )
 }
 
 /// The grid cells a bounding box overlaps, as a comma-separated list the browser
@@ -1594,20 +1645,28 @@ mod tests {
                                "spine_table": "tiles_test_g", "resource_count": tiled}]})
         };
         let layers = |v: serde_json::Value| entry_universe_of(&v.to_string()).unwrap().0;
-        assert_eq!(layers(json!([{"manifest": head(5), "entryRows": 5}])), Ok(()));
+        assert_eq!(
+            layers(json!([{"manifest": head(5), "entryRows": 5}])),
+            Ok(())
+        );
         // The manifest as text, the count as a string (a BigInt).
         assert_eq!(
             layers(json!([{"manifest": head(5).to_string(), "entryRows": "5"}])),
             Ok(())
         );
         assert_eq!(
-            layers(json!([{"manifest": head(5), "entryRows": 5}, {"manifest": head(2), "entryRows": 2}])),
+            layers(
+                json!([{"manifest": head(5), "entryRows": 5}, {"manifest": head(2), "entryRows": 2}])
+            ),
             Ok(())
         );
         for (stack, why) in [
             (json!([{"manifest": head(5), "entryRows": 6}]), "6 rows"),
             (json!([{"manifest": head(5)}]), "not known"),
-            (json!([{"manifest": null, "entryRows": 5}]), "without a judged manifest"),
+            (
+                json!([{"manifest": null, "entryRows": 5}]),
+                "without a judged manifest",
+            ),
             (
                 json!([{"manifest": head(5), "entryRows": 5},
                        {"manifest": {"kind": "offline-slice", "layers": []}, "entryRows": 9}]),
@@ -1662,7 +1721,10 @@ mod tests {
             c.lower_facets(
                 &query,
                 &facets,
-                ros_madair_compile::facet::Capabilities { reference_grade, ..caps(false) },
+                ros_madair_compile::facet::Capabilities {
+                    reference_grade,
+                    ..caps(false)
+                },
             )
             .unwrap()
             .sql()
@@ -1706,7 +1768,10 @@ mod tests {
         let err = Compiler::new(&graph_json())
             .unwrap()
             .lower_facets(&query, &facets, caps);
-        assert!(err.is_err(), "a concept facet without the melt must be an error");
+        assert!(
+            err.is_err(),
+            "a concept facet without the melt must be an error"
+        );
     }
 
     #[test]
@@ -1726,29 +1791,56 @@ mod tests {
         let query = json!({ "model": "test-g", "measures": [] }).to_string();
         let facets = json!([{ "concept": { "field": "category" } }]).to_string();
         // A bucket has a label only with the catalogue registered.
-        let caps = ros_madair_compile::facet::Capabilities { has_catalog: true, ..CAPS };
+        let caps = ros_madair_compile::facet::Capabilities {
+            has_catalog: true,
+            ..CAPS
+        };
         let mut c = Compiler::new(&graph_json()).unwrap();
-        let plain = c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql;
-        assert!(!plain.contains("concept_labels"), "no languages: the catalogue's label");
+        let plain = c
+            .lower_facets_labelled(&query, &facets, caps)
+            .unwrap()
+            .inner
+            .sql;
+        assert!(
+            !plain.contains("concept_labels"),
+            "no languages: the catalogue's label"
+        );
         assert_eq!(c.languages(), "[]");
 
         // Languages, but no view to read them from: unchanged.
         c.languages = parse_languages(r#"["ga", "en"]"#).unwrap();
-        let no_view = c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql;
+        let no_view = c
+            .lower_facets_labelled(&query, &facets, caps)
+            .unwrap()
+            .inner
+            .sql;
         assert_eq!(no_view, plain);
 
         c.has_concept_labels = true;
         assert_eq!(c.languages(), r#"["ga","en"]"#);
-        let ga = c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql;
+        let ga = c
+            .lower_facets_labelled(&query, &facets, caps)
+            .unwrap()
+            .inner
+            .sql;
         assert!(ga.contains("FROM concept_labels"), "{ga}");
         assert!(ga.contains("WHEN lang = 'ga'"));
-        assert!(ga.contains("coalesce(l.label, k.label)"), "the catalogue's label is the fallback");
+        assert!(
+            ga.contains("coalesce(l.label, k.label)"),
+            "the catalogue's label is the fallback"
+        );
         // Nothing but the label source differs: same statement around it.
         let localised = ga.find("(SELECT k.concept_id").unwrap();
         assert_eq!(&ga[..localised], &plain[..localised]);
 
         c.languages = parse_languages("[]").unwrap();
-        assert_eq!(c.lower_facets_labelled(&query, &facets, caps).unwrap().inner.sql, plain);
+        assert_eq!(
+            c.lower_facets_labelled(&query, &facets, caps)
+                .unwrap()
+                .inner
+                .sql,
+            plain
+        );
         assert!(parse_languages("\"ga\"").is_err(), "an array, not a string");
     }
 
@@ -1780,23 +1872,39 @@ mod tests {
         }])
         .to_string();
         let mut c = Compiler::new(&graphs).unwrap();
-        let labels = |c: &Compiler| serde_json::from_str::<serde_json::Value>(&c.schema_labels()).unwrap();
+        let labels =
+            |c: &Compiler| serde_json::from_str::<serde_json::Value>(&c.schema_labels()).unwrap();
 
         // No languages: English (never whichever key a hash map yields first).
         let en = labels(&c);
         assert_eq!(en["g"]["name"], "Person");
         assert_eq!(en["g"]["lang"], "en");
-        assert_eq!(en["g"]["fields"]["role"], json!({"name": "Role", "lang": "en", "from": "widget"}));
+        assert_eq!(
+            en["g"]["fields"]["role"],
+            json!({"name": "Role", "lang": "en", "from": "widget"})
+        );
 
         c.languages = parse_languages(r#"["ga"]"#).unwrap();
         let ga = labels(&c);
         assert_eq!(ga["g"]["name"], "Duine");
         assert_eq!(ga["g"]["lang"], "ga");
-        assert_eq!(ga["g"]["fields"]["role"], json!({"name": "Ról", "lang": "ga", "from": "widget"}));
-        assert_eq!(ga["g"]["groups"]["role-ng"], json!({"name": "Ról", "lang": "ga", "from": "card"}));
+        assert_eq!(
+            ga["g"]["fields"]["role"],
+            json!({"name": "Ról", "lang": "ga", "from": "widget"})
+        );
+        assert_eq!(
+            ga["g"]["groups"]["role-ng"],
+            json!({"name": "Ról", "lang": "ga", "from": "card"})
+        );
         // A field with no widget has only its node name, which has no language.
-        assert_eq!(ga["g"]["fields"]["born"], json!({"name": "Born", "lang": null, "from": "node"}));
-        assert_eq!(ga["g"]["groups"]["born"], json!({"name": "Born", "lang": null, "from": "node"}));
+        assert_eq!(
+            ga["g"]["fields"]["born"],
+            json!({"name": "Born", "lang": null, "from": "node"})
+        );
+        assert_eq!(
+            ga["g"]["groups"]["born"],
+            json!({"name": "Born", "lang": null, "from": "node"})
+        );
 
         // A language the graph does not have falls back to English and says so.
         c.languages = parse_languages(r#"["gd"]"#).unwrap();
@@ -1836,13 +1944,30 @@ mod tests {
         let views = edit.views();
         let names: Vec<&str> = views
             .iter()
-            .map(|v| v.strip_prefix("CREATE VIEW ").unwrap().split(' ').next().unwrap())
+            .map(|v| {
+                v.strip_prefix("CREATE VIEW ")
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap()
+            })
             .collect();
         assert_eq!(
             names,
-            ["tiles", "edges", "edges_rev", "concept_index", "ordered_index", "grid", "resources"]
+            [
+                "tiles",
+                "edges",
+                "edges_rev",
+                "concept_index",
+                "ordered_index",
+                "grid",
+                "resources"
+            ]
         );
-        assert!(views.iter().all(|v| !v.contains("_rm_t")), "edit: no tile-keyed anti-join");
+        assert!(
+            views.iter().all(|v| !v.contains("_rm_t")),
+            "edit: no tile-keyed anti-join"
+        );
         // A contributing overlay: tile-keyed in the tile-derived views, and the
         // resource-keyed stores unchanged.
         let compose = json!({"mode": "contribute", "single_nodegroups": ["one"],
@@ -1859,9 +1984,21 @@ mod tests {
             let tile_keyed = contributing[i].contains("_rm_t");
             assert_eq!(tile_keyed, !matches!(*name, "grid" | "resources"), "{name}");
         }
-        assert_eq!(contributing[5..], views[5..], "grid and resources do not depend on the mode");
-        assert!(contributing[1].contains("src_tile AS _rm_t"), "{}", contributing[1]);
-        assert!(contributing[0].contains("_rm_hidden_tiles"), "{}", contributing[0]);
+        assert_eq!(
+            contributing[5..],
+            views[5..],
+            "grid and resources do not depend on the mode"
+        );
+        assert!(
+            contributing[1].contains("src_tile AS _rm_t"),
+            "{}",
+            contributing[1]
+        );
+        assert!(
+            contributing[0].contains("_rm_hidden_tiles"),
+            "{}",
+            contributing[0]
+        );
         // A malformed declaration is refused, not read as edit.
         assert!(LayerStack::parse(&json!([{"compose": {"mode": "append"}}]).to_string()).is_err());
     }
@@ -1877,7 +2014,10 @@ mod tests {
         let mut index = TextIndex::parse(&layers).unwrap();
         assert!(index.tile_id_sql(0).unwrap().contains("parquet_metadata"));
         let by_pair = index.view_sql().unwrap();
-        assert!(!by_pair.contains("_rm_t"), "unmarked: hidden by pair: {by_pair}");
+        assert!(
+            !by_pair.contains("_rm_t"),
+            "unmarked: hidden by pair: {by_pair}"
+        );
         index.set_tile_id(0, true, true);
         index.set_tile_id(1, true, false);
         let by_tile = index.view_sql().unwrap();
@@ -1907,8 +2047,14 @@ mod tests {
         let one = concept_labels_view(r#"[null, "https://h/over/concept_labels.parquet"]"#)
             .unwrap()
             .unwrap();
-        assert!(one.starts_with("CREATE VIEW concept_labels AS SELECT concept_id, "), "{one}");
-        assert!(one.contains("read_parquet(['https://h/over/concept_labels.parquet']"), "{one}");
+        assert!(
+            one.starts_with("CREATE VIEW concept_labels AS SELECT concept_id, "),
+            "{one}"
+        );
+        assert!(
+            one.contains("read_parquet(['https://h/over/concept_labels.parquet']"),
+            "{one}"
+        );
         assert!(!one.contains(" OVER "), "{one}");
         // Two layers: ranked base-first, composed by the reader's rule.
         let two = concept_labels_view(
@@ -1927,7 +2073,10 @@ mod tests {
                 .unwrap()
             )
         );
-        assert!(two.contains("0 AS _layer") && two.contains("1 AS _layer"), "{two}");
+        assert!(
+            two.contains("0 AS _layer") && two.contains("1 AS _layer"),
+            "{two}"
+        );
         assert!(concept_labels_view("{}").is_err());
         assert!(concept_labels_view("[1]").is_err());
         assert!(concept_labels_view("[[1]]").is_err());
@@ -1942,7 +2091,10 @@ mod tests {
     fn a_text_index_composes_layers_and_reports_the_unindexed_one() {
         let idx = layered_index();
         let view = idx.view_sql().expect("the base has a text store");
-        assert!(view.starts_with("CREATE VIEW text_index AS SELECT "), "{view}");
+        assert!(
+            view.starts_with("CREATE VIEW text_index AS SELECT "),
+            "{view}"
+        );
         // The overlay has no text store, yet its tiles and entries hide the base's text.
         assert!(view.contains("NOT EXISTS"), "{view}");
         assert!(view.contains("hive_partitioning=true"), "{view}");
@@ -1981,11 +2133,17 @@ mod tests {
         assert!(sql.contains("term = 'aonach'"), "{sql}");
         assert!(sql.contains("term >= 'mo' AND term < 'mp'"), "{sql}");
         assert!(sql.contains("graph_id = 'test-g'"), "{sql}");
-        assert!(sql.contains("FROM concept_index"), "the filter is compiled in: {sql}");
+        assert!(
+            sql.contains("FROM concept_index"),
+            "the filter is compiled in: {sql}"
+        );
         assert!(sql.contains("2.0::DOUBLE"), "avgdl from the footers: {sql}");
         assert!(sql.trim_end().ends_with("LIMIT 5"), "{sql}");
         // No term: nothing to run.
-        assert_eq!(compiler.lower_search(" ,", "", &idx, [false; 6]).unwrap(), None);
+        assert_eq!(
+            compiler.lower_search(" ,", "", &idx, [false; 6]).unwrap(),
+            None
+        );
         // A typo in the options is an error, not a silently ignored key.
         assert!(compiler
             .lower_search("x", r#"{"limt": 3}"#, &idx, [false; 6])
@@ -2028,14 +2186,19 @@ mod tests {
     }
     fn doc_index(layers: &[&[&str]]) -> TextIndex {
         let spec: Vec<serde_json::Value> = (0..layers.len())
-            .map(|i| json!({ "text": [format!("https://h/l{i}/text_doc-g.parquet")],
+            .map(|i| {
+                json!({ "text": [format!("https://h/l{i}/text_doc-g.parquet")],
                              "tiles": [format!("https://h/l{i}/tiles_doc-g.parquet")],
-                             "resources": [format!("https://h/l{i}/resources_doc-g.parquet")] }))
+                             "resources": [format!("https://h/l{i}/resources_doc-g.parquet")] })
+            })
             .collect();
         let mut idx = TextIndex::parse(&json!(spec).to_string()).unwrap();
         for (i, fields) in layers.iter().enumerate() {
-            idx.add_footer_rows(i, &doc_footer(&format!("https://h/l{i}/text_doc-g.parquet"), fields))
-                .unwrap();
+            idx.add_footer_rows(
+                i,
+                &doc_footer(&format!("https://h/l{i}/text_doc-g.parquet"), fields),
+            )
+            .unwrap();
         }
         idx
     }
@@ -2062,7 +2225,9 @@ mod tests {
             "{why}"
         );
         assert!(
-            why.contains(r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'."#),
+            why.contains(
+                r#"Indexed: {"descriptor": "description"}, {"descriptor": "name"}, 'title'."#
+            ),
             "{why}"
         );
         // Named with an indexed field: compiled, and reported as a gap.
@@ -2093,9 +2258,18 @@ mod tests {
         let query = |w: serde_json::Value| {
             json!({ "model": "doc-g", "measures": ["select_ids"], "where": w }).to_string()
         };
-        let text = |fields: serde_json::Value| json!({ "text": { "query": "cairn", "fields": fields } });
-        assert_eq!(compiler.query_text_gaps(&query(text(json!(["title"]))), &idx).unwrap(), vec![]);
-        for w in [text(json!(["notes"])), json!({ "not": text(json!(["notes"])) })] {
+        let text =
+            |fields: serde_json::Value| json!({ "text": { "query": "cairn", "fields": fields } });
+        assert_eq!(
+            compiler
+                .query_text_gaps(&query(text(json!(["title"]))), &idx)
+                .unwrap(),
+            vec![]
+        );
+        for w in [
+            text(json!(["notes"])),
+            json!({ "not": text(json!(["notes"])) }),
+        ] {
             let why = compiler.query_text_gaps(&query(w), &idx).unwrap_err();
             assert!(why.contains("'notes' is not in the text index"), "{why}");
         }
@@ -2114,11 +2288,16 @@ mod tests {
         let bare = TextIndex::parse("[]").unwrap();
         assert_eq!(
             compiler
-                .query_text_gaps(&json!({ "model": "doc-g", "measures": [] }).to_string(), &bare)
+                .query_text_gaps(
+                    &json!({ "model": "doc-g", "measures": [] }).to_string(),
+                    &bare
+                )
                 .unwrap(),
             vec![]
         );
-        assert!(compiler.query_text_gaps(&query(text(json!([]))), &bare).is_err());
+        assert!(compiler
+            .query_text_gaps(&query(text(json!([]))), &bare)
+            .is_err());
     }
 
     /// Indexed by the base, not by the overlay: answered, the gap per layer.
@@ -2127,9 +2306,15 @@ mod tests {
         let compiler = Compiler::new(&doc_graph_json()).unwrap();
         let idx = doc_index(&[&["__name", "n-title", "n-notes"], &["__name", "n-title"]]);
         let opts = json!({ "model": "doc-g", "fields": ["notes"] }).to_string();
-        assert!(compiler.lower_search("cairn", &opts, &idx, [false; 6]).unwrap().is_some());
+        assert!(compiler
+            .lower_search("cairn", &opts, &idx, [false; 6])
+            .unwrap()
+            .is_some());
         let (_, gaps) = compiler.lower_search_full("", &opts, &idx, None).unwrap();
-        assert_eq!(gaps_json(&gaps), r#"[{"field":"notes","layer":1,"store":"doc-g"}]"#);
+        assert_eq!(
+            gaps_json(&gaps),
+            r#"[{"field":"notes","layer":1,"store":"doc-g"}]"#
+        );
     }
 
     #[test]
@@ -2149,7 +2334,10 @@ mod tests {
     fn no_text_store_is_a_clear_refusal() {
         let idx = TextIndex::parse(r#"[{"tiles":["tiles_g.parquet"]}]"#).unwrap();
         assert_eq!(idx.view_sql(), None);
-        assert!(idx.check().unwrap_err().contains("none of the registered layers"));
+        assert!(idx
+            .check()
+            .unwrap_err()
+            .contains("none of the registered layers"));
     }
 
     /// Format 8: a dated value has two keys, and a date range is an overlap.
@@ -2169,33 +2357,74 @@ mod tests {
         }])
         .to_string();
         let c = Compiler::new(&graph).unwrap();
-        let day = |s: &str| alizarin_core::quantize::quantize_date(s).unwrap().to_string();
-        assert_eq!(c.quantize("test-g", "built", "0812", None).unwrap(), day("0812-01-01"));
-        assert_eq!(c.quantize("test-g", "built", "0812", Some("lower")).unwrap(), day("0812-01-01"));
-        assert_eq!(c.quantize("test-g", "built", "0812", Some("upper")).unwrap(), day("0812-12-31"));
-        assert_eq!(c.quantize("test-g", "built", "0812-02", Some("upper")).unwrap(), day("0812-02-29"));
-        assert!(c.quantize("test-g", "built", "0812", Some("middle")).is_err());
+        let day = |s: &str| {
+            alizarin_core::quantize::quantize_date(s)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            c.quantize("test-g", "built", "0812", None).unwrap(),
+            day("0812-01-01")
+        );
+        assert_eq!(
+            c.quantize("test-g", "built", "0812", Some("lower"))
+                .unwrap(),
+            day("0812-01-01")
+        );
+        assert_eq!(
+            c.quantize("test-g", "built", "0812", Some("upper"))
+                .unwrap(),
+            day("0812-12-31")
+        );
+        assert_eq!(
+            c.quantize("test-g", "built", "0812-02", Some("upper"))
+                .unwrap(),
+            day("0812-02-29")
+        );
+        assert!(c
+            .quantize("test-g", "built", "0812", Some("middle"))
+            .is_err());
         // An edtf field reads what alizarin's quantize_edtf reads: an interval's two
         // ends, a qualified date's own bounds; not a set.
-        assert_eq!(c.quantize("test-g", "built", "0800/0812", None).unwrap(), day("0800-01-01"));
-        assert_eq!(c.quantize("test-g", "built", "0800/0812", Some("upper")).unwrap(), day("0812-12-31"));
-        assert_eq!(c.quantize("test-g", "built", "0812?", Some("upper")).unwrap(), day("0812-12-31"));
+        assert_eq!(
+            c.quantize("test-g", "built", "0800/0812", None).unwrap(),
+            day("0800-01-01")
+        );
+        assert_eq!(
+            c.quantize("test-g", "built", "0800/0812", Some("upper"))
+                .unwrap(),
+            day("0812-12-31")
+        );
+        assert_eq!(
+            c.quantize("test-g", "built", "0812?", Some("upper"))
+                .unwrap(),
+            day("0812-12-31")
+        );
         assert!(c.quantize("test-g", "built", "[0812,0813]", None).is_err());
 
         let lower = |where_: serde_json::Value| {
             let q = json!({ "model": "test-g", "where": where_, "measures": [] }).to_string();
-            c.lower(&q, false, false, false, true, false, false).expect("compile")
+            c.lower(&q, false, false, false, true, false, false)
+                .expect("compile")
         };
         let sql = lower(json!({ "range": { "path": "built", "lo": 10, "hi": 20 } }));
         assert!(sql.contains("q_lo <= 20 AND q_hi >= 10"), "{sql}");
         assert!(
-            sql.contains("open_ends > 0 AND (q_lo IS NULL OR q_lo <= 20) AND (q_hi IS NULL OR q_hi >= 10)"),
+            sql.contains(
+                "open_ends > 0 AND (q_lo IS NULL OR q_lo <= 20) AND (q_hi IS NULL OR q_hi >= 10)"
+            ),
             "{sql}"
         );
         assert!(!sql.contains("q_ordered"), "{sql}");
         let sql = lower(json!({ "before": { "path": "built", "key": 10 } }));
-        assert!(sql.ends_with("WHERE node_id = 'built-node' AND q_hi < 10"), "{sql}");
+        assert!(
+            sql.ends_with("WHERE node_id = 'built-node' AND q_hi < 10"),
+            "{sql}"
+        );
         let sql = lower(json!({ "after": { "path": "built", "key": 20 } }));
-        assert!(sql.ends_with("WHERE node_id = 'built-node' AND q_lo > 20"), "{sql}");
+        assert!(
+            sql.ends_with("WHERE node_id = 'built-node' AND q_lo > 20"),
+            "{sql}"
+        );
     }
 }

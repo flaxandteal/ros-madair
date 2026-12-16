@@ -60,7 +60,11 @@ fn forward_hops_to_edges_src(sql: &str) -> String {
             && after[36..].starts_with(MID)
             && after[36 + MID.len() + 36..].starts_with(TAIL);
         out.push_str(&rest[..i]);
-        out.push_str(if is_fwd { "FROM edges_src WHERE src_node = '" } else { HEAD });
+        out.push_str(if is_fwd {
+            "FROM edges_src WHERE src_node = '"
+        } else {
+            HEAD
+        });
         rest = after;
     }
     out.push_str(rest);
@@ -75,8 +79,16 @@ fn lit(s: &str) -> String {
 fn load_graph(p: &Path) -> (String, StaticGraph) {
     let raw: Value = serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| die(e)))
         .unwrap_or_else(|e| die(e));
-    let g = raw.get("graph").and_then(|g| g.get(0)).cloned().unwrap_or(raw);
-    let name = g.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
+    let g = raw
+        .get("graph")
+        .and_then(|g| g.get(0))
+        .cloned()
+        .unwrap_or(raw);
+    let name = g
+        .get("name")
+        .and_then(|n| n.as_str())
+        .unwrap_or_default()
+        .to_string();
     let mut g: StaticGraph = serde_json::from_value(g).unwrap_or_else(|e| die(e));
     g.build_indices();
     (name, g)
@@ -169,7 +181,9 @@ impl Ctx {
             "SELECT DISTINCT src_resource AS resource_id FROM edges_rev WHERE target_resource = '{}'",
             SELF_PLACEHOLDER
         );
-        let ir_uses_self = serde_json::to_string(q).map_err(|e| e.to_string())?.contains(SELF_PLACEHOLDER);
+        let ir_uses_self = serde_json::to_string(q)
+            .map_err(|e| e.to_string())?
+            .contains(SELF_PLACEHOLDER);
         let sql = if ir_uses_self {
             // Fail closed: if the compiler's Backlink lowering ever changes shape, the
             // splice must not silently leave a literal '$SELF' probe (empty answer).
@@ -317,7 +331,8 @@ fn main() {
     }
     let corpus = corpus.unwrap_or_else(|| die("usage: hop_bench <corpus_dir> --scale S ..."));
     let head = corpus.join("head");
-    let out = out.unwrap_or_else(|| PathBuf::from(format!("bench/multihop/results/rm-{scale}.json")));
+    let out =
+        out.unwrap_or_else(|| PathBuf::from(format!("bench/multihop/results/rm-{scale}.json")));
 
     // --- open: the app path first (version + tamper gates) ---
     let t_open = Instant::now();
@@ -328,9 +343,10 @@ fn main() {
         .unwrap_or_else(|e| format!("verify error: {e}"));
     let trust_short: String = trust.chars().take(60).collect();
 
-    let manifest: ros_madair_format::Manifest =
-        serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap_or_else(|e| die(e)))
-            .unwrap_or_else(|e| die(e));
+    let manifest: ros_madair_format::Manifest = serde_json::from_slice(
+        &std::fs::read(head.join("manifest.json")).unwrap_or_else(|e| die(e)),
+    )
+    .unwrap_or_else(|e| die(e));
     let registry = ros_madair_handlers::registry_from_declarations(&manifest.handlers)
         .unwrap_or_else(|e| die(e));
 
@@ -347,7 +363,11 @@ fn main() {
     let glob_has = |pat: &str| -> Option<String> {
         let g = format!("{}/{}", head.display(), pat);
         let n: i64 = conn
-            .query_row(&format!("SELECT count(*) FROM glob('{}')", lit(&g)), [], |r| r.get(0))
+            .query_row(
+                &format!("SELECT count(*) FROM glob('{}')", lit(&g)),
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         (n > 0).then(|| format!("read_parquet('{}')", lit(&g)))
     };
@@ -396,8 +416,11 @@ fn main() {
         // SPIKE: a source-sorted copy of the edge files (src_node, src_resource, target_resource),
         // written outside the head by an external script; see results/spike-srcsort/README.md.
         let g = format!("{}/*.parquet", dir.display());
-        conn.execute_batch(&format!("CREATE VIEW edges_src AS SELECT * FROM read_parquet('{}') base;", lit(&g)))
-            .unwrap_or_else(|e| die(format!("--src-sorted: {e}")));
+        conn.execute_batch(&format!(
+            "CREATE VIEW edges_src AS SELECT * FROM read_parquet('{}') base;",
+            lit(&g)
+        ))
+        .unwrap_or_else(|e| die(format!("--src-sorted: {e}")));
         native_note.push_str(&format!(" [SPIKE src-sorted edges from {}]", dir.display()));
     }
     if let Some(spec) = &native {
@@ -446,15 +469,25 @@ fn main() {
                     lit(n), lit(g)
                 ));
             }
-            conn.execute_batch(&format!("DROP VIEW edges; CREATE VIEW edges AS {};", branches.join(" UNION ALL ")))
-                .unwrap_or_else(|e| die(format!("--native perpred view: {e}")));
+            conn.execute_batch(&format!(
+                "DROP VIEW edges; CREATE VIEW edges AS {};",
+                branches.join(" UNION ALL ")
+            ))
+            .unwrap_or_else(|e| die(format!("--native perpred view: {e}")));
             load("edges_rev", "");
             if has("art") && flags.get("edges_rev").copied().unwrap_or(false) {
                 conn.execute_batch("CREATE INDEX edges_rev_tgt ON edges_rev(target_resource);")
                     .unwrap_or_else(|e| die(format!("--native index edges_rev: {e}")));
             }
         } else if has("edges") {
-            load("edges", if has("srcsort") { " ORDER BY src_node, src_resource, target_resource" } else { "" });
+            load(
+                "edges",
+                if has("srcsort") {
+                    " ORDER BY src_node, src_resource, target_resource"
+                } else {
+                    ""
+                },
+            );
             load("edges_rev", "");
         }
         if has("tiles") {
@@ -477,7 +510,11 @@ fn main() {
         }
         let index_ms = t1.elapsed().as_secs_f64() * 1e3;
         let mem: i64 = conn
-            .query_row("SELECT sum(memory_usage_bytes)::BIGINT FROM duckdb_memory()", [], |r| r.get(0))
+            .query_row(
+                "SELECT sum(memory_usage_bytes)::BIGINT FROM duckdb_memory()",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(-1);
         native_note.push_str(&format!(
             " [SPIKE native={spec}: load {load_ms:.0} ms, index {index_ms:.0} ms, DuckDB memory {:.0} MiB]",
@@ -499,15 +536,21 @@ fn main() {
             .threads()
             .unwrap_or_else(|e| die(format!("reader threads: {e}")));
         if rt != n {
-            die(format!("--threads {n} did not take effect on the reader (reports {rt})"));
+            die(format!(
+                "--threads {n} did not take effect on the reader (reports {rt})"
+            ));
         }
     }
     let threads: i64 = conn
-        .query_row("SELECT current_setting('threads')::BIGINT", [], |r| r.get(0))
+        .query_row("SELECT current_setting('threads')::BIGINT", [], |r| {
+            r.get(0)
+        })
         .unwrap_or_else(|e| die(format!("current_setting('threads'): {e}")));
     if let Some(n) = threads_flag {
         if threads != n as i64 {
-            die(format!("--threads {n} did not take effect (DuckDB reports {threads})"));
+            die(format!(
+                "--threads {n} did not take effect (DuckDB reports {threads})"
+            ));
         }
     }
     let reader_threads_note = if threads_flag.is_some() {
@@ -537,10 +580,11 @@ fn main() {
         serde_json::from_slice(&std::fs::read(corpus.join("params.json")).unwrap()).unwrap();
     let seeds: Value =
         serde_json::from_slice(&std::fs::read(corpus.join("seeds.json")).unwrap()).unwrap();
-    let edges_total = serde_json::from_slice::<Value>(&std::fs::read(corpus.join("stats.json")).unwrap())
-        .unwrap()["edges_total"]
-        .as_u64()
-        .unwrap_or(0);
+    let edges_total =
+        serde_json::from_slice::<Value>(&std::fs::read(corpus.join("stats.json")).unwrap())
+            .unwrap()["edges_total"]
+            .as_u64()
+            .unwrap_or(0);
 
     // Corpus fingerprint = sha256(stats.json bytes || seeds.json bytes) (what make_corpus.sh
     // writes into READY); sha1 of the same bytes too, which is what baselines/run.py records.
@@ -558,13 +602,20 @@ fn main() {
             .unwrap_or_else(|e| die(format!("{cmd}: {e}")));
         ch.stdin.take().unwrap().write_all(&fp_bytes).unwrap();
         let out = ch.wait_with_output().unwrap();
-        String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_string()
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_string()
     };
     let fingerprint = hexdig("sha256sum");
     let fingerprint_sha1 = hexdig("sha1sum");
     if let Ok(ready) = std::fs::read_to_string(corpus.join("READY")) {
         if ready.trim() != fingerprint {
-            eprintln!("WARNING: READY ({}) does not match the corpus fingerprint {fingerprint}", ready.trim());
+            eprintln!(
+                "WARNING: READY ({}) does not match the corpus fingerprint {fingerprint}",
+                ready.trim()
+            );
         }
     } else {
         eprintln!("WARNING: no READY file in {}", corpus.display());
@@ -602,7 +653,8 @@ fn main() {
     // --- frontier-size parameters (F1/F2), SPEC "Frontier-size dimension" ---
     let frontier: Option<Value> = match std::fs::read(corpus.join("frontier.json")) {
         Ok(b) => {
-            let f: Value = serde_json::from_slice(&b).unwrap_or_else(|e| die(format!("frontier.json: {e}")));
+            let f: Value =
+                serde_json::from_slice(&b).unwrap_or_else(|e| die(format!("frontier.json: {e}")));
             let ready = std::fs::read_to_string(corpus.join("READY")).unwrap_or_default();
             let ffp = f["corpus_fingerprint"].as_str().unwrap_or("");
             if ffp != ready.trim() || ffp != fingerprint {
@@ -621,8 +673,8 @@ fn main() {
 
     // One job per result row: Q*/C* files give one job; F1/F2 give one per frontier bucket.
     struct Job {
-        id: String,                   // query file id (Q1, F1, ...)
-        row: String,                  // result row / answers key (Q1, F1@100, ...)
+        id: String,  // query file id (Q1, F1, ...)
+        row: String, // result row / answers key (Q1, F1@100, ...)
         ir: Value,
         prefixes: Vec<Value>,
         seeds: Vec<String>,           // empty = seedless
@@ -651,19 +703,39 @@ fn main() {
         if id == "F1" || id == "F2" {
             let Some(f) = &frontier else { continue };
             for b in f[&id]["buckets"].as_array().cloned().unwrap_or_default() {
-                let bucket = b["bucket"].as_str().map(String::from).unwrap_or_else(|| b["bucket"].to_string());
+                let bucket = b["bucket"]
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| b["bucket"].to_string());
                 let strs = |v: &Value| -> Vec<String> {
-                    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+                    v.as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default()
                 };
                 let (ir, prefixes, seeds, expect) = if id == "F1" {
-                    let exp = b["first_hop"].as_array().map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as usize).collect()).unwrap_or_default();
-                    (qf["query"].clone(), prefixes.clone(), strs(&b["seeds"]), exp)
+                    let exp = b["first_hop"]
+                        .as_array()
+                        .map(|a| a.iter().map(|x| x.as_u64().unwrap_or(0) as usize).collect())
+                        .unwrap_or_default();
+                    (
+                        qf["query"].clone(),
+                        prefixes.clone(),
+                        strs(&b["seeds"]),
+                        exp,
+                    )
                 } else {
                     (
                         subst_bbox(&qf["query"], &b["bbox"]),
                         prefixes.iter().map(|p| subst_bbox(p, &b["bbox"])).collect(),
                         Vec::new(),
-                        b["buildings"].as_u64().map(|n| vec![n as usize]).unwrap_or_default(),
+                        b["buildings"]
+                            .as_u64()
+                            .map(|n| vec![n as usize])
+                            .unwrap_or_default(),
                     )
                 };
                 jobs.push(Job {
@@ -683,7 +755,15 @@ fn main() {
             row: id.clone(),
             ir: qf["query"].clone(),
             prefixes,
-            seeds: seeds.get(&id).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+            seeds: seeds
+                .get(&id)
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default(),
             bfs_dedupe: true,
             expect_first_hop: Vec::new(),
             notes,
@@ -702,8 +782,19 @@ fn main() {
             let q = ctx.instantiate(ir, seeds_of.as_deref());
             let raw = {
                 let (root, all) = ctx.root_and_graphs(&q);
-                ros_madair_compile::compile_query(&q, root, &all, &ctx.registry, ctx.has_catalog, ctx.has_edges,
-                    ctx.has_concept_index, ctx.has_ordered, ctx.has_grid, false, &Default::default())
+                ros_madair_compile::compile_query(
+                    &q,
+                    root,
+                    &all,
+                    &ctx.registry,
+                    ctx.has_catalog,
+                    ctx.has_edges,
+                    ctx.has_concept_index,
+                    ctx.has_ordered,
+                    ctx.has_grid,
+                    false,
+                    &Default::default(),
+                )
             };
             std::fs::create_dir_all(d).ok();
             let txt = match raw {
@@ -712,7 +803,9 @@ fn main() {
             };
             std::fs::write(d.join(format!("{id}.sql")), txt).unwrap();
         }
-        let uses_self = serde_json::to_string(ir).unwrap().contains(SELF_PLACEHOLDER);
+        let uses_self = serde_json::to_string(ir)
+            .unwrap()
+            .contains(SELF_PLACEHOLDER);
         let seed_list: Vec<Option<String>> = if job.seeds.is_empty() {
             vec![None]
         } else {
@@ -722,7 +815,10 @@ fn main() {
         // 3 runs), then per seed 1 warm-up + RUNS timed runs, seed time = median; p50/p95 over
         // the seed times (seedless: over 20 timed runs). Compile is outside the timed region.
         let seedless = job.seeds.is_empty();
-        let compiled: Vec<String> = seed_list.iter().map(|s| ctx.sql_for(ir, s.as_deref())).collect();
+        let compiled: Vec<String> = seed_list
+            .iter()
+            .map(|s| ctx.sql_for(ir, s.as_deref()))
+            .collect();
         if seedless {
             for _ in 0..3 {
                 let _ = ctx.exec_timed(&compiled[0]);
@@ -764,10 +860,16 @@ fn main() {
                     level.len() // F1/F2: the frontier actually expanded at this hop
                 };
                 if k == 0 {
-                    let exp = job.expect_first_hop.get(si).or(job.expect_first_hop.first().filter(|_| seedless));
+                    let exp = job
+                        .expect_first_hop
+                        .get(si)
+                        .or(job.expect_first_hop.first().filter(|_| seedless));
                     if let Some(e) = exp {
                         if *e != fresh {
-                            die(format!("{}: first-hop frontier {fresh} != frontier.json {e} (seed {s:?})", job.row));
+                            die(format!(
+                                "{}: first-hop frontier {fresh} != frontier.json {e} (seed {s:?})",
+                                job.row
+                            ));
                         }
                     }
                 }
@@ -788,7 +890,11 @@ fn main() {
                 let sd = (!s.is_empty()).then_some(s.as_str());
                 let (ms, rids) = ctx.via_reader(ir, sd);
                 if &rids != ids {
-                    die(format!("{id}: open_layers reader disagrees for seed {s:?} ({} vs {})", rids.len(), ids.len()));
+                    die(format!(
+                        "{id}: open_layers reader disagrees for seed {s:?} ({} vs {})",
+                        rids.len(),
+                        ids.len()
+                    ));
                 }
                 rt.push(ms);
             }
@@ -799,7 +905,11 @@ fn main() {
             ));
         }
         // C3's IR only selects the organisations; the C3 row is the paired aggregate below.
-        let row_id = if id == "C3" { "C3-ir".to_string() } else { job.row.clone() };
+        let row_id = if id == "C3" {
+            "C3-ir".to_string()
+        } else {
+            job.row.clone()
+        };
         if id == "C3" {
             notes.push_str(" [RM measurement for C3: the IR selection alone. The SPEC aggregate row C3 is hand SQL wrapping this IR (G3)]");
         }
@@ -835,10 +945,21 @@ fn main() {
     // with counting SQL over the same views (gap G3: the IR has no per-group count). ---
     let mut c3_counts: Vec<(String, i64)> = Vec::new();
     if only.as_ref().is_none_or(|o| o.iter().any(|x| x == "C3")) {
-        let qf: Value = serde_json::from_slice(&std::fs::read(queries_dir.join("C3.json")).unwrap()).unwrap();
-        let ir_sql = ctx.compile(&ctx.instantiate(&qf["query"], None), None).unwrap_or_else(|e| die(e));
-        let kh = ctx.params.pointer("/node_ids/Building/keyholder").and_then(|v| v.as_str()).unwrap();
-        let mo = ctx.params.pointer("/node_ids/Person/member_of").and_then(|v| v.as_str()).unwrap();
+        let qf: Value =
+            serde_json::from_slice(&std::fs::read(queries_dir.join("C3.json")).unwrap()).unwrap();
+        let ir_sql = ctx
+            .compile(&ctx.instantiate(&qf["query"], None), None)
+            .unwrap_or_else(|e| die(e));
+        let kh = ctx
+            .params
+            .pointer("/node_ids/Building/keyholder")
+            .and_then(|v| v.as_str())
+            .unwrap();
+        let mo = ctx
+            .params
+            .pointer("/node_ids/Person/member_of")
+            .and_then(|v| v.as_str())
+            .unwrap();
         let sql = format!(
             "SELECT m.target_resource AS org, count(DISTINCT k.target_resource) AS n \
              FROM edges k JOIN edges m ON m.src_resource = k.target_resource \
@@ -872,7 +993,11 @@ fn main() {
             times.push(ms);
             n = k;
         }
-        eprintln!("C3     p50={:>9.2} ms  p95={:>9.2} ms  rows={n}", pct(&times, 50.0), pct(&times, 95.0));
+        eprintln!(
+            "C3     p50={:>9.2} ms  p95={:>9.2} ms  rows={n}",
+            pct(&times, 50.0),
+            pct(&times, 95.0)
+        );
         results.push(json!({
             "system": "ros-madair",
             "version": format!("ros-madair-duck {} / duckdb {}", env!("CARGO_PKG_VERSION"), duck_version),
@@ -900,8 +1025,11 @@ fn main() {
     if let Some(p) = out.parent() {
         std::fs::create_dir_all(p).ok();
     }
-    std::fs::write(&out, serde_json::to_vec_pretty(&Value::Array(results)).unwrap())
-        .unwrap_or_else(|e| die(e));
+    std::fs::write(
+        &out,
+        serde_json::to_vec_pretty(&Value::Array(results)).unwrap(),
+    )
+    .unwrap_or_else(|e| die(e));
     eprintln!("wrote {}", out.display());
 }
 
@@ -918,11 +1046,20 @@ fn verify_against_csv(
     let c = Connection::open_in_memory().unwrap();
     let csv = corpus.join("csv");
     let e = |s: &str, p: &str, t: &str| {
-        format!("read_csv('{}', header=true, all_varchar=true)", csv.join(format!("edges__{s}__{p}__{t}.csv")).display())
+        format!(
+            "read_csv('{}', header=true, all_varchar=true)",
+            csv.join(format!("edges__{s}__{p}__{t}.csv")).display()
+        )
     };
     let ids = |sql: &str| -> Vec<String> {
-        let mut st = c.prepare(sql).unwrap_or_else(|er| die(format!("{er}\n{sql}")));
-        let mut v: Vec<String> = st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect();
+        let mut st = c
+            .prepare(sql)
+            .unwrap_or_else(|er| die(format!("{er}\n{sql}")));
+        let mut v: Vec<String> = st
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
         v.sort();
         v
     };
@@ -939,97 +1076,157 @@ fn verify_against_csv(
             }
             if &want != got {
                 bad += 1;
-                eprintln!("VERIFY {q} seed {seed}: harness {} rows vs CSV {} rows", got.len(), want.len());
+                eprintln!(
+                    "VERIFY {q} seed {seed}: harness {} rows vs CSV {} rows",
+                    got.len(),
+                    want.len()
+                );
             }
         }
-        eprintln!("VERIFY {q}: {} seeds checked against CSV ({nonempty} non-empty answers)", ans.len());
+        eprintln!(
+            "VERIFY {q}: {} seeds checked against CSV ({nonempty} non-empty answers)",
+            ans.len()
+        );
     };
-    check("Q1", &|s| format!(
-        "WITH RECURSIVE d AS (SELECT src, tgt FROM {sa}), \
+    check("Q1", &|s| {
+        format!(
+            "WITH RECURSIVE d AS (SELECT src, tgt FROM {sa}), \
          w(id, depth) AS (SELECT tgt, 1 FROM d WHERE src = '{s}' \
            UNION SELECT d.tgt, w.depth + 1 FROM w JOIN d ON d.src = w.id WHERE w.depth < 4) \
          SELECT DISTINCT id FROM w WHERE id <> '{s}'",
-        sa = e("Lemma", "see_also", "Lemma")));
-    check("Q5", &|s| format!(
+            sa = e("Lemma", "see_also", "Lemma")
+        )
+    });
+    check("Q5", &|s| {
+        format!(
         "WITH RECURSIVE d AS (SELECT src, tgt FROM {pa}), \
          anc(id, depth) AS (SELECT tgt, 1 FROM d WHERE src = '{s}' \
            UNION ALL SELECT d.tgt, anc.depth + 1 FROM anc JOIN d ON d.src = anc.id WHERE anc.depth < 8) \
          SELECT DISTINCT id FROM anc WHERE id NOT IN (SELECT src FROM d)",
-        pa = e("Organisation", "parent", "Organisation")));
-    check("Q2", &|s| format!(
+        pa = e("Organisation", "parent", "Organisation"))
+    });
+    check("Q2", &|s| {
+        format!(
         "WITH RECURSIVE d AS (SELECT src, tgt FROM {df}), \
          anc(id, depth) AS (SELECT tgt, 1 FROM d WHERE src = '{s}' \
            UNION ALL SELECT d.tgt, anc.depth + 1 FROM anc JOIN d ON d.src = anc.id WHERE anc.depth < 10) \
          SELECT DISTINCT id FROM anc WHERE id NOT IN (SELECT src FROM d)",
-        df = e("Lemma", "derived_from", "Lemma")));
-    check("Q4", &|s| format!(
-        "WITH p AS (SELECT tgt FROM {kh} WHERE src = '{s}'), \
+        df = e("Lemma", "derived_from", "Lemma"))
+    });
+    check("Q4", &|s| {
+        format!(
+            "WITH p AS (SELECT tgt FROM {kh} WHERE src = '{s}'), \
          o AS (SELECT DISTINCT m.tgt FROM {mo} m JOIN p ON m.src = p.tgt) \
          SELECT DISTINCT h.tgt FROM {hk} h JOIN o ON h.src = o.tgt WHERE h.tgt <> '{s}'",
-        kh = e("Building", "keyholder", "Person"), mo = e("Person", "member_of", "Organisation"),
-        hk = e("Organisation", "holds_keys_for", "Building")));
-    check("Q6", &|s| format!(
+            kh = e("Building", "keyholder", "Person"),
+            mo = e("Person", "member_of", "Organisation"),
+            hk = e("Organisation", "holds_keys_for", "Building")
+        )
+    });
+    check("Q6", &|s| {
+        format!(
         "WITH p AS (SELECT tgt FROM {ib} WHERE src = '{s}'), \
          i AS (SELECT DISTINCT n.tgt FROM {ins} n JOIN p ON n.src = p.tgt), \
          p2 AS (SELECT DISTINCT n.src FROM {ins} n JOIN i ON n.tgt = i.tgt) \
          SELECT DISTINCT c.tgt FROM {cov} c JOIN p2 ON c.src = p2.src \
          JOIN read_csv('{nb}', header=true, all_varchar=true) b ON b.id = c.tgt WHERE b.role = 'Shelter'",
         ib = e("Building", "insured_by", "Policy"), ins = e("Policy", "insurer", "Organisation"),
-        cov = e("Policy", "covers", "Building"), nb = csv.join("nodes_Building.csv").display()));
-    check("Q7", &|s| format!(
-        "WITH p AS (SELECT src FROM {la} WHERE tgt = '{s}'), \
+        cov = e("Policy", "covers", "Building"), nb = csv.join("nodes_Building.csv").display())
+    });
+    check("Q7", &|s| {
+        format!(
+            "WITH p AS (SELECT src FROM {la} WHERE tgt = '{s}'), \
          c AS (SELECT DISTINCT r.tgt FROM {ca} r JOIN p ON r.src = p.src) \
          SELECT DISTINCT l.tgt FROM {la} l JOIN c ON l.src = c.tgt",
-        la = e("Person", "lives_at", "Building"), ca = e("Person", "carer", "Person")));
-    check("Q3", &|s| format!(
-        "SELECT DISTINCT c.tgt FROM {ls} a JOIN {sg} g ON g.src = a.tgt \
+            la = e("Person", "lives_at", "Building"),
+            ca = e("Person", "carer", "Person")
+        )
+    });
+    check("Q3", &|s| {
+        format!(
+            "SELECT DISTINCT c.tgt FROM {ls} a JOIN {sg} g ON g.src = a.tgt \
          JOIN {se} x ON x.src = g.tgt JOIN {ec} c ON c.src = x.tgt WHERE a.src = '{s}'",
-        ls = e("Lemma", "sense", "Sense"), sg = e("Sense", "gloss", "Sense"),
-        se = e("Sense", "example", "Example"), ec = e("Example", "contributor", "Person")));
-    check("C2", &|s| format!(
+            ls = e("Lemma", "sense", "Sense"),
+            sg = e("Sense", "gloss", "Sense"),
+            se = e("Sense", "example", "Example"),
+            ec = e("Example", "contributor", "Person")
+        )
+    });
+    check("C2", &|s| {
+        format!(
         "SELECT DISTINCT src FROM read_csv('{}', header=true, all_varchar=true) WHERE tgt = '{s}'",
-        csv.join("edges__*.csv").display()));
+        csv.join("edges__*.csv").display())
+    });
     // F1/F2: every bucket (and for F1 every seed) present in frontier.json.
     if let Some(f) = frontier {
         for b in f["F1"]["buckets"].as_array().cloned().unwrap_or_default() {
             let key = format!("F1@{}", b["bucket"].as_str().unwrap_or(""));
-            check(&key, &|s| format!(
-                "WITH m AS (SELECT src FROM {mo} WHERE tgt = '{s}'), \
+            check(&key, &|s| {
+                format!(
+                    "WITH m AS (SELECT src FROM {mo} WHERE tgt = '{s}'), \
                  bl AS (SELECT DISTINCT l.tgt FROM {la} l JOIN m ON l.src = m.src) \
                  SELECT DISTINCT k.tgt FROM {kh} k JOIN bl ON k.src = bl.tgt",
-                mo = e("Person", "member_of", "Organisation"), la = e("Person", "lives_at", "Building"),
-                kh = e("Building", "keyholder", "Person")));
+                    mo = e("Person", "member_of", "Organisation"),
+                    la = e("Person", "lives_at", "Building"),
+                    kh = e("Building", "keyholder", "Person")
+                )
+            });
         }
         for b in f["F2"]["buckets"].as_array().cloned().unwrap_or_default() {
             let key = format!("F2@{}", b["bucket"].as_str().unwrap_or(""));
             let bb = &b["bbox"];
-            check(&key, &|_| format!(
-                "WITH bl AS (SELECT id FROM read_csv('{nb}', header=true) \
+            check(&key, &|_| {
+                format!(
+                    "WITH bl AS (SELECT id FROM read_csv('{nb}', header=true) \
                    WHERE lng BETWEEN {} AND {} AND lat BETWEEN {} AND {}), \
                  p AS (SELECT DISTINCT k.tgt FROM {kh} k JOIN bl ON k.src = bl.id) \
                  SELECT DISTINCT m.tgt FROM {mo} m JOIN p ON m.src = p.tgt",
-                bb["min_lng"], bb["max_lng"], bb["min_lat"], bb["max_lat"],
-                nb = csv.join("nodes_Building.csv").display(),
-                kh = e("Building", "keyholder", "Person"), mo = e("Person", "member_of", "Organisation")));
+                    bb["min_lng"],
+                    bb["max_lng"],
+                    bb["min_lat"],
+                    bb["max_lat"],
+                    nb = csv.join("nodes_Building.csv").display(),
+                    kh = e("Building", "keyholder", "Person"),
+                    mo = e("Person", "member_of", "Organisation")
+                )
+            });
         }
     }
     let b = &ctx.params["C1"]["bbox"];
-    check("C1", &|_| format!(
-        "SELECT id FROM read_csv('{}', header=true) WHERE role = 'Shelter' \
+    check("C1", &|_| {
+        format!(
+            "SELECT id FROM read_csv('{}', header=true) WHERE role = 'Shelter' \
          AND lng BETWEEN {} AND {} AND lat BETWEEN {} AND {}",
-        csv.join("nodes_Building.csv").display(), b["min_lng"], b["max_lng"], b["min_lat"], b["max_lat"]));
+            csv.join("nodes_Building.csv").display(),
+            b["min_lng"],
+            b["max_lng"],
+            b["min_lat"],
+            b["max_lat"]
+        )
+    });
     if !c3_counts.is_empty() {
         let sql = format!(
             "SELECT m.tgt, count(DISTINCT k.tgt) FROM {kh} k JOIN {mo} m ON m.src = k.tgt GROUP BY 1 ORDER BY 1",
             kh = e("Building", "keyholder", "Person"), mo = e("Person", "member_of", "Organisation"));
         let mut st = c.prepare(&sql).unwrap();
-        let want: Vec<(String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect();
+        let want: Vec<(String, i64)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
         checked += 1;
         if want.as_slice() != c3_counts {
             bad += 1;
-            eprintln!("VERIFY C3: harness {} orgs vs CSV {} orgs (or counts differ)", c3_counts.len(), want.len());
+            eprintln!(
+                "VERIFY C3: harness {} orgs vs CSV {} orgs (or counts differ)",
+                c3_counts.len(),
+                want.len()
+            );
         } else {
-            eprintln!("VERIFY C3: per-organisation keyholder counts identical to CSV ({} orgs)", want.len());
+            eprintln!(
+                "VERIFY C3: per-organisation keyholder counts identical to CSV ({} orgs)",
+                want.len()
+            );
         }
     }
     eprintln!("VERIFY total: {checked} answers checked, {bad} mismatches");

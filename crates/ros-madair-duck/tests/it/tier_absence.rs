@@ -107,8 +107,8 @@ const BARN: &str = "b5000000-0000-4000-8000-000000000002";
 const URSULA: &str = "b5000000-0000-4000-8000-000000000011";
 const XREC1: &str = "b5000000-0000-4000-8000-0000000000e1"; // linked from the KEPT `owner`
 const XREC2: &str = "b5000000-0000-4000-8000-0000000000e2"; // linked from `secret` only
-// A record whose model has NO graph in the input: nothing can judge it against
-// a tier. Linked from the KEPT `owner`.
+                                                            // A record whose model has NO graph in the input: nothing can judge it against
+                                                            // a tier. Linked from the KEPT `owner`.
 const G_GHOST: &str = "b1000000-0000-4000-8000-0000000000dd";
 const GHOST: &str = "b5000000-0000-4000-8000-0000000000d1";
 const T_SECRET_HALL: &str = "b6000000-0000-4000-8000-0000000000c1";
@@ -139,25 +139,52 @@ const SENTINELS: &[(&str, &str)] = &[
     //     manifest's `date_coverage`, which carries example VALUES) ---
     ("excluded field: node id (edtf, unindexable value)", N_SDATE),
     ("excluded field: node id (edtf, indexed value)", N_SWHEN),
-    ("excluded field: an edtf value that cannot be indexed", "[1776,1777]"),
-    ("excluded field: an indexed edtf value, as written", "1066-10-14"),
-    ("excluded field: that value's day number (q_lo / q_hi)", "-329893"),
+    (
+        "excluded field: an edtf value that cannot be indexed",
+        "[1776,1777]",
+    ),
+    (
+        "excluded field: an indexed edtf value, as written",
+        "1066-10-14",
+    ),
+    (
+        "excluded field: that value's day number (q_lo / q_hi)",
+        "-329893",
+    ),
     // --- vocabulary only excluded fields declare ---
     ("rdmCollection of an excluded field: id", C_SECRET),
     ("rdmCollection of an excluded field: name", "zqsecretcoll"),
     ("rdmCollection of an excluded field: concept id", SC1),
-    ("rdmCollection of an excluded field: concept label", "zqsecretconcept"),
-    ("rdmCollection of an excluded field: alt label", "zqsecretalt"),
-    ("rdmCollection of an excluded field: scope note", "zqsecretscope"),
+    (
+        "rdmCollection of an excluded field: concept label",
+        "zqsecretconcept",
+    ),
+    (
+        "rdmCollection of an excluded field: alt label",
+        "zqsecretalt",
+    ),
+    (
+        "rdmCollection of an excluded field: scope note",
+        "zqsecretscope",
+    ),
     ("controlledList of an excluded field: id", C_SLIST),
     ("controlledList of an excluded field: name", "zqlistcoll"),
     ("controlledList of an excluded field: concept id", SL1),
-    ("controlledList of an excluded field: concept label", "zqlistconcept"),
+    (
+        "controlledList of an excluded field: concept label",
+        "zqlistconcept",
+    ),
     // --- descriptors rendered from an excluded field ---
     ("descriptor over an excluded field: name", "zqdescname"),
-    ("descriptor over an excluded field: map popup", "zqdescpopup"),
+    (
+        "descriptor over an excluded field: map popup",
+        "zqdescpopup",
+    ),
     ("descriptor over an excluded field: slug", "zqdescslug"),
-    ("descriptor point (the only geometry is excluded)", "23.456789"),
+    (
+        "descriptor point (the only geometry is excluded)",
+        "23.456789",
+    ),
     // --- a nodegroup UNDER an excluded one ---
     ("under an excluded nodegroup: nodegroup id", NG_CHILD),
     ("under an excluded nodegroup: node id", N_CHILDVAL),
@@ -165,7 +192,10 @@ const SENTINELS: &[(&str, &str)] = &[
     ("under an excluded nodegroup: value", "zqchildvalue"),
     ("under an excluded nodegroup: card id", CARD_CHILD),
     ("under an excluded nodegroup: node id (edtf)", N_CHILDDATE),
-    ("under an excluded nodegroup: an edtf value that cannot be indexed", "[1492,1493]"),
+    (
+        "under an excluded nodegroup: an edtf value that cannot be indexed",
+        "[1492,1493]",
+    ),
     // --- an excluded MODEL ---
     ("excluded model: graph id", G_X),
     ("excluded model: name", "zqxmodel"),
@@ -183,9 +213,15 @@ const SENTINELS: &[(&str, &str)] = &[
     ("excluded model: record value", "zqxvalue"),
     ("excluded model: record linked from a KEPT field", XREC1),
     ("excluded model: node id (edtf)", N_XDATE),
-    ("excluded model: an edtf value that cannot be indexed", "[1215,1216]"),
+    (
+        "excluded model: an edtf value that cannot be indexed",
+        "[1215,1216]",
+    ),
     // --- a model the emitter was given no graph for ---
-    ("record of a model with no graph: title (as a link target)", "zqghost"),
+    (
+        "record of a model with no graph: title (as a link target)",
+        "zqghost",
+    ),
 ];
 
 /// What a tiered head may still say about what it excludes: `(token, file)`,
@@ -360,7 +396,12 @@ fn link(ids: &[&str]) -> Value {
     Value::Array(ids.iter().map(|id| json!({"resourceId": id})).collect())
 }
 
-fn resource(g: &str, id: &str, descriptors: Value, tiles: Vec<(String, &str, Option<&str>, Value)>) -> Value {
+fn resource(
+    g: &str,
+    id: &str,
+    descriptors: Value,
+    tiles: Vec<(String, &str, Option<&str>, Value)>,
+) -> Value {
     let tiles: Vec<Value> = tiles
         .into_iter()
         .map(|(tileid, ng, parent, data)| {
@@ -380,15 +421,39 @@ fn resource(g: &str, id: &str, descriptors: Value, tiles: Vec<(String, &str, Opt
 fn write_corpus(dir: &Path) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (stem, _, doc) in graphs() {
-        std::fs::write(dir.join("graphs").join(format!("{stem}.json")), serde_json::to_vec(&doc).unwrap())
-            .unwrap();
+        std::fs::write(
+            dir.join("graphs").join(format!("{stem}.json")),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .unwrap();
     }
     let cdir = dir.join("reference_data").join("collections");
     std::fs::create_dir_all(&cdir).unwrap();
     for (coll, name, concept, label, alt, note) in [
-        (C_PERIODS, "Periods", P_IRON, "Iron Age", "Ferrous", "after bronze"),
-        (C_SECRET, "Zqsecretcoll Name", SC1, "Zqsecretconcept Label", "zqsecretalt", "zqsecretscope note"),
-        (C_SLIST, "Zqlistcoll Name", SL1, "Zqlistconcept Label", "", ""),
+        (
+            C_PERIODS,
+            "Periods",
+            P_IRON,
+            "Iron Age",
+            "Ferrous",
+            "after bronze",
+        ),
+        (
+            C_SECRET,
+            "Zqsecretcoll Name",
+            SC1,
+            "Zqsecretconcept Label",
+            "zqsecretalt",
+            "zqsecretscope note",
+        ),
+        (
+            C_SLIST,
+            "Zqlistcoll Name",
+            SL1,
+            "Zqlistconcept Label",
+            "",
+            "",
+        ),
         (C_X, "Zqxcoll Name", XC1, "Zqxconcept Label", "", ""),
     ] {
         let mut c = json!({"id": concept, "prefLabel": {"en": label}, "broader": []});
@@ -420,35 +485,82 @@ fn write_corpus(dir: &Path) {
                    "point": r#"{"type":"Point","coordinates":[23.456789,34.567891]}"#}),
             vec![
                 (tid(id.len() + tag.len()), NG_OPEN, None, open),
-                (secret_tile.clone(), NG_SECRET, None,
-                 json!({N_SNOTE: text(&format!("Zqsecretvalue {tag}")), N_SCONCEPT: SC1,
+                (
+                    secret_tile.clone(),
+                    NG_SECRET,
+                    None,
+                    json!({N_SNOTE: text(&format!("Zqsecretvalue {tag}")), N_SCONCEPT: SC1,
                         N_SLIST: SL1, N_SLINK: link(&[XREC2]), N_SGEO: spot.clone(),
-                        N_SDATE: "[1776,1777]", N_SWHEN: "1066-10-14~"})),
-                (format!("{}9", &secret_tile[..35]), NG_CHILD, Some(T_SECRET_HALL),
-                 json!({N_CHILDVAL: text("zqchildvalue"), N_CHILDDATE: "[1492,1493]"})),
+                        N_SDATE: "[1776,1777]", N_SWHEN: "1066-10-14~"}),
+                ),
+                (
+                    format!("{}9", &secret_tile[..35]),
+                    NG_CHILD,
+                    Some(T_SECRET_HALL),
+                    json!({N_CHILDVAL: text("zqchildvalue"), N_CHILDDATE: "[1492,1493]"}),
+                ),
             ],
         )
     };
     let plain = |g: &str, id: &str, name: &str, ng: &str, data: Value| {
-        resource(g, id, json!({"name": name, "description": "", "map_popup": ""}),
-                 vec![(format!("b6100000-0000-4000-8000-{}", &id[24..]), ng, None, data)])
+        resource(
+            g,
+            id,
+            json!({"name": name, "description": "", "map_popup": ""}),
+            vec![(
+                format!("b6100000-0000-4000-8000-{}", &id[24..]),
+                ng,
+                None,
+                data,
+            )],
+        )
     };
     let resources = json!([
-        building(HALL, "Hall", "granary",
-                 json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA, GHOST]), N_PERIOD: P_IRON,
+        building(
+            HALL,
+            "Hall",
+            "granary",
+            json!({N_KIND: text("granary"), N_OWNER: link(&[XREC1, URSULA, GHOST]), N_PERIOD: P_IRON,
                         N_BUILT: "1850~"}),
-                 T_SECRET_HALL.to_string()),
+            T_SECRET_HALL.to_string()
+        ),
         // The barn's KEPT `neighbour` link points at the hall: the hall's title
         // is what the link cache and the render summary would carry.
-        building(BARN, "Barn", "byre",
-                 json!({N_KIND: text("byre"), N_NEIGHBOUR: link(&[HALL]), N_BUILT: "[1900,1901]"}),
-                 "b6000000-0000-4000-8000-0000000000c2".to_string()),
-        plain(G_PERSON, URSULA, "Ursula Yarrow", NG_PNAME, json!({N_PNAME: text("Ursula Yarrow")})),
-        plain(G_X, XREC1, "Zqxrecord One", NG_X,
-              json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1, N_XDATE: "[1215,1216]"})),
-        plain(G_X, XREC2, "Zqxrecord Two", NG_X,
-              json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1, N_XDATE: "1215?"})),
-        plain(G_GHOST, GHOST, "Zqghost Title", NG_PNAME, json!({N_PNAME: text("unjudged")})),
+        building(
+            BARN,
+            "Barn",
+            "byre",
+            json!({N_KIND: text("byre"), N_NEIGHBOUR: link(&[HALL]), N_BUILT: "[1900,1901]"}),
+            "b6000000-0000-4000-8000-0000000000c2".to_string()
+        ),
+        plain(
+            G_PERSON,
+            URSULA,
+            "Ursula Yarrow",
+            NG_PNAME,
+            json!({N_PNAME: text("Ursula Yarrow")})
+        ),
+        plain(
+            G_X,
+            XREC1,
+            "Zqxrecord One",
+            NG_X,
+            json!({N_XNAME: text("zqxvalue one"), N_XCONCEPT: XC1, N_XDATE: "[1215,1216]"})
+        ),
+        plain(
+            G_X,
+            XREC2,
+            "Zqxrecord Two",
+            NG_X,
+            json!({N_XNAME: text("zqxvalue two"), N_XCONCEPT: XC1, N_XDATE: "1215?"})
+        ),
+        plain(
+            G_GHOST,
+            GHOST,
+            "Zqghost Title",
+            NG_PNAME,
+            json!({N_PNAME: text("unjudged")})
+        ),
     ]);
     let rdir = dir.join("resources").join("all");
     std::fs::create_dir_all(&rdir).unwrap();
@@ -482,17 +594,29 @@ fn published_graph(doc: &Value, tier: Option<&TierFilter>) -> Option<Value> {
 fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
     let input = scratch(&format!("{tag}-in"));
     write_corpus(&input);
-    INPUTS.lock().unwrap().insert(tag.to_string(), input.clone());
+    INPUTS
+        .lock()
+        .unwrap()
+        .insert(tag.to_string(), input.clone());
     let out = scratch(&format!("{tag}-out"));
     let cfg = ClusterConfig {
-        render_fields: vec!["kind".into(), "zqnodealias_note".into(), "zqchildalias_value".into()],
+        render_fields: vec![
+            "kind".into(),
+            "zqnodealias_note".into(),
+            "zqchildalias_value".into(),
+        ],
         nodegroup_hierarchical_order: true,
         partition_by_nodegroup: partitioned,
-        text: Some(TextIndexConfig { all_string_nodes: true, ..Default::default() }),
+        text: Some(TextIndexConfig {
+            all_string_nodes: true,
+            ..Default::default()
+        }),
         ..Default::default()
     };
-    let by_graph: HashMap<String, ClusterConfig> =
-        [G_BUILDING, G_PERSON, G_X].iter().map(|g| (g.to_string(), cfg.clone())).collect();
+    let by_graph: HashMap<String, ClusterConfig> = [G_BUILDING, G_PERSON, G_X]
+        .iter()
+        .map(|g| (g.to_string(), cfg.clone()))
+        .collect();
     ros_madair_emit::emit_parquet_with_progress(
         input.to_str().unwrap(),
         out.to_str().unwrap(),
@@ -508,8 +632,11 @@ fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
     std::fs::create_dir_all(out.join("graphs")).unwrap();
     for (_, id, doc) in graphs() {
         if let Some(cut) = published_graph(&doc, tier) {
-            std::fs::write(out.join("graphs").join(format!("{id}.json")), serde_json::to_vec(&cut).unwrap())
-                .unwrap();
+            std::fs::write(
+                out.join("graphs").join(format!("{id}.json")),
+                serde_json::to_vec(&cut).unwrap(),
+            )
+            .unwrap();
         }
     }
     out
@@ -517,7 +644,12 @@ fn head(tag: &str, tier: Option<&TierFilter>, partitioned: bool) -> PathBuf {
 
 /// The emit input directory of the head built under `tag` (see [`head`]).
 fn input_of(tag: &str) -> PathBuf {
-    INPUTS.lock().unwrap().get(tag).cloned().unwrap_or_else(|| panic!("no head was built under {tag:?}"))
+    INPUTS
+        .lock()
+        .unwrap()
+        .get(tag)
+        .cloned()
+        .unwrap_or_else(|| panic!("no head was built under {tag:?}"))
 }
 
 /// Where [`head`] put each tag's emit input: scratch directories are unique
@@ -556,9 +688,19 @@ fn excluded_strings() -> Vec<(String, String)> {
             if !(whole || ng == NG_SECRET || ng == NG_CHILD) {
                 continue;
             }
-            let of = if whole { "excluded model" } else { "excluded field" };
-            out.push((format!("{of}: node name"), n["name"].as_str().unwrap().to_string()));
-            out.push((format!("{of}: node alias as words"), n["alias"].as_str().unwrap().replace('_', " ")));
+            let of = if whole {
+                "excluded model"
+            } else {
+                "excluded field"
+            };
+            out.push((
+                format!("{of}: node name"),
+                n["name"].as_str().unwrap().to_string(),
+            ));
+            out.push((
+                format!("{of}: node alias as words"),
+                n["alias"].as_str().unwrap().replace('_', " "),
+            ));
             if let Some(d) = n["description"].as_str() {
                 out.push((format!("{of}: node description"), d.to_string()));
             }
@@ -594,13 +736,25 @@ fn check_no_vector_of_an_excluded_string(full: &Path, tiered: &Path) {
     // Control: the untiered head has a vector for every one of them, and the
     // tiered head for what it keeps.
     let in_full = absence_scan::scan(full, &key_refs);
-    let unseen: Vec<String> =
-        keys.iter().filter(|k| !in_full.contains_key(*k)).map(|k| what(k)).collect();
-    assert!(unseen.is_empty(), "control: no vector in the untiered head for {unseen:?}");
-    let kept: Vec<String> =
-        ["Building", "Kind", "kind", "Periods", "Iron Age", "Person"].iter().map(|s| term_key(s)).collect();
+    let unseen: Vec<String> = keys
+        .iter()
+        .filter(|k| !in_full.contains_key(*k))
+        .map(|k| what(k))
+        .collect();
+    assert!(
+        unseen.is_empty(),
+        "control: no vector in the untiered head for {unseen:?}"
+    );
+    let kept: Vec<String> = ["Building", "Kind", "kind", "Periods", "Iron Age", "Person"]
+        .iter()
+        .map(|s| term_key(s))
+        .collect();
     let kept_refs: Vec<&str> = kept.iter().map(String::as_str).collect();
-    assert_eq!(absence_scan::scan(tiered, &kept_refs).len(), kept.len(), "kept strings have vectors");
+    assert_eq!(
+        absence_scan::scan(tiered, &kept_refs).len(),
+        kept.len(),
+        "kept strings have vectors"
+    );
 
     let hits = absence_scan::scan(tiered, &key_refs);
     assert!(
@@ -631,7 +785,10 @@ fn check_absent(tag: &str, partitioned: bool) {
         .into_iter()
         .filter(|t| !in_full.contains_key(&t.to_ascii_lowercase()))
         .collect();
-    assert!(unseen.is_empty(), "control: not found in the untiered head: {unseen:?}");
+    assert!(
+        unseen.is_empty(),
+        "control: not found in the untiered head: {unseen:?}"
+    );
 
     let tiered = head(&format!("{tag}-tiered"), Some(&tier()), partitioned);
     // Both heads get term vectors, the tiered one from the FULL input.
@@ -644,9 +801,9 @@ fn check_absent(tag: &str, partitioned: bool) {
         allowed.iter().find(|(t, stem)| {
             t == token
                 && (file == stem
-                    || file.strip_prefix(stem.as_str()).is_some_and(|rest| {
-                        rest == ".parquet" || rest.starts_with('/')
-                    }))
+                    || file
+                        .strip_prefix(stem.as_str())
+                        .is_some_and(|rest| rest == ".parquet" || rest.starts_with('/')))
         })
     };
     let used: BTreeSet<&(String, String)> = hits
@@ -674,7 +831,10 @@ fn check_absent(tag: &str, partitioned: bool) {
     // The allowed residuals are all still there: this table is a statement of
     // what the head says, not a ceiling.
     let gone: Vec<_> = allowed.iter().filter(|a| !used.contains(a)).collect();
-    assert!(gone.is_empty(), "allowed but no longer present (tighten the table): {gone:?}");
+    assert!(
+        gone.is_empty(),
+        "allowed but no longer present (tighten the table): {gone:?}"
+    );
 }
 
 #[test]
@@ -697,7 +857,10 @@ fn column(head: &Path, file: &str, col: &str) -> Vec<Option<String>> {
             head.join(file).display()
         ))
         .unwrap();
-    st.query_map([], |r| r.get::<_, Option<String>>(0)).unwrap().map(|x| x.unwrap()).collect()
+    st.query_map([], |r| r.get::<_, Option<String>>(0))
+        .unwrap()
+        .map(|x| x.unwrap())
+        .collect()
 }
 
 /// The descriptor rule: a descriptor whose template (in the model's descriptor
@@ -734,12 +897,21 @@ fn text_fields(head: &Path) -> BTreeSet<String> {
 fn a_tiered_text_store_does_not_list_an_excluded_field_as_indexed() {
     let full = text_fields(&head("fields-full", None, false));
     for id in [N_KIND, N_SNOTE, N_CHILDVAL] {
-        assert!(full.contains(id), "control: the untiered head indexes {id}: {full:?}");
+        assert!(
+            full.contains(id),
+            "control: the untiered head indexes {id}: {full:?}"
+        );
     }
     let tiered = text_fields(&head("fields-tiered", Some(&tier()), false));
-    assert!(tiered.contains(N_KIND), "a kept string field is listed: {tiered:?}");
+    assert!(
+        tiered.contains(N_KIND),
+        "a kept string field is listed: {tiered:?}"
+    );
     for id in [N_SNOTE, N_CHILDVAL] {
-        assert!(!tiered.contains(id), "an excluded field's node id is listed: {tiered:?}");
+        assert!(
+            !tiered.contains(id),
+            "an excluded field's node id is listed: {tiered:?}"
+        );
     }
 }
 
@@ -751,7 +923,10 @@ fn a_descriptor_over_an_excluded_field_is_dropped_and_others_kept() {
     // HALL, BARN in id order.
     assert_eq!(
         column(&full, &resources, "descriptor"),
-        vec![Some("Zqdescname Hall".into()), Some("Zqdescname Barn".into())]
+        vec![
+            Some("Zqdescname Hall".into()),
+            Some("Zqdescname Barn".into())
+        ]
     );
     assert_eq!(column(&tiered, &resources, "descriptor"), vec![None, None]);
     assert_eq!(
@@ -759,11 +934,21 @@ fn a_descriptor_over_an_excluded_field_is_dropped_and_others_kept() {
         vec![Some("granary".into()), Some("byre".into())],
         "the description is a template over a kept nodegroup"
     );
-    assert_eq!(column(&tiered, &resources, "geo_descriptor"), vec![None, None]);
-    assert!(column(&full, &resources, "geo_descriptor")[0].as_deref().unwrap().contains("23.456789"));
+    assert_eq!(
+        column(&tiered, &resources, "geo_descriptor"),
+        vec![None, None]
+    );
+    assert!(column(&full, &resources, "geo_descriptor")[0]
+        .as_deref()
+        .unwrap()
+        .contains("23.456789"));
     // A model with no descriptor function keeps what it was given.
     assert_eq!(
-        column(&tiered, &format!("resources_{G_PERSON}.parquet"), "descriptor"),
+        column(
+            &tiered,
+            &format!("resources_{G_PERSON}.parquet"),
+            "descriptor"
+        ),
         vec![Some("Ursula Yarrow".into())]
     );
 }
@@ -773,7 +958,12 @@ fn load(doc: &Value) -> StaticGraph {
 }
 
 fn query(w: Expr) -> Query {
-    Query { model: G_BUILDING.into(), r#where: Some(w), measures: vec![Measure::SelectIds], limit: None }
+    Query {
+        model: G_BUILDING.into(),
+        r#where: Some(w),
+        measures: vec![Measure::SelectIds],
+        limit: None,
+    }
 }
 
 /// The cut graph is still a model: it loads in alizarin-core, the compiler and
@@ -783,15 +973,29 @@ fn query(w: Expr) -> Query {
 fn the_cut_graph_loads_and_the_reader_answers_on_it() {
     let tiered = head("graph-tiered", Some(&tier()), false);
     let t = tier();
-    assert!(published_graph(&x_graph(), Some(&t)).is_none(), "an excluded model has no graph");
+    assert!(
+        published_graph(&x_graph(), Some(&t)).is_none(),
+        "an excluded model has no graph"
+    );
     let cut = published_graph(&building_graph(), Some(&t)).expect("a kept model");
     let graph = load(&cut);
 
-    let aliases: BTreeSet<&str> =
-        graph.nodes_slice().iter().filter_map(|n| n.alias.as_deref()).collect();
+    let aliases: BTreeSet<&str> = graph
+        .nodes_slice()
+        .iter()
+        .filter_map(|n| n.alias.as_deref())
+        .collect();
     assert_eq!(
         aliases,
-        BTreeSet::from(["building", "open", "kind", "owner", "period", "neighbour", "built"])
+        BTreeSet::from([
+            "building",
+            "open",
+            "kind",
+            "owner",
+            "period",
+            "neighbour",
+            "built"
+        ])
     );
     assert_eq!(graph.nodegroups_slice().len(), 1);
     // A kept link field no longer lists the excluded model as a target.
@@ -802,7 +1006,11 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
     );
     // The descriptor function keeps the template over kept fields only.
     let fxg = serde_json::to_value(graph.functions_x_graphs.as_ref().unwrap()).unwrap();
-    assert_eq!(fxg.as_array().unwrap().len(), 1, "the function naming an excluded node is gone");
+    assert_eq!(
+        fxg.as_array().unwrap().len(),
+        1,
+        "the function naming an excluded node is gone"
+    );
     assert_eq!(
         fxg[0]["config"]["descriptor_types"],
         json!({"description": {"nodegroup_id": NG_OPEN, "string_template": "<Kind>"}})
@@ -811,15 +1019,28 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
     let duck = DuckReader::open_layers(&[tiered.as_path()]).expect("open");
     let ids = |w: Expr| duck.resolve_ids(&query(w), &graph, &default_registry());
     assert_eq!(
-        ids(Expr::Concept { path: "period".into(), op: ConceptOp::Is, value: P_IRON.into() }).unwrap(),
+        ids(Expr::Concept {
+            path: "period".into(),
+            op: ConceptOp::Is,
+            value: P_IRON.into()
+        })
+        .unwrap(),
         vec![HALL.to_string()]
     );
     assert_eq!(
-        ids(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) }).unwrap(),
+        ids(Expr::HasLink {
+            path: "owner".into(),
+            target: Some(URSULA.into())
+        })
+        .unwrap(),
         vec![HALL.to_string()]
     );
     assert_eq!(
-        ids(Expr::HasLink { path: "neighbour".into(), target: Some(HALL.into()) }).unwrap(),
+        ids(Expr::HasLink {
+            path: "neighbour".into(),
+            target: Some(HALL.into())
+        })
+        .unwrap(),
         vec![BARN.to_string()]
     );
     // An excluded field is not a field of the cut graph.
@@ -831,7 +1052,10 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
     .expect_err("no such field");
     assert!(!format!("{err:?}").contains(NG_SECRET), "{err:?}");
     // The wording a consumer sees: with the cut graph the field is unknown…
-    assert_eq!(err.to_string(), "compile: unknown path alias 'zqnodealias_concept'");
+    assert_eq!(
+        err.to_string(),
+        "compile: unknown path alias 'zqnodealias_concept'"
+    );
     // With the FULL graph the reader still refuses it, from the manifest.
     let full_graph = load(&building_graph());
     let denied = duck
@@ -861,7 +1085,9 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         .resolve_ids(
             &query(Expr::Not(Box::new(Expr::Text {
                 query: "zqchildvalue".into(),
-                fields: vec![ros_madair_query::TextField::Path("zqchildalias_value".into())],
+                fields: vec![ros_madair_query::TextField::Path(
+                    "zqchildalias_value".into(),
+                )],
                 mode: ros_madair_query::TextMode::Terms,
             }))),
             &full_graph,
@@ -870,7 +1096,9 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
         .expect_err("denied");
     assert!(format!("{below:?}").contains("out of scope"), "{below:?}");
     // Hydration over the cut graph renders the kept fields and nothing else.
-    let tree = duck.hydrate(HALL, &graph, &["en"]).expect("hydrate on the cut graph");
+    let tree = duck
+        .hydrate(HALL, &graph, &["en"])
+        .expect("hydrate on the cut graph");
     let dump = tree.to_string();
     assert!(dump.contains("granary"), "{dump}");
     assert!(!dump.to_lowercase().contains("zq"), "{dump}");
@@ -967,14 +1195,18 @@ fn a_tiered_head_reports_no_dates_of_what_it_excludes() {
                 head.join("ordered_*.parquet").display()
             ))
             .unwrap();
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
         rows.map(|r| r.unwrap()).collect()
     };
     // Control: the untiered head reports all five dated fields, with the values
     // that could not be indexed as examples, and stores the indexed ones.
     let full = head("dates-full", None, false);
-    let by_node: HashMap<String, ros_madair_format::DateCoverage> =
-        coverage(&full).into_iter().map(|c| (c.node_id.clone(), c)).collect();
+    let by_node: HashMap<String, ros_madair_format::DateCoverage> = coverage(&full)
+        .into_iter()
+        .map(|c| (c.node_id.clone(), c))
+        .collect();
     assert_eq!(
         by_node.keys().map(String::as_str).collect::<BTreeSet<_>>(),
         BTreeSet::from([N_BUILT, N_SDATE, N_SWHEN, N_CHILDDATE, N_XDATE])
@@ -982,24 +1214,43 @@ fn a_tiered_head_reports_no_dates_of_what_it_excludes() {
     assert_eq!(by_node[N_SDATE].examples, vec!["[1776,1777]"]);
     assert_eq!(by_node[N_CHILDDATE].examples, vec!["[1492,1493]"]);
     assert_eq!(by_node[N_XDATE].examples, vec!["[1215,1216]"]);
-    assert_eq!((by_node[N_SWHEN].values, by_node[N_SWHEN].unindexed, by_node[N_SWHEN].approximate), (2, 0, 2));
+    assert_eq!(
+        (
+            by_node[N_SWHEN].values,
+            by_node[N_SWHEN].unindexed,
+            by_node[N_SWHEN].approximate
+        ),
+        (2, 0, 2)
+    );
     let rows = ordered(&full);
     assert!(rows.contains(&(NG_SECRET.into(), N_SWHEN.into(), HALL.into())));
     assert!(rows.contains(&(NG_X.into(), N_XDATE.into(), XREC2.into())));
 
     for partitioned in [false, true] {
-        let tiered = head(&format!("dates-tiered-{partitioned}"), Some(&tier()), partitioned);
+        let tiered = head(
+            &format!("dates-tiered-{partitioned}"),
+            Some(&tier()),
+            partitioned,
+        );
         // One entry: the kept field, as the untiered head has it.
         let cov = coverage(&tiered);
         assert_eq!(cov.len(), 1, "{cov:?}");
         assert_eq!(cov[0], by_node[N_BUILT]);
         assert_eq!(
-            (cov[0].nodegroup_id.as_str(), cov[0].values, cov[0].unindexed, cov[0].approximate),
+            (
+                cov[0].nodegroup_id.as_str(),
+                cov[0].values,
+                cov[0].unindexed,
+                cov[0].approximate
+            ),
             (NG_OPEN, 2, 1, 1)
         );
         assert_eq!(cov[0].examples, vec!["[1900,1901]"]);
         // The ordered store: the kept field's one indexed value and nothing else.
-        assert_eq!(ordered(&tiered), BTreeSet::from([(NG_OPEN.into(), N_BUILT.into(), HALL.into())]));
+        assert_eq!(
+            ordered(&tiered),
+            BTreeSet::from([(NG_OPEN.into(), N_BUILT.into(), HALL.into())])
+        );
     }
 }
 
@@ -1022,11 +1273,23 @@ fn a_stack_answers_nothing_about_the_dates_of_what_a_tier_excludes() {
     // The full head alone answers all of it (the control).
     let alone = DuckReader::open_layers(&[full.as_path()]).unwrap();
     assert_eq!(
-        alone.resolve_ids(&query(in_1066("zqnodealias_when")), &building, &registry).unwrap().len(),
+        alone
+            .resolve_ids(&query(in_1066("zqnodealias_when")), &building, &registry)
+            .unwrap()
+            .len(),
         2
     );
-    assert_eq!(alone.date_qualifiers(N_SWHEN, &[HALL.into(), BARN.into()]).unwrap().len(), 2);
-    assert_eq!(alone.date_qualifiers(N_XDATE, &[XREC2.into()]).unwrap()[XREC2], (false, true));
+    assert_eq!(
+        alone
+            .date_qualifiers(N_SWHEN, &[HALL.into(), BARN.into()])
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        alone.date_qualifiers(N_XDATE, &[XREC2.into()]).unwrap()[XREC2],
+        (false, true)
+    );
     assert_eq!(alone.date_coverage().len(), 5);
 
     for (name, dirs) in [
@@ -1040,74 +1303,169 @@ fn a_stack_answers_nothing_about_the_dates_of_what_a_tier_excludes() {
                 Err(e) => format!("{e:?}"),
                 Ok(v) => panic!("{name}: {what}: answered {v} instead of refusing"),
             };
-            assert!(e.contains("denied") && e.contains(needle), "{name}: {what}: {e}");
+            assert!(
+                e.contains("denied") && e.contains(needle),
+                "{name}: {what}: {e}"
+            );
         };
         // Date conditions and a date facet on a field in an excluded nodegroup,
         // and in a nodegroup under one.
-        for (alias, ng) in [("zqnodealias_when", NG_SECRET), ("zqnodealias_date", NG_SECRET), ("zqchildalias_date", NG_CHILD)] {
+        for (alias, ng) in [
+            ("zqnodealias_when", NG_SECRET),
+            ("zqnodealias_date", NG_SECRET),
+            ("zqchildalias_date", NG_CHILD),
+        ] {
             for (what, w) in [
                 ("range", in_1066(alias)),
-                ("before", Expr::Before { path: alias.into(), key: 0 }),
-                ("after", Expr::After { path: alias.into(), key: i64::MIN + 1 }),
+                (
+                    "before",
+                    Expr::Before {
+                        path: alias.into(),
+                        key: 0,
+                    },
+                ),
+                (
+                    "after",
+                    Expr::After {
+                        path: alias.into(),
+                        key: i64::MIN + 1,
+                    },
+                ),
                 ("on_tile", Expr::OnTile(vec![in_1066(alias)])),
                 ("not", Expr::Not(Box::new(in_1066(alias)))),
             ] {
-                denied(what, duck.resolve_ids(&query(w.clone()), &building, &registry).map(|v| format!("{v:?}")), ng);
-                denied(what, duck.count_records(&query(w), &building, &registry).map(|v| format!("{v}")), ng);
+                denied(
+                    what,
+                    duck.resolve_ids(&query(w.clone()), &building, &registry)
+                        .map(|v| format!("{v:?}")),
+                    ng,
+                );
+                denied(
+                    what,
+                    duck.count_records(&query(w), &building, &registry)
+                        .map(|v| format!("{v}")),
+                    ng,
+                );
             }
-            let facet = ros_madair_query::FacetSpec::Ordered { field: alias.into(), boundaries: vec![0] };
-            let all = Query { model: G_BUILDING.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
-            denied("facet", duck.facet_counts(&all, &building, &registry, std::slice::from_ref(&facet)).map(|v| format!("{v:?}")), ng);
+            let facet = ros_madair_query::FacetSpec::Ordered {
+                field: alias.into(),
+                boundaries: vec![0],
+            };
+            let all = Query {
+                model: G_BUILDING.into(),
+                r#where: None,
+                measures: vec![Measure::SelectIds],
+                limit: None,
+            };
+            denied(
+                "facet",
+                duck.facet_counts(&all, &building, &registry, std::slice::from_ref(&facet))
+                    .map(|v| format!("{v:?}")),
+                ng,
+            );
             denied(
                 "facet (entry-table plan)",
-                duck.facet_counts_from_entry_table(&all, &building, &[], &registry, &Default::default(), std::slice::from_ref(&facet))
-                    .map(|v| format!("{v:?}")),
+                duck.facet_counts_from_entry_table(
+                    &all,
+                    &building,
+                    &[],
+                    &registry,
+                    &Default::default(),
+                    std::slice::from_ref(&facet),
+                )
+                .map(|v| format!("{v:?}")),
                 ng,
             );
             denied(
                 "facet (reference plan)",
-                duck.facet_counts_reference_plan(&all, &building, &[], &registry, &Default::default(), &[facet])
-                    .map(|v| format!("{v:?}")),
+                duck.facet_counts_reference_plan(
+                    &all,
+                    &building,
+                    &[],
+                    &registry,
+                    &Default::default(),
+                    &[facet],
+                )
+                .map(|v| format!("{v:?}")),
                 ng,
             );
         }
         // The same on the excluded model: refused for the model.
-        let on_x = Query { model: G_X.into(), r#where: Some(in_1066("zqxalias_date")), measures: vec![Measure::SelectIds], limit: None };
-        denied("model", duck.resolve_ids(&on_x, &x, &registry).map(|v| format!("{v:?}")), G_X);
+        let on_x = Query {
+            model: G_X.into(),
+            r#where: Some(in_1066("zqxalias_date")),
+            measures: vec![Measure::SelectIds],
+            limit: None,
+        };
+        denied(
+            "model",
+            duck.resolve_ids(&on_x, &x, &registry)
+                .map(|v| format!("{v:?}")),
+            G_X,
+        );
         denied(
             "model facet",
             duck.facet_counts(
                 &on_x,
                 &x,
                 &registry,
-                &[ros_madair_query::FacetSpec::Ordered { field: "zqxalias_date".into(), boundaries: vec![0] }],
+                &[ros_madair_query::FacetSpec::Ordered {
+                    field: "zqxalias_date".into(),
+                    boundaries: vec![0],
+                }],
             )
             .map(|v| format!("{v:?}")),
             G_X,
         );
         // Coverage: the kept field only — not the full layer's entries for the
         // excluded fields or the excluded model, with their example values.
-        let nodes: BTreeSet<&str> = duck.date_coverage().iter().map(|c| c.node_id.as_str()).collect();
+        let nodes: BTreeSet<&str> = duck
+            .date_coverage()
+            .iter()
+            .map(|c| c.node_id.as_str())
+            .collect();
         assert_eq!(nodes, BTreeSet::from([N_BUILT]), "{name}");
         for n in [N_SDATE, N_SWHEN, N_CHILDDATE, N_XDATE] {
             assert!(duck.date_coverage_of(n).is_none(), "{name}: {n}");
         }
         let said = format!("{:?}", duck.date_coverage());
-        for value in ["[1776,1777]", "[1492,1493]", "[1215,1216]", NG_SECRET, NG_CHILD, NG_X] {
+        for value in [
+            "[1776,1777]",
+            "[1492,1493]",
+            "[1215,1216]",
+            NG_SECRET,
+            NG_CHILD,
+            NG_X,
+        ] {
             assert!(!said.contains(value), "{name}: date_coverage says {value}");
         }
         // Qualifier flags: nothing for an excluded field, nothing for a record
         // of an excluded model; the kept field still answers.
-        let all_ids: Vec<String> = [HALL, BARN, XREC1, XREC2].iter().map(|s| s.to_string()).collect();
+        let all_ids: Vec<String> = [HALL, BARN, XREC1, XREC2]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         for n in [N_SDATE, N_SWHEN, N_CHILDDATE, N_XDATE] {
-            assert!(duck.date_qualifiers(n, &all_ids).unwrap().is_empty(), "{name}: {n}");
+            assert!(
+                duck.date_qualifiers(n, &all_ids).unwrap().is_empty(),
+                "{name}: {n}"
+            );
         }
         let kept = duck.date_qualifiers(N_BUILT, &all_ids).unwrap();
         assert_eq!(kept.len(), 1, "{name}");
         assert_eq!(kept[HALL], (true, false), "{name}");
         // And a date condition on the kept field answers.
-        let y1850 = Expr::Range { path: "built".into(), lo: key("1850").lower.unwrap(), hi: key("1850").upper.unwrap() };
-        assert_eq!(duck.resolve_ids(&query(y1850), &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        let y1850 = Expr::Range {
+            path: "built".into(),
+            lo: key("1850").lower.unwrap(),
+            hi: key("1850").upper.unwrap(),
+        };
+        assert_eq!(
+            duck.resolve_ids(&query(y1850), &building, &registry)
+                .unwrap(),
+            vec![HALL.to_string()],
+            "{name}"
+        );
     }
 }
 
@@ -1139,8 +1497,16 @@ fn a_kept_link_to_an_excluded_models_record_is_cut_and_the_others_stay() {
     ] {
         assert_eq!(count(&full, &file, col, XREC1), 1, "control: {file}");
         assert_eq!(count(&tiered, &file, col, XREC1), 0, "{file}");
-        assert_eq!(count(&tiered, &file, col, URSULA), 1, "{file}: a kept model's record");
-        assert_eq!(count(&tiered, &file, col, GHOST), 1, "{file}: a record whose model is unknown");
+        assert_eq!(
+            count(&tiered, &file, col, URSULA),
+            1,
+            "{file}: a kept model's record"
+        );
+        assert_eq!(
+            count(&tiered, &file, col, GHOST),
+            1,
+            "{file}: a record whose model is unknown"
+        );
     }
     // The summary: `owner` reaches Person once, and one target that is not a
     // record of this head (the ghost). The cut link is counted nowhere.
@@ -1153,7 +1519,10 @@ fn a_kept_link_to_an_excluded_models_record_is_cut_and_the_others_stay() {
                 tiered.join("summary.parquet").display()
             ))
             .unwrap();
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect()
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect()
     };
     assert_eq!(rows, vec![(Some(G_PERSON.to_string()), 1), (None, 1)]);
 }
@@ -1171,8 +1540,12 @@ fn manifest_tier_states_ids_only() {
         json!({"name": "public", "exclude_nodegroups": [NG_SECRET, NG_CHILD], "exclude_models": [G_X],
                "links_cut": true})
     );
-    let models: Vec<&str> =
-        m["models"].as_array().unwrap().iter().map(|x| x["graph_id"].as_str().unwrap()).collect();
+    let models: Vec<&str> = m["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["graph_id"].as_str().unwrap())
+        .collect();
     assert_eq!(models, vec![G_BUILDING, G_PERSON]);
 }
 
@@ -1194,7 +1567,10 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
             Err(e) => format!("{e:?}"),
             Ok(v) => panic!("{what}: answered {v} instead of refusing"),
         };
-        assert!(e.contains("denied") && e.contains(G_X) && e.contains("out of scope"), "{what}: {e}");
+        assert!(
+            e.contains("denied") && e.contains(G_X) && e.contains("out of scope"),
+            "{what}: {e}"
+        );
     };
     for (name, dirs) in [
         ("tiered alone", vec![tiered.as_path()]),
@@ -1202,9 +1578,22 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         ("tiered under full", vec![tiered.as_path(), full.as_path()]),
     ] {
         let duck = DuckReader::open_layers(&dirs).expect("open");
-        let on_x = Query { model: G_X.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
-        refused(name, duck.resolve_ids(&on_x, &x, &registry).map(|v| format!("{v:?}")));
-        refused(name, duck.count_records(&on_x, &x, &registry).map(|v| format!("{v:?}")));
+        let on_x = Query {
+            model: G_X.into(),
+            r#where: None,
+            measures: vec![Measure::SelectIds],
+            limit: None,
+        };
+        refused(
+            name,
+            duck.resolve_ids(&on_x, &x, &registry)
+                .map(|v| format!("{v:?}")),
+        );
+        refused(
+            name,
+            duck.count_records(&on_x, &x, &registry)
+                .map(|v| format!("{v:?}")),
+        );
         refused(
             name,
             duck.facet_counts(&on_x, &x, &registry, &[ros_madair_query::FacetSpec::Model])
@@ -1218,104 +1607,221 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
         });
         refused(
             name,
-            duck.resolve_ids_linked(&hop, &building, &[&x, &person], &registry).map(|v| format!("{v:?}")),
+            duck.resolve_ids_linked(&hop, &building, &[&x, &person], &registry)
+                .map(|v| format!("{v:?}")),
         );
         // A ranked search restricted to it.
-        let opts = ros_madair_duck::SearchOptions { model: Some(&x), ..Default::default() };
-        refused(name, duck.search("zqxrecord", &opts).map(|a| format!("{:?}", a.hits.len())));
+        let opts = ros_madair_duck::SearchOptions {
+            model: Some(&x),
+            ..Default::default()
+        };
+        refused(
+            name,
+            duck.search("zqxrecord", &opts)
+                .map(|a| format!("{:?}", a.hits.len())),
+        );
         // Its record, by id.
-        refused(name, duck.hydrate(XREC1, &x, &["en"]).map(|v| v.to_string()));
+        refused(
+            name,
+            duck.hydrate(XREC1, &x, &["en"]).map(|v| v.to_string()),
+        );
         // By id alone, with no graph: refused where a layer holds the record
         // (its entry row says which model it is); where none does there is
         // nothing to refuse and nothing to return.
         if dirs.len() > 1 {
-            refused(name, duck.resource_tiles(XREC1).map(|v| format!("{} tiles", v.len())));
+            refused(
+                name,
+                duck.resource_tiles(XREC1)
+                    .map(|v| format!("{} tiles", v.len())),
+            );
         } else {
             assert!(duck.resource_tiles(XREC1).expect("absent").is_empty());
         }
         // The summary does not describe it: no model row, and no relationship
         // row from it or naming it as the model reached.
         let models = duck.models(None).known().expect("summaries");
-        assert!(!models.iter().any(|m| m.graph_id == G_X), "{name}: {models:?}");
-        let rels = duck.relationships(None, None, None).known().expect("summaries");
         assert!(
-            !rels.iter().any(|r| r.src_graph == G_X || r.tgt_graph.as_deref() == Some(G_X)),
+            !models.iter().any(|m| m.graph_id == G_X),
+            "{name}: {models:?}"
+        );
+        let rels = duck
+            .relationships(None, None, None)
+            .known()
+            .expect("summaries");
+        assert!(
+            !rels
+                .iter()
+                .any(|r| r.src_graph == G_X || r.tgt_graph.as_deref() == Some(G_X)),
             "{name}: {rels:?}"
         );
         // …nor a link field in an excluded nodegroup.
-        assert!(!rels.iter().any(|r| r.src_nodegroup == NG_SECRET), "{name}: {rels:?}");
+        assert!(
+            !rels.iter().any(|r| r.src_nodegroup == NG_SECRET),
+            "{name}: {rels:?}"
+        );
         // A kept record's tiles: every layer's (the tiered head wrote the hall
         // under another cluster key, having dropped its name and geometry), but
         // never an excluded nodegroup's, which the full layer still holds.
         let tiles = duck.resource_tiles(HALL).expect("tiles");
         let groups: BTreeSet<&str> = tiles.iter().map(|t| t.nodegroup_id.as_str()).collect();
         assert_eq!(groups, BTreeSet::from([NG_OPEN]), "{name}");
-        let tree = duck.hydrate(HALL, &building, &["en"]).expect("hydrate").to_string();
-        assert!(tree.contains("granary") && !tree.to_lowercase().contains("zqsecret"), "{name}: {tree}");
+        let tree = duck
+            .hydrate(HALL, &building, &["en"])
+            .expect("hydrate")
+            .to_string();
+        assert!(
+            tree.contains("granary") && !tree.to_lowercase().contains("zqsecret"),
+            "{name}: {tree}"
+        );
         // What is kept still answers, and an unrestricted search does not
         // return the excluded model's records.
-        let kept = query(Expr::HasLink { path: "owner".into(), target: Some(URSULA.into()) });
-        assert_eq!(duck.resolve_ids(&kept, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        let kept = query(Expr::HasLink {
+            path: "owner".into(),
+            target: Some(URSULA.into()),
+        });
+        assert_eq!(
+            duck.resolve_ids(&kept, &building, &registry).unwrap(),
+            vec![HALL.to_string()],
+            "{name}"
+        );
         // THE LINK CUT, read side: the kept `owner` field's link INTO the
         // excluded model is not answered — by the tiered head alone (the value
         // is absent) nor with the full head in the stack (whose tile, edge and
         // reverse-edge rows, cache and summary still hold it).
-        let cut = query(Expr::HasLink { path: "owner".into(), target: Some(XREC1.into()) });
-        assert_eq!(duck.resolve_ids(&cut, &building, &registry).unwrap(), Vec::<String>::new(), "{name}");
-        let same_tile = query(Expr::OnTile(vec![Expr::HasLink { path: "owner".into(), target: Some(XREC1.into()) }]));
-        assert_eq!(duck.resolve_ids(&same_tile, &building, &registry).unwrap(), Vec::<String>::new(), "{name}");
-        let any_owner = query(Expr::HasLink { path: "owner".into(), target: None });
-        assert_eq!(duck.resolve_ids(&any_owner, &building, &registry).unwrap(), vec![HALL.to_string()], "{name}");
+        let cut = query(Expr::HasLink {
+            path: "owner".into(),
+            target: Some(XREC1.into()),
+        });
+        assert_eq!(
+            duck.resolve_ids(&cut, &building, &registry).unwrap(),
+            Vec::<String>::new(),
+            "{name}"
+        );
+        let same_tile = query(Expr::OnTile(vec![Expr::HasLink {
+            path: "owner".into(),
+            target: Some(XREC1.into()),
+        }]));
+        assert_eq!(
+            duck.resolve_ids(&same_tile, &building, &registry).unwrap(),
+            Vec::<String>::new(),
+            "{name}"
+        );
+        let any_owner = query(Expr::HasLink {
+            path: "owner".into(),
+            target: None,
+        });
+        assert_eq!(
+            duck.resolve_ids(&any_owner, &building, &registry).unwrap(),
+            vec![HALL.to_string()],
+            "{name}"
+        );
         assert!(duck.cited_by(N_OWNER, XREC1).unwrap().is_empty(), "{name}");
-        assert_eq!(duck.cited_by(N_OWNER, URSULA).unwrap(), vec![HALL.to_string()], "{name}");
+        assert_eq!(
+            duck.cited_by(N_OWNER, URSULA).unwrap(),
+            vec![HALL.to_string()],
+            "{name}"
+        );
         let owners: Vec<Value> = tiles
             .iter()
             .filter_map(|t| t.data.get(N_OWNER))
             .flat_map(|v| v.as_array().cloned().unwrap_or_default())
             .collect();
-        assert_eq!(owners, link(&[URSULA, GHOST]).as_array().unwrap().clone(), "{name}: the permitted values, in order");
+        assert_eq!(
+            owners,
+            link(&[URSULA, GHOST]).as_array().unwrap().clone(),
+            "{name}: the permitted values, in order"
+        );
         let all_tiles = serde_json::to_string(&tiles).unwrap().to_lowercase();
-        assert!(!all_tiles.contains(XREC1) && !all_tiles.contains("zqxrecord"), "{name}: {all_tiles}");
-        assert!(!tree.contains(XREC1) && !tree.to_lowercase().contains("zqxrecord"), "{name}: {tree}");
-        let summaries = duck.render_summaries(&[HALL.to_string()]).expect("summaries");
+        assert!(
+            !all_tiles.contains(XREC1) && !all_tiles.contains("zqxrecord"),
+            "{name}: {all_tiles}"
+        );
+        assert!(
+            !tree.contains(XREC1) && !tree.to_lowercase().contains("zqxrecord"),
+            "{name}: {tree}"
+        );
+        let summaries = duck
+            .render_summaries(&[HALL.to_string()])
+            .expect("summaries");
         let rendered = format!("{summaries:?}").to_lowercase();
-        assert!(!rendered.contains(XREC1) && !rendered.contains("zqxrecord"), "{name}: {rendered}");
+        assert!(
+            !rendered.contains(XREC1) && !rendered.contains("zqxrecord"),
+            "{name}: {rendered}"
+        );
         if let Some(counts) = duck.composed_link_counts().expect("link counts") {
             let owner: Vec<_> = counts.iter().filter(|c| c.0 == N_OWNER).collect();
-            assert_eq!(owner.iter().map(|c| c.2).sum::<u64>(), 2, "{name}: {owner:?}");
+            assert_eq!(
+                owner.iter().map(|c| c.2).sum::<u64>(),
+                2,
+                "{name}: {owner:?}"
+            );
         }
         let facets = duck
             .facet_counts(
                 &query(Expr::All(vec![])),
                 &building,
                 &registry,
-                &[ros_madair_query::FacetSpec::Link { field: "owner".into(), limit: None }],
+                &[ros_madair_query::FacetSpec::Link {
+                    field: "owner".into(),
+                    limit: None,
+                }],
             )
             .map(|f| format!("{f:?}"))
             .expect("link facet");
-        assert!(facets.contains(URSULA) && !facets.contains(XREC1), "{name}: {facets}");
-        let any = duck.search("zqxrecord", &ros_madair_duck::SearchOptions::default()).expect("search");
+        assert!(
+            facets.contains(URSULA) && !facets.contains(XREC1),
+            "{name}: {facets}"
+        );
+        let any = duck
+            .search("zqxrecord", &ros_madair_duck::SearchOptions::default())
+            .expect("search");
         assert!(any.hits.is_empty(), "{name}: {:?}", any.hits);
         // The by-resource reads that apply the tier themselves (`around`):
         // a name scan does not list the excluded model's records;
-        let named = duck.resources_named(&["zqxrecord".to_string()], 50).expect("scan");
+        let named = duck
+            .resources_named(&["zqxrecord".to_string()], 50)
+            .expect("scan");
         assert!(named.is_empty(), "{name}: {named:?}");
         // a batched tile read leaves its record out (it does not fail the
         // read of the kept one beside it) and reads no excluded nodegroup;
-        let many = duck.resource_tiles_many(&[XREC1.to_string(), HALL.to_string()]).expect("tiles");
-        assert_eq!(many.keys().map(String::as_str).collect::<Vec<_>>(), [HALL], "{name}");
-        assert!(!serde_json::to_string(&many[HALL]).unwrap().contains(XREC1), "{name}");
+        let many = duck
+            .resource_tiles_many(&[XREC1.to_string(), HALL.to_string()])
+            .expect("tiles");
+        assert_eq!(
+            many.keys().map(String::as_str).collect::<Vec<_>>(),
+            [HALL],
+            "{name}"
+        );
+        assert!(
+            !serde_json::to_string(&many[HALL]).unwrap().contains(XREC1),
+            "{name}"
+        );
         let groups: BTreeSet<&str> = many[HALL].iter().map(|t| t.nodegroup_id.as_str()).collect();
         assert_eq!(groups, BTreeSet::from([NG_OPEN]), "{name}");
         // and "who links to these" names no source of the excluded model and
         // no link held by an excluded field, while the kept link is there.
-        let ids: Vec<String> = [URSULA, HALL, BARN, XREC1, XREC2].iter().map(|s| s.to_string()).collect();
+        let ids: Vec<String> = [URSULA, HALL, BARN, XREC1, XREC2]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let into = duck.links_to(&ids, 1000).expect("links");
         assert!(into.complete, "{name}");
-        assert!(into.links.iter().all(|l| l.target_resource != XREC1), "{name}: {:?}", into.links);
-        assert!(into.links.iter().all(|l| l.src_graph != G_X && l.src_node != N_SLINK), "{name}: {:?}", into.links);
         assert!(
-            into.links.iter().any(|l| l.src_resource == HALL && l.src_node == N_OWNER && l.target_resource == URSULA),
+            into.links.iter().all(|l| l.target_resource != XREC1),
+            "{name}: {:?}",
+            into.links
+        );
+        assert!(
+            into.links
+                .iter()
+                .all(|l| l.src_graph != G_X && l.src_node != N_SLINK),
+            "{name}: {:?}",
+            into.links
+        );
+        assert!(
+            into.links.iter().any(|l| l.src_resource == HALL
+                && l.src_node == N_OWNER
+                && l.target_resource == URSULA),
             "{name}: {:?}",
             into.links
         );
@@ -1332,23 +1838,52 @@ fn a_stack_refuses_what_is_addressed_to_an_excluded_model() {
 fn http_a_stack_refuses_an_excluded_model_and_reads_every_layers_tiles() {
     let tiered = head("xh-tiered", Some(&tier()), false);
     let full = head("xh-full", None, false);
-    let (sf, st) = (trust_fixture::Server::start(&full), trust_fixture::Server::start(&tiered));
+    let (sf, st) = (
+        trust_fixture::Server::start(&full),
+        trust_fixture::Server::start(&tiered),
+    );
     let x = load(&x_graph());
-    let on_x = Query { model: G_X.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
+    let on_x = Query {
+        model: G_X.into(),
+        r#where: None,
+        measures: vec![Measure::SelectIds],
+        limit: None,
+    };
     let denied = |e: ros_madair_duck::DuckError| {
         let e = e.to_string();
-        assert!(e.contains(&format!("denied: model '{G_X}' is out of scope for this tier")), "{e}");
+        assert!(
+            e.contains(&format!(
+                "denied: model '{G_X}' is out of scope for this tier"
+            )),
+            "{e}"
+        );
     };
     // One remote tiered head, and the full head under it.
     let one = DuckReader::open_http(st.url.as_str()).expect("open_http");
-    denied(one.resolve_ids(&on_x, &x, &default_registry()).expect_err("refused"));
-    let duck = DuckReader::open_http_layers(&[sf.url.as_str(), st.url.as_str()]).expect("open_http_layers");
+    denied(
+        one.resolve_ids(&on_x, &x, &default_registry())
+            .expect_err("refused"),
+    );
+    let duck = DuckReader::open_http_layers(&[sf.url.as_str(), st.url.as_str()])
+        .expect("open_http_layers");
     assert_eq!(duck.excluded_models(), HashSet::from([G_X.to_string()]));
-    denied(duck.resolve_ids(&on_x, &x, &default_registry()).expect_err("refused"));
+    denied(
+        duck.resolve_ids(&on_x, &x, &default_registry())
+            .expect_err("refused"),
+    );
     denied(duck.resource_tiles(XREC1).expect_err("refused"));
-    let groups: BTreeSet<String> =
-        duck.resource_tiles(HALL).expect("tiles").into_iter().map(|t| t.nodegroup_id).collect();
+    let groups: BTreeSet<String> = duck
+        .resource_tiles(HALL)
+        .expect("tiles")
+        .into_iter()
+        .map(|t| t.nodegroup_id)
+        .collect();
     assert_eq!(groups, BTreeSet::from([NG_OPEN.to_string()]));
     let writers = duck.multi_writer_nodegroups().expect("report");
-    assert!(writers.iter().any(|w| w.nodegroup_id == NG_OPEN && w.layers == [0, 1]), "{writers:?}");
+    assert!(
+        writers
+            .iter()
+            .any(|w| w.nodegroup_id == NG_OPEN && w.layers == [0, 1]),
+        "{writers:?}"
+    );
 }

@@ -137,7 +137,9 @@ impl DuckReader {
              WHERE kind IN ('pref', 'alt', 'hidden') AND lang <> '' AND text <> '' \
              GROUP BY lang ORDER BY lang",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+        })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -145,13 +147,17 @@ impl DuckReader {
     /// composed `tiles` view yields them: a cheap SAMPLE (no order, no count),
     /// for looking at what a field's values are like (which languages its
     /// strings are tagged with). Nothing for a nodegroup a tier excluded.
-    pub fn tile_data_sample(&self, nodegroup_id: &str, limit: usize) -> Result<Vec<String>, DuckError> {
+    pub fn tile_data_sample(
+        &self,
+        nodegroup_id: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, DuckError> {
         if self.excluded_nodegroups.contains(nodegroup_id) {
             return Ok(Vec::new());
         }
-        let mut stmt = self
-            .conn
-            .prepare(&format!("SELECT data FROM tiles WHERE nodegroup_id = ? LIMIT {limit}"))?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT data FROM tiles WHERE nodegroup_id = ? LIMIT {limit}"
+        ))?;
         let rows = stmt.query_map([nodegroup_id], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
@@ -177,7 +183,11 @@ impl DuckReader {
                  ORDER BY concept_id, lang, value_id",
             )?;
             let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.filter(|l| !l.is_empty()), r.get::<_, String>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?.filter(|l| !l.is_empty()),
+                    r.get::<_, String>(2)?,
+                ))
             })?;
             for row in rows {
                 let row = row?;
@@ -190,7 +200,9 @@ impl DuckReader {
                 "SELECT DISTINCT concept_id, unnest(value_ids) AS value_id FROM concepts \
                  WHERE value_ids IS NOT NULL ORDER BY concept_id, value_id",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
             for row in rows {
                 if let (concept, Some(value)) = row? {
                     if !value.is_empty() && seen.insert(value.clone()) {
@@ -233,7 +245,9 @@ impl DuckReader {
                     concept_id: r.get(0)?,
                     collection_id: r.get::<_, Option<String>>(1)?.filter(|c| !c.is_empty()),
                     lang: r.get::<_, Option<String>>(2)?.filter(|c| !c.is_empty()),
-                    kind: r.get::<_, Option<String>>(3)?.unwrap_or_else(|| "pref".into()),
+                    kind: r
+                        .get::<_, Option<String>>(3)?
+                        .unwrap_or_else(|| "pref".into()),
                     text: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
                     parent_id: r.get::<_, Option<String>>(5)?.filter(|c| !c.is_empty()),
                 })
@@ -362,10 +376,10 @@ mod tests {
         assert_eq!(v.intervals.len(), 3);
         assert_eq!(v.intervals[0].concept_id, "root");
         assert_eq!(v.labels.len(), 3);
-        assert!(v
-            .labels
-            .iter()
-            .all(|l| l.kind == "pref" && l.collection_id.is_none() && l.lang.is_none() && l.parent_id.is_none()));
+        assert!(v.labels.iter().all(|l| l.kind == "pref"
+            && l.collection_id.is_none()
+            && l.lang.is_none()
+            && l.parent_id.is_none()));
         assert!(!v.has_collections() && !v.has_notes());
     }
 }

@@ -535,13 +535,7 @@ fn range_reader_fetches_kilobytes_not_the_fileset() {
          FROM parquet_metadata('{}') GROUP BY row_group_id) WHERE lo <= {qhi} AND hi >= {qlo}",
         p("ordered").display()
     );
-    let ord_cols = [
-        "resource_id",
-        "tile_id",
-        "nodegroup_id",
-        "node_id",
-        "q_lo",
-    ];
+    let ord_cols = ["resource_id", "tile_id", "nodegroup_id", "node_id", "q_lo"];
     let fetched = fetched_bytes(&meta, &p("ordered"), &ord_cols, &ord_hit);
     let groups = count_groups(&meta, &ord_hit);
     let tg = total_row_groups(&meta, &p("ordered"));

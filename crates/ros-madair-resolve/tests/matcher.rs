@@ -17,18 +17,28 @@ use ros_madair_resolve::{
 fn index() -> Index {
     let pref = LabelKind::Preferred;
     let items = vec![
-        Item::new("materials").label(pref, "Materials").context_only(),
+        Item::new("materials")
+            .label(pref, "Materials")
+            .context_only(),
         Item::new("colours").label(pref, "Colours").context_only(),
-        Item::new("metals").label(pref, "Metals").parent("materials"),
-        Item::new("plastic").label(pref, "Plastic").parent("materials"),
-        Item::new("by-colour").label(pref, "By colour").parent("plastic"),
+        Item::new("metals")
+            .label(pref, "Metals")
+            .parent("materials"),
+        Item::new("plastic")
+            .label(pref, "Plastic")
+            .parent("materials"),
+        Item::new("by-colour")
+            .label(pref, "By colour")
+            .parent("plastic"),
         Item::new("yellow").label(pref, "Yellow").parent("colours"),
         Item::new("alloys").label(pref, "Alloys"),
         Item::new("gold-metal")
             .label(pref, "gold")
             .parent("metals")
             .note("A soft yellow precious metal used for coins and jewellery."),
-        Item::new("gold-plastic").label(pref, "gold").parent("by-colour"),
+        Item::new("gold-plastic")
+            .label(pref, "gold")
+            .parent("by-colour"),
         Item::new("gold-colour")
             .label(pref, "gold")
             .parent("yellow")
@@ -46,7 +56,9 @@ fn index() -> Index {
             .label(pref, "electrum")
             .parent("alloys")
             .parent("metals"),
-        Item::new("argent-colour").label(pref, "argent").parent("colours"),
+        Item::new("argent-colour")
+            .label(pref, "argent")
+            .parent("colours"),
     ];
     Index::build(items, &IndexOptions::default())
 }
@@ -70,9 +82,15 @@ fn a_bare_homonym_is_ambiguous_with_exactly_its_senses() {
     let ix = index();
     let out = resolve(&ix, &Guess::new("gold"), &Params::default(), &all, 20);
     assert_eq!(out.status, Status::Ambiguous);
-    assert_eq!(ids(&ix, &out), ["gold-colour", "gold-metal", "gold-plastic"]);
+    assert_eq!(
+        ids(&ix, &out),
+        ["gold-colour", "gold-metal", "gold-plastic"]
+    );
     // The tie is exact: same total, same leaf.
-    assert!(out.candidates.iter().all(|c| c.score == out.candidates[0].score));
+    assert!(out
+        .candidates
+        .iter()
+        .all(|c| c.score == out.candidates[0].score));
 }
 
 #[test]
@@ -99,7 +117,13 @@ fn a_hint_resolves_it_structured_path_or_flat() {
 fn a_hint_that_separates_nothing_leaves_it_ambiguous() {
     let ix = index();
     // A hint sharing nothing (no word, no trigram) with any ancestor.
-    let out = resolve(&ix, &Guess::new("gold").under("qqq"), &Params::default(), &all, 20);
+    let out = resolve(
+        &ix,
+        &Guess::new("gold").under("qqq"),
+        &Params::default(),
+        &all,
+        20,
+    );
     assert_eq!(out.status, Status::Ambiguous);
     assert_eq!(out.candidates.len(), 3);
 }
@@ -114,14 +138,33 @@ fn a_hint_that_separates_nothing_leaves_it_ambiguous() {
 #[test]
 fn a_weak_lookalike_hint_can_break_a_tie() {
     let ix = index();
-    let out = resolve(&ix, &Guess::new("gold").under("heritage"), &Params::default(), &all, 20);
+    let out = resolve(
+        &ix,
+        &Guess::new("gold").under("heritage"),
+        &Params::default(),
+        &all,
+        20,
+    );
     assert_ne!(out.candidates.len(), 3);
-    let s = score(&ix, &Guess::new("gold").under("heritage"), &Params::default());
+    let s = score(
+        &ix,
+        &Guess::new("gold").under("heritage"),
+        &Params::default(),
+    );
     let c = s.context[ix.position("gold-metal").unwrap()];
     assert!(c > 0.0 && c < 0.2, "{c}");
     // With a floor the hint counts for nothing and the tie stands.
-    let floored = Params { context_floor: 0.3, ..Params::default() };
-    let out = resolve(&ix, &Guess::new("gold").under("heritage"), &floored, &all, 20);
+    let floored = Params {
+        context_floor: 0.3,
+        ..Params::default()
+    };
+    let out = resolve(
+        &ix,
+        &Guess::new("gold").under("heritage"),
+        &floored,
+        &all,
+        20,
+    );
     assert_eq!(out.status, Status::Ambiguous);
     assert_eq!(out.candidates.len(), 3);
 }
@@ -130,7 +173,13 @@ fn a_weak_lookalike_hint_can_break_a_tie() {
 fn scope_is_applied_before_the_tie_is_judged() {
     let ix = index();
     let metal_only = |i: usize| ix.item(i).id != "gold-plastic" && ix.item(i).id != "gold-colour";
-    let out = resolve(&ix, &Guess::new("gold"), &Params::default(), &metal_only, 20);
+    let out = resolve(
+        &ix,
+        &Guess::new("gold"),
+        &Params::default(),
+        &metal_only,
+        20,
+    );
     assert_eq!(out.status, Status::Resolved);
     assert_eq!(ids(&ix, &out), ["gold-metal"]);
 }
@@ -143,20 +192,40 @@ fn a_preferred_label_beats_the_same_word_as_an_alternative() {
     assert_eq!(out.status, Status::Resolved);
     assert_eq!(ids(&ix, &out), ["argent-colour"]);
     let c = out.candidates[0];
-    assert_eq!(ix.item(c.item).labels[c.via.unwrap()].kind, LabelKind::Preferred);
+    assert_eq!(
+        ix.item(c.item).labels[c.via.unwrap()].kind,
+        LabelKind::Preferred
+    );
     // With the hint, the synonym wins and says what matched.
-    let out = resolve(&ix, &Guess::new("argent").under("metals"), &Params::default(), &all, 20);
+    let out = resolve(
+        &ix,
+        &Guess::new("argent").under("metals"),
+        &Params::default(),
+        &all,
+        20,
+    );
     assert_eq!(ids(&ix, &out), ["silver"]);
     let c = out.candidates[0];
-    assert_eq!(ix.item(c.item).labels[c.via.unwrap()].kind, LabelKind::Alternative);
+    assert_eq!(
+        ix.item(c.item).labels[c.via.unwrap()].kind,
+        LabelKind::Alternative
+    );
 }
 
 #[test]
 fn every_parent_gives_context() {
     let ix = index();
     let e = ix.position("electrum").unwrap();
-    let ancestors: Vec<&str> = ix.ancestors(e).iter().map(|a| ix.item(a.item as usize).id.as_str()).collect();
-    assert!(ancestors.contains(&"alloys") && ancestors.contains(&"metals") && ancestors.contains(&"materials"));
+    let ancestors: Vec<&str> = ix
+        .ancestors(e)
+        .iter()
+        .map(|a| ix.item(a.item as usize).id.as_str())
+        .collect();
+    assert!(
+        ancestors.contains(&"alloys")
+            && ancestors.contains(&"metals")
+            && ancestors.contains(&"materials")
+    );
     assert_eq!(ix.paths(e, 8).len(), 2);
     let p = Params::default();
     for hint in ["alloys", "metals", "materials"] {
@@ -200,7 +269,13 @@ fn a_tie_across_alternatives_is_still_ambiguous() {
     let ix = index();
     // "silver" names one concept, "electrum" another: the alternatives reach
     // different candidates with the same evidence, so nothing is picked.
-    let out = resolve(&ix, &Guess::any(["silver", "electrum"]), &Params::default(), &all, 20);
+    let out = resolve(
+        &ix,
+        &Guess::any(["silver", "electrum"]),
+        &Params::default(),
+        &all,
+        20,
+    );
     assert_eq!(out.status, Status::Ambiguous);
     assert_eq!(ids(&ix, &out), ["electrum", "silver"]);
     let alts: Vec<usize> = out.candidates.iter().map(|c| c.alternative).collect();
@@ -219,12 +294,18 @@ fn alternative_hints_take_the_best_too() {
 #[test]
 fn narrowing_weights_a_tight_ancestor_above_a_broad_one() {
     let ix = index();
-    let p = Params { decay: Decay::Narrowing, ..Params::default() };
+    let p = Params {
+        decay: Decay::Narrowing,
+        ..Params::default()
+    };
     let g = ix.position("gold-plastic").unwrap();
     let narrow = score(&ix, &Guess::new("gold").under("by colour"), &p).context[g];
     let broad = score(&ix, &Guess::new("gold").under("materials"), &p).context[g];
     assert!(narrow > broad, "{narrow} vs {broad}");
-    assert!(ix.narrowing(ix.position("by-colour").unwrap()) > ix.narrowing(ix.position("materials").unwrap()));
+    assert!(
+        ix.narrowing(ix.position("by-colour").unwrap())
+            > ix.narrowing(ix.position("materials").unwrap())
+    );
 }
 
 #[test]
@@ -259,13 +340,21 @@ fn a_hidden_label_matches_like_an_alternative_one_and_is_never_the_display_label
             vec![
                 Item::new("metals").label(pref, "Metals"),
                 // The weak label is stated FIRST, before the preferred one.
-                Item::new("mercury").label(weak, "hydrargyrum").label(pref, "mercury").parent("metals"),
+                Item::new("mercury")
+                    .label(weak, "hydrargyrum")
+                    .label(pref, "mercury")
+                    .parent("metals"),
                 Item::new("silver").label(pref, "silver").parent("metals"),
                 // No preferred label: an alternative and a weak one, weak first.
-                Item::new("tin").label(weak, "stannum").label(LabelKind::Alternative, "tin").parent("metals"),
+                Item::new("tin")
+                    .label(weak, "stannum")
+                    .label(LabelKind::Alternative, "tin")
+                    .parent("metals"),
                 // Nothing but the weak label.
                 Item::new("c-lead").label(weak, "plumbum").parent("metals"),
-                Item::new("under-lead").label(pref, "galena").parent("c-lead"),
+                Item::new("under-lead")
+                    .label(pref, "galena")
+                    .parent("c-lead"),
             ],
             &IndexOptions::default(),
         )
@@ -281,7 +370,11 @@ fn a_hidden_label_matches_like_an_alternative_one_and_is_never_the_display_label
         assert_eq!(h.status, a.status, "{guess}");
         assert_eq!(ids(&hidden, &h), ids(&alt, &a), "{guess}");
         let (ch, ca) = (h.candidates[0], a.candidates[0]);
-        assert_eq!((ch.score, ch.leaf, ch.lexical), (ca.score, ca.leaf, ca.lexical), "{guess}");
+        assert_eq!(
+            (ch.score, ch.leaf, ch.lexical),
+            (ca.score, ca.leaf, ca.lexical),
+            "{guess}"
+        );
         // ...and the candidate says which kind of label it was.
         let via = &hidden.item(ch.item).labels[ch.via.unwrap()];
         assert_eq!(via.kind, LabelKind::Hidden, "{guess}");
@@ -295,7 +388,11 @@ fn a_hidden_label_matches_like_an_alternative_one_and_is_never_the_display_label
     let at = |ix: &Index, id: &str| ix.position(id).unwrap();
     assert_eq!(hidden.label(at(&hidden, "mercury")), "mercury");
     assert_eq!(hidden.label(at(&hidden, "tin")), "tin");
-    assert_eq!(hidden.label(at(&hidden, "c-lead")), "c-lead", "only hidden labels: shown by id");
+    assert_eq!(
+        hidden.label(at(&hidden, "c-lead")),
+        "c-lead",
+        "only hidden labels: shown by id"
+    );
     // (An alternative label in the same position IS a display fallback.)
     assert_eq!(alt.label(at(&alt, "tin")), "stannum");
     assert_eq!(alt.label(at(&alt, "c-lead")), "plumbum");
@@ -308,6 +405,10 @@ fn a_hidden_label_matches_like_an_alternative_one_and_is_never_the_display_label
     }
     // No display label of any item is one of the hidden strings.
     for i in 0..hidden.len() {
-        assert!(!["hydrargyrum", "stannum", "plumbum"].contains(&hidden.label(i)), "{}", hidden.label(i));
+        assert!(
+            !["hydrargyrum", "stannum", "plumbum"].contains(&hidden.label(i)),
+            "{}",
+            hidden.label(i)
+        );
     }
 }

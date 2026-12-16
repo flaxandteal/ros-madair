@@ -170,7 +170,8 @@ fn build_render_fields(
         return None;
     }
     // node_id → alias, for the configured aliases that exist on this graph.
-    let mut node_to_alias: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    let mut node_to_alias: std::collections::HashMap<String, &str> =
+        std::collections::HashMap::new();
     for a in aliases {
         if let Some(n) = graph.get_node_by_alias(a) {
             node_to_alias.insert(n.nodeid.clone(), a.as_str());
@@ -657,8 +658,7 @@ pub fn write_model_parquet(
     value_to_concept: &HashMap<String, String>,
     path: &Path,
 ) -> Result<ParquetModelSummary, EmitError> {
-    let scratch =
-        crate::memory::StageSettings::from_env().scratch(&stage_scratch(path, slug));
+    let scratch = crate::memory::StageSettings::from_env().scratch(&stage_scratch(path, slug));
     let result = (|| {
         let ng_intervals = nodegroup_dfs_intervals(graph.nodegroups_slice());
         let stage = TileStage::new(&scratch)?;
@@ -953,9 +953,10 @@ fn append_resource_rows(
         .tiles
         .as_ref()
         .and_then(|t| build_render_fields(t, graph, &cfg.render_fields, exclude_nodegroups));
-    let geo_descriptor: Option<String> = r.resourceinstance.descriptors.point.clone().or_else(|| {
-        centroid.map(|(lng, lat)| format!(r#"{{"type":"Point","coordinates":[{lng},{lat}]}}"#))
-    });
+    let geo_descriptor: Option<String> =
+        r.resourceinstance.descriptors.point.clone().or_else(|| {
+            centroid.map(|(lng, lat)| format!(r#"{{"type":"Point","coordinates":[{lng},{lat}]}}"#))
+        });
     // An overlay's restatement of the lower layers' row (`crate::restate`):
     // the pin where this layer has none of its own, the render columns as given.
     let (geo_descriptor, summary, fields) = match stage.restated.get(rid.as_str()) {
@@ -1120,9 +1121,10 @@ fn append_resource_rows(
                             // Counted here: past the tier's row cut (the caller) and
                             // field cut (the `continue` above), so an excluded field
                             // or record leaves no count and no example.
-                            let bounds = spec.keys.first().and_then(|k| {
-                                ros_madair_handlers::date_bounds(&node.datatype, k)
-                            });
+                            let bounds = spec
+                                .keys
+                                .first()
+                                .and_then(|k| ros_madair_handlers::date_bounds(&node.datatype, k));
                             stage.date_coverage.record(
                                 &graph.graphid,
                                 node_id,
@@ -1540,7 +1542,9 @@ impl TileStage {
         // 1 — same rows, same order, different bytes and snapshot id. 2 threads keeps the
         // low-memory profile (~0.5 GB peak at 1M edges vs ~0.36 GB at 1).
         let threads: i64 = conn
-            .query_row("SELECT current_setting('threads')::BIGINT", [], |r| r.get(0))
+            .query_row("SELECT current_setting('threads')::BIGINT", [], |r| {
+                r.get(0)
+            })
             .map_err(|e| format!("duckdb threads: {e}"))?;
         if threads < 2 {
             eprintln!(
@@ -1955,7 +1959,8 @@ impl TileStage {
             let mut stmt = self
                 .conn
                 .prepare("SELECT DISTINCT model_slug, src_node FROM edges ORDER BY 1, 2")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             rows.collect::<Result<_, _>>()?
         };
         for (slug, node_id) in &observed {
@@ -2277,7 +2282,11 @@ pub fn compose_declaration<'a>(
             if ng.cardinality.as_deref() == Some("n") || excluded.contains(&ng.nodegroupid) {
                 continue;
             }
-            if ng.parentnodegroup_id.as_deref().is_some_and(|p| !p.is_empty()) {
+            if ng
+                .parentnodegroup_id
+                .as_deref()
+                .is_some_and(|p| !p.is_empty())
+            {
                 nested.insert(ng.nodegroupid.clone());
             } else {
                 top.insert(ng.nodegroupid.clone());
@@ -2379,7 +2388,9 @@ fn emit_parquet_staged(
     // columns. The data directory's own vocabulary wins over a restated id.
     let restate = crate::restate::load(data_dir)?;
     for (value_id, concept_id) in &restate.value_concepts {
-        value_to_concept.entry(value_id.clone()).or_insert_with(|| concept_id.clone());
+        value_to_concept
+            .entry(value_id.clone())
+            .or_insert_with(|| concept_id.clone());
     }
     let collection_labels = crate::closure::collection_labels(&collections);
     // The vocabulary files. An untiered head carries the whole catalogue and it
@@ -2391,7 +2402,10 @@ fn emit_parquet_staged(
     if tier.is_some() {
         // A catalogue left in `out` by an earlier emit must not survive into a
         // tiered head whose own cut keeps nothing.
-        for stale in ["concept_catalog.parquet", ros_madair_format::CONCEPT_LABELS_FILE] {
+        for stale in [
+            "concept_catalog.parquet",
+            ros_madair_format::CONCEPT_LABELS_FILE,
+        ] {
             let _ = fs::remove_file(out.join(stale));
         }
         tier_catalog = Some(catalog_rows);
@@ -2577,7 +2591,13 @@ fn emit_parquet_staged(
                             // …and the LINK cut: a title rendered from a link
                             // into an excluded model is not one either.
                             if let Some(t) = tier {
-                                link_cut.apply(&link_models[gi], &mut r, &models[gi].graph, t, registry);
+                                link_cut.apply(
+                                    &link_models[gi],
+                                    &mut r,
+                                    &models[gi].graph,
+                                    t,
+                                    registry,
+                                );
                             }
                         }
                         // A record whose model was not loaded cannot be judged
@@ -2745,7 +2765,13 @@ fn emit_parquet_staged(
         let path = out.join(format!("tiles_{}.parquet", m.graph.graphid));
         write_ng_sidecar(&ng_intervals[i], &cfgs[i], &path)?;
         if let Some(text_cfg) = &cfgs[i].text {
-            crate::text::stage_indexed_fields(&stage.conn, &m.slug, &m.graph, text_cfg, exclude_ngs)?;
+            crate::text::stage_indexed_fields(
+                &stage.conn,
+                &m.slug,
+                &m.graph,
+                text_cfg,
+                exclude_ngs,
+            )?;
         }
         summaries.push(stage.write_model(&m.slug, &m.graph.graphid, &cfgs[i], &path)?);
     }
@@ -2758,7 +2784,8 @@ fn emit_parquet_staged(
     let no_excluded_models = std::collections::HashSet::new();
     let summary_rows = stage.write_summary(
         &models,
-        tier.map(|t| &t.exclude_models).unwrap_or(&no_excluded_models),
+        tier.map(|t| &t.exclude_models)
+            .unwrap_or(&no_excluded_models),
         &out.join(ros_madair_format::SUMMARY_FILE),
     )?;
     if std::env::var_os("ROS_MADAIR_EMIT_TIMINGS").is_some() {
@@ -2772,7 +2799,10 @@ fn emit_parquet_staged(
     // still staged, and the retracted facts it lists as history: as given,
     // or under a tier those the tier lets through (model, field group, link
     // cut). A `*.parquet` in `out`, so the manifest below lists it.
-    let tier_keeps_retracted = |graph_id: &str, nodegroup_id: &str, data: &serde_json::Map<String, serde_json::Value>| -> bool {
+    let tier_keeps_retracted = |graph_id: &str,
+                                nodegroup_id: &str,
+                                data: &serde_json::Map<String, serde_json::Value>|
+     -> bool {
         let Some(t) = tier else {
             return true;
         };
@@ -2788,7 +2818,10 @@ fn emit_parquet_staged(
         &stage.conn,
         data_dir,
         out,
-        tier.is_some().then_some(&tier_keeps_retracted as &dyn Fn(&str, &str, &serde_json::Map<String, serde_json::Value>) -> bool),
+        tier.is_some().then_some(
+            &tier_keeps_retracted
+                as &dyn Fn(&str, &str, &serde_json::Map<String, serde_json::Value>) -> bool,
+        ),
     )?;
     // Close the stage before the caller removes its directory.
     drop(stage);
@@ -2860,11 +2893,7 @@ fn emit_parquet_staged(
         // How this head composes when stacked. `Edit` → None → skipped → no id
         // change; a contributing head names its cardinality-1 nodegroups, minus
         // the tier's field cut.
-        compose: compose_declaration(
-            compose,
-            models.iter().map(|m| &m.graph),
-            &unlisted_ngs,
-        ),
+        compose: compose_declaration(compose, models.iter().map(|m| &m.graph), &unlisted_ngs),
     };
     manifest.snapshot_id = ros_madair_format::snapshot_id(
         &manifest.artifacts,
@@ -2927,9 +2956,15 @@ mod tests {
             { "labels": [{ "value": "Shelter" }] },
             { "labels": [{ "value": "Muster point" }] }
         ]);
-        assert_eq!(render_display_value(&list), Some(json!("Shelter, Muster point")));
+        assert_eq!(
+            render_display_value(&list),
+            Some(json!("Shelter, Muster point"))
+        );
         // plain string passes through; null drops
-        assert_eq!(render_display_value(&json!("Non-listed")), Some(json!("Non-listed")));
+        assert_eq!(
+            render_display_value(&json!("Non-listed")),
+            Some(json!("Non-listed"))
+        );
         assert_eq!(render_display_value(&serde_json::Value::Null), None);
     }
 

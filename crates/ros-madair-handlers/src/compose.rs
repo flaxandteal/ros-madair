@@ -84,7 +84,11 @@ impl LayerCompose {
     pub fn scope_of(&self, nodegroup_id: &str) -> ComposeScope {
         if self.single_nodegroups.iter().any(|n| n == nodegroup_id) {
             ComposeScope::Single
-        } else if self.single_nested_nodegroups.iter().any(|n| n == nodegroup_id) {
+        } else if self
+            .single_nested_nodegroups
+            .iter()
+            .any(|n| n == nodegroup_id)
+        {
             ComposeScope::SingleNested
         } else {
             ComposeScope::Many
@@ -222,4 +226,3 @@ pub fn compose_resource_tiles<T>(
     }
     out
 }
-

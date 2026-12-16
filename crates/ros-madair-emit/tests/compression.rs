@@ -92,9 +92,21 @@ fn write_corpus() -> PathBuf {
 
 fn emit(input: &Path, out: &Path) {
     let mut cfg = HashMap::new();
-    cfg.insert(GRAPH.to_string(), ClusterConfig { row_group_size: 1024, ..Default::default() });
-    ros_madair_emit::emit_parquet(input.to_str().unwrap(), out.to_str().unwrap(), "https://example.org/", &default_registry(), &cfg)
-        .expect("emit");
+    cfg.insert(
+        GRAPH.to_string(),
+        ClusterConfig {
+            row_group_size: 1024,
+            ..Default::default()
+        },
+    );
+    ros_madair_emit::emit_parquet(
+        input.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "https://example.org/",
+        &default_registry(),
+        &cfg,
+    )
+    .expect("emit");
 }
 
 fn parquet_files(dir: &Path) -> Vec<String> {
@@ -109,8 +121,14 @@ fn parquet_files(dir: &Path) -> Vec<String> {
 
 /// Every row of `sql`, each as one string (the row cast to text as a struct).
 fn rows(conn: &Connection, sql: &str) -> Vec<String> {
-    let mut stmt = conn.prepare(&format!("SELECT CAST(t AS VARCHAR) FROM ({sql}) t")).unwrap();
-    let got = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect();
+    let mut stmt = conn
+        .prepare(&format!("SELECT CAST(t AS VARCHAR) FROM ({sql}) t"))
+        .unwrap();
+    let got = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
     got
 }
 
@@ -127,47 +145,100 @@ fn a_zstd_head_is_the_same_head_in_fewer_bytes() {
     // The same files.
     let files = parquet_files(&plain);
     assert_eq!(files, parquet_files(&zstd));
-    assert!(files.iter().any(|f| f.starts_with("tiles_")) && files.iter().any(|f| f.starts_with("resources_")), "{files:?}");
+    assert!(
+        files.iter().any(|f| f.starts_with("tiles_"))
+            && files.iter().any(|f| f.starts_with("resources_")),
+        "{files:?}"
+    );
 
     let conn = Connection::open_in_memory().unwrap();
     let (mut a_bytes, mut b_bytes) = (0u64, 0u64);
     for f in &files {
         let (a, b) = (plain.join(f), zstd.join(f));
-        let q = |p: &Path, sql: &str| rows(&conn, &sql.replace("{f}", &p.display().to_string().replace('\'', "''")));
+        let q = |p: &Path, sql: &str| {
+            rows(
+                &conn,
+                &sql.replace("{f}", &p.display().to_string().replace('\'', "''")),
+            )
+        };
         // Same columns and types, in the same order.
         assert_eq!(
-            q(&a, "SELECT name, type, converted_type FROM parquet_schema('{f}')"),
-            q(&b, "SELECT name, type, converted_type FROM parquet_schema('{f}')"),
+            q(
+                &a,
+                "SELECT name, type, converted_type FROM parquet_schema('{f}')"
+            ),
+            q(
+                &b,
+                "SELECT name, type, converted_type FROM parquet_schema('{f}')"
+            ),
             "{f}: schema"
         );
         // Same row groups, of the same sizes.
         let groups = "SELECT row_group_id, max(row_group_num_rows) FROM parquet_metadata('{f}') GROUP BY 1 ORDER BY 1";
         assert_eq!(q(&a, groups), q(&b, groups), "{f}: row groups");
         // Same rows, in the same (file) order.
-        assert_eq!(q(&a, "SELECT * FROM read_parquet('{f}')"), q(&b, "SELECT * FROM read_parquet('{f}')"), "{f}: rows");
+        assert_eq!(
+            q(&a, "SELECT * FROM read_parquet('{f}')"),
+            q(&b, "SELECT * FROM read_parquet('{f}')"),
+            "{f}: rows"
+        );
         // The per-model stores are zstd; the default is whatever DuckDB writes (snappy).
-        let per_model = ["tiles_", "edges_", "redges_", "concepts_", "ordered_", "grid_", "resources_"].iter().any(|p| f.starts_with(p));
+        let per_model = [
+            "tiles_",
+            "edges_",
+            "redges_",
+            "concepts_",
+            "ordered_",
+            "grid_",
+            "resources_",
+        ]
+        .iter()
+        .any(|p| f.starts_with(p));
         let codecs = "SELECT DISTINCT compression FROM parquet_metadata('{f}') ORDER BY 1";
         if per_model {
             // (An empty store has no column chunk to have a codec.)
             let (ca, cb) = (q(&a, codecs), q(&b, codecs));
-            assert!(cb.is_empty() || cb == ["{'compression': ZSTD}"], "{f}: {cb:?}");
-            assert!(ca.is_empty() || ca == ["{'compression': SNAPPY}"], "{f}: {ca:?}");
+            assert!(
+                cb.is_empty() || cb == ["{'compression': ZSTD}"],
+                "{f}: {cb:?}"
+            );
+            assert!(
+                ca.is_empty() || ca == ["{'compression': SNAPPY}"],
+                "{f}: {ca:?}"
+            );
             assert_eq!(ca.is_empty(), cb.is_empty(), "{f}");
         } else {
-            assert_eq!(q(&a, codecs), q(&b, codecs), "{f}: a store the flag does not touch");
+            assert_eq!(
+                q(&a, codecs),
+                q(&b, codecs),
+                "{f}: a store the flag does not touch"
+            );
         }
         a_bytes += std::fs::metadata(&a).unwrap().len();
         b_bytes += std::fs::metadata(&b).unwrap().len();
     }
     // The tiles carry the title cache, as JSON text: that is what zstd shrinks.
-    let data = rows(&conn, &format!("SELECT data FROM read_parquet('{}/tiles_*.parquet') LIMIT 1", zstd.display()));
+    let data = rows(
+        &conn,
+        &format!(
+            "SELECT data FROM read_parquet('{}/tiles_*.parquet') LIMIT 1",
+            zstd.display()
+        ),
+    );
     assert!(data[0].contains("__cache"), "{data:?}");
-    assert!(b_bytes * 10 < a_bytes * 8, "zstd {b_bytes} B against snappy {a_bytes} B");
+    assert!(
+        b_bytes * 10 < a_bytes * 8,
+        "zstd {b_bytes} B against snappy {a_bytes} B"
+    );
     // The format is the format: the manifests differ in the snapshot id (it is
     // derived from the bytes) and in nothing a reader is gated on.
-    let manifest = |d: &Path| -> serde_json::Value { serde_json::from_slice(&std::fs::read(d.join("manifest.json")).unwrap()).unwrap() };
+    let manifest = |d: &Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(d.join("manifest.json")).unwrap()).unwrap()
+    };
     let (ma, mb) = (manifest(&plain), manifest(&zstd));
     assert_eq!(ma["format_version"], mb["format_version"]);
-    assert_ne!(ma["snapshot_id"], mb["snapshot_id"], "different bytes, a different snapshot");
+    assert_ne!(
+        ma["snapshot_id"], mb["snapshot_id"],
+        "different bytes, a different snapshot"
+    );
 }

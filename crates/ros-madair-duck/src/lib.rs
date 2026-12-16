@@ -123,9 +123,7 @@ fn configure_httpfs(conn: &Connection, source: &SpatialSource) -> Result<(), Duc
         SpatialSource::None => Ok(()),
         SpatialSource::Auto => {
             // Remote heads: metadata cache off (see DEFAULT_PARQUET_METADATA_CACHE).
-            conn.execute_batch(
-                "INSTALL httpfs; LOAD httpfs; SET parquet_metadata_cache = false;",
-            )?;
+            conn.execute_batch("INSTALL httpfs; LOAD httpfs; SET parquet_metadata_cache = false;")?;
             Ok(())
         }
         SpatialSource::OfflineDir(dir) => {
@@ -446,8 +444,10 @@ fn merged_date_coverage<'a>(
 ) -> Vec<ros_madair_format::DateCoverage> {
     let manifests: Vec<&ros_madair_format::Manifest> = manifests.into_iter().collect();
     let excluded_models = layers::excluded_models_of(manifests.iter().copied());
-    let mut by_field: std::collections::BTreeMap<(String, String), ros_madair_format::DateCoverage> =
-        std::collections::BTreeMap::new();
+    let mut by_field: std::collections::BTreeMap<
+        (String, String),
+        ros_madair_format::DateCoverage,
+    > = std::collections::BTreeMap::new();
     for c in manifests.iter().flat_map(|m| m.date_coverage.iter()) {
         if excluded_nodegroups.contains(&c.nodegroup_id) || excluded_models.contains(&c.graph_id) {
             continue;
@@ -466,7 +466,9 @@ fn merged_date_coverage<'a>(
                 merged.examples.extend(c.examples.iter().cloned());
                 merged.examples.sort();
                 merged.examples.dedup();
-                merged.examples.truncate(ros_madair_format::DATE_COVERAGE_EXAMPLES);
+                merged
+                    .examples
+                    .truncate(ros_madair_format::DATE_COVERAGE_EXAMPLES);
             }
         }
     }
@@ -528,7 +530,8 @@ pub const DEFAULT_MAX_THREADS: usize = 8;
 pub fn default_threads() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
-        .unwrap_or(1).clamp(1, DEFAULT_MAX_THREADS)
+        .unwrap_or(1)
+        .clamp(1, DEFAULT_MAX_THREADS)
 }
 
 /// Why a DuckDB read failed.
@@ -574,7 +577,7 @@ pub fn verify_snapshot(dir: &Path) -> Result<ros_madair_format::attest::HeadTrus
 }
 
 pub use ros_madair_format::attest::{
-    SliceSource, HeadTrust, ManifestStatus, SignerKey, SliceSigner, SourceTrust, TrustPolicy,
+    HeadTrust, ManifestStatus, SignerKey, SliceSigner, SliceSource, SourceTrust, TrustPolicy,
 };
 
 /// Verify an offline slice at its ROOT directory (the one holding the slice's
@@ -652,7 +655,10 @@ enum SliceRef {
     /// It IS a slice root (its `manifest.json` is a slice manifest).
     Root,
     /// It is the layer directory `name` of the slice rooted at `root`.
-    Layer { root: std::path::PathBuf, name: String },
+    Layer {
+        root: std::path::PathBuf,
+        name: String,
+    },
     NotASlice,
 }
 
@@ -665,7 +671,10 @@ fn slice_ref(dir: &Path) -> Result<SliceRef, DuckError> {
             root.display()
         ))
     };
-    if read_slice_manifest(dir).map_err(|e| damaged(dir, e))?.is_some() {
+    if read_slice_manifest(dir)
+        .map_err(|e| damaged(dir, e))?
+        .is_some()
+    {
         return Ok(SliceRef::Root);
     }
     // A slice's `layer-<i>` directory has no manifest of its own: the slice
@@ -1034,7 +1043,11 @@ impl DuckReader {
     }
 
     /// Build the single-snapshot reader over an ALREADY judged remote head.
-    fn from_remote_head(conn: Connection, spatial: bool, head: &RemoteHead) -> Result<Self, DuckError> {
+    fn from_remote_head(
+        conn: Connection,
+        spatial: bool,
+        head: &RemoteHead,
+    ) -> Result<Self, DuckError> {
         let s = layer_stores(&head.base, &head.manifest);
         if !create_url_view(&conn, "tiles", &s.tiles, true)? {
             return Err(DuckError::Compile(format!(
@@ -1056,7 +1069,11 @@ impl DuckReader {
         // questions cost no further requests. Only if the manifest lists it.
         let excluded_nodegroups = tier_exclusions([&head.manifest]);
         let date_coverage = merged_date_coverage([&head.manifest], &excluded_nodegroups);
-        layers::register_tier(&conn, &layers::excluded_models_of([&head.manifest]), &excluded_nodegroups)?;
+        layers::register_tier(
+            &conn,
+            &layers::excluded_models_of([&head.manifest]),
+            &excluded_nodegroups,
+        )?;
         let summary = summary::LayerSummaries::load(&conn, std::slice::from_ref(&s.summary))?;
         let text = text::TextState::register(
             &conn,
@@ -1132,13 +1149,22 @@ impl DuckReader {
             .collect::<Result<Vec<_>, _>>()?;
         layers::admit_tier_gaps(
             policy,
-            &layers::tier_gaps(&heads.iter().map(|h| (h.trust.source.clone(), Some(&h.manifest))).collect::<Vec<_>>()),
+            &layers::tier_gaps(
+                &heads
+                    .iter()
+                    .map(|h| (h.trust.source.clone(), Some(&h.manifest)))
+                    .collect::<Vec<_>>(),
+            ),
         )?;
         Self::from_remote_heads(conn, spatial, &heads)
     }
 
     /// Build the composed reader over ALREADY judged remote heads (base-first).
-    fn from_remote_heads(conn: Connection, spatial: bool, heads: &[RemoteHead]) -> Result<Self, DuckError> {
+    fn from_remote_heads(
+        conn: Connection,
+        spatial: bool,
+        heads: &[RemoteHead],
+    ) -> Result<Self, DuckError> {
         // Per store, the (rank, source-expr) of each layer that carries it.
         let (mut tiles, mut edges, mut redges) = (Vec::new(), Vec::new(), Vec::new());
         let (mut concepts, mut ordered, mut grid) = (Vec::new(), Vec::new(), Vec::new());
@@ -1168,10 +1194,18 @@ impl DuckReader {
             .collect();
         let filing = layers::register_split(&conn, &entries_as_held)?;
         let src = |rank: usize, urls: &[String], prefix: &str, hive: bool| -> String {
-            let key = if prefix.contains("edges_") { "src_resource" } else { "resource_id" };
+            let key = if prefix.contains("edges_") {
+                "src_resource"
+            } else {
+                "resource_id"
+            };
             filing
                 .as_ref()
-                .and_then(|cut| cut.source(&conn, rank, urls, prefix, key, &|u: &[String]| url_src(u, hive)))
+                .and_then(|cut| {
+                    cut.source(&conn, rank, urls, prefix, key, &|u: &[String]| {
+                        url_src(u, hive)
+                    })
+                })
                 .unwrap_or_else(|| url_src(urls, hive))
         };
         for (i, head) in heads.iter().enumerate() {
@@ -1209,7 +1243,13 @@ impl DuckReader {
             ));
         }
         // The stack: each layer's declared mode (`manifest.compose`) over its tiles.
-        let stack = layer_stack(&heads.iter().map(|h| h.manifest.compose_decl()).collect::<Vec<_>>(), &tiles);
+        let stack = layer_stack(
+            &heads
+                .iter()
+                .map(|h| h.manifest.compose_decl())
+                .collect::<Vec<_>>(),
+            &tiles,
+        );
         for statement in stack.prepare_sql() {
             conn.execute_batch(&statement)?;
         }
@@ -1279,7 +1319,10 @@ impl DuckReader {
                     match &filing {
                         Some(_) => layer.shadowing_by(
                             tiles.iter().find(|(r, _)| *r == i).map(|(_, s)| s.clone()),
-                            resources.iter().find(|(r, _)| *r == i).map(|(_, s)| s.clone()),
+                            resources
+                                .iter()
+                                .find(|(r, _)| *r == i)
+                                .map(|(_, s)| s.clone()),
                         ),
                         None => layer,
                     }
@@ -1297,7 +1340,10 @@ impl DuckReader {
             term_vector_files: Vec::new(),
             fact_files: Vec::new(),
             tier_gaps: layers::tier_gaps(
-                &heads.iter().map(|h| (h.trust.source.clone(), Some(&h.manifest))).collect::<Vec<_>>(),
+                &heads
+                    .iter()
+                    .map(|h| (h.trust.source.clone(), Some(&h.manifest)))
+                    .collect::<Vec<_>>(),
             ),
             has_edges,
             has_concept_index,
@@ -1400,13 +1446,37 @@ impl DuckReader {
         // (view, output basename, row filter). Full-grade stores filter on _closure;
         // the entry/edge stores filter on _all so a reference is named, linkable, located.
         let plan: [(&str, String, String); 7] = [
-            ("tiles", format!("tiles_{stem}.parquet"), format!("{in_closure}{geo}")),
-            ("edges", format!("edges_{stem}.parquet"), edge_filter.to_string()),
-            ("edges_rev", format!("redges_{stem}.parquet"), edge_filter.to_string()),
-            ("concept_index", format!("concepts_{stem}.parquet"), in_closure.to_string()),
-            ("ordered_index", format!("ordered_{stem}.parquet"), in_closure.to_string()),
+            (
+                "tiles",
+                format!("tiles_{stem}.parquet"),
+                format!("{in_closure}{geo}"),
+            ),
+            (
+                "edges",
+                format!("edges_{stem}.parquet"),
+                edge_filter.to_string(),
+            ),
+            (
+                "edges_rev",
+                format!("redges_{stem}.parquet"),
+                edge_filter.to_string(),
+            ),
+            (
+                "concept_index",
+                format!("concepts_{stem}.parquet"),
+                in_closure.to_string(),
+            ),
+            (
+                "ordered_index",
+                format!("ordered_{stem}.parquet"),
+                in_closure.to_string(),
+            ),
             ("grid", format!("grid_{stem}.parquet"), in_all.to_string()),
-            ("resources", format!("resources_{stem}.parquet"), in_all.to_string()),
+            (
+                "resources",
+                format!("resources_{stem}.parquet"),
+                in_all.to_string(),
+            ),
         ];
         let mut written = Vec::new();
         for (view, fname, filter) in plan {
@@ -1482,7 +1552,12 @@ impl DuckReader {
         property: Option<&str>,
         tgt_class: Option<&str>,
     ) -> SummaryAnswer<Vec<SummaryRow>> {
-        self.relationships_expanding(src_class, property, tgt_class, &OntologyExpansion::default())
+        self.relationships_expanding(
+            src_class,
+            property,
+            tgt_class,
+            &OntologyExpansion::default(),
+        )
     }
 
     /// [`relationships`](Self::relationships), also matching what `expansion` lists
@@ -1665,11 +1740,11 @@ impl DuckReader {
     /// The worker-thread count this reader's DuckDB instance is currently using:
     /// [`default_threads`] until [`set_threads`](Self::set_threads) changes it.
     pub fn threads(&self) -> Result<usize, DuckError> {
-        let n: i64 = self.conn.query_row(
-            "SELECT current_setting('threads')::BIGINT",
-            [],
-            |r| r.get(0),
-        )?;
+        let n: i64 = self
+            .conn
+            .query_row("SELECT current_setting('threads')::BIGINT", [], |r| {
+                r.get(0)
+            })?;
         Ok(n.max(0) as usize)
     }
 
@@ -1709,7 +1784,9 @@ impl DuckReader {
     /// `__cache` of its directly-linked resources). Diagnostic — used to confirm the
     /// cache gives the 2-hop display for free.
     pub fn resource_data_blobs(&self, id: &str) -> Result<Vec<String>, DuckError> {
-        let mut stmt = self.conn.prepare("SELECT data FROM tiles WHERE resource_id = ?")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT data FROM tiles WHERE resource_id = ?")?;
         let v = stmt
             .query_map([id], |r| r.get::<_, String>(0))?
             .collect::<Result<_, _>>()?;
@@ -1762,7 +1839,10 @@ impl DuckReader {
         let url = format!("{}/manifest.json", base_url.trim_end_matches('/'));
         self.conn
             .query_row(
-                &format!("SELECT snapshot_id FROM read_json_auto('{}')", sql_lit(&url)),
+                &format!(
+                    "SELECT snapshot_id FROM read_json_auto('{}')",
+                    sql_lit(&url)
+                ),
                 [],
                 |r| r.get::<_, String>(0),
             )
@@ -1874,7 +1954,10 @@ impl DuckReader {
     /// the one the version rule and the tier exclusions are read from; and the
     /// result is kept for [`layer_trust`](Self::layer_trust). A layer the policy
     /// does not accept refuses the whole open, naming the layer and the reason.
-    pub fn open_layers_with_policy(dirs: &[&Path], policy: &TrustPolicy) -> Result<Self, DuckError> {
+    pub fn open_layers_with_policy(
+        dirs: &[&Path],
+        policy: &TrustPolicy,
+    ) -> Result<Self, DuckError> {
         if dirs.is_empty() {
             return Err(DuckError::Compile("open_layers: no layers".into()));
         }
@@ -1921,7 +2004,11 @@ impl DuckReader {
                         excluded_nodegroups.extend(t.exclude_nodegroups.iter().cloned());
                     }
                     layer_compose.push(
-                        check.manifest.as_ref().map(|m| m.compose_decl()).unwrap_or_default(),
+                        check
+                            .manifest
+                            .as_ref()
+                            .map(|m| m.compose_decl())
+                            .unwrap_or_default(),
                     );
                     layer_manifests.extend(check.manifest.clone());
                     guard_manifests.push(check.manifest.clone());
@@ -1985,7 +2072,11 @@ impl DuckReader {
         // A remembered layer that does not declare the stack's tier (`layers`):
         // refused or reported, as the policy says. Before anything is read.
         let tier_gaps = layers::tier_gaps(
-            &layer_trust.iter().map(|t| t.source.clone()).zip(guard_manifests.iter().map(Option::as_ref)).collect::<Vec<_>>(),
+            &layer_trust
+                .iter()
+                .map(|t| t.source.clone())
+                .zip(guard_manifests.iter().map(Option::as_ref))
+                .collect::<Vec<_>>(),
         );
         layers::admit_tier_gaps(policy, &tier_gaps)?;
         let stack: Vec<&Path> = stack.iter().map(|p| p.as_path()).collect();
@@ -2019,10 +2110,11 @@ impl DuckReader {
         if let Some(cut) = &filing {
             // A layer whose entry rows are not in one file per model (a slice).
             for (rank, dir) in dirs.iter().enumerate() {
-                let other: Vec<String> = glob_files(&conn, &format!("{}/resources_*.parquet", dir.display()))
-                    .into_iter()
-                    .filter(|f| !layers::filed_under(f, "resources_", cut.models()))
-                    .collect();
+                let other: Vec<String> =
+                    glob_files(&conn, &format!("{}/resources_*.parquet", dir.display()))
+                        .into_iter()
+                        .filter(|f| !layers::filed_under(f, "resources_", cut.models()))
+                        .collect();
                 if !other.is_empty() {
                     cut.register_residual(&conn, rank, &file_src(&other))?;
                 }
@@ -2032,13 +2124,23 @@ impl DuckReader {
             let plain = layers_with(conn, dirs, pattern);
             let Some(cut) = &filing else { return plain };
             // Only the per-model stores are filed by model.
-            let Some(prefix) = pattern.strip_suffix("*.parquet") else { return plain };
-            let key = if prefix.contains("edges_") { "src_resource" } else { "resource_id" };
+            let Some(prefix) = pattern.strip_suffix("*.parquet") else {
+                return plain;
+            };
+            let key = if prefix.contains("edges_") {
+                "src_resource"
+            } else {
+                "resource_id"
+            };
             plain
                 .into_iter()
                 .map(|(rank, src)| {
                     let files = glob_files(conn, &format!("{}/{}", dirs[rank].display(), pattern));
-                    (rank, cut.source(conn, rank, &files, prefix, key, &file_src).unwrap_or(src))
+                    (
+                        rank,
+                        cut.source(conn, rank, &files, prefix, key, &file_src)
+                            .unwrap_or(src),
+                    )
                 })
                 .collect::<Vec<_>>()
         };
@@ -2186,8 +2288,14 @@ impl DuckReader {
                     // A stack cut by filing shadows by the sources it composes.
                     match &filing {
                         Some(_) => layer.shadowing_by(
-                            tile_layers.iter().find(|(r, _)| *r == rank).map(|(_, s)| s.clone()),
-                            resource_layers.iter().find(|(r, _)| *r == rank).map(|(_, s)| s.clone()),
+                            tile_layers
+                                .iter()
+                                .find(|(r, _)| *r == rank)
+                                .map(|(_, s)| s.clone()),
+                            resource_layers
+                                .iter()
+                                .find(|(r, _)| *r == rank)
+                                .map(|(_, s)| s.clone()),
                         ),
                         None => layer,
                     }
@@ -2206,7 +2314,13 @@ impl DuckReader {
             fact_files: dirs
                 .iter()
                 .zip(&layer_trust)
-                .map(|(d, t)| if t.slice_root.is_some() { None } else { facts::in_dir(d, t.manifest_bytes()) })
+                .map(|(d, t)| {
+                    if t.slice_root.is_some() {
+                        None
+                    } else {
+                        facts::in_dir(d, t.manifest_bytes())
+                    }
+                })
                 .collect(),
             tier_gaps,
             has_edges,
@@ -2343,8 +2457,10 @@ impl DuckReader {
             if !self.has_resources {
                 return Ok(HashMap::new());
             }
-            let models: Vec<String> =
-                excluded_models.iter().map(|m| format!("'{}'", sql_lit(m))).collect();
+            let models: Vec<String> = excluded_models
+                .iter()
+                .map(|m| format!("'{}'", sql_lit(m)))
+                .collect();
             // Every layer's entry rows where the reader is layered (the composed
             // view keeps the topmost row only), else the one entry table.
             let entries = if view_exists(&self.conn, layers::RESOURCES_ALL)? {
@@ -2366,9 +2482,13 @@ impl DuckReader {
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, bool>(1)?, r.get::<_, bool>(2)?),
+            ))
         })?;
-        rows.collect::<Result<HashMap<_, _>, _>>().map_err(Into::into)
+        rows.collect::<Result<HashMap<_, _>, _>>()
+            .map_err(Into::into)
     }
 
     /// [`date_coverage`](Self::date_coverage) for one field, if it has an entry.
@@ -2607,7 +2727,10 @@ impl DuckReader {
     /// the concept id and under every value id the catalogue lists for it. A
     /// concept the view does not list keeps the catalogue's label. With no
     /// languages, or no view, this is `concept_labels()`.
-    pub fn concept_labels_in(&self, languages: &[&str]) -> Result<HashMap<String, String>, DuckError> {
+    pub fn concept_labels_in(
+        &self,
+        languages: &[&str],
+    ) -> Result<HashMap<String, String>, DuckError> {
         let mut out = self.concept_labels()?;
         if languages.is_empty() || !self.has_concept_labels {
             return Ok(out);
@@ -2625,7 +2748,9 @@ impl DuckReader {
             format!("SELECT concept_id AS id, label FROM ({preferred})")
         };
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
         for row in rows {
             if let (id, Some(label)) = row? {
                 if !label.is_empty() {
@@ -2754,7 +2879,10 @@ impl DuckReader {
                 *first,
                 format!(
                     "cluster_key IN (?, {})",
-                    rest.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+                    rest.iter()
+                        .map(u64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             ),
         };
@@ -3079,7 +3207,12 @@ fn open_specs(
         }
         layers::admit_tier_gaps(
             policy,
-            &layers::tier_gaps(&heads.iter().map(|h| (h.trust.source.clone(), Some(&h.manifest))).collect::<Vec<_>>()),
+            &layers::tier_gaps(
+                &heads
+                    .iter()
+                    .map(|h| (h.trust.source.clone(), Some(&h.manifest)))
+                    .collect::<Vec<_>>(),
+            ),
         )?;
         let composed = DuckReader::from_remote_heads(conn, spatial, &heads)?;
         let mut each = Vec::with_capacity(heads.len());
@@ -3118,7 +3251,13 @@ fn open_specs(
 fn source_record<'a>(
     trust: &'a LayerTrust,
     layer_dir: &str,
-) -> Result<(ros_madair_format::SourceSnapshot, Vec<(&'static str, &'a [u8])>), DuckError> {
+) -> Result<
+    (
+        ros_madair_format::SourceSnapshot,
+        Vec<(&'static str, &'a [u8])>,
+    ),
+    DuckError,
+> {
     use ros_madair_format as fmt;
     if trust.slice_root.is_some() {
         // A slice cut from a slice: record that and nothing more — the source
@@ -3257,7 +3396,15 @@ pub fn export_offline_layers_with_policy(
     out_dir: &Path,
     policy: &TrustPolicy,
 ) -> Result<ExportSummary, DuckError> {
-    export_impl(layers, bbox, seed_limit, hop2_ref_cap, out_dir, policy, None)
+    export_impl(
+        layers,
+        bbox,
+        seed_limit,
+        hop2_ref_cap,
+        out_dir,
+        policy,
+        None,
+    )
 }
 
 /// [`export_offline_layers_with_policy`], then SIGN the slice: `signer` (the
@@ -3277,7 +3424,15 @@ pub fn export_offline_layers_signed(
     policy: &TrustPolicy,
     signer: &dyn SliceSigner,
 ) -> Result<ExportSummary, DuckError> {
-    export_impl(layers, bbox, seed_limit, hop2_ref_cap, out_dir, policy, Some(signer))
+    export_impl(
+        layers,
+        bbox,
+        seed_limit,
+        hop2_ref_cap,
+        out_dir,
+        policy,
+        Some(signer),
+    )
 }
 
 fn export_impl(
@@ -3554,13 +3709,21 @@ fn catalog_bands(
     let mut pairs: HashMap<(usize, usize), bool> = HashMap::new();
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
     })?;
     for row in rows {
         let (i, j, conflicts) = row?;
         pairs.insert((i as usize, j as usize), conflicts > 0);
     }
-    Ok(order.iter().copied().zip(group_catalog_bands(order, &pairs)).collect())
+    Ok(order
+        .iter()
+        .copied()
+        .zip(group_catalog_bands(order, &pairs))
+        .collect())
 }
 
 /// The grouping rule of [`catalog_bands`], on its own: `order` is the layer
@@ -3581,8 +3744,14 @@ fn group_catalog_bands(order: &[usize], pairs: &HashMap<(usize, usize), bool>) -
     order
         .iter()
         .map(|layer| {
-            let band = bands.iter().find(|b| b.contains(layer)).expect("every layer is in a band");
-            CatalogBand { lo: band[0], hi: *band.last().expect("non-empty") }
+            let band = bands
+                .iter()
+                .find(|b| b.contains(layer))
+                .expect("every layer is in a band");
+            CatalogBand {
+                lo: band[0],
+                hi: *band.last().expect("non-empty"),
+            }
         })
         .collect()
 }
@@ -3630,12 +3799,17 @@ fn group_catalog_bands(order: &[usize], pairs: &HashMap<(usize, usize), bool>) -
 /// file each time it names `concepts`. The catalogue is small (a row per
 /// concept per collection) and a reader's files do not change under it. Called
 /// after the layers are verified, like every other read of them.
-fn register_layered_concepts(conn: &Connection, layers: &[(usize, String)]) -> Result<(), DuckError> {
+fn register_layered_concepts(
+    conn: &Connection,
+    layers: &[(usize, String)],
+) -> Result<(), DuckError> {
     if let [(layer, src)] = layers {
         conn.execute_batch(&format!(
             "CREATE VIEW concepts AS {};",
             layered_concepts_select(
-                &format!("(SELECT *, {layer} AS _layer, {layer} AS _lo, {layer} AS _hi FROM {src})"),
+                &format!(
+                    "(SELECT *, {layer} AS _layer, {layer} AS _lo, {layer} AS _hi FROM {src})"
+                ),
                 false
             )
         ))?;
@@ -3650,8 +3824,10 @@ fn register_layered_concepts(conn: &Connection, layers: &[(usize, String)]) -> R
     order.sort_unstable();
     let bands = catalog_bands(conn, &order, "_rm_catalog_layers")?;
     let case = |pick: fn(&CatalogBand) -> usize| {
-        let arms: String =
-            order.iter().map(|l| format!(" WHEN {l} THEN {}", pick(&bands[l]))).collect();
+        let arms: String = order
+            .iter()
+            .map(|l| format!(" WHEN {l} THEN {}", pick(&bands[l])))
+            .collect();
         format!("CASE _layer{arms} END")
     };
     conn.execute_batch(&format!(
@@ -3726,12 +3902,15 @@ fn layers_with(conn: &Connection, dirs: &[&Path], pattern: &str) -> Vec<(usize, 
 
 /// The files a glob matches, sorted.
 fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
-    conn.prepare(&format!("SELECT file FROM glob('{}') ORDER BY file", sql_lit(glob)))
-        .and_then(|mut stmt| {
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            rows.collect()
-        })
-        .unwrap_or_default()
+    conn.prepare(&format!(
+        "SELECT file FROM glob('{}') ORDER BY file",
+        sql_lit(glob)
+    ))
+    .and_then(|mut stmt| {
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    })
+    .unwrap_or_default()
 }
 
 /// A `read_parquet([...])` table-source over an explicit list of LOCAL files
@@ -3739,7 +3918,11 @@ fn glob_files(conn: &Connection, glob: &str) -> Vec<String> {
 fn file_src(files: &[String]) -> String {
     format!(
         "read_parquet([{}], union_by_name=true)",
-        files.iter().map(|f| format!("'{}'", sql_lit(f))).collect::<Vec<_>>().join(", ")
+        files
+            .iter()
+            .map(|f| format!("'{}'", sql_lit(f)))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 
@@ -3750,13 +3933,18 @@ fn layer_stack(
     compose: &[ros_madair_format::LayerCompose],
     tiles: &[(usize, String)],
 ) -> ros_madair_compile::layering::Stack {
-    let n = compose.len().max(tiles.iter().map(|(r, _)| r + 1).max().unwrap_or(0));
+    let n = compose
+        .len()
+        .max(tiles.iter().map(|(r, _)| r + 1).max().unwrap_or(0));
     ros_madair_compile::layering::Stack::new(
         (0..n)
             .map(|rank| ros_madair_compile::layering::Layer {
                 rank,
                 compose: compose.get(rank).cloned().unwrap_or_default(),
-                tiles: tiles.iter().find(|(r, _)| *r == rank).map(|(_, src)| src.clone()),
+                tiles: tiles
+                    .iter()
+                    .find(|(r, _)| *r == rank)
+                    .map(|(_, src)| src.clone()),
             })
             .collect(),
     )
@@ -3773,7 +3961,11 @@ fn shadow_set_union_under(
 ) -> String {
     ros_madair_compile::layering::Stack::edit(tiles).derived_select(
         layers,
-        ros_madair_compile::layering::StoreKeys { resource: keys[0], nodegroup: keys[1], tile: None },
+        ros_madair_compile::layering::StoreKeys {
+            resource: keys[0],
+            nodegroup: keys[1],
+            tile: None,
+        },
         cols,
     )
 }
@@ -3967,7 +4159,10 @@ pub fn hydrate_layers(
     let mut present_ids: Vec<&str> = Vec::new();
     for (i, dir) in dirs.iter().enumerate() {
         let (tiles, compose) = with_layer(dir, |r| {
-            Ok((r.resource_tiles(uuid)?, r.layer_compose.first().cloned().unwrap_or_default()))
+            Ok((
+                r.resource_tiles(uuid)?,
+                r.layer_compose.first().cloned().unwrap_or_default(),
+            ))
         })?;
         if tiles.is_empty() {
             continue;
@@ -3987,14 +4182,21 @@ pub fn hydrate_layers(
     // the rule the layered query views apply, so the tree rendered here and a
     // query over the same stack see the same tiles. (This function used to
     // compose every stack as alizarin does, whatever the views did.)
-    let mut tiles =
-        compose_static_tiles(uuid, stack.iter_mut().map(|(c, t)| (&*c, std::mem::take(t))).collect());
+    let mut tiles = compose_static_tiles(
+        uuid,
+        stack
+            .iter_mut()
+            .map(|(c, t)| (&*c, std::mem::take(t)))
+            .collect(),
+    );
     // The order alizarin's `merge_resources` gave: by nodegroup, then sort
     // order; a stable sort, so the topmost layer's tile comes first on a tie.
     tiles.sort_by(|a, b| {
-        a.nodegroup_id
-            .cmp(&b.nodegroup_id)
-            .then(a.sortorder.unwrap_or(i32::MAX).cmp(&b.sortorder.unwrap_or(i32::MAX)))
+        a.nodegroup_id.cmp(&b.nodegroup_id).then(
+            a.sortorder
+                .unwrap_or(i32::MAX)
+                .cmp(&b.sortorder.unwrap_or(i32::MAX)),
+        )
     });
     mark!("compose");
     if perf {
@@ -4162,12 +4364,18 @@ mod tests {
         assert_eq!(group(&[0, 2], &[((0, 2), false)]), [band(0, 2), band(0, 2)]);
         // A, a renumbering X, then B of A's vocabulary: B joins A across X.
         assert_eq!(
-            group(&[0, 1, 2], &[((0, 1), true), ((0, 2), false), ((1, 2), true)]),
+            group(
+                &[0, 1, 2],
+                &[((0, 1), true), ((0, 2), false), ((1, 2), true)]
+            ),
             [band(0, 2), band(1, 1), band(0, 2)]
         );
         // Agreeing with one member is not enough if it conflicts with another.
         assert_eq!(
-            group(&[0, 1, 2], &[((0, 1), false), ((0, 2), false), ((1, 2), true)]),
+            group(
+                &[0, 1, 2],
+                &[((0, 1), false), ((0, 2), false), ((1, 2), true)]
+            ),
             [band(0, 1), band(0, 1), band(2, 2)]
         );
         // Chained agreement through a middle layer (0 and 2 share nothing).
@@ -4188,7 +4396,10 @@ mod tests {
                 .expect_err("a different version is refused")
                 .to_string();
             assert!(err.contains("layer https://example.org/head"), "{err}");
-            assert!(err.contains(&format!("FORMAT_VERSION {other} is not supported")), "{err}");
+            assert!(
+                err.contains(&format!("FORMAT_VERSION {other} is not supported")),
+                "{err}"
+            );
             assert!(err.contains(&format!("(expected {current})")), "{err}");
         }
     }

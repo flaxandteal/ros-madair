@@ -61,16 +61,24 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 /// for what is searched.
 pub fn scan(head: &Path, tokens: &[&str]) -> Hits {
     let tokens: Vec<String> = tokens.iter().map(|t| t.to_ascii_lowercase()).collect();
-    assert!(tokens.iter().all(|t| t.is_ascii() && !t.is_empty() && !t.contains('\'')));
+    assert!(tokens
+        .iter()
+        .all(|t| t.is_ascii() && !t.is_empty() && !t.contains('\'')));
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
     walk(head, &mut files, &mut dirs);
     files.sort();
-    let rel = |p: &Path| p.strip_prefix(head).unwrap().to_string_lossy().replace('\\', "/");
+    let rel = |p: &Path| {
+        p.strip_prefix(head)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
     let mut hits = Hits::new();
     let mut hit = |token: &str, file: &str, place: String| {
-        hits.entry(token.to_string())
-            .or_default()
-            .insert(Place { file: file.to_string(), place });
+        hits.entry(token.to_string()).or_default().insert(Place {
+            file: file.to_string(),
+            place,
+        });
     };
 
     // Names: every path component under the head, directories included.
@@ -103,8 +111,13 @@ pub fn scan(head: &Path, tokens: &[&str]) -> Hits {
             f.display().to_string().replace('\'', "''")
         );
         let columns: Vec<String> = {
-            let mut st = conn.prepare(&format!("DESCRIBE SELECT * FROM {src}")).unwrap();
-            st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|c| c.unwrap()).collect()
+            let mut st = conn
+                .prepare(&format!("DESCRIBE SELECT * FROM {src}"))
+                .unwrap();
+            st.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|c| c.unwrap())
+                .collect()
         };
         for c in &columns {
             let folded = c.to_ascii_lowercase();
@@ -123,7 +136,9 @@ pub fn scan(head: &Path, tokens: &[&str]) -> Hits {
                 c.replace('"', "\"\"")
             );
             let found: Vec<i64> = conn
-                .query_row(&sql, [], |r| (0..tokens.len()).map(|i| r.get::<_, i64>(i)).collect())
+                .query_row(&sql, [], |r| {
+                    (0..tokens.len()).map(|i| r.get::<_, i64>(i)).collect()
+                })
                 .unwrap();
             for (t, n) in tokens.iter().zip(found) {
                 if n > 0 {

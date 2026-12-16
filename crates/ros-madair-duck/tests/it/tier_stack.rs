@@ -84,7 +84,9 @@ const VOCABULARY: [(&str, &str, &str, Option<&str>); 11] = [
     (C_TAGS, CRAFT, "Craft", None),
     (C_TAGS, BRONZE, "Bronze", Some(CRAFT)),
 ];
-const CONCEPTS: [&str; 10] = [MED, EARLY, LATE, PREHIST, BRONZE, NATURE, FLORA, OAK, FAUNA, CRAFT];
+const CONCEPTS: [&str; 10] = [
+    MED, EARLY, LATE, PREHIST, BRONZE, NATURE, FLORA, OAK, FAUNA, CRAFT,
+];
 
 /// (site, period, tag).
 const SITES: [(usize, Option<&str>, Option<&str>); 7] = [
@@ -115,14 +117,19 @@ fn kept_rows(include: Option<&[usize]>) -> Rows {
     let Some(sites) = include else {
         return VOCABULARY.iter().map(|v| (v.0, v.1)).collect();
     };
-    let mut rows: Rows = VOCABULARY.iter().filter(|v| v.0 == C_PERIODS).map(|v| (v.0, v.1)).collect();
+    let mut rows: Rows = VOCABULARY
+        .iter()
+        .filter(|v| v.0 == C_PERIODS)
+        .map(|v| (v.0, v.1))
+        .collect();
     for s in SITES.iter().filter(|s| sites.contains(&s.0)) {
         let Some(tag) = s.2 else { continue };
         for start in VOCABULARY.iter().filter(|v| v.1 == tag) {
             let mut at = Some(start);
             while let Some(v) = at {
                 rows.insert((v.0, v.1));
-                at = v.3.and_then(|p| VOCABULARY.iter().find(|x| x.0 == v.0 && x.1 == p));
+                at =
+                    v.3.and_then(|p| VOCABULARY.iter().find(|x| x.0 == v.0 && x.1 == p));
             }
         }
     }
@@ -179,8 +186,11 @@ fn graph() -> StaticGraph {
 /// The input: always the WHOLE vocabulary and every site; a tier does the cut.
 fn write_input(dir: &Path) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    std::fs::write(dir.join("graphs").join("site.json"), serde_json::to_vec(&graph_doc()).unwrap())
-        .unwrap();
+    std::fs::write(
+        dir.join("graphs").join("site.json"),
+        serde_json::to_vec(&graph_doc()).unwrap(),
+    )
+    .unwrap();
     let cdir = dir.join("reference_data").join("collections");
     std::fs::create_dir_all(&cdir).unwrap();
     for (coll, name) in [(C_PERIODS, "Periods"), (C_TAGS, "Tags")] {
@@ -282,14 +292,20 @@ fn ancestors_or_self(concept: &str, rows: &Rows) -> BTreeSet<&'static str> {
     while let Some(c) = open.pop() {
         if out.insert(c) {
             open.extend(
-                VOCABULARY.iter().filter(|v| v.1 == c && rows.contains(&(v.0, v.1))).filter_map(|v| v.3),
+                VOCABULARY
+                    .iter()
+                    .filter(|v| v.1 == c && rows.contains(&(v.0, v.1)))
+                    .filter_map(|v| v.3),
             );
         }
     }
     out
 }
 
-fn value(s: &(usize, Option<&'static str>, Option<&'static str>), field: &str) -> Option<&'static str> {
+fn value(
+    s: &(usize, Option<&'static str>, Option<&'static str>),
+    field: &str,
+) -> Option<&'static str> {
     if field == "period" {
         s.1
     } else {
@@ -308,7 +324,12 @@ fn expect_ids(field: &str, sites: &[usize], keep: impl Fn(&str) -> bool) -> Vec<
     v
 }
 
-fn expect_rollup(field: &str, sites: &[usize], under: Option<&str>, rows: &Rows) -> BTreeMap<String, u64> {
+fn expect_rollup(
+    field: &str,
+    sites: &[usize],
+    under: Option<&str>,
+    rows: &Rows,
+) -> BTreeMap<String, u64> {
     let mut by_key: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for s in SITES.iter().filter(|s| sites.contains(&s.0)) {
         if let Some(v) = value(s, field) {
@@ -325,12 +346,23 @@ fn expect_rollup(field: &str, sites: &[usize], under: Option<&str>, rows: &Rows)
 }
 
 fn query(w: Option<Expr>) -> Query {
-    Query { model: GRAPH.into(), r#where: w, measures: vec![Measure::SelectIds], limit: None }
+    Query {
+        model: GRAPH.into(),
+        r#where: w,
+        measures: vec![Measure::SelectIds],
+        limit: None,
+    }
 }
 
 fn ids(duck: &DuckReader, field: &str, op: ConceptOp, concept: &str) -> Vec<String> {
-    let q = query(Some(Expr::Concept { path: field.into(), op, value: concept.into() }));
-    let mut v = duck.resolve_ids(&q, &graph(), &default_registry()).expect("resolve");
+    let q = query(Some(Expr::Concept {
+        path: field.into(),
+        op,
+        value: concept.into(),
+    }));
+    let mut v = duck
+        .resolve_ids(&q, &graph(), &default_registry())
+        .expect("resolve");
     v.sort();
     v
 }
@@ -347,12 +379,19 @@ fn rollup(
         rollup: true,
         under: under.map(str::to_string),
     };
-    let res = duck.facet_counts(&query(None), &graph(), &default_registry(), &[spec]).expect("facet");
+    let res = duck
+        .facet_counts(&query(None), &graph(), &default_registry(), &[spec])
+        .expect("facet");
     let mut counts = BTreeMap::new();
     let mut labels = BTreeMap::new();
     for b in &res.facets[0].buckets {
-        let FacetKey::Concept(id) = &b.key else { panic!("not a concept key") };
-        assert!(counts.insert(id.clone(), b.count).is_none(), "bucket {id} twice");
+        let FacetKey::Concept(id) = &b.key else {
+            panic!("not a concept key")
+        };
+        assert!(
+            counts.insert(id.clone(), b.count).is_none(),
+            "bucket {id} twice"
+        );
         labels.insert(id.clone(), b.label.clone());
     }
     (counts, labels)
@@ -392,18 +431,35 @@ fn check_reader(duck: &DuckReader, what: &str, stack: &[Layer], sites: &[usize])
             );
         }
         let (counts, labels) = rollup(duck, field, None);
-        assert_eq!(counts, expect_rollup(field, sites, None, rows), "{what}: roll-up of {field}");
+        assert_eq!(
+            counts,
+            expect_rollup(field, sites, None, rows),
+            "{what}: roll-up of {field}"
+        );
         for (id, label) in &labels {
-            let want = VOCABULARY.iter().find(|v| v.1 == id).map(|v| v.2.to_string());
+            let want = VOCABULARY
+                .iter()
+                .find(|v| v.1 == id)
+                .map(|v| v.2.to_string());
             assert_eq!(*label, want, "{what}: the label of {id}");
         }
         for under in [NATURE, FLORA, CRAFT, PREHIST, MED, BRONZE] {
             if !rows.iter().any(|r| r.1 == under) {
                 // A term no layer of the stack lists (head A alone has no
                 // `craft`): the facet refuses it by name, as it always has.
-                let spec = FacetSpec::Concept { field: field.into(), limit: None, rollup: true, under: Some(under.to_string()) };
-                let err = duck.facet_counts(&query(None), &graph(), &default_registry(), &[spec]).unwrap_err();
-                assert!(err.to_string().contains("is not in the concept catalog"), "{what}: {err}");
+                let spec = FacetSpec::Concept {
+                    field: field.into(),
+                    limit: None,
+                    rollup: true,
+                    under: Some(under.to_string()),
+                };
+                let err = duck
+                    .facet_counts(&query(None), &graph(), &default_registry(), &[spec])
+                    .unwrap_err();
+                assert!(
+                    err.to_string().contains("is not in the concept catalog"),
+                    "{what}: {err}"
+                );
                 continue;
             }
             assert_eq!(
@@ -423,11 +479,24 @@ fn check_reader(duck: &DuckReader, what: &str, stack: &[Layer], sites: &[usize])
         .into_iter()
         .map(|i| (i.concept_id, i.dfs_enter, i.dfs_leave))
         .collect();
-    assert_eq!(got.len(), want.len(), "{what}: a row is listed once: {got:?}");
-    assert_eq!(got.into_iter().collect::<BTreeSet<_>>(), want, "{what}: the view is the union");
+    assert_eq!(
+        got.len(),
+        want.len(),
+        "{what}: a row is listed once: {got:?}"
+    );
+    assert_eq!(
+        got.into_iter().collect::<BTreeSet<_>>(),
+        want,
+        "{what}: the view is the union"
+    );
     // And the labels view still names every concept the stack lists.
-    let labelled: BTreeSet<String> =
-        duck.vocabulary().unwrap().labels.into_iter().map(|l| l.concept_id).collect();
+    let labelled: BTreeSet<String> = duck
+        .vocabulary()
+        .unwrap()
+        .labels
+        .into_iter()
+        .map(|l| l.concept_id)
+        .collect();
     for (c, _, _) in &want {
         assert!(labelled.contains(c), "{what}: {c} has a label row");
     }
@@ -449,16 +518,39 @@ fn the_tiers_keep_different_parts_of_one_collection() {
         emit("parts-c", Some(&IN_C)),
         emit("parts-full", None),
     );
-    let (ca, cb, cc, cf) = (catalogue(&a), catalogue(&b), catalogue(&c), catalogue(&full));
-    assert!(ca.is_subset(&cf) && cb.is_subset(&cf) && cc.is_subset(&cf), "not renumbered: row-subsets of the full one");
+    let (ca, cb, cc, cf) = (
+        catalogue(&a),
+        catalogue(&b),
+        catalogue(&c),
+        catalogue(&full),
+    );
+    assert!(
+        ca.is_subset(&cf) && cb.is_subset(&cf) && cc.is_subset(&cf),
+        "not renumbered: row-subsets of the full one"
+    );
     let has = |c: &BTreeSet<(String, i64, i64)>, id: &str| c.iter().filter(|r| r.0 == id).count();
     assert_eq!((has(&ca, OAK), has(&cb, OAK)), (1, 0));
     assert_eq!((has(&ca, FAUNA), has(&cb, FAUNA)), (0, 1));
-    assert_eq!((has(&ca, NATURE), has(&cb, NATURE)), (1, 1), "the root is in both");
+    assert_eq!(
+        (has(&ca, NATURE), has(&cb, NATURE)),
+        (1, 1),
+        "the root is in both"
+    );
     // A holds bronze as a `period` (a field with a pick-list): its Periods row
     // only. C holds it as a `tag`: every row.
-    assert_eq!((has(&ca, BRONZE), has(&cb, BRONZE), has(&cc, BRONZE), has(&cf, BRONZE)), (1, 1, 2, 2));
-    assert_eq!((has(&ca, CRAFT), has(&cb, CRAFT), has(&cc, CRAFT)), (0, 1, 1));
+    assert_eq!(
+        (
+            has(&ca, BRONZE),
+            has(&cb, BRONZE),
+            has(&cc, BRONZE),
+            has(&cf, BRONZE)
+        ),
+        (1, 1, 2, 2)
+    );
+    assert_eq!(
+        (has(&ca, CRAFT), has(&cb, CRAFT), has(&cc, CRAFT)),
+        (0, 1, 1)
+    );
 }
 
 /// Two tiered heads that share a collection partially, in both orders. The
@@ -475,7 +567,10 @@ fn two_tiered_heads_of_one_vocabulary_compose_in_both_orders() {
     check("B under A", &[lb, la], &sites);
     let duck = DuckReader::open_layers(&[a.as_path(), b.as_path()]).unwrap();
     assert!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT).is_empty());
-    assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, PREHIST), vec![site(4), site(6)]);
+    assert_eq!(
+        ids(&duck, "period", ConceptOp::DescendantOrSelfOf, PREHIST),
+        vec![site(4), site(6)]
+    );
 }
 
 /// A head with BOTH of a shared concept's rows over heads with one: the rows
@@ -484,24 +579,44 @@ fn two_tiered_heads_of_one_vocabulary_compose_in_both_orders() {
 /// C's row supplies (`craft`).
 #[test]
 fn a_head_with_more_rows_of_a_shared_concept_composes_with_one_with_fewer() {
-    let (a, b, c) = (emit("more-a", Some(&IN_A)), emit("more-b", Some(&IN_B)), emit("more-c", Some(&IN_C)));
-    let (la, lb, lc): (Layer, Layer, Layer) =
-        ((a.as_path(), Some(&IN_A)), (b.as_path(), Some(&IN_B)), (c.as_path(), Some(&IN_C)));
+    let (a, b, c) = (
+        emit("more-a", Some(&IN_A)),
+        emit("more-b", Some(&IN_B)),
+        emit("more-c", Some(&IN_C)),
+    );
+    let (la, lb, lc): (Layer, Layer, Layer) = (
+        (a.as_path(), Some(&IN_A)),
+        (b.as_path(), Some(&IN_B)),
+        (c.as_path(), Some(&IN_C)),
+    );
     check("A under C", &[la, lc], &union(&IN_A, &IN_C));
     check("C under A", &[lc, la], &union(&IN_A, &IN_C));
     check("A, B, C", &[la, lb, lc], &ALL);
     check("C, B, A", &[lc, lb, la], &ALL);
     let duck = DuckReader::open_layers(&[a.as_path(), c.as_path()]).unwrap();
-    assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT), vec![site(4)]);
-    assert_eq!(ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST), vec![site(5)]);
+    assert_eq!(
+        ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT),
+        vec![site(4)]
+    );
+    assert_eq!(
+        ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST),
+        vec![site(5)]
+    );
 }
 
 /// A full head with a tiered head of the same vocabulary, in both orders.
 #[test]
 fn a_full_head_and_a_tiered_head_compose_in_both_orders() {
-    let (a, b, full) = (emit("ft-a", Some(&IN_A)), emit("ft-b", Some(&IN_B)), emit("ft-full", None));
-    let (la, lb, lf): (Layer, Layer, Layer) =
-        ((a.as_path(), Some(&IN_A)), (b.as_path(), Some(&IN_B)), (full.as_path(), None));
+    let (a, b, full) = (
+        emit("ft-a", Some(&IN_A)),
+        emit("ft-b", Some(&IN_B)),
+        emit("ft-full", None),
+    );
+    let (la, lb, lf): (Layer, Layer, Layer) = (
+        (a.as_path(), Some(&IN_A)),
+        (b.as_path(), Some(&IN_B)),
+        (full.as_path(), None),
+    );
     check("full under A", &[lf, la], &ALL);
     check("A under full", &[la, lf], &ALL);
     check("full under B", &[lf, lb], &ALL);
@@ -509,7 +624,10 @@ fn a_full_head_and_a_tiered_head_compose_in_both_orders() {
     check("A, full, B", &[la, lf, lb], &ALL);
     // With the full head anywhere in the stack, every answer is the full one's.
     let duck = DuckReader::open_layers(&[full.as_path(), a.as_path()]).unwrap();
-    assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT), vec![site(4)]);
+    assert_eq!(
+        ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT),
+        vec![site(4)]
+    );
 }
 
 /// Each head alone.
@@ -539,7 +657,10 @@ fn http_two_tiered_heads_of_one_vocabulary_compose() {
     let (a, b) = (emit("http-a", Some(&IN_A)), emit("http-b", Some(&IN_B)));
     let sites = union(&IN_A, &IN_B);
     let catalogue_requests = |s: &trust_fixture::Server| {
-        (s.requests("/concept_catalog.parquet"), s.gets("/concept_catalog.parquet"))
+        (
+            s.requests("/concept_catalog.parquet"),
+            s.gets("/concept_catalog.parquet"),
+        )
     };
     {
         let one = trust_fixture::Server::start(&a);
@@ -553,7 +674,10 @@ fn http_two_tiered_heads_of_one_vocabulary_compose() {
         check_reader(&duck, "A over HTTP", &[(a.as_path(), Some(&IN_A))], &IN_A);
     }
     for (what, lower, upper) in [("A under B", &a, &b), ("B under A", &b, &a)] {
-        let (sl, su) = (trust_fixture::Server::start(lower), trust_fixture::Server::start(upper));
+        let (sl, su) = (
+            trust_fixture::Server::start(lower),
+            trust_fixture::Server::start(upper),
+        );
         let t = std::time::Instant::now();
         let duck = DuckReader::open_http_layers(&[sl.url.as_str(), su.url.as_str()]).unwrap();
         eprintln!(
@@ -566,7 +690,10 @@ fn http_two_tiered_heads_of_one_vocabulary_compose() {
         check_reader(
             &duck,
             &format!("{what} over HTTP"),
-            &[(lower.as_path(), tier(lower)), (upper.as_path(), tier(upper))],
+            &[
+                (lower.as_path(), tier(lower)),
+                (upper.as_path(), tier(upper)),
+            ],
             &sites,
         );
     }

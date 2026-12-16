@@ -884,9 +884,13 @@ mod tests {
             }),
             ..base
         };
-        let parsed: Manifest = serde_json::from_str(&serde_json::to_string(&declared).unwrap()).unwrap();
+        let parsed: Manifest =
+            serde_json::from_str(&serde_json::to_string(&declared).unwrap()).unwrap();
         let p = parsed.provenance.expect("provenance present");
-        assert_eq!(p.owner_display_name.as_deref(), Some("City Council · Asset Register"));
+        assert_eq!(
+            p.owner_display_name.as_deref(),
+            Some("City Council · Asset Register")
+        );
         assert_eq!(p.freshness_window_secs, Some(2_592_000));
         // A pre-provenance reader (deserializing JSON lacking the key) gets None.
         let legacy: Manifest =
@@ -915,7 +919,10 @@ mod tests {
                 handlers: vec![],
                 models: vec![],
                 artifacts: vec![],
-                budgets: Budgets { max_result_rows: 1000, max_group_count: 500 },
+                budgets: Budgets {
+                    max_result_rows: 1000,
+                    max_group_count: 500,
+                },
                 date_coverage: Vec::new(),
                 compose: None,
             }
@@ -936,7 +943,9 @@ mod tests {
         // Additive: an undivided manifest never serializes `layer`, so its bytes
         // (and id) are identical to a pre-split build.
         let undivided = base();
-        assert!(!serde_json::to_string(&undivided).unwrap().contains("\"layer\""));
+        assert!(!serde_json::to_string(&undivided)
+            .unwrap()
+            .contains("\"layer\""));
 
         let open = Manifest {
             layer: Some(LayerPairing {
@@ -960,9 +969,15 @@ mod tests {
                     request: Some(RequestPolicy {
                         approver_label: "their duty officer".into(),
                         reasons: vec!["active rescue".into(), "welfare check".into()],
-                        friction: Some(Friction { reason: true, hold: false }),
+                        friction: Some(Friction {
+                            reason: true,
+                            hold: false,
+                        }),
                     }),
-                    friction: Some(Friction { reason: true, hold: true }),
+                    friction: Some(Friction {
+                        reason: true,
+                        hold: true,
+                    }),
                 }),
             }),
             ..base()
@@ -971,14 +986,24 @@ mod tests {
         let (undivided_id, open_id, closed_id) = (id_of(&undivided), id_of(&open), id_of(&closed));
         // Three snapshots over the SAME artifacts, three distinct ids — the pairing
         // is covered by the signature, so a closed layer can't lie about its policy.
-        assert_ne!(open_id, closed_id, "open and closed halves are independently signed");
-        assert_ne!(open_id, undivided_id, "a paired open layer differs from an undivided one");
+        assert_ne!(
+            open_id, closed_id,
+            "open and closed halves are independently signed"
+        );
+        assert_ne!(
+            open_id, undivided_id,
+            "a paired open layer differs from an undivided one"
+        );
         assert_ne!(closed_id, undivided_id);
 
         // The closed policy round-trips — the UI generates its strings from this.
         let parsed: Manifest =
             serde_json::from_str(&serde_json::to_string(&closed).unwrap()).unwrap();
-        let p = parsed.layer.expect("pairing").closed.expect("closed policy");
+        let p = parsed
+            .layer
+            .expect("pairing")
+            .closed
+            .expect("closed policy");
         assert_eq!(p.existence, ExistenceLevel::Existence);
         assert_eq!(p.distribution, Distribution::OnPhone);
         assert_eq!(p.window_secs, 1800);
@@ -994,6 +1019,10 @@ mod tests {
                 c.existence = ExistenceLevel::Schema;
             }
         }
-        assert_ne!(id_of(&tampered), closed_id, "altering the policy moves the id");
+        assert_ne!(
+            id_of(&tampered),
+            closed_id,
+            "altering the policy moves the id"
+        );
     }
 }

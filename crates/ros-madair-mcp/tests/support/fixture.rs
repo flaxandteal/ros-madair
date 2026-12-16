@@ -107,7 +107,14 @@ pub fn nid(graph: &str, n: u8) -> String {
 }
 
 /// One field: alias, display name, datatype, class, property, config.
-pub struct F(pub &'static str, pub &'static str, pub &'static str, pub Option<String>, pub Option<String>, pub Value);
+pub struct F(
+    pub &'static str,
+    pub &'static str,
+    pub &'static str,
+    pub Option<String>,
+    pub Option<String>,
+    pub Value,
+);
 
 pub fn crm(local: &str) -> Option<String> {
     Some(format!("{CRM}{local}"))
@@ -130,7 +137,9 @@ pub fn model(graph: &str, name: &str, class: &str, fields: &[F]) -> Value {
             "datatype": dt, "graph_id": graph, "istopnode": false, "is_collector": false, "isrequired": false,
             "issearchable": true, "exportable": false, "sortorder": 0, "config": config,
             "ontologyclass": class.as_ref().map(|c| vec![c.clone()]), "parentproperty": prop}));
-        nodegroups.push(json!({"nodegroupid": ng(graph, n), "cardinality": "n", "parentnodegroup_id": null}));
+        nodegroups.push(
+            json!({"nodegroupid": ng(graph, n), "cardinality": "n", "parentnodegroup_id": null}),
+        );
         edges.push(json!({"edgeid": format!("{alias}-e1"), "domainnode_id": root_id, "rangenode_id": ng(graph, n), "graph_id": graph}));
         edges.push(json!({"edgeid": format!("{alias}-e2"), "domainnode_id": ng(graph, n), "rangenode_id": nid(graph, n), "graph_id": graph}));
     }
@@ -147,12 +156,46 @@ pub fn graph_docs() -> Vec<(&'static str, Value)> {
                 "Site",
                 "E27_Site",
                 &[
-                    F("material", "Material", "reference", crm("E57_Material"), crm("P45_consists_of"), json!({"controlledList": C_MATERIALS})),
-                    F("material_type", "Material Type", "reference", crm("E55_Type"), crm("P2_has_type"), json!({})),
-                    F("finish", "Surface Colour", "reference", crm("E55_Type"), None, json!({"controlledList": C_COLOURS})),
-                    F("built", "Date Built", "date", crm("E52_Time-Span"), None, json!({})),
-                    F("parish", "Parish", "resource-instance-list", crm("E53_Place"), crm("P89_falls_within"),
-                      json!({"graphs": [{"graphid": G_PARISH}]})),
+                    F(
+                        "material",
+                        "Material",
+                        "reference",
+                        crm("E57_Material"),
+                        crm("P45_consists_of"),
+                        json!({"controlledList": C_MATERIALS}),
+                    ),
+                    F(
+                        "material_type",
+                        "Material Type",
+                        "reference",
+                        crm("E55_Type"),
+                        crm("P2_has_type"),
+                        json!({}),
+                    ),
+                    F(
+                        "finish",
+                        "Surface Colour",
+                        "reference",
+                        crm("E55_Type"),
+                        None,
+                        json!({"controlledList": C_COLOURS}),
+                    ),
+                    F(
+                        "built",
+                        "Date Built",
+                        "date",
+                        crm("E52_Time-Span"),
+                        None,
+                        json!({}),
+                    ),
+                    F(
+                        "parish",
+                        "Parish",
+                        "resource-instance-list",
+                        crm("E53_Place"),
+                        crm("P89_falls_within"),
+                        json!({"graphs": [{"graphid": G_PARISH}]}),
+                    ),
                     F("secret", "Secret", "reference", None, None, json!({})),
                 ],
             ),
@@ -164,8 +207,22 @@ pub fn graph_docs() -> Vec<(&'static str, Value)> {
                 "Parish",
                 "E53_Place",
                 &[
-                    F("title", "Title", "string", None, Some("https://schema.org/name".into()), json!({})),
-                    F("alt_name", "Other Name", "string", None, Some("http://xmlns.com/foaf/0.1/name".into()), json!({})),
+                    F(
+                        "title",
+                        "Title",
+                        "string",
+                        None,
+                        Some("https://schema.org/name".into()),
+                        json!({}),
+                    ),
+                    F(
+                        "alt_name",
+                        "Other Name",
+                        "string",
+                        None,
+                        Some("http://xmlns.com/foaf/0.1/name".into()),
+                        json!({}),
+                    ),
                 ],
             ),
         ),
@@ -175,8 +232,14 @@ pub fn graph_docs() -> Vec<(&'static str, Value)> {
                 G_PERSON,
                 "Person",
                 "E21_Person",
-                &[F("lives_in", "Lives In", "resource-instance-list", crm("E53_Place"),
-                    crm("P74_has_current_or_former_residence"), json!({"graphs": [{"graphid": G_PARISH}]}))],
+                &[F(
+                    "lives_in",
+                    "Lives In",
+                    "resource-instance-list",
+                    crm("E53_Place"),
+                    crm("P74_has_current_or_former_residence"),
+                    json!({"graphs": [{"graphid": G_PARISH}]}),
+                )],
             ),
         ),
     ]
@@ -226,14 +289,46 @@ fn resources() -> Vec<(&'static str, &'static str, Vec<Value>)> {
             "site",
             G_SITE,
             vec![
-                resource(G_SITE, &site(1), "Gold Hall", &[
-                    (MATERIAL, json!([GOLD_METAL])), (FINISH, json!([RED])), (BUILT, json!("1850-01-01")),
-                    (PARISH, link(&[parish(1)]))]),
-                resource(G_SITE, &site(2), "Toy Factory", &[(MATERIAL, json!([GOLD_PLASTIC])), (BUILT, json!("1950-06-01"))]),
-                resource(G_SITE, &site(3), "Silver Mill", &[
-                    (MATERIAL, json!([SILVER])), (FINISH, json!([GOLD_COLOUR])), (PARISH, link(&[parish(1)]))]),
-                resource(G_SITE, &site(4), "Old Forge", &[
-                    (MATERIAL, json!([METAL])), (BUILT, json!("1700-01-01")), (PARISH, link(&[parish(2)]))]),
+                resource(
+                    G_SITE,
+                    &site(1),
+                    "Gold Hall",
+                    &[
+                        (MATERIAL, json!([GOLD_METAL])),
+                        (FINISH, json!([RED])),
+                        (BUILT, json!("1850-01-01")),
+                        (PARISH, link(&[parish(1)])),
+                    ],
+                ),
+                resource(
+                    G_SITE,
+                    &site(2),
+                    "Toy Factory",
+                    &[
+                        (MATERIAL, json!([GOLD_PLASTIC])),
+                        (BUILT, json!("1950-06-01")),
+                    ],
+                ),
+                resource(
+                    G_SITE,
+                    &site(3),
+                    "Silver Mill",
+                    &[
+                        (MATERIAL, json!([SILVER])),
+                        (FINISH, json!([GOLD_COLOUR])),
+                        (PARISH, link(&[parish(1)])),
+                    ],
+                ),
+                resource(
+                    G_SITE,
+                    &site(4),
+                    "Old Forge",
+                    &[
+                        (MATERIAL, json!([METAL])),
+                        (BUILT, json!("1700-01-01")),
+                        (PARISH, link(&[parish(2)])),
+                    ],
+                ),
                 resource(G_SITE, &site(5), "Quiet House", &[(SECRET, json!([HUSH]))]),
             ],
         ),
@@ -241,11 +336,25 @@ fn resources() -> Vec<(&'static str, &'static str, Vec<Value>)> {
             "parish",
             G_PARISH,
             vec![
-                resource(G_PARISH, &parish(1), "Ardmore", &[(1, json!({"en": {"value": "Ardmore", "direction": "ltr"}}))]),
+                resource(
+                    G_PARISH,
+                    &parish(1),
+                    "Ardmore",
+                    &[(1, json!({"en": {"value": "Ardmore", "direction": "ltr"}}))],
+                ),
                 resource(G_PARISH, &parish(2), "Ballybeg", &[]),
             ],
         ),
-        ("person", G_PERSON, vec![resource(G_PERSON, &person(1), "Áine", &[(1, link(&[parish(1)]))])]),
+        (
+            "person",
+            G_PERSON,
+            vec![resource(
+                G_PERSON,
+                &person(1),
+                "Áine",
+                &[(1, link(&[parish(1)]))],
+            )],
+        ),
     ]
 }
 
@@ -265,12 +374,25 @@ pub fn shared_vocabulary() -> Value {
 }
 
 /// Write the inputs and emit. Returns `(head dir, graphs dir)`.
-pub fn emit(tag: &str, tier: Option<ros_madair_emit::TierFilter>, vocab: bool, text: bool) -> (PathBuf, PathBuf) {
+pub fn emit(
+    tag: &str,
+    tier: Option<ros_madair_emit::TierFilter>,
+    vocab: bool,
+    text: bool,
+) -> (PathBuf, PathBuf) {
     emit_with(tag, tier, vocab.then(vocabulary), text)
 }
 
-pub fn emit_with(tag: &str, tier: Option<ros_madair_emit::TierFilter>, vocab: Option<Value>, text: bool) -> (PathBuf, PathBuf) {
-    let resources = resources().into_iter().map(|(slug, _, rs)| (slug, rs)).collect();
+pub fn emit_with(
+    tag: &str,
+    tier: Option<ros_madair_emit::TierFilter>,
+    vocab: Option<Value>,
+    text: bool,
+) -> (PathBuf, PathBuf) {
+    let resources = resources()
+        .into_iter()
+        .map(|(slug, _, rs)| (slug, rs))
+        .collect();
     emit_docs(tag, graph_docs(), resources, tier, vocab, text, true)
 }
 
@@ -285,7 +407,15 @@ pub fn emit_docs(
     text: bool,
     render_cache: bool,
 ) -> (PathBuf, PathBuf) {
-    emit_docs_text(tag, graphs, resources, tier, vocab, text.then_some("*"), render_cache)
+    emit_docs_text(
+        tag,
+        graphs,
+        resources,
+        tier,
+        vocab,
+        text.then_some("*"),
+        render_cache,
+    )
 }
 
 /// [`emit_docs`], saying WHICH fields the text index covers: `None` = no text
@@ -303,18 +433,37 @@ pub fn emit_docs_text(
     let dir = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
     for (g, v) in graphs {
-        std::fs::write(dir.join("graphs").join(format!("{g}.json")), serde_json::to_vec(&v).unwrap()).unwrap();
+        std::fs::write(
+            dir.join("graphs").join(format!("{g}.json")),
+            serde_json::to_vec(&v).unwrap(),
+        )
+        .unwrap();
     }
     for (slug, rs) in resources {
         let rdir = dir.join("resources").join(slug);
         std::fs::create_dir_all(&rdir).unwrap();
-        std::fs::write(rdir.join("r.json"), serde_json::to_vec(&json!({"business_data": {"resources": rs}})).unwrap()).unwrap();
+        std::fs::write(
+            rdir.join("r.json"),
+            serde_json::to_vec(&json!({"business_data": {"resources": rs}})).unwrap(),
+        )
+        .unwrap();
     }
     if let Some(vocab) = vocab {
         std::fs::create_dir_all(dir.join("vocabularies")).unwrap();
         // Stated flat (`vocabulary`), written as the `SkosCollection` JSON alizarin reads.
-        let vocab = Value::Array(vocab.as_array().unwrap().iter().map(skos_fixture::skos_collection).collect());
-        std::fs::write(dir.join("vocabularies").join("vocab.json"), serde_json::to_vec(&vocab).unwrap()).unwrap();
+        let vocab = Value::Array(
+            vocab
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(skos_fixture::skos_collection)
+                .collect(),
+        );
+        std::fs::write(
+            dir.join("vocabularies").join("vocab.json"),
+            serde_json::to_vec(&vocab).unwrap(),
+        )
+        .unwrap();
     }
     let out = scratch(&format!("{tag}-out"));
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -425,8 +574,19 @@ pub fn plain() -> &'static (PathBuf, PathBuf) {
 pub fn names_only() -> &'static (PathBuf, PathBuf) {
     static HEAD: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     HEAD.get_or_init(|| {
-        let resources = resources().into_iter().map(|(slug, _, rs)| (slug, rs)).collect();
-        emit_docs_text("names-only", graph_docs(), resources, None, Some(vocabulary()), Some(""), true)
+        let resources = resources()
+            .into_iter()
+            .map(|(slug, _, rs)| (slug, rs))
+            .collect();
+        emit_docs_text(
+            "names-only",
+            graph_docs(),
+            resources,
+            None,
+            Some(vocabulary()),
+            Some(""),
+            true,
+        )
     })
 }
 

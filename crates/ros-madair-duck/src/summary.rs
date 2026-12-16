@@ -371,11 +371,13 @@ impl LayerSummaries {
             graph: &str,
             stored: &[String],
         ) {
-            let model = models.entry(graph.to_string()).or_insert_with(|| ModelSummary {
-                graph_id: graph.to_string(),
-                classes: Vec::new(),
-                resource_counts: Vec::new(),
-            });
+            let model = models
+                .entry(graph.to_string())
+                .or_insert_with(|| ModelSummary {
+                    graph_id: graph.to_string(),
+                    classes: Vec::new(),
+                    resource_counts: Vec::new(),
+                });
             for class in stored {
                 if !model.classes.contains(class) {
                     model.classes.push(class.clone());
@@ -655,17 +657,18 @@ pub(crate) fn in_dir(dir: &std::path::Path) -> Option<String> {
 /// slice's resource file (0 when the slice holds none of that model).
 pub(crate) fn recompute_sql(edges_src: Option<&str>, resources_src: Option<&str>) -> String {
     let edges = match edges_src {
-        Some(src) => format!(
-            "SELECT src_node, src_nodegroup, src_resource, target_resource FROM {src}"
-        ),
+        Some(src) => {
+            format!("SELECT src_node, src_nodegroup, src_resource, target_resource FROM {src}")
+        }
         None => "SELECT NULL::VARCHAR AS src_node, NULL::VARCHAR AS src_nodegroup, \
                  NULL::VARCHAR AS src_resource, NULL::VARCHAR AS target_resource WHERE false"
             .to_string(),
     };
     let resources = match resources_src {
         Some(src) => format!("SELECT resource_id, graph_id FROM {src}"),
-        None => "SELECT NULL::VARCHAR AS resource_id, NULL::VARCHAR AS graph_id WHERE false"
-            .to_string(),
+        None => {
+            "SELECT NULL::VARCHAR AS resource_id, NULL::VARCHAR AS graph_id WHERE false".to_string()
+        }
     };
     format!(
         "WITH tgt AS (

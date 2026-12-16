@@ -98,7 +98,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use alizarin_core::graph::{StaticGraph, StaticNode};
-use alizarin_core::graph_mutator::{apply_mutations, grafted_id, AddSubgraphParams, AliasClash, GraftedItem, GraphMutation, MutatorOptions};
+use alizarin_core::graph_mutator::{
+    apply_mutations, grafted_id, AddSubgraphParams, AliasClash, GraftedItem, GraphMutation,
+    MutatorOptions,
+};
 use alizarin_core::ontology::{OntologyValidationDetail, OntologyValidator};
 use rio_api::model::{Subject, Term};
 use rio_api::parser::TriplesParser;
@@ -140,7 +143,10 @@ const DISAGREEMENTS_NAMED: usize = 5;
 
 /// The last path segment (or fragment) of a URI, for a message.
 pub fn short(uri: &str) -> &str {
-    uri.rsplit(['/', '#']).next().filter(|s| !s.is_empty()).unwrap_or(uri)
+    uri.rsplit(['/', '#'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(uri)
 }
 
 pub(crate) fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
@@ -200,12 +206,20 @@ impl Targets {
             }
             Arc::new(cache)
         });
-        Targets { graphs, concepts, strict: true }
+        Targets {
+            graphs,
+            concepts,
+            strict: true,
+        }
     }
 
     /// For replaying a journal line: nothing is checked against the ontology (see the type).
     pub fn as_made() -> Self {
-        Targets { graphs: Vec::new(), concepts: None, strict: false }
+        Targets {
+            graphs: Vec::new(),
+            concepts: None,
+            strict: false,
+        }
     }
 
     pub(crate) fn strict(&self) -> bool {
@@ -219,7 +233,12 @@ impl Targets {
     }
 
     /// The two fields of alizarin's options this fills.
-    pub(crate) fn given(&self) -> (Vec<Arc<StaticGraph>>, Option<Arc<alizarin_core::rdm_cache::RdmCache>>) {
+    pub(crate) fn given(
+        &self,
+    ) -> (
+        Vec<Arc<StaticGraph>>,
+        Option<Arc<alizarin_core::rdm_cache::RdmCache>>,
+    ) {
         (self.graphs.clone(), self.concepts.clone())
     }
 }
@@ -270,7 +289,10 @@ fn beneath(
 
 /// Add `more` to `into`: lists are united, an inverse already given is kept.
 pub fn extend_expansion(into: &mut OntologyExpansion, more: OntologyExpansion) {
-    for (from, to) in [(more.sub_classes, &mut into.sub_classes), (more.sub_properties, &mut into.sub_properties)] {
+    for (from, to) in [
+        (more.sub_classes, &mut into.sub_classes),
+        (more.sub_properties, &mut into.sub_properties),
+    ] {
         for (k, list) in from {
             let have = to.entry(k).or_default();
             for x in list {
@@ -305,7 +327,9 @@ impl Declared {
     fn read(&mut self, xml: &str) -> Result<(), String> {
         rio_xml::RdfXmlParser::new(xml.as_bytes(), None)
             .parse_all(&mut |t| {
-                let Subject::NamedNode(s) = t.subject else { return Ok(()) };
+                let Subject::NamedNode(s) = t.subject else {
+                    return Ok(());
+                };
                 self.crm |= s.iri.starts_with(CRM_NAMESPACE);
                 if let Term::NamedNode(o) = t.object {
                     match t.predicate.iri {
@@ -313,18 +337,34 @@ impl Declared {
                             self.properties.entry(s.iri.to_string()).or_default();
                         }
                         RDFS_DOMAIN => {
-                            self.properties.entry(s.iri.to_string()).or_default().0.insert(o.iri.to_string());
+                            self.properties
+                                .entry(s.iri.to_string())
+                                .or_default()
+                                .0
+                                .insert(o.iri.to_string());
                         }
                         RDFS_RANGE => {
-                            self.properties.entry(s.iri.to_string()).or_default().1.insert(o.iri.to_string());
+                            self.properties
+                                .entry(s.iri.to_string())
+                                .or_default()
+                                .1
+                                .insert(o.iri.to_string());
                         }
                         RDFS_SUBCLASS_OF => {
-                            self.parents.entry(s.iri.to_string()).or_default().insert(o.iri.to_string());
+                            self.parents
+                                .entry(s.iri.to_string())
+                                .or_default()
+                                .insert(o.iri.to_string());
                         }
                         RDFS_SUBPROPERTY_OF => {
-                            self.property_parents.entry(s.iri.to_string()).or_default().insert(o.iri.to_string());
+                            self.property_parents
+                                .entry(s.iri.to_string())
+                                .or_default()
+                                .insert(o.iri.to_string());
                         }
-                        OWL_INVERSE_OF => self.inverses.push((s.iri.to_string(), o.iri.to_string())),
+                        OWL_INVERSE_OF => {
+                            self.inverses.push((s.iri.to_string(), o.iri.to_string()))
+                        }
                         _ => {}
                     }
                 }
@@ -347,7 +387,8 @@ impl Ontology {
         if crm_primitives {
             declared.read(CRM_PRIMITIVES)?;
         }
-        let validator = Arc::new(OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?);
+        let validator =
+            Arc::new(OntologyValidator::from_rdfs_xml(files).map_err(|e| e.to_string())?);
         let mut literal = BTreeSet::from([RDFS_LITERAL.to_string()]);
         loop {
             let before = literal.len();
@@ -394,7 +435,8 @@ impl Ontology {
         }
         let mut inverse_properties: std::collections::HashMap<String, String> = Default::default();
         for (p, q) in &self.inverses {
-            if p != q && !inverse_properties.contains_key(p) && !inverse_properties.contains_key(q) {
+            if p != q && !inverse_properties.contains_key(p) && !inverse_properties.contains_key(q)
+            {
                 inverse_properties.insert(p.clone(), q.clone());
             }
         }
@@ -409,7 +451,10 @@ impl Ontology {
     pub fn load(files: &[PathBuf]) -> Result<Ontology, String> {
         let texts: Vec<String> = files
             .iter()
-            .map(|f| std::fs::read_to_string(f).map_err(|e| format!("reading the ontology {}: {e}", f.display())))
+            .map(|f| {
+                std::fs::read_to_string(f)
+                    .map_err(|e| format!("reading the ontology {}: {e}", f.display()))
+            })
             .collect::<Result<_, _>>()?;
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
         Ontology::from_rdfs_xml(&refs)
@@ -426,7 +471,11 @@ impl Ontology {
         format!(
             "{declared} literal class{}{}",
             if declared == 1 { "" } else { "es" },
-            if self.crm_primitives { " (the CIDOC CRM primitive value classes among them)" } else { "" }
+            if self.crm_primitives {
+                " (the CIDOC CRM primitive value classes among them)"
+            } else {
+                ""
+            }
         )
     }
 
@@ -467,16 +516,25 @@ impl Ontology {
             return Err(format!("the ontology has no property '{property}'"));
         }
         self.literal_rule(domain, property, range)?;
-        self.validator.validate_edge_multi(domain, property, range).map_err(|d| match d {
-            OntologyValidationDetail::UnknownClass(c) => format!("the ontology has no class '{c}'"),
-            other => other.to_string(),
-        })
+        self.validator
+            .validate_edge_multi(domain, property, range)
+            .map_err(|d| match d {
+                OntologyValidationDetail::UnknownClass(c) => {
+                    format!("the ontology has no class '{c}'")
+                }
+                other => other.to_string(),
+            })
     }
 
     /// What alizarin cannot decide yet (hand-off item 11): a literal class has
     /// no properties of its own; a property whose range is literal takes
     /// literal classes only; any other property takes none.
-    fn literal_rule(&self, domain: &[String], property: &str, range: &[String]) -> Result<(), String> {
+    fn literal_rule(
+        &self,
+        domain: &[String],
+        property: &str,
+        range: &[String],
+    ) -> Result<(), String> {
         let literal = |c: &&String| self.is_literal(c);
         let p = short(property);
         if let Some(c) = domain.iter().find(literal) {
@@ -484,8 +542,15 @@ impl Ontology {
         }
         let ranges = self.declared(property).map(|d| &d.1);
         if ranges.is_some_and(|r| r.iter().any(|c| self.is_literal(c))) {
-            if let Some(c) = range.iter().find(|c| self.has_class(c) && !self.is_literal(c)) {
-                return Err(format!("{p} takes a literal ({}), not {}", shorts(&self.literal), short(c)));
+            if let Some(c) = range
+                .iter()
+                .find(|c| self.has_class(c) && !self.is_literal(c))
+            {
+                return Err(format!(
+                    "{p} takes a literal ({}), not {}",
+                    shorts(&self.literal),
+                    short(c)
+                ));
             }
         } else if let Some(c) = range.iter().find(literal) {
             return Err(format!(
@@ -499,7 +564,11 @@ impl Ontology {
 
     /// Every property the ontology lets run from `domain` to `range`.
     pub fn valid_between(&self, domain: &[String], range: &[String]) -> Vec<&str> {
-        self.properties.keys().filter(|p| self.check(domain, p, range).is_ok()).map(String::as_str).collect()
+        self.properties
+            .keys()
+            .filter(|p| self.check(domain, p, range).is_ok())
+            .map(String::as_str)
+            .collect()
     }
 
     /// The validator, for a mutation alizarin checks (shared, not copied).
@@ -530,7 +599,12 @@ impl Ontology {
     /// "'p' is declared from A to B", for a refusal.
     pub(crate) fn declared_said(&self, property: &str) -> String {
         match self.declared(property) {
-            Some((domains, ranges)) => format!("'{}' is declared from {} to {}", short(property), shorts(domains), shorts(ranges)),
+            Some((domains, ranges)) => format!(
+                "'{}' is declared from {} to {}",
+                short(property),
+                shorts(domains),
+                shorts(ranges)
+            ),
             None => format!("the ontology has no property '{property}'"),
         }
     }
@@ -547,7 +621,11 @@ impl Ontology {
             shorts(domain),
             shorts(range),
             shown.join(", "),
-            if shown.len() < valid.len() { format!(" and {} more", valid.len() - shown.len()) } else { String::new() }
+            if shown.len() < valid.len() {
+                format!(" and {} more", valid.len() - shown.len())
+            } else {
+                String::new()
+            }
         )
     }
 }
@@ -641,7 +719,10 @@ impl BaseCheck {
     }
 
     fn checked_said(&self) -> String {
-        format!("{} nodes and {} edges of {} models", self.nodes, self.edges, self.models)
+        format!(
+            "{} nodes and {} edges of {} models",
+            self.nodes, self.edges, self.models
+        )
     }
 
     /// One sentence on why nothing is grafted.
@@ -668,7 +749,15 @@ impl BaseCheck {
             "the base's models checked against it in {:.1} ms: {}, {}{}",
             self.ms,
             self.checked_said(),
-            if self.agrees() { "all agree".to_string() } else { format!("{} DISAGREE ({} kinds)", self.failing(), self.disagreements.len()) },
+            if self.agrees() {
+                "all agree".to_string()
+            } else {
+                format!(
+                    "{} DISAGREE ({} kinds)",
+                    self.failing(),
+                    self.disagreements.len()
+                )
+            },
             self.unchecked_said()
         )];
         for d in &self.disagreements {
@@ -684,11 +773,18 @@ impl BaseCheck {
     /// count and the first few disagreements the caller's tier lets it see.
     pub(crate) fn overview_json(&self) -> Value {
         if self.agrees() {
-            return json!(format!("{} agree with the ontology this server was given{}", self.checked_said(), self.unchecked_said()));
+            return json!(format!(
+                "{} agree with the ontology this server was given{}",
+                self.checked_said(),
+                self.unchecked_said()
+            ));
         }
         let shown: Vec<&Disagreement> = self.disagreements.iter().filter(|d| d.shown > 0).collect();
-        let listed: Vec<Value> =
-            shown.iter().take(DISAGREEMENTS_NAMED).map(|d| json!({"why": d.why, "count": d.shown, "first": d.first_shown})).collect();
+        let listed: Vec<Value> = shown
+            .iter()
+            .take(DISAGREEMENTS_NAMED)
+            .map(|d| json!({"why": d.why, "count": d.shown, "first": d.first_shown}))
+            .collect();
         let seen: usize = shown.iter().map(|d| d.shown).sum();
         let mut o = json!({
             "checked": self.checked_said(),
@@ -697,7 +793,10 @@ impl BaseCheck {
             "first": listed,
         });
         if self.failing() > seen {
-            o["withheld"] = json!(format!("{} more are in models or field groups this tier does not show", self.failing() - seen));
+            o["withheld"] = json!(format!(
+                "{} more are in models or field groups this tier does not show",
+                self.failing() - seen
+            ));
         }
         if self.without_class + self.without_property > 0 {
             o["not_checked"] = json!({"nodes_without_class": self.without_class, "edges_without_property": self.without_property});
@@ -711,12 +810,25 @@ impl BaseCheck {
 /// counted), every property an edge has is in it and valid for the classes at
 /// its two ends. `models`: `(name, graph, whether the caller's tier withholds
 /// the model)`; `excluded`: the field groups the tier withholds.
-pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], excluded: &HashSet<String>) -> BaseCheck {
+pub fn check_base(
+    ontology: &Ontology,
+    models: &[(&str, &StaticGraph, bool)],
+    excluded: &HashSet<String>,
+) -> BaseCheck {
     let started = Instant::now();
-    let mut out = BaseCheck { models: models.len(), ..Default::default() };
+    let mut out = BaseCheck {
+        models: models.len(),
+        ..Default::default()
+    };
     let mut found: BTreeMap<String, Disagreement> = BTreeMap::new();
     let mut note = |why: String, at: String, hidden: bool| {
-        let d = found.entry(why.clone()).or_insert_with(|| Disagreement { why, count: 0, first: at.clone(), shown: 0, first_shown: None });
+        let d = found.entry(why.clone()).or_insert_with(|| Disagreement {
+            why,
+            count: 0,
+            first: at.clone(),
+            shown: 0,
+            first_shown: None,
+        });
         d.count += 1;
         if !hidden {
             d.shown += 1;
@@ -725,8 +837,14 @@ pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], ex
     };
     for (model, graph, denied) in models {
         let nodes = graph.nodes_slice();
-        let hidden = |n: &StaticNode| *denied || n.nodegroup_id.as_ref().is_some_and(|g| excluded.contains(g));
-        let by_id: BTreeMap<&str, &StaticNode> = nodes.iter().map(|n| (n.nodeid.as_str(), n)).collect();
+        let hidden = |n: &StaticNode| {
+            *denied
+                || n.nodegroup_id
+                    .as_ref()
+                    .is_some_and(|g| excluded.contains(g))
+        };
+        let by_id: BTreeMap<&str, &StaticNode> =
+            nodes.iter().map(|n| (n.nodeid.as_str(), n)).collect();
         out.nodes += nodes.len();
         for n in nodes {
             let classes = classes_of(n);
@@ -734,12 +852,21 @@ pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], ex
                 out.without_class += 1;
             }
             for c in classes.iter().filter(|c| !ontology.has_class(c)) {
-                note(format!("the ontology has no class '{c}'"), format!("{model}: '{}'", alias_or_id(n)), hidden(n));
+                note(
+                    format!("the ontology has no class '{c}'"),
+                    format!("{model}: '{}'", alias_or_id(n)),
+                    hidden(n),
+                );
             }
         }
         out.edges += graph.edges_slice().len();
         for e in graph.edges_slice() {
-            let (Some(from), Some(to)) = (by_id.get(e.domainnode_id.as_str()), by_id.get(e.rangenode_id.as_str())) else { continue };
+            let (Some(from), Some(to)) = (
+                by_id.get(e.domainnode_id.as_str()),
+                by_id.get(e.rangenode_id.as_str()),
+            ) else {
+                continue;
+            };
             let at = || format!("{model}: '{}' -> '{}'", alias_or_id(from), alias_or_id(to));
             let hidden = hidden(from) || hidden(to);
             let property = e.ontologyproperty.as_deref().unwrap_or("").trim();
@@ -748,13 +875,20 @@ pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], ex
                 continue;
             }
             if ontology.declared(property).is_none() {
-                note(format!("the ontology has no property '{property}'"), at(), hidden);
+                note(
+                    format!("the ontology has no property '{property}'"),
+                    at(),
+                    hidden,
+                );
                 continue;
             }
             let (domain, range) = (classes_of(from), classes_of(to));
             // An end with no class is counted above; one with a class the
             // ontology lacks is named above.
-            if domain.is_empty() || range.is_empty() || domain.iter().chain(&range).any(|c| !ontology.has_class(c)) {
+            if domain.is_empty()
+                || range.is_empty()
+                || domain.iter().chain(&range).any(|c| !ontology.has_class(c))
+            {
                 continue;
             }
             if let Err(why) = ontology.check(&domain, property, &range) {
@@ -763,13 +897,17 @@ pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], ex
         }
     }
     out.disagreements = found.into_values().collect();
-    out.disagreements.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.why.cmp(&b.why)));
+    out.disagreements
+        .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.why.cmp(&b.why)));
     out.ms = started.elapsed().as_secs_f64() * 1e3;
     out
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub(crate) fn classes_of(node: &StaticNode) -> Vec<String> {
@@ -778,7 +916,11 @@ pub(crate) fn classes_of(node: &StaticNode) -> Vec<String> {
 
 /// The root of a branch as alizarin's `AddSubgraph` picks it.
 fn root_of(graph: &StaticGraph) -> &StaticNode {
-    graph.nodes_slice().iter().find(|n| n.istopnode).unwrap_or(&graph.root)
+    graph
+        .nodes_slice()
+        .iter()
+        .find(|n| n.istopnode)
+        .unwrap_or(&graph.root)
 }
 
 /// Why `graph` cannot be offered as a branch, if it cannot: every check a
@@ -789,7 +931,13 @@ fn inside_problems(graph: &StaticGraph, ontology: &Ontology) -> Vec<String> {
     if graph.isresource == Some(true) {
         out.push("it is a resource model, not a branch (isresource is true)".into());
     }
-    if graph.publication.as_ref().and_then(|p| p.get("publicationid")).and_then(Value::as_str).is_none_or(str::is_empty) {
+    if graph
+        .publication
+        .as_ref()
+        .and_then(|p| p.get("publicationid"))
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
         out.push("it is not published (no publication.publicationid)".into());
     }
     let nodes = graph.nodes_slice();
@@ -797,7 +945,10 @@ fn inside_problems(graph: &StaticGraph, ontology: &Ontology) -> Vec<String> {
     if !nodes.iter().any(|n| n.nodeid == root.nodeid) {
         out.push("its root is not among its nodes".into());
     }
-    let root_group = root.nodegroup_id.clone().unwrap_or_else(|| root.nodeid.clone());
+    let root_group = root
+        .nodegroup_id
+        .clone()
+        .unwrap_or_else(|| root.nodeid.clone());
     match graph.nodegroups_slice().iter().find(|g| g.nodegroupid == root_group).map(|g| g.cardinality.as_deref()) {
         Some(Some("1")) | Some(Some("n")) => {}
         Some(_) => out.push("its root field group states no cardinality (\"1\" or \"n\"): whether a record may hold several must be decided before it is published".into()),
@@ -824,11 +975,20 @@ fn inside_problems(graph: &StaticGraph, ontology: &Ontology) -> Vec<String> {
             out.push(format!("node '{shown}': the ontology has no class '{c}'"));
         }
         if n.nodeid != root.nodeid {
-            let into = graph.edges_slice().iter().filter(|e| e.rangenode_id == n.nodeid).count();
+            let into = graph
+                .edges_slice()
+                .iter()
+                .filter(|e| e.rangenode_id == n.nodeid)
+                .count();
             if into != 1 {
-                out.push(format!("node '{shown}' has {into} edges into it (a branch is a tree: exactly one)"));
+                out.push(format!(
+                    "node '{shown}' has {into} edges into it (a branch is a tree: exactly one)"
+                ));
             }
-            if n.nodegroup_id.as_ref().is_none_or(|g| !graph.nodegroups_slice().iter().any(|x| x.nodegroupid == *g)) {
+            if n.nodegroup_id
+                .as_ref()
+                .is_none_or(|g| !graph.nodegroups_slice().iter().any(|x| x.nodegroupid == *g))
+            {
                 out.push(format!("node '{shown}' is in no field group of the branch"));
             }
         }
@@ -836,10 +996,16 @@ fn inside_problems(graph: &StaticGraph, ontology: &Ontology) -> Vec<String> {
     let node = |id: &str| nodes.iter().find(|n| n.nodeid == id);
     for e in graph.edges_slice() {
         let (Some(from), Some(to)) = (node(&e.domainnode_id), node(&e.rangenode_id)) else {
-            out.push(format!("edge {} joins a node the branch does not have", e.edgeid));
+            out.push(format!(
+                "edge {} joins a node the branch does not have",
+                e.edgeid
+            ));
             continue;
         };
-        let (a, b) = (from.alias.as_deref().unwrap_or(&from.nodeid), to.alias.as_deref().unwrap_or(&to.nodeid));
+        let (a, b) = (
+            from.alias.as_deref().unwrap_or(&from.nodeid),
+            to.alias.as_deref().unwrap_or(&to.nodeid),
+        );
         let property = e.ontologyproperty.as_deref().unwrap_or("");
         if let Err(why) = ontology.check(&classes_of(from), property, &classes_of(to)) {
             out.push(format!("edge '{a}' -> '{b}': {why}"));
@@ -853,18 +1019,37 @@ impl Library {
     /// `_` is skipped, as for model graphs). `models`: `(graph id, name)` of
     /// the models the server holds; a branch of one of those ids is not
     /// offered.
-    pub fn load(dir: &Path, ontology: Rc<Ontology>, models: &[(String, String)]) -> Result<Library, String> {
+    pub fn load(
+        dir: &Path,
+        ontology: Rc<Ontology>,
+        models: &[(String, String)],
+    ) -> Result<Library, String> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
             .map_err(|e| format!("reading the branch library {}: {e}", dir.display()))?
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|f| f.extension().is_some_and(|x| x == "json") && !f.file_stem().is_some_and(|s| s.to_string_lossy().starts_with('_')))
+            .filter(|f| {
+                f.extension().is_some_and(|x| x == "json")
+                    && !f
+                        .file_stem()
+                        .is_some_and(|s| s.to_string_lossy().starts_with('_'))
+            })
             .collect();
         files.sort();
         let mut branches: Vec<Branch> = Vec::new();
         let mut rejected: Vec<Rejected> = Vec::new();
         for file in files {
-            let shown = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-            let mut reject = |name: Option<String>, graph_id: Option<String>, why: String| rejected.push(Rejected { file: shown.clone(), name, graph_id, why });
+            let shown = file
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut reject = |name: Option<String>, graph_id: Option<String>, why: String| {
+                rejected.push(Rejected {
+                    file: shown.clone(),
+                    name,
+                    graph_id,
+                    why,
+                })
+            };
             let bytes = match std::fs::read(&file) {
                 Ok(b) => b,
                 Err(e) => {
@@ -900,7 +1085,11 @@ impl Library {
             let problems = inside_problems(&graph, &ontology);
             if !problems.is_empty() {
                 let more = problems.len().saturating_sub(PROBLEMS_NAMED);
-                let mut why = problems.into_iter().take(PROBLEMS_NAMED).collect::<Vec<_>>().join("; ");
+                let mut why = problems
+                    .into_iter()
+                    .take(PROBLEMS_NAMED)
+                    .collect::<Vec<_>>()
+                    .join("; ");
                 if more > 0 {
                     why.push_str(&format!("; and {more} more"));
                 }
@@ -912,11 +1101,23 @@ impl Library {
                 continue;
             }
             let root = root_of(&graph);
-            let root_group = root.nodegroup_id.clone().unwrap_or_else(|| root.nodeid.clone());
+            let root_group = root
+                .nodegroup_id
+                .clone()
+                .unwrap_or_else(|| root.nodeid.clone());
             branches.push(Branch {
                 root_classes: classes_of(root),
-                many: graph.nodegroups_slice().iter().any(|g| g.nodegroupid == root_group && g.cardinality.as_deref() == Some("n")),
-                publication: graph.publication.as_ref().and_then(|p| p.get("publicationid")).and_then(Value::as_str).unwrap_or_default().to_string(),
+                many: graph
+                    .nodegroups_slice()
+                    .iter()
+                    .any(|g| g.nodegroupid == root_group && g.cardinality.as_deref() == Some("n")),
+                publication: graph
+                    .publication
+                    .as_ref()
+                    .and_then(|p| p.get("publicationid"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
                 sha256: sha256_hex(&bytes),
                 name,
                 graph_id,
@@ -931,11 +1132,19 @@ impl Library {
             for b in &branches {
                 *seen.entry(key(b)).or_default() += 1;
             }
-            seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, _)| k).collect()
+            seen.into_iter()
+                .filter(|(_, n)| *n > 1)
+                .map(|(k, _)| k)
+                .collect()
         };
         let same_id = twice(&|b| b.graph_id.clone());
         let same_name = twice(&|b| b.name.to_lowercase());
-        let file_of = |b: &Branch| b.file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let file_of = |b: &Branch| {
+            b.file
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
         let mut kept = Vec::new();
         for b in std::mem::take(&mut branches) {
             let clash = if same_id.contains(&b.graph_id) {
@@ -946,25 +1155,42 @@ impl Library {
                 None
             };
             match clash {
-                Some(why) => rejected.push(Rejected { file: file_of(&b), name: Some(b.name.clone()), graph_id: Some(b.graph_id.clone()), why }),
+                Some(why) => rejected.push(Rejected {
+                    file: file_of(&b),
+                    name: Some(b.name.clone()),
+                    graph_id: Some(b.graph_id.clone()),
+                    why,
+                }),
                 None => kept.push(b),
             }
         }
         rejected.sort_by(|a, b| a.file.cmp(&b.file));
-        Ok(Library { dir: dir.to_path_buf(), ontology, branches: kept, rejected, base: BaseCheck::default() })
+        Ok(Library {
+            dir: dir.to_path_buf(),
+            ontology,
+            branches: kept,
+            rejected,
+            base: BaseCheck::default(),
+        })
     }
 
     /// A branch on offer, by name (case does not matter) or graph id.
     pub fn find(&self, said: &str) -> Option<&Branch> {
         let said = said.trim();
-        self.branches.iter().find(|b| b.graph_id == said || b.name.eq_ignore_ascii_case(said))
+        self.branches
+            .iter()
+            .find(|b| b.graph_id == said || b.name.eq_ignore_ascii_case(said))
     }
 
     fn names(&self) -> String {
         if self.branches.is_empty() {
             "none".into()
         } else {
-            self.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")
+            self.branches
+                .iter()
+                .map(|b| b.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         }
     }
 
@@ -988,7 +1214,14 @@ impl Library {
                 .collect();
             out.insert("offered".into(), json!(offered));
         } else {
-            out.insert("offered".into(), json!(self.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>()));
+            out.insert(
+                "offered".into(),
+                json!(self
+                    .branches
+                    .iter()
+                    .map(|b| b.name.as_str())
+                    .collect::<Vec<_>>()),
+            );
             out.insert("note".into(), json!("names only (the field list is off); `graft` with \"dry_run\": true says what a branch would add"));
         }
         if !self.rejected.is_empty() {
@@ -1031,7 +1264,13 @@ fn branch_fields(graph: &StaticGraph) -> String {
             .edges_slice()
             .iter()
             .filter(|e| e.domainnode_id == parent)
-            .filter_map(|e| graph.nodes_slice().iter().find(|n| n.nodeid == e.rangenode_id).map(|n| (n, e.ontologyproperty.as_deref())))
+            .filter_map(|e| {
+                graph
+                    .nodes_slice()
+                    .iter()
+                    .find(|n| n.nodeid == e.rangenode_id)
+                    .map(|n| (n, e.ontologyproperty.as_deref()))
+            })
             .collect();
         children.sort_by_key(|(n, _)| (n.sortorder.unwrap_or(0), n.alias.clone()));
         children
@@ -1040,11 +1279,20 @@ fn branch_fields(graph: &StaticGraph) -> String {
                 let alias = n.alias.as_deref().unwrap_or(&n.nodeid);
                 // Its own field group, holding several.
                 let many = n.nodegroup_id.as_deref() == Some(n.nodeid.as_str())
-                    && graph.nodegroups_slice().iter().any(|g| g.nodegroupid == n.nodeid && g.cardinality.as_deref() == Some("n"));
+                    && graph.nodegroups_slice().iter().any(|g| {
+                        g.nodegroupid == n.nodeid && g.cardinality.as_deref() == Some("n")
+                    });
                 let plus = if many { "+" } else { "" };
-                let typed = format!("[{} via {}]", shorts(&classes_of(n)), property.map(short).unwrap_or("?"));
+                let typed = format!(
+                    "[{} via {}]",
+                    shorts(&classes_of(n)),
+                    property.map(short).unwrap_or("?")
+                );
                 if n.datatype == "semantic" {
-                    format!("{alias}{plus}{{{}}} {typed}", walk(graph, &n.nodeid).join("; "))
+                    format!(
+                        "{alias}{plus}{{{}}} {typed}",
+                        walk(graph, &n.nodeid).join("; ")
+                    )
                 } else {
                     format!("{alias} {}{plus} {typed}", short_type(&n.datatype))
                 }
@@ -1064,7 +1312,10 @@ pub enum Planned {
 }
 
 pub(crate) fn alias_or_id(node: &StaticNode) -> &str {
-    node.alias.as_deref().filter(|a| !a.is_empty()).unwrap_or(&node.nodeid)
+    node.alias
+        .as_deref()
+        .filter(|a| !a.is_empty())
+        .unwrap_or(&node.nodeid)
 }
 
 /// A refusal, in the reader's words, for the first link field of `nodes`
@@ -1075,23 +1326,51 @@ pub(crate) fn alias_or_id(node: &StaticNode) -> &str {
 /// are the models the field COULD point at. As alizarin does, a field or a
 /// model with no class is passed. A model the tier withholds, or one these
 /// layers do not have, is left to the caller and to alizarin: it is not named.
-pub(crate) fn link_class_refusal<'a>(ontology: &Ontology, s: &Session, nodes: impl IntoIterator<Item = &'a StaticNode>) -> Option<String> {
+pub(crate) fn link_class_refusal<'a>(
+    ontology: &Ontology,
+    s: &Session,
+    nodes: impl IntoIterator<Item = &'a StaticNode>,
+) -> Option<String> {
     nodes
         .into_iter()
-        .filter(|n| matches!(n.datatype.as_str(), "resource-instance" | "resource-instance-list"))
-        .find_map(|n| link_class_refusal_of(ontology, s, alias_or_id(n), &classes_of(n), &ros_madair_handlers::ontology::link_declared_targets(n)))
+        .filter(|n| {
+            matches!(
+                n.datatype.as_str(),
+                "resource-instance" | "resource-instance-list"
+            )
+        })
+        .find_map(|n| {
+            link_class_refusal_of(
+                ontology,
+                s,
+                alias_or_id(n),
+                &classes_of(n),
+                &ros_madair_handlers::ontology::link_declared_targets(n),
+            )
+        })
 }
 
 /// [`link_class_refusal`] for one link field, by its alias, classes and the
 /// graph ids of the models it points at.
-pub(crate) fn link_class_refusal_of(ontology: &Ontology, s: &Session, alias: &str, classes: &[String], targets: &[&str]) -> Option<String> {
+pub(crate) fn link_class_refusal_of(
+    ontology: &Ontology,
+    s: &Session,
+    alias: &str,
+    classes: &[String],
+    targets: &[&str],
+) -> Option<String> {
     if classes.is_empty() {
         return None;
     }
     let validator = ontology.validator();
     let fits = |i: usize| {
         let roots = classes_of(s.models[i].graph.get_root());
-        roots.is_empty() || roots.iter().any(|root| classes.iter().any(|class| validator.is_class_or_beneath(root, class)))
+        roots.is_empty()
+            || roots.iter().any(|root| {
+                classes
+                    .iter()
+                    .any(|class| validator.is_class_or_beneath(root, class))
+            })
     };
     let readable = |i: &usize| s.denied_model(*i).is_none();
     let wrong: Vec<String> = targets
@@ -1099,12 +1378,22 @@ pub(crate) fn link_class_refusal_of(ontology: &Ontology, s: &Session, alias: &st
         .filter_map(|id| s.models.iter().position(|m| m.graph_id == *id))
         .filter(readable)
         .filter(|i| !fits(*i))
-        .map(|i| format!("{} ({})", s.models[i].name, shorts(&classes_of(s.models[i].graph.get_root())).replace('_', " ")))
+        .map(|i| {
+            format!(
+                "{} ({})",
+                s.models[i].name,
+                shorts(&classes_of(s.models[i].graph.get_root())).replace('_', " ")
+            )
+        })
         .collect();
     if wrong.is_empty() {
         return None;
     }
-    let could: Vec<&str> = (0..s.models.len()).filter(readable).filter(|i| fits(*i)).map(|i| s.models[i].name.as_str()).collect();
+    let could: Vec<&str> = (0..s.models.len())
+        .filter(readable)
+        .filter(|i| fits(*i))
+        .map(|i| s.models[i].name.as_str())
+        .collect();
     Some(format!(
         "link '{alias}' is classed {}, so the records it points at must be of that class or one beneath it. Not so: {}. Models it could point at: {}",
         shorts(classes).replace('_', " "),
@@ -1119,9 +1408,21 @@ pub(crate) fn link_class_refusal_of(ontology: &Ontology, s: &Session, alias: &st
 /// The ids a graft gives are learnt by RUNNING alizarin's graft, not by
 /// copying its derivation: the grafted nodes are the ones it appends, in the
 /// branch's node order.
-pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &str, branch: &Branch, at: &str, property: &str) -> Result<Planned, String> {
+pub fn plan(
+    ontology: &Ontology,
+    targets: &Targets,
+    host: &StaticGraph,
+    model: &str,
+    branch: &Branch,
+    at: &str,
+    property: &str,
+) -> Result<Planned, String> {
     let name = &branch.name;
-    let at_node = host.nodes_slice().iter().find(|n| n.nodeid == at).ok_or_else(|| format!("model {model} has no node {at} to attach branch {name} to"))?;
+    let at_node = host
+        .nodes_slice()
+        .iter()
+        .find(|n| n.nodeid == at)
+        .ok_or_else(|| format!("model {model} has no node {at} to attach branch {name} to"))?;
     let at_said = alias_or_id(at_node).to_string();
     let host_classes = classes_of(at_node);
     // A replay is not checked against the ontology: see [`Targets`].
@@ -1140,9 +1441,16 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
             ontology.valid_said(&host_classes, &branch.root_classes)
         ));
     }
-    if let Err(why) = ontology.check(&host_classes, property, &branch.root_classes).or_else(|why| if checked { Err(why) } else { Ok(()) }) {
+    if let Err(why) = ontology
+        .check(&host_classes, property, &branch.root_classes)
+        .or_else(|why| if checked { Err(why) } else { Ok(()) })
+    {
         // The declared domain and range, where the ontology has the property.
-        let declared = if ontology.declared(property).is_some() { format!("{}; here", ontology.declared_said(property)) } else { "Here".to_string() };
+        let declared = if ontology.declared(property).is_some() {
+            format!("{}; here", ontology.declared_said(property))
+        } else {
+            "Here".to_string()
+        };
         return Err(format!(
             "{why}. {declared} it would run from '{at_said}' of {model} ({}) to the root of branch {name} ({}). {}",
             shorts(&host_classes),
@@ -1157,13 +1465,28 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
     let said_of = |id: &str| node_of(id).map(alias_or_id).unwrap_or(id).to_string();
     // Where a node comes into the host: (the node above it, the property).
     let into = |id: &str| -> Vec<(&str, Option<&str>)> {
-        host.edges_slice().iter().filter(|e| e.rangenode_id == id).map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref())).collect()
+        host.edges_slice()
+            .iter()
+            .filter(|e| e.rangenode_id == id)
+            .map(|e| (e.domainnode_id.as_str(), e.ontologyproperty.as_deref()))
+            .collect()
     };
     // The ids this graft gives: the host's graph id, the branch node and the
     // attach node, no suffix. So an earlier graft HERE is known by its ids.
-    let id_here = |n: &StaticNode| grafted_id(&host.graphid, GraftedItem::Node, &n.nodeid, &at_node.nodeid, None);
+    let id_here = |n: &StaticNode| {
+        grafted_id(
+            &host.graphid,
+            GraftedItem::Node,
+            &n.nodeid,
+            &at_node.nodeid,
+            None,
+        )
+    };
     let new_root = id_here(branch_root);
-    let here: Vec<&StaticNode> = branch_nodes.iter().filter_map(|n| node_of(&id_here(n))).collect();
+    let here: Vec<&StaticNode> = branch_nodes
+        .iter()
+        .filter_map(|n| node_of(&id_here(n)))
+        .collect();
     if !here.is_empty() {
         if here.len() != branch_nodes.len() {
             return Err(format!(
@@ -1172,7 +1495,10 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
                 branch_nodes.len()
             ));
         }
-        if let Some(other) = here.iter().find(|n| n.sourcebranchpublication_id.as_deref() != Some(branch.publication.as_str())) {
+        if let Some(other) = here
+            .iter()
+            .find(|n| n.sourcebranchpublication_id.as_deref() != Some(branch.publication.as_str()))
+        {
             return Err(format!(
                 "ANOTHER VERSION of branch {name} is already grafted at '{at_said}' of model {model} (its origin mark there is {}; the library's publication is {}): the two would share field ids and disagree on what they are",
                 other.sourcebranchpublication_id.as_deref().unwrap_or("none"),
@@ -1198,10 +1524,19 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         .iter()
         .find(|g| g.sourcebranch_graph_id.as_deref() == Some(branch.graph_id.as_str()))
         .and_then(|g| node_of(&g.nodegroupid))
-        .or_else(|| host_nodes.iter().find(|n| n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str())));
+        .or_else(|| {
+            host_nodes.iter().find(|n| {
+                n.sourcebranchpublication_id.as_deref() == Some(branch.publication.as_str())
+            })
+        });
     if let Some(found) = elsewhere {
         // Up to the graft's root: the first node whose parent is not of the branch.
-        let marked = |id: &str| node_of(id).is_some_and(|n| n.sourcebranchpublication_id.is_some() && n.sourcebranchpublication_id == found.sourcebranchpublication_id);
+        let marked = |id: &str| {
+            node_of(id).is_some_and(|n| {
+                n.sourcebranchpublication_id.is_some()
+                    && n.sourcebranchpublication_id == found.sourcebranchpublication_id
+            })
+        };
         let (mut root, mut steps) = (found.nodeid.as_str(), 0);
         let (there, by) = loop {
             match into(root).as_slice() {
@@ -1218,8 +1553,15 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         ));
     }
     // No rename: a field must be called in every layer what the branch calls it.
-    let taken: HashSet<&str> = host_nodes.iter().filter_map(|n| n.alias.as_deref()).collect();
-    let mut clashes: Vec<&str> = branch_nodes.iter().filter_map(|n| n.alias.as_deref()).filter(|a| taken.contains(a)).collect();
+    let taken: HashSet<&str> = host_nodes
+        .iter()
+        .filter_map(|n| n.alias.as_deref())
+        .collect();
+    let mut clashes: Vec<&str> = branch_nodes
+        .iter()
+        .filter_map(|n| n.alias.as_deref())
+        .filter(|a| taken.contains(a))
+        .collect();
     clashes.sort_unstable();
     if !clashes.is_empty() {
         return Err(format!(
@@ -1254,7 +1596,8 @@ pub fn plan(ontology: &Ontology, targets: &Targets, host: &StaticGraph, model: &
         target_concepts,
         ..Default::default()
     };
-    let mut grafted = apply_mutations(host, vec![mutation], options).map_err(|e| format!("alizarin refused the graft of branch {name} into {model}: {e}"))?;
+    let mut grafted = apply_mutations(host, vec![mutation], options)
+        .map_err(|e| format!("alizarin refused the graft of branch {name} into {model}: {e}"))?;
     grafted.build_indices();
     let added = &grafted.nodes_slice()[before..];
     if added.len() != branch_nodes.len() || !added.iter().any(|n| n.nodeid == new_root) {
@@ -1313,9 +1656,17 @@ impl Session {
         if self.branches.is_some() {
             return Err("the ontology must be attached before the branch library (its branches were checked against the ontology it was attached with)".into());
         }
-        let base: Vec<(&str, &StaticGraph, bool)> = self.models.iter().enumerate().map(|(m, x)| (x.name.as_str(), &x.graph, self.denied_model(m).is_some())).collect();
+        let base: Vec<(&str, &StaticGraph, bool)> = self
+            .models
+            .iter()
+            .enumerate()
+            .map(|(m, x)| (x.name.as_str(), &x.graph, self.denied_model(m).is_some()))
+            .collect();
         let base = check_base(&ontology, &base, self.reader.excluded_nodegroups());
-        self.ontology = Some(Checked { ontology: Rc::new(ontology), base });
+        self.ontology = Some(Checked {
+            ontology: Rc::new(ontology),
+            base,
+        });
         Ok(self.ontology.as_ref().unwrap())
     }
 
@@ -1337,7 +1688,11 @@ impl Session {
     /// attached ([`check_base`]); where they disagree the library is still
     /// attached (a journal's grafts are replayed against it, each checked as
     /// it was when made) and nothing new is grafted.
-    pub fn attach_branches(&mut self, dir: &Path, ontology: &[PathBuf]) -> Result<&Library, String> {
+    pub fn attach_branches(
+        &mut self,
+        dir: &Path,
+        ontology: &[PathBuf],
+    ) -> Result<&Library, String> {
         if self.memory.is_some() {
             return Err("the branch library must be attached before the memory directory (its journal's grafts are replayed against the library)".into());
         }
@@ -1348,7 +1703,11 @@ impl Session {
             self.attach_ontology(Ontology::load(ontology)?)?;
         }
         let checked = self.ontology.as_ref().unwrap();
-        let models: Vec<(String, String)> = self.models.iter().map(|m| (m.graph_id.clone(), m.name.clone())).collect();
+        let models: Vec<(String, String)> = self
+            .models
+            .iter()
+            .map(|m| (m.graph_id.clone(), m.name.clone()))
+            .collect();
         let mut library = Library::load(dir, checked.ontology.clone(), &models)?;
         library.base = checked.base.clone();
         self.branches = Some(library);
@@ -1395,7 +1754,11 @@ impl Session {
         done
     }
 
-    fn replay_onto(&mut self, changes: &[SchemaChange], undo: &mut Vec<(usize, Model)>) -> Result<(), String> {
+    fn replay_onto(
+        &mut self,
+        changes: &[SchemaChange],
+        undo: &mut Vec<(usize, Model)>,
+    ) -> Result<(), String> {
         let (mut grafts, mut extensions) = (0, 0);
         for change in changes {
             let (m, graph) = match change {
@@ -1418,23 +1781,53 @@ impl Session {
 
     /// One graft of the journal, the `n`th: the model it is into, and the
     /// grafted graph (`None` when the model already carries it).
-    fn replay_graft(&self, n: usize, g: &Graft) -> Result<(usize, Option<Box<StaticGraph>>), String> {
+    fn replay_graft(
+        &self,
+        n: usize,
+        g: &Graft,
+    ) -> Result<(usize, Option<Box<StaticGraph>>), String> {
         let said = format!(
             "the memory journal's graft {} (branch {} into model {}, {})",
             n,
             g.branch,
-            self.model_index(&g.graph_id).map(|m| self.models[m].name.clone()).unwrap_or_else(|| g.graph_id.clone()),
+            self.model_index(&g.graph_id)
+                .map(|m| self.models[m].name.clone())
+                .unwrap_or_else(|| g.graph_id.clone()),
             crate::memory::iso_utc(g.at)
         );
-        let fail = |why: String| format!("{said} cannot be replayed: {why}. The layer's facts under the grafted fields cannot be read without it, so the memory is not attached");
-        let Some(library) = &self.branches else {
-            return Err(fail("this server was started without a branch library (--branches, with --ontology)".into()));
+        let fail = |why: String| {
+            format!("{said} cannot be replayed: {why}. The layer's facts under the grafted fields cannot be read without it, so the memory is not attached")
         };
-        let Some(branch) = library.branches.iter().find(|b| b.graph_id == g.branch_graph_id) else {
-            return Err(fail(match library.rejected.iter().find(|r| r.graph_id.as_deref() == Some(g.branch_graph_id.as_str())) {
-                Some(r) => format!("the library at {} holds the branch ({}) but does not offer it: {}", library.dir.display(), r.file, r.why),
-                None => format!("the library at {} has no branch with graph id {}", library.dir.display(), g.branch_graph_id),
-            }));
+        let Some(library) = &self.branches else {
+            return Err(fail(
+                "this server was started without a branch library (--branches, with --ontology)"
+                    .into(),
+            ));
+        };
+        let Some(branch) = library
+            .branches
+            .iter()
+            .find(|b| b.graph_id == g.branch_graph_id)
+        else {
+            return Err(fail(
+                match library
+                    .rejected
+                    .iter()
+                    .find(|r| r.graph_id.as_deref() == Some(g.branch_graph_id.as_str()))
+                {
+                    Some(r) => format!(
+                        "the library at {} holds the branch ({}) but does not offer it: {}",
+                        library.dir.display(),
+                        r.file,
+                        r.why
+                    ),
+                    None => format!(
+                        "the library at {} has no branch with graph id {}",
+                        library.dir.display(),
+                        g.branch_graph_id
+                    ),
+                },
+            ));
         };
         if branch.sha256 != g.sha256 {
             return Err(fail(format!(
@@ -1445,15 +1838,31 @@ impl Session {
             )));
         }
         if branch.publication != g.publication {
-            return Err(fail(format!("the branch's publication id was {} and is now {}", g.publication, branch.publication)));
+            return Err(fail(format!(
+                "the branch's publication id was {} and is now {}",
+                g.publication, branch.publication
+            )));
         }
         let Some(m) = self.model_index(&g.graph_id) else {
-            return Err(fail(format!("this server was given no model graph {}", g.graph_id)));
+            return Err(fail(format!(
+                "this server was given no model graph {}",
+                g.graph_id
+            )));
         };
         if let Some(denied) = self.denied_model(m) {
             return Err(fail(denied));
         }
-        match plan(&library.ontology, &Targets::as_made(), &self.models[m].graph, &self.models[m].name, branch, &g.at_node, &g.property).map_err(fail)? {
+        match plan(
+            &library.ontology,
+            &Targets::as_made(),
+            &self.models[m].graph,
+            &self.models[m].name,
+            branch,
+            &g.at_node,
+            &g.property,
+        )
+        .map_err(fail)?
+        {
             Planned::Present => Ok((m, None)),
             Planned::Apply(graph) => Ok((m, Some(graph))),
         }
@@ -1466,10 +1875,16 @@ impl Session {
         self.layer_grafts.get_or_init(|| {
             let mut out = Vec::new();
             for (layer, dir) in self.base_layer_dirs().iter().enumerate() {
-                let Some(parent) = dir.parent().filter(|p| p.join("layer.json").is_file()) else { continue };
+                let Some(parent) = dir.parent().filter(|p| p.join("layer.json").is_file()) else {
+                    continue;
+                };
                 match crate::memory::journal_grafts(&parent.join("journal.jsonl")) {
-                    Ok(list) => out.extend(list.into_iter().map(|graft| LayerGraft { layer, graft })),
-                    Err(e) => eprintln!("ros-madair-mcp: layer {layer}: its journal's grafts cannot be read ({e})"),
+                    Ok(list) => {
+                        out.extend(list.into_iter().map(|graft| LayerGraft { layer, graft }))
+                    }
+                    Err(e) => eprintln!(
+                        "ros-madair-mcp: layer {layer}: its journal's grafts cannot be read ({e})"
+                    ),
                 }
             }
             out
@@ -1490,34 +1905,67 @@ impl Session {
         for lg in self.layer_grafts() {
             let g = &lg.graft;
             let Some(m) = self.model_index(&g.graph_id) else {
-                per_layer.entry(lg.layer).or_default().entry("grafts").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
-                    "branch": g.branch, "into": g.graph_id, "in_use": false,
-                    "note": "this server was given no graph for that model",
-                }));
+                per_layer
+                    .entry(lg.layer)
+                    .or_default()
+                    .entry("grafts")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({
+                        "branch": g.branch, "into": g.graph_id, "in_use": false,
+                        "note": "this server was given no graph for that model",
+                    }));
                 continue;
             };
             if self.denied_model(m).is_some() {
                 continue;
             }
             let model = &self.models[m];
-            let carried = model.graph.nodes_slice().iter().any(|n| n.sourcebranchpublication_id.as_deref() == Some(g.publication.as_str()));
+            let carried =
+                model.graph.nodes_slice().iter().any(|n| {
+                    n.sourcebranchpublication_id.as_deref() == Some(g.publication.as_str())
+                });
             let mut o = json!({"branch": g.branch, "into": model.name, "at": g.at_alias.clone().unwrap_or_else(|| g.at_node.clone()), "property": g.property, "in_use": carried});
             if !carried {
                 o["note"] = json!("the model graph this server reads does not carry this branch: the fields it adds are unknown here, and values the layer holds under them are not shown");
             }
-            per_layer.entry(lg.layer).or_default().entry("grafts").or_insert_with(|| json!([])).as_array_mut().unwrap().push(o);
+            per_layer
+                .entry(lg.layer)
+                .or_default()
+                .entry("grafts")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .unwrap()
+                .push(o);
         }
         // The single nodes a layer added (`extend`), likewise.
         for lx in self.layer_extensions() {
             let x = &lx.extend;
-            let Some(m) = self.model_index(&x.graph_id).filter(|m| self.denied_model(*m).is_none()) else { continue };
+            let Some(m) = self
+                .model_index(&x.graph_id)
+                .filter(|m| self.denied_model(*m).is_none())
+            else {
+                continue;
+            };
             let model = &self.models[m];
-            let carried = model.graph.nodes_slice().iter().any(|n| n.nodeid == x.node_id);
+            let carried = model
+                .graph
+                .nodes_slice()
+                .iter()
+                .any(|n| n.nodeid == x.node_id);
             let mut o = json!({"field": x.alias, "into": model.name, "at": x.at_alias.clone().unwrap_or_else(|| x.at_node.clone()), "class": x.class, "property": x.property, "in_use": carried});
             if !carried {
                 o["note"] = json!("the model graph this server reads does not carry this field, and values the layer holds under it are not shown. `extend` with the same alias, parent, class, property and type adds it here");
             }
-            per_layer.entry(lx.layer).or_default().entry("extensions").or_insert_with(|| json!([])).as_array_mut().unwrap().push(o);
+            per_layer
+                .entry(lx.layer)
+                .or_default()
+                .entry("extensions")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .unwrap()
+                .push(o);
         }
         for (layer, (facts, groups)) in self.stack.unknown_groups() {
             let o = per_layer.entry(*layer).or_default();
@@ -1529,7 +1977,11 @@ impl Session {
             .into_iter()
             .filter(|(_, o)| {
                 o.contains_key("values_not_shown")
-                    || ["grafts", "extensions"].iter().any(|k| o.get(*k).and_then(Value::as_array).is_some_and(|a| a.iter().any(|g| g["in_use"] == false)))
+                    || ["grafts", "extensions"].iter().any(|k| {
+                        o.get(*k)
+                            .and_then(Value::as_array)
+                            .is_some_and(|a| a.iter().any(|g| g["in_use"] == false))
+                    })
             })
             .map(|(layer, mut o)| {
                 o.insert("layer".into(), json!(self.layer_label(layer)));
@@ -1556,7 +2008,9 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
     let (line, graph, m, said) = {
         let s: &Session = s;
         let Some(library) = &s.branches else {
-            return Err("this server has no branch library (--branches): nothing can be grafted".into());
+            return Err(
+                "this server has no branch library (--branches): nothing can be grafted".into(),
+            );
         };
         if !library.base.agrees() {
             return Err(format!("graft: {}. {NOT_WRITTEN}", library.base.refusal()));
@@ -1567,15 +2021,41 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             let not_offered = library
                 .rejected
                 .iter()
-                .find(|r| r.graph_id.as_deref() == Some(said) || r.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(said)))
-                .map(|r| format!(" '{}' is in the library ({}) but is NOT offered: {}.", said, r.file, r.why))
+                .find(|r| {
+                    r.graph_id.as_deref() == Some(said)
+                        || r.name
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(said))
+                })
+                .map(|r| {
+                    format!(
+                        " '{}' is in the library ({}) but is NOT offered: {}.",
+                        said, r.file, r.why
+                    )
+                })
                 .unwrap_or_default();
-            return Err(refuse(format!("no branch '{said}' is on offer.{not_offered} Branches on offer: {}", library.names())));
+            return Err(refuse(format!(
+                "no branch '{said}' is on offer.{not_offered} Branches on offer: {}",
+                library.names()
+            )));
         };
         let said = req.into.trim();
-        let Some(m) = s.models.iter().position(|x| x.graph_id == said || x.slug.eq_ignore_ascii_case(said) || x.name.eq_ignore_ascii_case(said)) else {
-            let names: Vec<&str> = s.models.iter().enumerate().filter(|(i, _)| s.denied_model(*i).is_none()).map(|(_, x)| x.name.as_str()).collect();
-            return Err(refuse(format!("no model '{said}'. Models: {}", names.join(", "))));
+        let Some(m) = s.models.iter().position(|x| {
+            x.graph_id == said
+                || x.slug.eq_ignore_ascii_case(said)
+                || x.name.eq_ignore_ascii_case(said)
+        }) else {
+            let names: Vec<&str> = s
+                .models
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.denied_model(*i).is_none())
+                .map(|(_, x)| x.name.as_str())
+                .collect();
+            return Err(refuse(format!(
+                "no model '{said}'. Models: {}",
+                names.join(", ")
+            )));
         };
         if let Some(denied) = s.denied_model(m) {
             return Err(format!("{denied}. {NOT_WRITTEN}"));
@@ -1586,14 +2066,23 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             None => root,
             Some(a) if root.alias.as_deref() == Some(a) || root.nodeid == a => root,
             Some(a) => {
-                let Some(node) = model.graph.nodes_slice().iter().find(|n| n.alias.as_deref() == Some(a) || n.nodeid == a) else {
+                let Some(node) = model
+                    .graph
+                    .nodes_slice()
+                    .iter()
+                    .find(|n| n.alias.as_deref() == Some(a) || n.nodeid == a)
+                else {
                     return Err(refuse(format!(
                         "model {} has no node '{a}'. Attach at the model itself (leave \"at\" out) or at a field group, by its alias as `browse` lists it",
                         model.name
                     )));
                 };
                 // A node of a field group the tier withholds: as any tool says it.
-                if let Some(ng) = node.nodegroup_id.as_deref().filter(|ng| s.reader.excluded_nodegroups().contains(*ng)) {
+                if let Some(ng) = node
+                    .nodegroup_id
+                    .as_deref()
+                    .filter(|ng| s.reader.excluded_nodegroups().contains(*ng))
+                {
                     return Err(format!("denied: '{a}' is out of scope for this tier (nodegroup '{ng}' was excluded at emit). {NOT_WRITTEN}"));
                 }
                 if node.datatype != "semantic" {
@@ -1609,10 +2098,21 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
         if let Some(why) = link_class_refusal(&library.ontology, s, branch.graph.nodes_slice()) {
             return Err(refuse(format!("branch {}: {why}", branch.name)));
         }
-        let planned = plan(&library.ontology, &Targets::of(s), &model.graph, &model.name, branch, &at.nodeid, &property).map_err(&refuse)?;
+        let planned = plan(
+            &library.ontology,
+            &Targets::of(s),
+            &model.graph,
+            &model.name,
+            branch,
+            &at.nodeid,
+            &property,
+        )
+        .map_err(&refuse)?;
         // What the layers below say they did with this branch in this model.
         let mut also: Vec<String> = Vec::new();
-        for lg in s.layer_grafts().iter().filter(|lg| lg.graft.graph_id == model.graph_id && lg.graft.branch_graph_id == branch.graph_id) {
+        for lg in s.layer_grafts().iter().filter(|lg| {
+            lg.graft.graph_id == model.graph_id && lg.graft.branch_graph_id == branch.graph_id
+        }) {
             let (g, label) = (&lg.graft, s.layer_label(lg.layer).to_string());
             if g.sha256 != branch.sha256 {
                 return Err(refuse(format!(
@@ -1640,7 +2140,13 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             .nodes_slice()
             .iter()
             .filter(|n| n.datatype != "semantic")
-            .map(|n| format!("{} ({})", n.alias.clone().unwrap_or_default(), short_type(&n.datatype)))
+            .map(|n| {
+                format!(
+                    "{} ({})",
+                    n.alias.clone().unwrap_or_default(),
+                    short_type(&n.datatype)
+                )
+            })
             .collect();
         let mut said = json!({
             "branch": branch.name, "into": model.name, "at": alias_or_id(at), "property": property.trim(),
@@ -1655,7 +2161,11 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
         }
         let graph = match planned {
             Planned::Present => {
-                if s.memory.as_ref().is_some_and(|mem| mem.grafts().iter().any(|g| g.graph_id == model.graph_id && g.branch_graph_id == branch.graph_id)) {
+                if s.memory.as_ref().is_some_and(|mem| {
+                    mem.grafts().iter().any(|g| {
+                        g.graph_id == model.graph_id && g.branch_graph_id == branch.graph_id
+                    })
+                }) {
                     return Ok(json!({
                         "already_grafted": said,
                         "note": "your layer already grafted this branch here: nothing was written. Set its fields with `remember`.",
@@ -1672,7 +2182,9 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             Planned::Apply(graph) => Some(graph),
         };
         if req.dry_run {
-            return Ok(json!({"would_graft": said, "dry_run": "nothing was written", "source": s.source(false)}));
+            return Ok(
+                json!({"would_graft": said, "dry_run": "nothing was written", "source": s.source(false)}),
+            );
         }
         let line = Graft {
             branch: branch.name.clone(),
@@ -1685,7 +2197,13 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
             property: property.trim().to_string(),
             at: crate::memory::now(),
             models_as_made: s.models_as_made(
-                std::iter::once(model.graph_id.as_str()).chain(branch.graph.nodes_slice().iter().flat_map(ros_madair_handlers::ontology::link_declared_targets)),
+                std::iter::once(model.graph_id.as_str()).chain(
+                    branch
+                        .graph
+                        .nodes_slice()
+                        .iter()
+                        .flat_map(ros_madair_handlers::ontology::link_declared_targets),
+                ),
             ),
             because,
         };
@@ -1696,16 +2214,17 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
     // model goes in first and comes out again if the write fails.
     let old = graph.map(|graph| s.replace_model(m, *graph));
     s.models_changed();
-    let (cost, reload_ms) = match s.write_memory_changing(Vec::new(), &[], Some(SchemaChange::Graft(line))) {
-        Ok(done) => done,
-        Err(e) => {
-            if let Some(old) = old {
-                s.models[m] = old;
+    let (cost, reload_ms) =
+        match s.write_memory_changing(Vec::new(), &[], Some(SchemaChange::Graft(line))) {
+            Ok(done) => done,
+            Err(e) => {
+                if let Some(old) = old {
+                    s.models[m] = old;
+                }
+                s.models_changed();
+                return Err(e);
             }
-            s.models_changed();
-            return Err(e);
-        }
-    };
+        };
     let mem = s.memory.as_ref().unwrap();
     let round = |x: f64| (x * 10.0).round() / 10.0;
     Ok(json!({

@@ -59,8 +59,13 @@ fn timed<T>(mut f: impl FnMut() -> T) -> (f64, f64, T) {
 
 fn load_graph(p: &Path) -> StaticGraph {
     let raw: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
-    let g = raw.get("graph").and_then(|g| g.get(0)).cloned().unwrap_or(raw);
+        serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| die(e)))
+            .unwrap_or_else(|e| die(e));
+    let g = raw
+        .get("graph")
+        .and_then(|g| g.get(0))
+        .cloned()
+        .unwrap_or(raw);
     let mut g: StaticGraph = serde_json::from_value(g).unwrap_or_else(|e| die(e));
     g.build_indices();
     g
@@ -96,7 +101,11 @@ fn pick(head: &Path, node_id: &str) -> Vec<(String, String)> {
     if let Some(r) = rows.first() {
         out.push(("widest".to_string(), r.0.clone()));
     }
-    if let Some(r) = rows.iter().filter(|r| r.1 > 0).nth(rows.iter().filter(|r| r.1 > 0).count() / 2) {
+    if let Some(r) = rows
+        .iter()
+        .filter(|r| r.1 > 0)
+        .nth(rows.iter().filter(|r| r.1 > 0).count() / 2)
+    {
         out.push(("middling".to_string(), r.0.clone()));
     }
     if let Some(r) = rows.iter().find(|r| r.1 == 0) {
@@ -136,13 +145,17 @@ fn sql_ab(head: &Path, node: &str, value: &str) {
     );
     for (name, sql) in [("scalar-subquery form", &scalar), ("set form", &set)] {
         let count = |con: &duckdb::Connection| {
-            con.query_row(&format!("SELECT count(*) FROM ({sql})"), [], |r| r.get::<_, i64>(0))
-                .map_err(|e| e.to_string())
+            con.query_row(&format!("SELECT count(*) FROM ({sql})"), [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map_err(|e| e.to_string())
         };
         let (p50, p95, n) = timed(|| count(&con));
         println!("== {name}: p50 {p50:.2} ms  p95 {p95:.2} ms  -> {n:?}");
         if n.is_ok() {
-            let mut stmt = con.prepare(&format!("EXPLAIN ANALYZE {sql}")).unwrap_or_else(|e| die(e));
+            let mut stmt = con
+                .prepare(&format!("EXPLAIN ANALYZE {sql}"))
+                .unwrap_or_else(|e| die(e));
             let rows = stmt
                 .query_map([], |r| r.get::<_, String>(1))
                 .unwrap_or_else(|e| die(e));
@@ -170,8 +183,8 @@ fn main() {
         &std::fs::read(head.join("manifest.json")).unwrap_or_else(|e| die(e)),
     )
     .unwrap_or_else(|e| die(e));
-    let registry =
-        ros_madair_handlers::registry_from_declarations(&manifest.handlers).unwrap_or_else(|e| die(e));
+    let registry = ros_madair_handlers::registry_from_declarations(&manifest.handlers)
+        .unwrap_or_else(|e| die(e));
     let single = DuckReader::open_with_catalog(
         &format!("{}/tiles_*.parquet", head.display()),
         &format!("{}/concept_catalog.parquet", head.display()),
@@ -179,7 +192,10 @@ fn main() {
     .unwrap_or_else(|e| die(e));
     // RM_STACK=n opens the head n times as an n-layer stack: n catalogues of
     // one numbering, which the layered view must compare at open and union.
-    let depth: usize = std::env::var("RM_STACK").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let depth: usize = std::env::var("RM_STACK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
     let stack: Vec<&Path> = vec![head.as_path(); depth];
     // RM_HTTP=<base url of the same head> reads the layered stack over HTTP
     // instead (one open, timed once: every open refetches the manifests).
@@ -222,13 +238,22 @@ fn main() {
                     op: ConceptOp::DescendantOrSelfOf,
                     value: id.clone(),
                 }));
-                let (p50, p95, n) =
-                    timed(|| reader.count_records(&q, &graph, &registry).map_err(|e| e.to_string()));
-                let n = n.map(|n| n.to_string()).unwrap_or_else(|e| format!("ERR {}", &e[..e.len().min(60)]));
+                let (p50, p95, n) = timed(|| {
+                    reader
+                        .count_records(&q, &graph, &registry)
+                        .map_err(|e| e.to_string())
+                });
+                let n = n
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|e| format!("ERR {}", &e[..e.len().min(60)]));
                 println!("{name} {field:<9} descendant_or_self_of {what:<9} {p50:>8.2} / {p95:>8.2}   -> {n}");
             }
             let mut facets = vec![("rollup".to_string(), None)];
-            facets.extend(picks.iter().map(|(what, id)| (format!("rollup under {what}"), Some(id.clone()))));
+            facets.extend(
+                picks
+                    .iter()
+                    .map(|(what, id)| (format!("rollup under {what}"), Some(id.clone()))),
+            );
             for (what, under) in facets {
                 let spec = FacetSpec::Concept {
                     field: field.as_str().into(),
@@ -242,7 +267,11 @@ fn main() {
                         .facet_counts(&q, &graph, &registry, std::slice::from_ref(&spec))
                         .map(|r| {
                             let f = &r.facets[0];
-                            format!("{} buckets, sum {}", f.buckets.len(), f.buckets.iter().map(|b| b.count).sum::<u64>())
+                            format!(
+                                "{} buckets, sum {}",
+                                f.buckets.len(),
+                                f.buckets.iter().map(|b| b.count).sum::<u64>()
+                            )
                         })
                         .map_err(|e| e.to_string())
                 });

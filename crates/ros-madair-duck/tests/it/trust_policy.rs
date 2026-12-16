@@ -71,7 +71,10 @@ fn an_unlisted_top_level_data_file_in_a_signed_head_is_refused() {
     write_tiles(&dir.join("tiles_evil.parquet"), "evil");
 
     let reason = failed_reason(&dir);
-    assert!(reason.contains("tiles_evil.parquet"), "names the file: {reason}");
+    assert!(
+        reason.contains("tiles_evil.parquet"),
+        "names the file: {reason}"
+    );
     assert!(reason.contains("not listed"), "{reason}");
     let msg = refusal(DuckReader::open_layers(&[dir.as_path()]));
     assert!(msg.contains("tiles_evil.parquet"), "{msg}");
@@ -135,8 +138,11 @@ fn an_unsigned_head_with_unlisted_files_stays_unsigned() {
     write_tiles(&dir.join("tiles_extra.parquet"), "extra");
     assert_eq!(verify_snapshot(&dir).unwrap(), HeadTrust::Unsigned);
     DuckReader::open_layers(&[dir.as_path()]).expect("unsigned opens by default");
-    assert!(DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict_any_signer())
-        .is_err());
+    assert!(DuckReader::open_layers_with_policy(
+        &[dir.as_path()],
+        &TrustPolicy::strict_any_signer()
+    )
+    .is_err());
 }
 
 #[test]
@@ -149,7 +155,10 @@ fn a_stripped_signature_opens_by_default_and_is_refused_under_strict() {
     assert_eq!(duck.layer_trust()[0].trust, HeadTrust::Unsigned);
 
     for policy in [TrustPolicy::strict([key]), TrustPolicy::strict_any_signer()] {
-        let msg = refusal(DuckReader::open_layers_with_policy(&[dir.as_path()], &policy));
+        let msg = refusal(DuckReader::open_layers_with_policy(
+            &[dir.as_path()],
+            &policy,
+        ));
         assert!(msg.contains("unsigned"), "{msg}");
     }
 }
@@ -178,23 +187,32 @@ fn a_head_signed_by_a_non_pinned_key_is_refused_and_the_right_pin_accepts() {
         &TrustPolicy::strict([other]),
     ));
     assert!(msg.contains("pinned"), "{msg}");
-    assert!(msg.contains(&signer.key_id()), "names the actual signer: {msg}");
+    assert!(
+        msg.contains(&signer.key_id()),
+        "names the actual signer: {msg}"
+    );
 
-    let duck = DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict([signer]))
-        .expect("the pinned signer's head opens");
+    let duck =
+        DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict([signer]))
+            .expect("the pinned signer's head opens");
     assert_eq!(duck.layer_trust()[0].signers, vec![signer]);
     // A pin set containing the signer among others is fine too.
     DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict([other, signer]))
         .expect("one pinned signer is enough");
     // An empty pin set accepts nothing.
-    assert!(DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict([])).is_err());
+    assert!(
+        DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict([])).is_err()
+    );
 
     // The re-sign attack: alter the data, re-seal with the attacker's key. It is
     // a perfectly VALID signed head — only the pin tells it from the publisher's.
     write_tiles(&dir.join("tiles_test.parquet"), "forged");
     let attacker_key = scratch("attacker2").join("signing.key");
     ros_madair_emit::seal_and_sign(&dir, &attacker_key, None).unwrap();
-    assert!(matches!(verify_snapshot(&dir).unwrap(), HeadTrust::Verified { .. }));
+    assert!(matches!(
+        verify_snapshot(&dir).unwrap(),
+        HeadTrust::Verified { .. }
+    ));
     DuckReader::open_layers(&[dir.as_path()]).expect("trust-on-first-use accepts a re-sign");
     assert!(
         DuckReader::open_layers_with_policy(&[dir.as_path()], &TrustPolicy::strict([signer]))
@@ -244,7 +262,10 @@ fn layer_trust_reports_each_layer_of_a_stack() {
     assert_eq!(trust.len(), 2, "one entry per layer, in stack order");
 
     assert_eq!(trust[0].source, base.display().to_string());
-    assert!(matches!(trust[0].trust, HeadTrust::Verified { authored: 1, .. }));
+    assert!(matches!(
+        trust[0].trust,
+        HeadTrust::Verified { authored: 1, .. }
+    ));
     assert_eq!(trust[0].manifest, ManifestStatus::Present);
     assert_eq!(trust[0].signers, vec![signer]);
     assert_eq!(trust[0].signer_key_ids(), vec![signer.key_id()]);

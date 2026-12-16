@@ -1197,7 +1197,11 @@ mod tests {
     #[test]
     fn label_languages_change_only_where_a_concept_bucket_takes_its_label() {
         let p = plan(&[concept("period"), FacetSpec::Model]);
-        assert_eq!(p.clone().with_label_languages(&[]), p, "no languages: the plan as it is");
+        assert_eq!(
+            p.clone().with_label_languages(&[]),
+            p,
+            "no languages: the plan as it is"
+        );
         let ga = p.clone().with_label_languages(&["ga", "en"]);
         assert_ne!(ga.sql, p.sql);
         assert!(!p.sql.contains("concept_labels"));
@@ -1567,7 +1571,14 @@ mod tests {
         );
         // What the emitter would not index is not a query endpoint either.
         // (`built` is a `date` field: plain dates only.)
-        for unreadable in ["soon", "0812?", "0812-21", "1850-01/1860", "2004-06~", "2021-02-29"] {
+        for unreadable in [
+            "soon",
+            "0812?",
+            "0812-21",
+            "1850-01/1860",
+            "2004-06~",
+            "2021-02-29",
+        ] {
             assert!(
                 quantize_ordered(&g, "built", &registry, unreadable).is_err(),
                 "{unreadable}"
@@ -1686,9 +1697,15 @@ mod tests {
             entry_rows: rows,
         };
         assert_eq!(entry_universe(&[full(8, Some(8))]), Ok(()));
-        assert_eq!(entry_universe(&[full(8, Some(8)), full(3, Some(3))]), Ok(()));
+        assert_eq!(
+            entry_universe(&[full(8, Some(8)), full(3, Some(3))]),
+            Ok(())
+        );
         // An empty overlay (no resources, no entry table) changes nothing.
-        assert_eq!(entry_universe(&[full(8, Some(8)), full(0, Some(0))]), Ok(()));
+        assert_eq!(
+            entry_universe(&[full(8, Some(8)), full(0, Some(0))]),
+            Ok(())
+        );
         let refused = |layers: &[EntryLayer], needle: &str| {
             let e = entry_universe(layers).unwrap_err();
             assert!(e.contains(needle), "{e}");
@@ -1699,12 +1716,22 @@ mod tests {
         // A layer with tiles and no entry table at all.
         refused(&[full(8, Some(8)), full(2, Some(0))], "layer 1");
         refused(&[full(8, None)], "not known");
-        refused(&[full(8, Some(8)), EntryLayer::Slice], "layer 1 is an offline slice");
-        refused(&[EntryLayer::NoManifest, full(8, Some(8))], "layer 0 was opened without");
+        refused(
+            &[full(8, Some(8)), EntryLayer::Slice],
+            "layer 1 is an offline slice",
+        );
+        refused(
+            &[EntryLayer::NoManifest, full(8, Some(8))],
+            "layer 0 was opened without",
+        );
         refused(
             &[
                 full(8, Some(8)),
-                EntryLayer::Head { tiered: true, tiled_resources: 8, entry_rows: Some(8) },
+                EntryLayer::Head {
+                    tiered: true,
+                    tiled_resources: 8,
+                    entry_rows: Some(8),
+                },
             ],
             "layer 1 is a tiered head",
         );
@@ -1712,15 +1739,27 @@ mod tests {
 
     #[test]
     fn a_reference_grade_stack_gets_the_filtered_statement() {
-        let full = EntryLayer::Head { tiered: false, tiled_resources: 1, entry_rows: None };
-        let tiered = EntryLayer::Head { tiered: true, tiled_resources: 1, entry_rows: None };
+        let full = EntryLayer::Head {
+            tiered: false,
+            tiled_resources: 1,
+            entry_rows: None,
+        };
+        let tiered = EntryLayer::Head {
+            tiered: true,
+            tiled_resources: 1,
+            entry_rows: None,
+        };
         assert!(!reference_grade(&[full.clone(), tiered]));
         assert!(reference_grade(&[full.clone(), EntryLayer::Slice]));
         assert!(reference_grade(&[EntryLayer::NoManifest, full]));
         assert!(reference_grade(&[]));
 
         let specs = [concept("period"), FacetSpec::Model];
-        let sliced = Capabilities { reference_grade: true, entry_universe: true, ..ALL };
+        let sliced = Capabilities {
+            reference_grade: true,
+            entry_universe: true,
+            ..ALL
+        };
         let p = plan_with(&sliced, &[], &specs).unwrap();
         // The concept store is semijoined again, and the entry table is not the base.
         assert_eq!(p.sql.matches(IN_BASE).count(), 2, "{}", p.sql);
@@ -1736,16 +1775,24 @@ mod tests {
         });
         assert_eq!(
             EntryLayer::from_manifest_json(&head, Some(7)),
-            EntryLayer::Head { tiered: false, tiled_resources: 7, entry_rows: Some(7) }
+            EntryLayer::Head {
+                tiered: false,
+                tiled_resources: 7,
+                entry_rows: Some(7)
+            }
         );
         let mut tiered = head.clone();
-        tiered["tier"] = serde_json::json!({"name": "public", "exclude_nodegroups": [], "exclude_models": []});
+        tiered["tier"] =
+            serde_json::json!({"name": "public", "exclude_nodegroups": [], "exclude_models": []});
         assert!(matches!(
             EntryLayer::from_manifest_json(&tiered, Some(7)),
             EntryLayer::Head { tiered: true, .. }
         ));
         let slice = serde_json::json!({"format_version": 8, "kind": "offline-slice", "layers": []});
-        assert_eq!(EntryLayer::from_manifest_json(&slice, None), EntryLayer::Slice);
+        assert_eq!(
+            EntryLayer::from_manifest_json(&slice, None),
+            EntryLayer::Slice
+        );
         assert_eq!(
             EntryLayer::from_manifest_json(&serde_json::json!(null), Some(1)),
             EntryLayer::NoManifest

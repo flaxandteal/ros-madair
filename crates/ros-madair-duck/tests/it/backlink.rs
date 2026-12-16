@@ -200,7 +200,9 @@ fn set_threads_takes_effect_and_leaves_answers_unchanged() {
     assert!(!before.is_empty());
 
     // A fresh reader starts at min(cores, DEFAULT_MAX_THREADS), not one per core.
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     assert_eq!(ros_madair_duck::DEFAULT_MAX_THREADS, 8);
     assert_eq!(ros_madair_duck::default_threads(), cores.min(8));
     assert_eq!(duck.threads().unwrap(), cores.min(8), "the default at open");
@@ -211,9 +213,17 @@ fn set_threads_takes_effect_and_leaves_answers_unchanged() {
 
     for n in [1usize, 2] {
         duck.set_threads(n).expect("set_threads");
-        assert_eq!(duck.threads().unwrap(), n, "threads() reads the setting back");
+        assert_eq!(
+            duck.threads().unwrap(),
+            n,
+            "threads() reads the setting back"
+        );
         assert_eq!(ids(), before, "answer is independent of thread count ({n})");
     }
     assert!(duck.set_threads(0).is_err(), "0 threads is rejected");
-    assert_eq!(duck.threads().unwrap(), 2, "a rejected value leaves the setting alone");
+    assert_eq!(
+        duck.threads().unwrap(),
+        2,
+        "a rejected value leaves the setting alone"
+    );
 }

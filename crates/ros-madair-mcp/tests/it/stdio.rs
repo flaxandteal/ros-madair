@@ -50,7 +50,8 @@ impl Server {
         let mut line = String::new();
         let n = self.stdout.read_line(&mut line).unwrap();
         assert!(n > 0, "the server closed stdout");
-        let v: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {line}"));
+        let v: Value = serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {line}"));
         assert_eq!(v["jsonrpc"], "2.0", "{line}");
         v
     }
@@ -58,7 +59,9 @@ impl Server {
     fn request(&mut self, method: &str, params: Value) -> Value {
         let id = self.next;
         self.next += 1;
-        self.send_raw(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string());
+        self.send_raw(
+            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string(),
+        );
         let v = self.read();
         assert_eq!(v["id"], id, "{v}");
         v
@@ -73,8 +76,14 @@ impl Server {
         assert_eq!(content.len(), 1);
         assert_eq!(content[0]["type"], "text");
         let text = content[0]["text"].as_str().unwrap();
-        assert!(!text.contains('\n') && !text.contains(": null") && !text.contains(":null"), "compact, no nulls: {text}");
-        (serde_json::from_str(text).unwrap(), result["isError"].as_bool().unwrap())
+        assert!(
+            !text.contains('\n') && !text.contains(": null") && !text.contains(":null"),
+            "compact, no nulls: {text}"
+        );
+        (
+            serde_json::from_str(text).unwrap(),
+            result["isError"].as_bool().unwrap(),
+        )
     }
 
     fn ok(&mut self, tool: &str, args: Value) -> Value {
@@ -83,7 +92,10 @@ impl Server {
         // Every answer says where it came from: the block in full, or its id
         // and the trust state of each layer.
         let source = &v["source"];
-        assert!(source["id"].is_string() && (source["layers"].is_array() || !source["trust"].is_null()), "{v}");
+        assert!(
+            source["id"].is_string() && (source["layers"].is_array() || !source["trust"].is_null()),
+            "{v}"
+        );
         v
     }
 
@@ -93,7 +105,9 @@ impl Server {
             json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
         );
         // A notification gets no reply; the next read must be the next answer.
-        self.send_raw(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string());
+        self.send_raw(
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+        );
         v
     }
 }
@@ -126,7 +140,10 @@ fn a_whole_session_over_stdio() {
     let list = s.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["overview", "query", "browse", "get", "find", "scene"]);
+    assert_eq!(
+        names,
+        ["overview", "query", "browse", "get", "find", "scene"]
+    );
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].as_str().unwrap().len() > 80, "{t}");
@@ -141,7 +158,10 @@ fn a_whole_session_over_stdio() {
     // query, exact references
     let v = s.ok("query", json!({"model": G_SITE, "where": {"concept": {"path": "material", "op": "is", "value": SILVER}}}));
     assert_eq!(v["count"], 1);
-    assert_eq!(v["results"], json!([{"id": site(3), "name": "Silver Mill"}]));
+    assert_eq!(
+        v["results"],
+        json!([{"id": site(3), "name": "Silver Mill"}])
+    );
     assert!(v["resolved_as"].get("slots").is_none());
 
     // query, guesses that resolve and run
@@ -168,8 +188,16 @@ fn a_whole_session_over_stdio() {
     let slot = &v["needs_choice"][0];
     assert_eq!(slot["slot"], "where.concept.value");
     assert_eq!(slot["status"], "ambiguous");
-    let paths: Vec<&str> = slot["candidates"].as_array().unwrap().iter().map(|c| c["path"].as_str().unwrap()).collect();
-    assert_eq!(paths, ["Materials > metal > gold", "Materials > plastic > gold"]);
+    let paths: Vec<&str> = slot["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        ["Materials > metal > gold", "Materials > plastic > gold"]
+    );
     for c in slot["candidates"].as_array().unwrap() {
         for key in ["id", "label", "path", "matched", "records", "in_scope"] {
             assert!(c.get(key).is_some(), "candidate lacks {key}: {c}");
@@ -179,8 +207,14 @@ fn a_whole_session_over_stdio() {
     // query, unmatched
     let v = s.ok("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "zirconium"}}}}));
     assert_eq!(v["needs_choice"][0]["status"], "unmatched");
-    assert!(!v["needs_choice"][0]["candidates"].as_array().unwrap().is_empty());
-    assert!(v["needs_choice"][0]["note"].as_str().unwrap().contains("`browse`"));
+    assert!(!v["needs_choice"][0]["candidates"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(v["needs_choice"][0]["note"]
+        .as_str()
+        .unwrap()
+        .contains("`browse`"));
 
     // query, an empty result with per-condition counts
     let v = s.ok(
@@ -201,7 +235,10 @@ fn a_whole_session_over_stdio() {
     assert!(v["source"].get("text_unindexed").is_none());
 
     // browse
-    let v = s.ok("browse", json!({"model": "site", "field": {"guess": "material"}}));
+    let v = s.ok(
+        "browse",
+        json!({"model": "site", "field": {"guess": "material"}}),
+    );
     assert_eq!(v["top"][0]["label"], "metal");
     assert_eq!(v["top"][0]["records"], 3);
 
@@ -211,9 +248,15 @@ fn a_whole_session_over_stdio() {
     assert!(v["record"].to_string().contains("1700"));
 
     // A refusal is a tool error the model can read, not a protocol error.
-    let (v, is_error) = s.call("query", json!({"model": "site", "where": {"concept": {"path": "built", "value": "x"}}}));
+    let (v, is_error) = s.call(
+        "query",
+        json!({"model": "site", "where": {"concept": {"path": "built", "value": "x"}}}),
+    );
     assert!(is_error);
-    assert!(v["error"].as_str().unwrap().contains("'built' is a date field"));
+    assert!(v["error"]
+        .as_str()
+        .unwrap()
+        .contains("'built' is a date field"));
     let (v, is_error) = s.call("query", json!({"modle": "site"}));
     assert!(is_error);
     assert!(v["error"].as_str().unwrap().contains("bad arguments"));
@@ -225,10 +268,25 @@ fn a_whole_session_over_stdio() {
     assert!(e["id"].is_null());
     s.send_raw("[1, 2, 3]");
     assert_eq!(s.read()["error"]["code"], -32600);
-    assert_eq!(s.request("resources/list", json!({}))["error"]["code"], -32601);
-    assert_eq!(s.request("tools/call", json!({"arguments": {}}))["error"]["code"], -32602);
-    assert_eq!(s.request("tools/call", json!({"name": "delete_everything", "arguments": {}}))["error"]["code"], -32602);
-    assert_eq!(s.request("tools/call", json!({"name": "query", "arguments": "site"}))["error"]["code"], -32602);
+    assert_eq!(
+        s.request("resources/list", json!({}))["error"]["code"],
+        -32601
+    );
+    assert_eq!(
+        s.request("tools/call", json!({"arguments": {}}))["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        s.request(
+            "tools/call",
+            json!({"name": "delete_everything", "arguments": {}})
+        )["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        s.request("tools/call", json!({"name": "query", "arguments": "site"}))["error"]["code"],
+        -32602
+    );
     // Still alive and answering.
     let v = s.ok("query", json!({"model": "parish", "count_only": true}));
     assert_eq!(v["count"], 2);
@@ -237,9 +295,15 @@ fn a_whole_session_over_stdio() {
 #[test]
 fn an_older_protocol_version_is_echoed_and_an_unknown_one_gets_ours() {
     let mut s = Server::start(base(), &[]);
-    let v = s.request("initialize", json!({"protocolVersion": "2024-11-05", "capabilities": {}}));
+    let v = s.request(
+        "initialize",
+        json!({"protocolVersion": "2024-11-05", "capabilities": {}}),
+    );
     assert_eq!(v["result"]["protocolVersion"], "2024-11-05");
-    let v = s.request("initialize", json!({"protocolVersion": "1999-01-01", "capabilities": {}}));
+    let v = s.request(
+        "initialize",
+        json!({"protocolVersion": "1999-01-01", "capabilities": {}}),
+    );
     assert_eq!(v["result"]["protocolVersion"], "2025-06-18");
 }
 
@@ -258,9 +322,15 @@ fn strict_refuses_an_unsigned_head_before_serving() {
     assert!(!out.status.success());
     assert!(out.stdout.is_empty(), "stdout is protocol only");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("cannot open") && err.to_lowercase().contains("unsigned"), "{err}");
+    assert!(
+        err.contains("cannot open") && err.to_lowercase().contains("unsigned"),
+        "{err}"
+    );
     // And with no arguments: usage on stderr, nothing on stdout.
-    let out = Command::new(env!("CARGO_BIN_EXE_ros-madair-mcp")).stdin(Stdio::null()).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ros-madair-mcp"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(!out.status.success() && out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage:"));
 }
@@ -277,10 +347,17 @@ fn layers_and_graphs_come_from_the_environment_too() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "overview"}})).unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "overview"}})
+    )
+    .unwrap();
     drop(stdin);
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
     let v: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(v["result"]["isError"], false, "{v}");
     child.wait().unwrap();
@@ -312,11 +389,29 @@ fn source_is_brief_only_while_every_layer_is_verified() {
     let init = s.initialize();
     let full = &init["result"]["_meta"]["source"];
     assert_eq!(full["layers"][0]["trust"], "verified", "{init}");
-    assert!(full["layers"][0]["snapshot"].is_string() && full["layers"][0]["signers"].is_array() && full["id"].is_string(), "{init}");
-    assert!(init["result"]["_meta"]["semantic"].as_str().unwrap().starts_with("absent"), "{init}");
-    assert!(init["result"]["instructions"].as_str().unwrap().contains("`overview` gives it in full"));
+    assert!(
+        full["layers"][0]["snapshot"].is_string()
+            && full["layers"][0]["signers"].is_array()
+            && full["id"].is_string(),
+        "{init}"
+    );
+    assert!(
+        init["result"]["_meta"]["semantic"]
+            .as_str()
+            .unwrap()
+            .starts_with("absent"),
+        "{init}"
+    );
+    assert!(init["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("`overview` gives it in full"));
     let v = s.ok("query", json!({"model": "site", "count_only": true}));
-    assert_eq!(v["source"], json!({"id": full["id"], "trust": "verified"}), "{v}");
+    assert_eq!(
+        v["source"],
+        json!({"id": full["id"], "trust": "verified"}),
+        "{v}"
+    );
     let v = s.ok("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "gold"}}}}));
     assert_eq!(v["status"], "needs_choice");
     assert_eq!(v["semantic"], "absent", "{v}");
@@ -337,17 +432,30 @@ fn source_is_brief_only_while_every_layer_is_verified() {
     let v = cold.ok("query", json!({"model": "site", "count_only": true}));
     assert!(v["source"]["layers"].is_array(), "{v}");
     let v = cold.ok("query", json!({"model": "site", "count_only": true}));
-    assert_eq!(v["source"], json!({"id": full["id"], "trust": "verified"}), "{v}");
+    assert_eq!(
+        v["source"],
+        json!({"id": full["id"], "trust": "verified"}),
+        "{v}"
+    );
 
     // An UNSIGNED head: the block is whole in every single answer, whatever
     // was sent before. `semantic` (which is not about trust) is still cut.
     let mut u = Server::start(base(), &[]);
     let init = u.initialize();
-    assert_eq!(init["result"]["_meta"]["source"]["layers"][0]["trust"], "unsigned", "{init}");
+    assert_eq!(
+        init["result"]["_meta"]["source"]["layers"][0]["trust"], "unsigned",
+        "{init}"
+    );
     for _ in 0..3 {
         let v = u.ok("query", json!({"model": "site", "where": {"concept": {"path": "material", "value": {"guess": "gold"}}}}));
-        assert_eq!(v["source"]["layers"][0]["trust"], "unsigned", "never abbreviated: {v}");
-        assert!(v["source"]["layers"][0]["snapshot"].is_string() && v["source"].get("trust").is_none(), "{v}");
+        assert_eq!(
+            v["source"]["layers"][0]["trust"], "unsigned",
+            "never abbreviated: {v}"
+        );
+        assert!(
+            v["source"]["layers"][0]["snapshot"].is_string() && v["source"].get("trust").is_none(),
+            "{v}"
+        );
         assert_eq!(v["semantic"], "absent", "{v}");
     }
 }

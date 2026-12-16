@@ -50,7 +50,11 @@ pub fn skos_collection(flat: &Value) -> Value {
     let ids = |c: &'_ Value, key: &str| -> Vec<String> {
         c[key]
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default()
     };
     for (cid, c) in &concepts {
@@ -114,15 +118,24 @@ pub fn skos_collection(flat: &Value) -> Value {
             .filter(|(p, k)| *p == cid && !path.iter().any(|seen| seen == k))
             .map(|(_, k)| *k)
             .collect();
-        let children: Vec<Value> =
-            kids.into_iter().map(|k| nested(k, concepts, links, path)).collect();
+        let children: Vec<Value> = kids
+            .into_iter()
+            .map(|k| nested(k, concepts, links, path))
+            .collect();
         path.pop();
-        out["children"] = if children.is_empty() { Value::Null } else { Value::Array(children) };
+        out["children"] = if children.is_empty() {
+            Value::Null
+        } else {
+            Value::Array(children)
+        };
         out
     }
     let mut tops = Map::new();
     for cid in concepts.keys().filter(|c| !has_parent.contains(*c)) {
-        tops.insert(cid.to_string(), nested(cid, &concepts, &links, &mut Vec::new()));
+        tops.insert(
+            cid.to_string(),
+            nested(cid, &concepts, &links, &mut Vec::new()),
+        );
     }
     let mut out = json!({"id": id, "concepts": tops});
     out["prefLabels"] = match flat["name"].as_str() {

@@ -183,7 +183,11 @@ fn describe_collection(doc: &serde_json::Value) -> String {
                 langs.first().and_then(|k| l.get(*k))
             })
         })
-        .and_then(|v| v.get("value").and_then(|x| x.as_str()).or_else(|| v.as_str()))
+        .and_then(|v| {
+            v.get("value")
+                .and_then(|x| x.as_str())
+                .or_else(|| v.as_str())
+        })
         .or_else(|| doc.get("name").and_then(|v| v.as_str()));
     match (id, label) {
         ("", None) => "a collection with no `id`".to_string(),

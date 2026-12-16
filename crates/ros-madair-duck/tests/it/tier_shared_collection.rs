@@ -129,11 +129,18 @@ fn graph() -> StaticGraph {
 /// The input: always the WHOLE vocabulary and every site; a tier does the cut.
 fn write_input(dir: &Path) {
     std::fs::create_dir_all(dir.join("graphs")).unwrap();
-    std::fs::write(dir.join("graphs").join("site.json"), serde_json::to_vec(&graph_doc()).unwrap())
-        .unwrap();
+    std::fs::write(
+        dir.join("graphs").join("site.json"),
+        serde_json::to_vec(&graph_doc()).unwrap(),
+    )
+    .unwrap();
     let cdir = dir.join("reference_data").join("collections");
     std::fs::create_dir_all(&cdir).unwrap();
-    for (coll, name) in [(C_PERIODS, "Periods"), (C_TAGS, "Tags"), (C_METALS, METALS_NAME)] {
+    for (coll, name) in [
+        (C_PERIODS, "Periods"),
+        (C_TAGS, "Tags"),
+        (C_METALS, METALS_NAME),
+    ] {
         let concepts: Vec<Value> = VOCABULARY
             .iter()
             .filter(|v| v.0 == coll)
@@ -155,19 +162,22 @@ fn write_input(dir: &Path) {
         .iter()
         .map(|(n, period, alloy, tag)| {
             let id = site(*n);
-            let tiles: Vec<Value> = [(NG_PERIOD, N_PERIOD, period), (NG_ALLOY, N_ALLOY, alloy),
-                                     (NG_TAG, N_TAG, tag)]
-                .iter()
-                .enumerate()
-                .filter_map(|(k, (ng, node, value))| {
-                    value.map(|v| {
-                        json!({"tileid": format!("e6{k}00000-0000-4000-8000-{n:012x}"),
+            let tiles: Vec<Value> = [
+                (NG_PERIOD, N_PERIOD, period),
+                (NG_ALLOY, N_ALLOY, alloy),
+                (NG_TAG, N_TAG, tag),
+            ]
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (ng, node, value))| {
+                value.map(|v| {
+                    json!({"tileid": format!("e6{k}00000-0000-4000-8000-{n:012x}"),
                                "nodegroup_id": ng, "parenttile_id": null,
                                "resourceinstance_id": id, "sortorder": 0,
                                "provisionaledits": null, "data": {*node: v}})
-                    })
                 })
-                .collect();
+            })
+            .collect();
             json!({
                 "resourceinstance": {"resourceinstanceid": id, "graph_id": GRAPH,
                     "name": format!("Site {n}"), "legacyid": null,
@@ -244,34 +254,60 @@ fn labels(head: &Path) -> BTreeSet<(String, String, String, String)> {
 
 /// The `(collection, concept)` rows of the labels file that are concepts.
 fn rows(head: &Path) -> BTreeSet<(String, String)> {
-    labels(head).into_iter().filter(|l| l.2 != "collection").map(|l| (l.0, l.1)).collect()
+    labels(head)
+        .into_iter()
+        .filter(|l| l.2 != "collection")
+        .map(|l| (l.0, l.1))
+        .collect()
 }
 
 fn pairs(xs: &[(&str, &str)]) -> BTreeSet<(String, String)> {
-    xs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    xs.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
 }
 
 fn ids(duck: &DuckReader, field: &str, op: ConceptOp, concept: &str) -> Vec<String> {
     let q = Query {
         model: GRAPH.into(),
-        r#where: Some(Expr::Concept { path: field.into(), op, value: concept.into() }),
+        r#where: Some(Expr::Concept {
+            path: field.into(),
+            op,
+            value: concept.into(),
+        }),
         measures: vec![Measure::SelectIds],
         limit: None,
     };
-    let mut v = duck.resolve_ids(&q, &graph(), &default_registry()).expect("resolve");
+    let mut v = duck
+        .resolve_ids(&q, &graph(), &default_registry())
+        .expect("resolve");
     v.sort();
     v
 }
 
 fn rollup(duck: &DuckReader, field: &str) -> BTreeSet<(String, Option<String>, u64)> {
-    let q = Query { model: GRAPH.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
-    let spec = FacetSpec::Concept { field: field.into(), limit: None, rollup: true, under: None };
-    let res = duck.facet_counts(&q, &graph(), &default_registry(), &[spec]).expect("facet");
+    let q = Query {
+        model: GRAPH.into(),
+        r#where: None,
+        measures: vec![Measure::SelectIds],
+        limit: None,
+    };
+    let spec = FacetSpec::Concept {
+        field: field.into(),
+        limit: None,
+        rollup: true,
+        under: None,
+    };
+    let res = duck
+        .facet_counts(&q, &graph(), &default_registry(), &[spec])
+        .expect("facet");
     res.facets[0]
         .buckets
         .iter()
         .map(|b| {
-            let FacetKey::Concept(id) = &b.key else { panic!("not a concept key") };
+            let FacetKey::Concept(id) = &b.key else {
+                panic!("not a concept key")
+            };
             (id.clone(), b.label.clone(), b.count)
         })
         .collect()
@@ -290,29 +326,53 @@ fn a_concept_keeps_no_row_in_a_collection_only_an_excluded_field_declares() {
     let (x, full) = (emit("cut-x", Some(&IN_X)), emit("cut-full", None));
     // Positive control: the untiered head has all of it.
     assert_eq!(rows(&full).len(), VOCABULARY.len());
-    assert!(labels(&full).iter().any(|l| l.0 == C_METALS && l.2 == "collection" && l.3 == METALS_NAME));
+    assert!(labels(&full)
+        .iter()
+        .any(|l| l.0 == C_METALS && l.2 == "collection" && l.3 == METALS_NAME));
     assert_eq!(catalogue(&full).iter().filter(|r| r.0 == BRONZE).count(), 3);
 
     assert_eq!(
         rows(&x),
-        pairs(&[(C_PERIODS, PREHIST), (C_PERIODS, BRONZE), (C_PERIODS, MED), (C_TAGS, NATURE)]),
+        pairs(&[
+            (C_PERIODS, PREHIST),
+            (C_PERIODS, BRONZE),
+            (C_PERIODS, MED),
+            (C_TAGS, NATURE)
+        ]),
         "Periods whole (declared); `nature` because `tag` holds it; nothing else"
     );
     let l = labels(&x);
-    assert!(!l.iter().any(|r| r.0 == C_METALS), "no row of the excluded field's collection: {l:?}");
-    assert!(!l.iter().any(|r| r.3 == METALS_NAME || r.3 == "Alloys" || r.3 == "Brass" || r.3 == "Craft"), "{l:?}");
-    assert!(!l.iter().any(|r| r.1 == ALLOYS || r.1 == BRASS || r.1 == CRAFT), "{l:?}");
+    assert!(
+        !l.iter().any(|r| r.0 == C_METALS),
+        "no row of the excluded field's collection: {l:?}"
+    );
+    assert!(
+        !l.iter()
+            .any(|r| r.3 == METALS_NAME || r.3 == "Alloys" || r.3 == "Brass" || r.3 == "Craft"),
+        "{l:?}"
+    );
+    assert!(
+        !l.iter()
+            .any(|r| r.1 == ALLOYS || r.1 == BRASS || r.1 == CRAFT),
+        "{l:?}"
+    );
     // The catalogue agrees: one row for bronze (of the full head's three), its
     // interval the full head's own (not renumbered), and no `alloys`.
     let (cx, cf) = (catalogue(&x), catalogue(&full));
-    assert!(cx.is_subset(&cf), "row-subset of the full catalogue, same intervals");
+    assert!(
+        cx.is_subset(&cf),
+        "row-subset of the full catalogue, same intervals"
+    );
     assert_eq!(cx.iter().filter(|r| r.0 == BRONZE).count(), 1);
     let kept: BTreeSet<&str> = cx.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(kept, BTreeSet::from([PREHIST, BRONZE, MED, NATURE]));
     // And it is the Periods row that survived: bronze is still below prehist.
     let bronze = cx.iter().find(|r| r.0 == BRONZE).unwrap();
     let prehist = cx.iter().find(|r| r.0 == PREHIST).unwrap();
-    assert!(prehist.1 < bronze.1 && bronze.2 <= prehist.2, "{bronze:?} within {prehist:?}");
+    assert!(
+        prehist.1 < bronze.1 && bronze.2 <= prehist.2,
+        "{bronze:?} within {prehist:?}"
+    );
 }
 
 /// The fallback, pinned: a field that declares NO collection keeps, for each
@@ -325,12 +385,22 @@ fn a_field_that_declares_nothing_still_keeps_its_values_in_every_collection() {
     let y = emit("fallback-y", Some(&IN_Y));
     assert_eq!(
         rows(&y),
-        pairs(&[(C_PERIODS, PREHIST), (C_PERIODS, BRONZE), (C_PERIODS, MED), (C_TAGS, NATURE),
-                (C_TAGS, CRAFT), (C_TAGS, BRONZE), (C_METALS, ALLOYS), (C_METALS, BRONZE)]),
+        pairs(&[
+            (C_PERIODS, PREHIST),
+            (C_PERIODS, BRONZE),
+            (C_PERIODS, MED),
+            (C_TAGS, NATURE),
+            (C_TAGS, CRAFT),
+            (C_TAGS, BRONZE),
+            (C_METALS, ALLOYS),
+            (C_METALS, BRONZE)
+        ]),
         "bronze and its ancestors in Tags AND in Metals; never `brass`"
     );
     // The residual disclosure, stated: the collection's own label comes with it.
-    assert!(labels(&y).iter().any(|l| l.0 == C_METALS && l.2 == "collection" && l.3 == METALS_NAME));
+    assert!(labels(&y)
+        .iter()
+        .any(|l| l.0 == C_METALS && l.2 == "collection" && l.3 == METALS_NAME));
 }
 
 /// What the tiered head answers alone: everything through the collections it
@@ -340,10 +410,22 @@ fn the_tiered_head_alone_answers_through_what_it_kept() {
     let (x, full) = (emit("alone-x", Some(&IN_X)), emit("alone-full", None));
     let t = DuckReader::open_layers(&[x.as_path()]).unwrap();
     assert_eq!(ids(&t, "period", ConceptOp::Is, BRONZE), sites(&[1]));
-    assert_eq!(ids(&t, "period", ConceptOp::DescendantOrSelfOf, BRONZE), sites(&[1]));
-    assert_eq!(ids(&t, "period", ConceptOp::DescendantOrSelfOf, PREHIST), sites(&[1]));
-    assert_eq!(ids(&t, "period", ConceptOp::DescendantOrSelfOf, MED), sites(&[2]));
-    assert_eq!(ids(&t, "tag", ConceptOp::DescendantOrSelfOf, NATURE), sites(&[1]));
+    assert_eq!(
+        ids(&t, "period", ConceptOp::DescendantOrSelfOf, BRONZE),
+        sites(&[1])
+    );
+    assert_eq!(
+        ids(&t, "period", ConceptOp::DescendantOrSelfOf, PREHIST),
+        sites(&[1])
+    );
+    assert_eq!(
+        ids(&t, "period", ConceptOp::DescendantOrSelfOf, MED),
+        sites(&[2])
+    );
+    assert_eq!(
+        ids(&t, "tag", ConceptOp::DescendantOrSelfOf, NATURE),
+        sites(&[1])
+    );
     assert_eq!(
         rollup(&t, "period"),
         BTreeSet::from([
@@ -357,18 +439,32 @@ fn the_tiered_head_alone_answers_through_what_it_kept() {
     // those collections hold bronze, and says nothing.
     let f = DuckReader::open_layers(&[full.as_path()]).unwrap();
     for broader in [ALLOYS, CRAFT] {
-        assert_eq!(ids(&f, "period", ConceptOp::DescendantOrSelfOf, broader), sites(&[1]));
+        assert_eq!(
+            ids(&f, "period", ConceptOp::DescendantOrSelfOf, broader),
+            sites(&[1])
+        );
         assert!(ids(&t, "period", ConceptOp::DescendantOrSelfOf, broader).is_empty());
     }
     // The excluded field is refused, as before.
     let q = Query {
         model: GRAPH.into(),
-        r#where: Some(Expr::Concept { path: "alloy".into(), op: ConceptOp::Is, value: BRASS.into() }),
+        r#where: Some(Expr::Concept {
+            path: "alloy".into(),
+            op: ConceptOp::Is,
+            value: BRASS.into(),
+        }),
         measures: vec![Measure::SelectIds],
         limit: None,
     };
-    let err = t.resolve_ids(&q, &graph(), &default_registry()).unwrap_err().to_string().to_lowercase();
-    assert!(err.contains("denied") && err.contains("out of scope"), "{err}");
+    let err = t
+        .resolve_ids(&q, &graph(), &default_registry())
+        .unwrap_err()
+        .to_string()
+        .to_lowercase();
+    assert!(
+        err.contains("denied") && err.contains("out of scope"),
+        "{err}"
+    );
 }
 
 /// Stacked with its full head (either order) the tiered head's fewer rows are
@@ -376,7 +472,11 @@ fn the_tiered_head_alone_answers_through_what_it_kept() {
 /// the rows, and every answer is the full vocabulary's.
 #[test]
 fn stacked_with_its_full_head_every_answer_is_the_full_vocabularys() {
-    let (x, y, full) = (emit("stack-x", Some(&IN_X)), emit("stack-y", Some(&IN_Y)), emit("stack-full", None));
+    let (x, y, full) = (
+        emit("stack-x", Some(&IN_X)),
+        emit("stack-y", Some(&IN_Y)),
+        emit("stack-full", None),
+    );
     let alone = DuckReader::open_layers(&[full.as_path()]).unwrap();
     let want_catalogue = catalogue(&full);
     for stack in [
@@ -396,13 +496,29 @@ fn stacked_with_its_full_head_every_answer_is_the_full_vocabularys() {
                     );
                 }
             }
-            assert_eq!(rollup(&duck, field), rollup(&alone, field), "{stack:?}: roll-up of {field}");
+            assert_eq!(
+                rollup(&duck, field),
+                rollup(&alone, field),
+                "{stack:?}: roll-up of {field}"
+            );
         }
         // Spot values from the tables, so the comparison is not empty against empty.
-        assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, ALLOYS), sites(&[1]));
-        assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT), sites(&[1]));
-        assert_eq!(ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST), sites(&[3]));
-        assert_eq!(ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, ALLOYS), sites(&[3]));
+        assert_eq!(
+            ids(&duck, "period", ConceptOp::DescendantOrSelfOf, ALLOYS),
+            sites(&[1])
+        );
+        assert_eq!(
+            ids(&duck, "period", ConceptOp::DescendantOrSelfOf, CRAFT),
+            sites(&[1])
+        );
+        assert_eq!(
+            ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST),
+            sites(&[3])
+        );
+        assert_eq!(
+            ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, ALLOYS),
+            sites(&[3])
+        );
         // The composed catalogue is the full one: each row once.
         let got: Vec<(String, i64, i64)> = duck
             .vocabulary()
@@ -417,11 +533,24 @@ fn stacked_with_its_full_head_every_answer_is_the_full_vocabularys() {
     // Two tiers without the full head: X's one bronze row and Y's three agree.
     for stack in [[x.as_path(), y.as_path()], [y.as_path(), x.as_path()]] {
         let duck = DuckReader::open_layers(&stack).unwrap();
-        assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, PREHIST), sites(&[1]));
-        assert_eq!(ids(&duck, "period", ConceptOp::DescendantOrSelfOf, ALLOYS), sites(&[1]));
-        assert_eq!(ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, CRAFT), sites(&[3]));
-        assert_eq!(ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST), sites(&[3]));
-        let want: BTreeSet<(String, i64, i64)> = catalogue(&x).union(&catalogue(&y)).cloned().collect();
+        assert_eq!(
+            ids(&duck, "period", ConceptOp::DescendantOrSelfOf, PREHIST),
+            sites(&[1])
+        );
+        assert_eq!(
+            ids(&duck, "period", ConceptOp::DescendantOrSelfOf, ALLOYS),
+            sites(&[1])
+        );
+        assert_eq!(
+            ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, CRAFT),
+            sites(&[3])
+        );
+        assert_eq!(
+            ids(&duck, "tag", ConceptOp::DescendantOrSelfOf, PREHIST),
+            sites(&[3])
+        );
+        let want: BTreeSet<(String, i64, i64)> =
+            catalogue(&x).union(&catalogue(&y)).cloned().collect();
         let got: BTreeSet<(String, i64, i64)> = duck
             .vocabulary()
             .unwrap()

@@ -114,7 +114,11 @@ fn expect_facet(records: &Records, rollup: bool, under: Option<&str>) -> BTreeMa
     let mut by_key: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for (r, vs) in records {
         for v in vs {
-            let keys = if rollup { ancestors_or_self(v) } else { BTreeSet::from([v.to_string()]) };
+            let keys = if rollup {
+                ancestors_or_self(v)
+            } else {
+                BTreeSet::from([v.to_string()])
+            };
             for k in keys {
                 by_key.entry(k).or_default().insert(r);
             }
@@ -154,7 +158,9 @@ fn graph() -> StaticGraph {
 
 fn label(concept: &str) -> String {
     let mut c = concept.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 /// Write a layer directory: one tile per record (all its values on it), the
@@ -171,11 +177,18 @@ fn write_layer_labelled(
     relabel: &[(&str, &str)],
 ) -> PathBuf {
     let label = |c: &str| -> String {
-        relabel.iter().find(|(id, _)| *id == c).map(|(_, l)| l.to_string()).unwrap_or_else(|| label(c))
+        relabel
+            .iter()
+            .find(|(id, _)| *id == c)
+            .map(|(_, l)| l.to_string())
+            .unwrap_or_else(|| label(c))
     };
     let dir = scratch(tag);
     let con = duckdb::Connection::open_in_memory().unwrap();
-    let tiles: Vec<String> = records.keys().map(|r| format!("('{r}','{NG}','t-{r}')")).collect();
+    let tiles: Vec<String> = records
+        .keys()
+        .map(|r| format!("('{r}','{NG}','t-{r}')"))
+        .collect();
     // A layer with no records is a catalogue-only layer: no tiles file.
     if !tiles.is_empty() {
         con.execute_batch(&format!(
@@ -187,7 +200,10 @@ fn write_layer_labelled(
     }
     let melt: Vec<String> = records
         .iter()
-        .flat_map(|(r, vs)| vs.iter().map(move |v| format!("('{r}','t-{r}','{NG}','{NG}','{v}')")))
+        .flat_map(|(r, vs)| {
+            vs.iter()
+                .map(move |v| format!("('{r}','t-{r}','{NG}','{NG}','{v}')"))
+        })
         .collect();
     if !melt.is_empty() {
         con.execute_batch(&format!(
@@ -201,7 +217,12 @@ fn write_layer_labelled(
     if let Some(rows) = catalogue {
         let rows: Vec<String> = rows
             .iter()
-            .map(|(c, e, l)| format!("('{c}',{e}::BIGINT,{l}::BIGINT,'{}',[]::VARCHAR[])", label(c)))
+            .map(|(c, e, l)| {
+                format!(
+                    "('{c}',{e}::BIGINT,{l}::BIGINT,'{}',[]::VARCHAR[])",
+                    label(c)
+                )
+            })
             .collect();
         con.execute_batch(&format!(
             "COPY (SELECT * FROM (VALUES {}) c(concept_id, dfs_enter, dfs_leave, label, value_ids)) \
@@ -215,13 +236,24 @@ fn write_layer_labelled(
 }
 
 fn concept(op: ConceptOp, v: &str) -> Expr {
-    Expr::Concept { path: "topic".into(), op, value: v.into() }
+    Expr::Concept {
+        path: "topic".into(),
+        op,
+        value: v.into(),
+    }
 }
 fn query(w: Option<Expr>) -> Query {
-    Query { model: "g".into(), r#where: w, measures: vec![Measure::SelectIds], limit: None }
+    Query {
+        model: "g".into(),
+        r#where: w,
+        measures: vec![Measure::SelectIds],
+        limit: None,
+    }
 }
 fn ids(reader: &DuckReader, w: Expr) -> Vec<String> {
-    let mut r = reader.resolve_ids(&query(Some(w)), &graph(), &default_registry()).unwrap();
+    let mut r = reader
+        .resolve_ids(&query(Some(w)), &graph(), &default_registry())
+        .unwrap();
     r.sort();
     r
 }
@@ -240,12 +272,19 @@ fn facet(
         rollup,
         under: under.map(str::to_string),
     };
-    let res = reader.facet_counts(&query(None), &graph(), &default_registry(), &[spec]).unwrap();
+    let res = reader
+        .facet_counts(&query(None), &graph(), &default_registry(), &[spec])
+        .unwrap();
     let mut counts = BTreeMap::new();
     let mut labels = BTreeMap::new();
     for b in &res.facets[0].buckets {
-        let FacetKey::Concept(id) = &b.key else { panic!("not a concept key: {:?}", b.key) };
-        assert!(counts.insert(id.clone(), b.count).is_none(), "bucket {id} listed twice");
+        let FacetKey::Concept(id) = &b.key else {
+            panic!("not a concept key: {:?}", b.key)
+        };
+        assert!(
+            counts.insert(id.clone(), b.count).is_none(),
+            "bucket {id} listed twice"
+        );
         labels.insert(id.clone(), b.label.clone());
     }
     (counts, labels)
@@ -256,22 +295,43 @@ fn check(reader: &DuckReader, records: &Records, what: &str) {
     let set = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| s.to_string()).collect() };
     // `is`: exact membership, untouched by the catalogue.
     let carrying = |c: &str| -> Vec<String> {
-        records.iter().filter(|(_, vs)| vs.contains(&c)).map(|(r, _)| r.to_string()).collect()
+        records
+            .iter()
+            .filter(|(_, vs)| vs.contains(&c))
+            .map(|(r, _)| r.to_string())
+            .collect()
     };
     for c in ["gold", "silver", "metals", "blue", "odd"] {
-        assert_eq!(ids(reader, concept(ConceptOp::Is, c)), carrying(c), "{what}: is {c}");
+        assert_eq!(
+            ids(reader, concept(ConceptOp::Is, c)),
+            carrying(c),
+            "{what}: is {c}"
+        );
     }
     // The shared concept itself, each of its two parents, a grandparent in each
     // collection, single-interval concepts, and a value the catalogue lacks.
-    for x in ["gold", "metals", "yellow", "grand", "colours", "silver", "wood", "blue", "odd", "nope"] {
-        let want = if x == "odd" || x == "nope" { vec![] } else { expect_descendants(records, x) };
-        assert_eq!(descendants(reader, x), want, "{what}: descendant_or_self_of {x}");
+    for x in [
+        "gold", "metals", "yellow", "grand", "colours", "silver", "wood", "blue", "odd", "nope",
+    ] {
+        let want = if x == "odd" || x == "nope" {
+            vec![]
+        } else {
+            expect_descendants(records, x)
+        };
+        assert_eq!(
+            descendants(reader, x),
+            want,
+            "{what}: descendant_or_self_of {x}"
+        );
     }
     // The same set inside `on_tile` (the second place the compiler lowers it):
     // alone, and two conditions that only ONE tile satisfies together.
     for x in ["gold", "metals", "yellow", "grand"] {
         assert_eq!(
-            ids(reader, Expr::OnTile(vec![concept(ConceptOp::DescendantOrSelfOf, x)])),
+            ids(
+                reader,
+                Expr::OnTile(vec![concept(ConceptOp::DescendantOrSelfOf, x)])
+            ),
             expect_descendants(records, x),
             "{what}: on_tile descendant_or_self_of {x}"
         );
@@ -296,7 +356,11 @@ fn check(reader: &DuckReader, records: &Records, what: &str) {
     );
     // Facets: plain, rolled up, and under the shared concept, each parent and a
     // grandparent — with and without the roll-up.
-    assert_eq!(facet(reader, false, None).0, expect_facet(records, false, None), "{what}: facet");
+    assert_eq!(
+        facet(reader, false, None).0,
+        expect_facet(records, false, None),
+        "{what}: facet"
+    );
     let (rolled, labels) = facet(reader, true, None);
     assert_eq!(rolled, expect_facet(records, true, None), "{what}: roll-up");
     for (id, l) in &labels {
@@ -316,9 +380,15 @@ fn check(reader: &DuckReader, records: &Records, what: &str) {
     // (base records only): gold's records count under BOTH parents, once each.
     if *records == base_records() {
         assert_eq!(descendants(reader, "gold"), set(&["r1", "r6"]));
-        assert_eq!(descendants(reader, "metals"), set(&["r1", "r2", "r3", "r6"]));
+        assert_eq!(
+            descendants(reader, "metals"),
+            set(&["r1", "r2", "r3", "r6"])
+        );
         assert_eq!(descendants(reader, "yellow"), set(&["r1", "r5", "r6"]));
-        assert_eq!(descendants(reader, "grand"), set(&["r1", "r2", "r3", "r4", "r6", "r7"]));
+        assert_eq!(
+            descendants(reader, "grand"),
+            set(&["r1", "r2", "r3", "r4", "r6", "r7"])
+        );
         assert_eq!(rolled["metals"], 4);
         assert_eq!(rolled["yellow"], 3);
         assert_eq!(rolled["grand"], 6);
@@ -362,11 +432,23 @@ fn layered_a_shared_concept_is_below_both_parents() {
         .map(|i| (i.concept_id.clone(), i.dfs_enter, i.dfs_leave))
         .collect();
     rows.sort_by_key(|r| r.1);
-    let want: Vec<(String, i64, i64)> =
-        BASE_CATALOGUE.iter().map(|(c, e, l)| (c.to_string(), *e, *l)).collect();
+    let want: Vec<(String, i64, i64)> = BASE_CATALOGUE
+        .iter()
+        .map(|(c, e, l)| (c.to_string(), *e, *l))
+        .collect();
     assert_eq!(rows, want);
-    assert_eq!(reader.concept_label("gold").unwrap().as_deref(), Some("Gold"));
-    assert_eq!(reader.concept_labels().unwrap().get("gold").map(String::as_str), Some("Gold"));
+    assert_eq!(
+        reader.concept_label("gold").unwrap().as_deref(),
+        Some("Gold")
+    );
+    assert_eq!(
+        reader
+            .concept_labels()
+            .unwrap()
+            .get("gold")
+            .map(String::as_str),
+        Some("Gold")
+    );
 }
 
 /// An overlay with no catalogue re-tags records: r2 from silver to the shared
@@ -375,8 +457,9 @@ fn layered_a_shared_concept_is_below_both_parents() {
 #[test]
 fn an_overlay_that_retags_records_to_and_from_the_shared_concept() {
     let base = write_layer("retag-base", &base_records(), Some(&BASE_CATALOGUE));
-    let changed: Records =
-        [("r2", vec!["gold"]), ("r1", vec!["wood"]), ("r5", vec![])].into_iter().collect();
+    let changed: Records = [("r2", vec!["gold"]), ("r1", vec!["wood"]), ("r5", vec![])]
+        .into_iter()
+        .collect();
     let over = write_layer("retag-over", &changed, None);
     let mut records = base_records();
     records.extend(changed);
@@ -384,7 +467,11 @@ fn an_overlay_that_retags_records_to_and_from_the_shared_concept() {
     check(&reader, &records, "re-tag overlay");
     let set = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| s.to_string()).collect() };
     assert_eq!(descendants(&reader, "gold"), set(&["r2", "r6"]));
-    assert_eq!(descendants(&reader, "yellow"), set(&["r2", "r6"]), "r2 is now below yellow too");
+    assert_eq!(
+        descendants(&reader, "yellow"),
+        set(&["r2", "r6"]),
+        "r2 is now below yellow too"
+    );
     assert_eq!(descendants(&reader, "silver"), set(&[]));
 }
 
@@ -432,7 +519,11 @@ fn an_overlay_catalogue_that_restates_the_vocabulary_replaces_it() {
 fn an_overlay_catalogue_of_new_concepts_does_not_collide_with_the_base_numbering() {
     let base = write_layer("add-base", &base_records(), Some(&BASE_CATALOGUE));
     let added: Records = [("r9", vec!["crystal"])].into_iter().collect();
-    let over = write_layer("add-over", &added, Some(&[("glass", 0, 1), ("crystal", 1, 1)]));
+    let over = write_layer(
+        "add-over",
+        &added,
+        Some(&[("glass", 0, 1), ("crystal", 1, 1)]),
+    );
     let mut records = base_records();
     records.extend(added);
     let reader = DuckReader::open_layers(&[base.as_path(), over.as_path()]).unwrap();
@@ -468,7 +559,12 @@ fn an_overlay_catalogue_that_restates_one_collection_drops_the_other_interval() 
     let over = write_layer(
         "part-over",
         &Records::new(),
-        Some(&[("colours", 0, 3), ("yellow", 1, 2), ("gold", 2, 2), ("blue", 3, 3)]),
+        Some(&[
+            ("colours", 0, 3),
+            ("yellow", 1, 2),
+            ("gold", 2, 2),
+            ("blue", 3, 3),
+        ]),
     );
     let reader = DuckReader::open_layers(&[base.as_path(), over.as_path()]).unwrap();
     let set = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| s.to_string()).collect() };
@@ -480,7 +576,10 @@ fn an_overlay_catalogue_that_restates_one_collection_drops_the_other_interval() 
     // LIMIT: correct is r1 r2 r3 r6 — gold's records are lost under metals.
     assert_eq!(descendants(&reader, "metals"), set(&["r2", "r3"]));
     // LIMIT: correct is r1 r2 r3 r4 r6 r7.
-    assert_eq!(descendants(&reader, "grand"), set(&["r2", "r3", "r4", "r7"]));
+    assert_eq!(
+        descendants(&reader, "grand"),
+        set(&["r2", "r3", "r4", "r7"])
+    );
     // No false match from equal raw numbers in two layers.
     assert_eq!(descendants(&reader, "silver"), set(&["r2"]));
     assert_eq!(descendants(&reader, "wood"), set(&["r4"]));
@@ -493,7 +592,14 @@ fn an_overlay_catalogue_that_restates_one_collection_drops_the_other_interval() 
     assert_eq!(rolled["grand"], 4, "LIMIT: correct is 6");
     // The view: gold has the overlay's single row; the base's two are replaced.
     let vocabulary = reader.vocabulary().unwrap();
-    assert_eq!(vocabulary.intervals.iter().filter(|i| i.concept_id == "gold").count(), 1);
+    assert_eq!(
+        vocabulary
+            .intervals
+            .iter()
+            .filter(|i| i.concept_id == "gold")
+            .count(),
+        1
+    );
 }
 
 /// **An overlay catalogue in the base's own numbering** (what a tiered head of
@@ -510,7 +616,12 @@ fn an_overlay_catalogue_in_the_same_numbering_is_unioned_and_its_labels_win() {
     let over = write_layer_labelled(
         "same-over",
         &Records::new(),
-        Some(&[("colours", 5, 8), ("yellow", 6, 7), ("gold", 7, 7), ("blue", 8, 8)]),
+        Some(&[
+            ("colours", 5, 8),
+            ("yellow", 6, 7),
+            ("gold", 7, 7),
+            ("blue", 8, 8),
+        ]),
         &[("gold", "Aurum"), ("blue", "Azure")],
     );
     for (what, stack, top_is_overlay) in [
@@ -519,11 +630,21 @@ fn an_overlay_catalogue_in_the_same_numbering_is_unioned_and_its_labels_win() {
     ] {
         let reader = DuckReader::open_layers(&stack).unwrap();
         // Hierarchy: everything `check` asserts, but for the labels.
-        for x in ["gold", "metals", "yellow", "grand", "colours", "silver", "wood", "blue"] {
-            assert_eq!(descendants(&reader, x), expect_descendants(&records, x), "{what}: {x}");
+        for x in [
+            "gold", "metals", "yellow", "grand", "colours", "silver", "wood", "blue",
+        ] {
+            assert_eq!(
+                descendants(&reader, x),
+                expect_descendants(&records, x),
+                "{what}: {x}"
+            );
         }
         let (rolled, labels) = facet(&reader, true, None);
-        assert_eq!(rolled, expect_facet(&records, true, None), "{what}: roll-up");
+        assert_eq!(
+            rolled,
+            expect_facet(&records, true, None),
+            "{what}: roll-up"
+        );
         for under in ["gold", "metals", "yellow", "grand"] {
             assert_eq!(
                 facet(&reader, true, Some(under)).0,
@@ -539,16 +660,38 @@ fn an_overlay_catalogue_in_the_same_numbering_is_unioned_and_its_labels_win() {
             .map(|i| (i.concept_id.clone(), i.dfs_enter, i.dfs_leave))
             .collect();
         rows.sort_by_key(|r| r.1);
-        let want: Vec<(String, i64, i64)> =
-            BASE_CATALOGUE.iter().map(|(c, e, l)| (c.to_string(), *e, *l)).collect();
+        let want: Vec<(String, i64, i64)> = BASE_CATALOGUE
+            .iter()
+            .map(|(c, e, l)| (c.to_string(), *e, *l))
+            .collect();
         assert_eq!(rows, want, "{what}");
         // Labels: the topmost layer that lists the concept decides, for every
         // row of it — including gold's `[2,2]` row, which only the base wrote.
-        let (gold, blue) = if top_is_overlay { ("Aurum", "Azure") } else { ("Gold", "Blue") };
-        assert_eq!(reader.concept_label("gold").unwrap().as_deref(), Some(gold), "{what}");
-        assert_eq!(reader.concept_label("blue").unwrap().as_deref(), Some(blue), "{what}");
-        assert_eq!(reader.concept_label("silver").unwrap().as_deref(), Some("Silver"), "{what}");
-        assert_eq!(labels["gold"].as_deref(), Some(gold), "{what}: the bucket label");
+        let (gold, blue) = if top_is_overlay {
+            ("Aurum", "Azure")
+        } else {
+            ("Gold", "Blue")
+        };
+        assert_eq!(
+            reader.concept_label("gold").unwrap().as_deref(),
+            Some(gold),
+            "{what}"
+        );
+        assert_eq!(
+            reader.concept_label("blue").unwrap().as_deref(),
+            Some(blue),
+            "{what}"
+        );
+        assert_eq!(
+            reader.concept_label("silver").unwrap().as_deref(),
+            Some("Silver"),
+            "{what}"
+        );
+        assert_eq!(
+            labels["gold"].as_deref(),
+            Some(gold),
+            "{what}: the bucket label"
+        );
         assert_eq!(labels["blue"].as_deref(), Some(blue), "{what}");
         assert_eq!(labels["metals"].as_deref(), Some("Metals"), "{what}");
         let map = reader.concept_labels().unwrap();
@@ -580,7 +723,11 @@ fn a_same_numbering_layer_joins_its_band_across_a_renumbering_one() {
             ("wood", 8, 8),
         ]),
     );
-    let top = write_layer("across-top", &Records::new(), Some(&[("grand", 0, 4), ("wood", 4, 4)]));
+    let top = write_layer(
+        "across-top",
+        &Records::new(),
+        Some(&[("grand", 0, 4), ("wood", 4, 4)]),
+    );
     let reader =
         DuckReader::open_layers(&[base.as_path(), renumbered.as_path(), top.as_path()]).unwrap();
     check(&reader, &records, "base, renumbered, base-numbered");
@@ -595,18 +742,34 @@ fn a_same_numbering_layer_joins_its_band_across_a_renumbering_one() {
 /// facets as well).
 #[test]
 fn single_interval_concepts_are_unchanged() {
-    let records: Records =
-        [("r1", vec!["silver"]), ("r2", vec!["wood"]), ("r3", vec!["grand"]), ("r4", vec!["metals"])]
-            .into_iter()
-            .collect();
-    let catalogue = [("grand", 0, 3), ("metals", 1, 2), ("silver", 2, 2), ("wood", 3, 3)];
+    let records: Records = [
+        ("r1", vec!["silver"]),
+        ("r2", vec!["wood"]),
+        ("r3", vec!["grand"]),
+        ("r4", vec!["metals"]),
+    ]
+    .into_iter()
+    .collect();
+    let catalogue = [
+        ("grand", 0, 3),
+        ("metals", 1, 2),
+        ("silver", 2, 2),
+        ("wood", 3, 3),
+    ];
     let dir = write_layer("plain", &records, Some(&catalogue));
     let set = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| s.to_string()).collect() };
     for (what, reader) in [
         ("single-layer", open_single(&dir)),
-        ("layered", DuckReader::open_layers(&[dir.as_path()]).unwrap()),
+        (
+            "layered",
+            DuckReader::open_layers(&[dir.as_path()]).unwrap(),
+        ),
     ] {
-        assert_eq!(descendants(&reader, "grand"), set(&["r1", "r2", "r3", "r4"]), "{what}");
+        assert_eq!(
+            descendants(&reader, "grand"),
+            set(&["r1", "r2", "r3", "r4"]),
+            "{what}"
+        );
         assert_eq!(descendants(&reader, "metals"), set(&["r1", "r4"]), "{what}");
         assert_eq!(descendants(&reader, "silver"), set(&["r1"]), "{what}");
         assert_eq!(descendants(&reader, "wood"), set(&["r2"]), "{what}");

@@ -59,11 +59,17 @@ pub fn label_forms(iri: &str) -> Vec<String> {
 
 /// Whether a token is an ontology code such as `e53`, `p45`, `p140i`.
 fn is_code(token: &str) -> bool {
-    let letters = token.chars().take_while(|c| c.is_ascii_alphabetic()).count();
+    let letters = token
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .count();
     let rest = &token[letters..];
     let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
     let tail = &rest[digits..];
-    (1..=2).contains(&letters) && digits >= 1 && tail.chars().count() <= 1 && tail.chars().all(|c| c.is_ascii_alphabetic())
+    (1..=2).contains(&letters)
+        && digits >= 1
+        && tail.chars().count() <= 1
+        && tail.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 /// Namespace fragments for prefixes that are not a substring of their namespace.
@@ -125,7 +131,10 @@ pub fn term_matches(given: &str, stored: &str) -> bool {
 
 /// The distinct IRIs among `stored` that `given` names, in first-seen order.
 /// More than one means the short form is ambiguous among these candidates.
-pub fn distinct_matches<'a>(given: &str, stored: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+pub fn distinct_matches<'a>(
+    given: &str,
+    stored: impl IntoIterator<Item = &'a str>,
+) -> Vec<&'a str> {
     let mut out: Vec<&str> = Vec::new();
     for s in stored {
         if term_matches(given, s) && !out.contains(&s) {
@@ -147,10 +156,26 @@ mod tests {
 
     #[test]
     fn every_documented_form_matches() {
-        for form in [PLACE, "E53_Place", "e53_place", "crm:E53_Place", "E53", "e53", "Place", "place", "E53 Place"] {
+        for form in [
+            PLACE,
+            "E53_Place",
+            "e53_place",
+            "crm:E53_Place",
+            "E53",
+            "e53",
+            "Place",
+            "place",
+            "E53 Place",
+        ] {
             assert!(term_matches(form, PLACE), "{form}");
         }
-        for form in ["P45_consists_of", "P45", "consists of", "crm:P45_consists_of", "Consists Of"] {
+        for form in [
+            "P45_consists_of",
+            "P45",
+            "consists of",
+            "crm:P45_consists_of",
+            "Consists Of",
+        ] {
             assert!(term_matches(form, CONSISTS), "{form}");
         }
         for form in ["name", "schema:name", "Name", SCHEMA_NAME] {
@@ -164,8 +189,14 @@ mod tests {
         assert!(!term_matches("E5", PLACE));
         assert!(!term_matches("E54", PLACE));
         assert!(!term_matches("Places of worship", PLACE));
-        assert!(!term_matches("schema:E53_Place", PLACE), "a prefix of another namespace");
-        assert!(!term_matches("http://example.org/E53_Place", PLACE), "a full IRI is exact");
+        assert!(
+            !term_matches("schema:E53_Place", PLACE),
+            "a prefix of another namespace"
+        );
+        assert!(
+            !term_matches("http://example.org/E53_Place", PLACE),
+            "a full IRI is exact"
+        );
         assert!(!term_matches("", PLACE));
         assert!(!term_matches("consists", CONSISTS));
     }
@@ -173,7 +204,10 @@ mod tests {
     #[test]
     fn a_short_form_can_match_two_iris_and_a_prefix_separates_them() {
         let stored = [SCHEMA_NAME, FOAF_NAME, SCHEMA_NAME, PLACE];
-        assert_eq!(distinct_matches("name", stored), vec![SCHEMA_NAME, FOAF_NAME]);
+        assert_eq!(
+            distinct_matches("name", stored),
+            vec![SCHEMA_NAME, FOAF_NAME]
+        );
         assert_eq!(distinct_matches("schema:name", stored), vec![SCHEMA_NAME]);
         assert_eq!(distinct_matches("foaf:name", stored), vec![FOAF_NAME]);
     }
@@ -184,7 +218,10 @@ mod tests {
         assert_eq!(local_name(HASH), "has_type");
         assert_eq!(local_name("plain"), "plain");
         assert_eq!(readable(CONSISTS), "P45 consists of");
-        assert_eq!(label_forms(CONSISTS), ["P45 consists of", "P45", "consists of"]);
+        assert_eq!(
+            label_forms(CONSISTS),
+            ["P45 consists of", "P45", "consists of"]
+        );
         assert_eq!(label_forms(SCHEMA_NAME), ["name"]);
     }
 }

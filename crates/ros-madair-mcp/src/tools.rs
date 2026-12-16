@@ -29,10 +29,12 @@ pub const MAX_RECORD_CHARS: usize = 24_000;
 
 /// What step 2 of the instructions says about ontology terms when the models
 /// carry some.
-const ONTOLOGY_YES: &str = " Use standard ontology terms (e.g. CIDOC-CRM classes and properties) where \
+const ONTOLOGY_YES: &str =
+    " Use standard ontology terms (e.g. CIDOC-CRM classes and properties) where \
 you know them.";
 /// And when they carry none.
-const ONTOLOGY_NO: &str = " The models here carry no ontology classes or properties: guess by name only \
+const ONTOLOGY_NO: &str =
+    " The models here carry no ontology classes or properties: guess by name only \
 and leave \"class\", \"domain_class\" and \"property\" out.";
 
 /// The server `instructions`: the generic system prompt of the design note.
@@ -218,9 +220,18 @@ pub fn tool_list_for(session: &Session) -> Value {
             let text = format!("{}{note}", tool["description"].as_str().unwrap_or_default());
             tool["description"] = json!(text);
         }
-        if let Some(scene) = list["tools"].as_array_mut().unwrap().iter_mut().find(|t| t["name"] == "scene") {
+        if let Some(scene) = list["tools"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| t["name"] == "scene")
+        {
             let about = &mut scene["inputSchema"]["properties"]["about"]["description"];
-            *about = json!(format!("{}{}", about.as_str().unwrap_or_default(), crate::lang::SCENE_NOTE));
+            *about = json!(format!(
+                "{}{}",
+                about.as_str().unwrap_or_default(),
+                crate::lang::SCENE_NOTE
+            ));
         }
     }
     if session.labelled() {
@@ -243,7 +254,10 @@ pub fn tool_list_for(session: &Session) -> Value {
             if !matches!(tool["name"].as_str(), Some("get") | Some("scene")) {
                 continue;
             }
-            let text = format!("{}{HISTORY_NOTE}", tool["description"].as_str().unwrap_or_default());
+            let text = format!(
+                "{}{HISTORY_NOTE}",
+                tool["description"].as_str().unwrap_or_default()
+            );
             tool["description"] = json!(text);
             tool["inputSchema"]["properties"]["history"] = json!({"type": "boolean", "description": "Also list the remembered facts that were later forgotten or replaced, with when and why."});
         }
@@ -274,7 +288,10 @@ pub fn tool_list_for(session: &Session) -> Value {
             }, "additionalProperties": false}
         }));
     }
-    if let (true, Some(library)) = (session.memory.is_some() && session.grafting_offered(), &session.branches) {
+    if let (true, Some(library)) = (
+        session.memory.is_some() && session.grafting_offered(),
+        &session.branches,
+    ) {
         let tools = list["tools"].as_array_mut().unwrap();
         tools.push(json!({
             "name": "graft",
@@ -291,7 +308,11 @@ pub fn tool_list_for(session: &Session) -> Value {
     }
     if session.memory.is_some() && session.extending_offered() {
         let tools = list["tools"].as_array_mut().unwrap();
-        let branches = if session.grafting_offered() { "a published branch (`graft`), which is reusable and can be grafted into more than one model" } else { "a published branch (`graft`; this server offers none)" };
+        let branches = if session.grafting_offered() {
+            "a published branch (`graft`), which is reusable and can be grafted into more than one model"
+        } else {
+            "a published branch (`graft`; this server offers none)"
+        };
         tools.push(json!({
             "name": "extend",
             "description": format!("Add ONE field, or one field group, to a model, in YOUR memory layer, when what you have learnt fits no field the model has. ORDER OF PREFERENCE: first a field the model already has (`overview` lists the fields; `browse` describes them); then {branches}; only then `extend`, for a single node. Give \"into\" (the model), \"name\" (the field's label, e.g. \"Nickname\"), \"class\" (the ontology class of the new node) and \"property\" (the ontology property that runs from the node it goes under to the new node): both may be short (\"E41\", \"E41 Appellation\", \"P1\") or a full IRI. \"type\": text, number, date, bool, link (with \"to\": the model or models it points at) or group (a field group: it holds no value, and later `extend` calls put fields under it with \"at\"); a vocabulary term field is not offered (it needs a vocabulary). \"many\": true where a record holds several. \"at\": the alias of the node to put it under, the model itself or a field group (`overview` \"map\" shows each model's groups with their classes); nest it where the ontology says it belongs, not flat on the model. Leave \"at\" out and the server finds the node the property and class are valid under: one is used and the answer says which; several are listed for you to choose from. \"because\": one sentence (at most {BECAUSE} characters) on why the model needs it. Everything is checked against the ontology and anything wrong is REFUSED with the reason, never adjusted: the refusal names the property's declared domain and range, the properties that would be valid there, and the nodes of the model under which this property and class would be valid. An alias the model already uses is refused. A value field added under a field group (and not \"many\") becomes one more field of that group's entries; under the model itself, or with \"many\", it is a field group of its own. An extension cannot be undone or changed. Then set the field with `remember`. \"dry_run\": true checks without writing.", BECAUSE = crate::memory::BECAUSE_CHARS),
@@ -321,7 +342,8 @@ pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value,
             return Err("unknown tool 'graft': this server was started without a memory directory and a branch library (--memory, --branches)".into());
         }
         let req: crate::branch::GraftRequest =
-            serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `graft`: {e}"))?;
+            serde_json::from_value(if args.is_null() { json!({}) } else { args })
+                .map_err(|e| format!("bad arguments for `graft`: {e}"))?;
         return crate::branch::graft(session, &req);
     }
     if name == "extend" {
@@ -329,7 +351,8 @@ pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value,
             return Err("unknown tool 'extend': this server was started without a memory directory and the ontology (--memory, --ontology)".into());
         }
         let req: crate::extend::ExtendRequest =
-            serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `extend`: {e}"))?;
+            serde_json::from_value(if args.is_null() { json!({}) } else { args })
+                .map_err(|e| format!("bad arguments for `extend`: {e}"))?;
         return crate::extend::extend(session, &req);
     }
     if name != "remember" {
@@ -339,7 +362,8 @@ pub fn call_mut(session: &mut Session, name: &str, args: Value) -> Result<Value,
         return Err("unknown tool 'remember': this server was started without a memory directory and is read-only".into());
     }
     let req: crate::memory::RememberRequest =
-        serde_json::from_value(if args.is_null() { json!({}) } else { args }).map_err(|e| format!("bad arguments for `remember`: {e}"))?;
+        serde_json::from_value(if args.is_null() { json!({}) } else { args })
+            .map_err(|e| format!("bad arguments for `remember`: {e}"))?;
     crate::memory::remember(session, &req)
 }
 
@@ -362,7 +386,9 @@ pub fn tool_list(ontology: bool) -> Value {
 {\"all\": [..]}, {\"any\": [..]}, {\"not\": FILTER}. \
 FIELD, MODEL and CONCEPT are each an exact id/alias string or a guess object {\"guess\": \"name\" | [\"name\", \"other name\"], \"under\": \"broader term\"}.";
     let where_doc = if ontology {
-        format!("{where_doc} A field guess may add \"class\" (required) and \"property\" (evidence).")
+        format!(
+            "{where_doc} A field guess may add \"class\" (required) and \"property\" (evidence)."
+        )
     } else {
         where_doc.to_string()
     };
@@ -449,11 +475,13 @@ pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String>
     match name {
         "overview" => overview(session),
         "query" => {
-            let req: QueryRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `query`: {e}"))?;
+            let req: QueryRequest = serde_json::from_value(args)
+                .map_err(|e| format!("bad arguments for `query`: {e}"))?;
             query(session, &req)
         }
         "browse" => {
-            let req: BrowseRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `browse`: {e}"))?;
+            let req: BrowseRequest = serde_json::from_value(args)
+                .map_err(|e| format!("bad arguments for `browse`: {e}"))?;
             browse(session, &req)
         }
         "get" => {
@@ -467,7 +495,8 @@ pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String>
                     other
                 }
             };
-            let req: GetRequest = serde_json::from_value(args).map_err(|e| format!("bad arguments for `get`: {e}"))?;
+            let req: GetRequest = serde_json::from_value(args)
+                .map_err(|e| format!("bad arguments for `get`: {e}"))?;
             get(session, &req)
         }
         "find" => {
@@ -476,8 +505,8 @@ pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String>
                 Value::String(name) => json!({"name": name}),
                 other => other,
             };
-            let req: crate::entity::FindRequest =
-                serde_json::from_value(args).map_err(|e| format!("bad arguments for `find`: {e}"))?;
+            let req: crate::entity::FindRequest = serde_json::from_value(args)
+                .map_err(|e| format!("bad arguments for `find`: {e}"))?;
             crate::entity::find(session, &req)
         }
         "scene" => {
@@ -485,11 +514,13 @@ pub fn call(session: &Session, name: &str, args: Value) -> Result<Value, String>
                 Value::String(about) => json!({"about": about}),
                 other => other,
             };
-            let req: crate::scene::SceneRequest =
-                serde_json::from_value(args).map_err(|e| format!("bad arguments for `scene`: {e}"))?;
+            let req: crate::scene::SceneRequest = serde_json::from_value(args)
+                .map_err(|e| format!("bad arguments for `scene`: {e}"))?;
             crate::scene::scene(session, &req)
         }
-        other => Err(format!("unknown tool '{other}'; the tools are overview, query, browse, get, find, scene")),
+        other => Err(format!(
+            "unknown tool '{other}'; the tools are overview, query, browse, get, find, scene"
+        )),
     }
 }
 
@@ -580,7 +611,11 @@ fn overview(s: &Session) -> Result<Value, String> {
                 // tier's cut is by absence: a field it excludes is not listed
                 // even where a fuller layer of the stack holds its links).
                 let owner = s.models.iter().enumerate().find(|(m, model)| {
-                    s.denied_model(*m).is_none() && model.fields.iter().any(|f| f.node_id == node && s.denied(f).is_none())
+                    s.denied_model(*m).is_none()
+                        && model
+                            .fields
+                            .iter()
+                            .any(|f| f.node_id == node && s.denied(f).is_none())
                 });
                 let Some((_, model)) = owner else { continue };
                 match links.iter_mut().find(|l| l.0 == node && l.2 == tgt) {
@@ -591,15 +626,27 @@ fn overview(s: &Session) -> Result<Value, String> {
         }
         None => {
             for r in &rows {
-                match links.iter_mut().find(|l| l.0 == r.src_node && l.2 == r.tgt_graph) {
+                match links
+                    .iter_mut()
+                    .find(|l| l.0 == r.src_node && l.2 == r.tgt_graph)
+                {
                     Some(l) => l.3 += r.edge_count,
-                    None => links.push((r.src_node.clone(), r.src_graph.clone(), r.tgt_graph.clone(), r.edge_count)),
+                    None => links.push((
+                        r.src_node.clone(),
+                        r.src_graph.clone(),
+                        r.tgt_graph.clone(),
+                        r.edge_count,
+                    )),
                 }
             }
         }
     }
     let stacked = s.reader.layer_count() > 1;
-    let name_of = |g: &str| s.model_index(g).map(|m| s.models[m].name.clone()).unwrap_or_else(|| g.to_string());
+    let name_of = |g: &str| {
+        s.model_index(g)
+            .map(|m| s.models[m].name.clone())
+            .unwrap_or_else(|| g.to_string())
+    };
     let relationships: Vec<Value> = links
         .iter()
         .map(|(node, src, tgt, n)| {
@@ -608,13 +655,21 @@ fn overview(s: &Session) -> Result<Value, String> {
                 .and_then(|m| s.models[m].fields.iter().find(|f| f.node_id == *node));
             let mut o = Map::new();
             o.insert("from".into(), json!(name_of(src)));
-            o.insert("field".into(), json!(field.map(|f| f.reference.clone()).unwrap_or_else(|| node.clone())));
+            o.insert(
+                "field".into(),
+                json!(field
+                    .map(|f| f.reference.clone())
+                    .unwrap_or_else(|| node.clone())),
+            );
             if let Some(p) = field.and_then(|f| f.properties.first()) {
                 o.insert("property".into(), json!(p));
             }
             o.insert(
                 "to".into(),
-                json!(tgt.as_deref().map(name_of).unwrap_or_else(|| "(records not in this layer)".into())),
+                json!(tgt
+                    .as_deref()
+                    .map(name_of)
+                    .unwrap_or_else(|| "(records not in this layer)".into())),
             );
             o.insert("links".into(), json!(n));
             Value::Object(o)
@@ -647,7 +702,9 @@ fn overview(s: &Session) -> Result<Value, String> {
         out["relationships_note"] = json!("link counts are added up over the layers (these layers cannot be counted together): a link held by more than one layer is counted in each");
     }
     if stacked {
-        out["counts"] = json!("of the layers composed: a record or link held by more than one layer is counted once");
+        out["counts"] = json!(
+            "of the layers composed: a record or link held by more than one layer is counted once"
+        );
     }
     out["map"] = crate::map::map(s);
     out["semantic"] = s.semantic.status_json();
@@ -659,7 +716,12 @@ fn overview(s: &Session) -> Result<Value, String> {
         out["languages"] = l;
     }
     if let Some(mem) = &s.memory {
-        let records: HashSet<&str> = mem.facts().iter().filter(|f| f.header.created).map(|f| f.resource_id.as_str()).collect();
+        let records: HashSet<&str> = mem
+            .facts()
+            .iter()
+            .filter(|f| f.header.created)
+            .map(|f| f.resource_id.as_str())
+            .collect();
         // Per field, what `remember` would refuse: listed once, here.
         let not_writable: Vec<String> = s
             .models
@@ -667,7 +729,11 @@ fn overview(s: &Session) -> Result<Value, String> {
             .enumerate()
             .filter(|(i, _)| s.denied_model(*i).is_none())
             .flat_map(|(_, model)| model.fields.iter().map(move |f| (model, f)))
-            .filter(|(_, f)| f.datatype != "semantic" && s.denied(f).is_none() && crate::memory::unwritable(&f.datatype).is_some())
+            .filter(|(_, f)| {
+                f.datatype != "semantic"
+                    && s.denied(f).is_none()
+                    && crate::memory::unwritable(&f.datatype).is_some()
+            })
             .map(|(model, f)| format!("{}.{} ({})", model.name, f.reference, f.datatype))
             .collect();
         let mut m = json!({
@@ -785,16 +851,18 @@ pub(crate) fn choices(s: &Session, log: &Log) -> Value {
         Value::Array(log.pending.iter().map(|p| p.to_json()).collect()),
     );
     if !log.resolved.is_empty() {
-        out.insert(
-            "resolved_so_far".into(),
-            Value::Array(log.resolved_json()),
-        );
+        out.insert("resolved_so_far".into(), Value::Array(log.resolved_json()));
     }
     out.insert(
         "next".into(),
         json!("nothing was run. For each slot pick a candidate and call again with its id in place of the guess (or refine the guess)."),
     );
-    if log.pending.iter().any(|p| p.status == crate::slots::SlotStatus::Unmatched) && s.base_form_hint().is_some() {
+    if log
+        .pending
+        .iter()
+        .any(|p| p.status == crate::slots::SlotStatus::Unmatched)
+        && s.base_form_hint().is_some()
+    {
         out.insert("base_form".into(), json!(crate::lang::UNMATCHED_NOTE));
     }
     log_json(log, &mut out);
@@ -898,15 +966,17 @@ fn explain_empty(s: &Session, plan: &Plan) -> Result<Value, String> {
     if total == 0 {
         out["note"] = json!("this model has no records in these layers");
     } else if rows_all_positive(&out) {
-        out["note"] = json!("each condition matches some records, but no record matches all of them together");
+        out["note"] = json!(
+            "each condition matches some records, but no record matches all of them together"
+        );
     }
     Ok(out)
 }
 
 fn rows_all_positive(v: &Value) -> bool {
-    v["conditions"]
-        .as_array()
-        .is_some_and(|rows| rows.len() > 1 && rows.iter().all(|r| r["count"].as_u64().unwrap_or(0) > 0))
+    v["conditions"].as_array().is_some_and(|rows| {
+        rows.len() > 1 && rows.iter().all(|r| r["count"].as_u64().unwrap_or(0) > 0)
+    })
 }
 
 fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, String> {
@@ -919,7 +989,9 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
         .iter()
         .cloned()
         .map(|mut spec| {
-            if let FacetSpec::Concept { limit: Some(n), .. } | FacetSpec::Link { limit: Some(n), .. } = &mut spec {
+            if let FacetSpec::Concept { limit: Some(n), .. }
+            | FacetSpec::Link { limit: Some(n), .. } = &mut spec
+            {
                 *n = n.saturating_add(1);
             }
             spec
@@ -927,14 +999,28 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
         .collect();
     let mut res = s
         .reader
-        .facet_counts_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion, &wider)
+        .facet_counts_linked_expanding(
+            &plan.query,
+            graph,
+            &linked,
+            &s.registry,
+            &s.expansion,
+            &wider,
+        )
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for ((spec, result), asked) in plan.facets.iter().zip(res.facets.iter_mut()).zip(&req.facets) {
+    for ((spec, result), asked) in plan
+        .facets
+        .iter()
+        .zip(res.facets.iter_mut())
+        .zip(&req.facets)
+    {
         let mut o = Map::new();
         // Cut back to what was asked; `tie` = the count on both sides of the cut.
         let mut tie: Option<u64> = None;
-        if let FacetSpec::Concept { limit: Some(n), .. } | FacetSpec::Link { limit: Some(n), .. } = spec {
+        if let FacetSpec::Concept { limit: Some(n), .. } | FacetSpec::Link { limit: Some(n), .. } =
+            spec
+        {
             let n = *n as usize;
             if result.buckets.len() > n {
                 if n > 0 && result.buckets[n].count == result.buckets[n - 1].count {
@@ -945,12 +1031,15 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
         }
         let result = &*result;
         let field = match spec {
-            FacetSpec::Concept { field, .. } | FacetSpec::Ordered { field, .. } | FacetSpec::Link { field, .. } => {
-                Some(field.to_string())
-            }
+            FacetSpec::Concept { field, .. }
+            | FacetSpec::Ordered { field, .. }
+            | FacetSpec::Link { field, .. } => Some(field.to_string()),
             FacetSpec::Model => None,
         };
-        o.insert("facet".into(), json!(field.unwrap_or_else(|| "model".into())));
+        o.insert(
+            "facet".into(),
+            json!(field.unwrap_or_else(|| "model".into())),
+        );
         if let FacetSpec::Concept { rollup, .. } = spec {
             o.insert(
                 "counts".into(),
@@ -1021,29 +1110,55 @@ fn facets_json(s: &Session, plan: &Plan, req: &QueryRequest) -> Result<Value, St
                 Value::Object(e)
             })
             .collect();
-        let more = result.bucket_count.saturating_sub(result.buckets.len() as u64);
+        let more = result
+            .bucket_count
+            .saturating_sub(result.buckets.len() as u64);
         o.insert("buckets".into(), Value::Array(buckets));
         if more > 0 {
             o.insert("more".into(), json!(more));
             if matches!(spec, FacetSpec::Concept { .. } | FacetSpec::Link { .. }) {
-                o.insert("order".into(), json!("count, largest first; equal counts by id"));
+                o.insert(
+                    "order".into(),
+                    json!("count, largest first; equal counts by id"),
+                );
             }
         }
         if let Some(count) = tie {
             // The cut falls INSIDE a run of equal counts: which of the tied
             // values are listed is an accident of their ids, not a ranking.
             let all = match spec {
-                FacetSpec::Concept { field, rollup, under, .. } => {
-                    FacetSpec::Concept { field: field.clone(), limit: None, rollup: *rollup, under: under.clone() }
-                }
-                FacetSpec::Link { field, .. } => FacetSpec::Link { field: field.clone(), limit: None },
+                FacetSpec::Concept {
+                    field,
+                    rollup,
+                    under,
+                    ..
+                } => FacetSpec::Concept {
+                    field: field.clone(),
+                    limit: None,
+                    rollup: *rollup,
+                    under: under.clone(),
+                },
+                FacetSpec::Link { field, .. } => FacetSpec::Link {
+                    field: field.clone(),
+                    limit: None,
+                },
                 other => other.clone(),
             };
             let full = s
                 .reader
-                .facet_counts_linked_expanding(&plan.query, graph, &linked, &s.registry, &s.expansion, &[all])
+                .facet_counts_linked_expanding(
+                    &plan.query,
+                    graph,
+                    &linked,
+                    &s.registry,
+                    &s.expansion,
+                    &[all],
+                )
                 .map_err(|e| e.to_string())?;
-            let tied = full.facets.first().map_or(0, |f| f.buckets.iter().filter(|b| b.count == count).count());
+            let tied = full
+                .facets
+                .first()
+                .map_or(0, |f| f.buckets.iter().filter(|b| b.count == count).count());
             let shown = result.buckets.iter().filter(|b| b.count == count).count();
             let higher = result.buckets.len() - shown;
             o.insert(
@@ -1091,7 +1206,15 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
     if !req.count_only && limit > 0 && count > 0 {
         let ids = s
             .reader
-            .resolve_page(&plan.query, graph, &linked, &s.registry, &s.expansion, limit, offset)
+            .resolve_page(
+                &plan.query,
+                graph,
+                &linked,
+                &s.registry,
+                &s.expansion,
+                limit,
+                offset,
+            )
             .map_err(|e| e.to_string())?;
         let entries = s.reader.resource_entries(&ids).map_err(|e| e.to_string())?;
         let several = plan.models.len() > 1;
@@ -1109,14 +1232,19 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
             if !marked {
                 continue;
             }
-            for (id, (approximate, uncertain)) in
-                s.reader.date_qualifiers(&field.node_id, &ids).map_err(|e| e.to_string())?
+            for (id, (approximate, uncertain)) in s
+                .reader
+                .date_qualifiers(&field.node_id, &ids)
+                .map_err(|e| e.to_string())?
             {
                 let marks: Vec<&str> = [(approximate, "approximate"), (uncertain, "uncertain")]
                     .into_iter()
                     .filter_map(|(on, name)| on.then_some(name))
                     .collect();
-                qualified.entry(id).or_default().insert(field.reference.clone(), json!(marks));
+                qualified
+                    .entry(id)
+                    .or_default()
+                    .insert(field.reference.clone(), json!(marks));
             }
         }
         let results: Vec<Value> = ids
@@ -1130,7 +1258,10 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
                     }
                     if several {
                         let model = s.model_index(graph_id).map(|m| s.models[m].name.clone());
-                        o.insert("model".into(), json!(model.unwrap_or_else(|| graph_id.clone())));
+                        o.insert(
+                            "model".into(),
+                            json!(model.unwrap_or_else(|| graph_id.clone())),
+                        );
                     }
                 }
                 if let Some(q) = qualified.remove(id) {
@@ -1159,7 +1290,11 @@ fn query(s: &Session, req: &QueryRequest) -> Result<Value, String> {
     if let ModelRef::Class(_) = &plan.query.model {
         out.insert(
             "models".into(),
-            json!(plan.models.iter().map(|m| s.models[*m].name.clone()).collect::<Vec<_>>()),
+            json!(plan
+                .models
+                .iter()
+                .map(|m| s.models[*m].name.clone())
+                .collect::<Vec<_>>()),
         );
     }
     log_json(&log, &mut out);
@@ -1238,7 +1373,9 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
         }
         let vocab = s.vocab()?;
         let at = match slot {
-            Slot::Exact(id) if vocab.index.position(id).is_some() => vocab.index.position(id).unwrap(),
+            Slot::Exact(id) if vocab.index.position(id).is_some() => {
+                vocab.index.position(id).unwrap()
+            }
             other => {
                 let names = match other {
                     Slot::Exact(id) => vec![id.clone()],
@@ -1279,7 +1416,12 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
                 outcome.candidates[0].item
             }
         };
-        let mut kids: Vec<usize> = vocab.index.children(at).iter().map(|c| *c as usize).collect();
+        let mut kids: Vec<usize> = vocab
+            .index
+            .children(at)
+            .iter()
+            .map(|c| *c as usize)
+            .collect();
         kids.sort_by(|a, b| vocab.index.label(*a).cmp(vocab.index.label(*b)));
         let (kept, more) = page(kids, req);
         let mut out = json!({
@@ -1299,14 +1441,24 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
         return Ok(out);
     };
 
-    let picked = crate::fields::resolve_model(&s.models, model_slot, "model", &s.params, &s.expansion, &mut resolver.log)
-        .and_then(|p| s.refuse_excluded(p))?;
+    let picked = crate::fields::resolve_model(
+        &s.models,
+        model_slot,
+        "model",
+        &s.params,
+        &s.expansion,
+        &mut resolver.log,
+    )
+    .and_then(|p| s.refuse_excluded(p))?;
     let Pick::Done(model) = picked else {
         return Ok(choices(s, &resolver.log));
     };
     let Some(field_slot) = &req.field else {
         if req.concept.is_some() {
-            return Err("browse: \"concept\" with \"model\" needs \"field\" (whose vocabulary is meant)".into());
+            return Err(
+                "browse: \"concept\" with \"model\" needs \"field\" (whose vocabulary is meant)"
+                    .into(),
+            );
         }
         // The fields of the model(s).
         let mut rows: Vec<(usize, usize)> = Vec::new();
@@ -1370,13 +1522,20 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
                         let name = r
                             .tgt_graph
                             .as_deref()
-                            .map(|g| s.model_index(g).map(|i| s.models[i].name.clone()).unwrap_or_else(|| g.to_string()))
+                            .map(|g| {
+                                s.model_index(g)
+                                    .map(|i| s.models[i].name.clone())
+                                    .unwrap_or_else(|| g.to_string())
+                            })
                             .unwrap_or_else(|| "(records not in this layer)".into());
                         to.push(json!({"model": name, "links": n}));
                     }
                     for d in &field.target_models {
                         if !seen.contains(&Some(d.clone())) {
-                            let name = s.model_index(d).map(|i| s.models[i].name.clone()).unwrap_or_else(|| d.clone());
+                            let name = s
+                                .model_index(d)
+                                .map(|i| s.models[i].name.clone())
+                                .unwrap_or_else(|| d.clone());
                             to.push(json!({"model": name, "links": 0}));
                         }
                     }
@@ -1406,7 +1565,10 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
                 _ => {}
             }
             // Only what `remember` would refuse is marked: the rest is writable.
-            if let (true, Some(why)) = (s.memory.is_some(), crate::memory::unwritable(&field.datatype)) {
+            if let (true, Some(why)) = (
+                s.memory.is_some(),
+                crate::memory::unwritable(&field.datatype),
+            ) {
                 o.insert("writable".into(), json!(false));
                 o.insert("not_writable_because".into(), json!(why));
             }
@@ -1431,7 +1593,8 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
     };
 
     // A field's vocabulary: its top terms, or the terms beneath one.
-    let Pick::Done(field) = resolver.field(&model.models, field_slot, Want::Concept, "field")? else {
+    let Pick::Done(field) = resolver.field(&model.models, field_slot, Want::Concept, "field")?
+    else {
         return Ok(choices(s, &resolver.log));
     };
     let scope = s.scope(&field.fields)?;
@@ -1441,18 +1604,31 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
                 return Ok(choices(s, &resolver.log));
             };
             let Some(i) = scope.index.position(&id) else {
-                return Err(format!("browse: concept '{id}' is not in this field's vocabulary"));
+                return Err(format!(
+                    "browse: concept '{id}' is not in this field's vocabulary"
+                ));
             };
             (
                 Some(i),
-                scope.index.children(i).iter().map(|c| *c as usize).filter(|c| scope.in_scope(*c)).collect(),
+                scope
+                    .index
+                    .children(i)
+                    .iter()
+                    .map(|c| *c as usize)
+                    .filter(|c| scope.in_scope(*c))
+                    .collect(),
             )
         }
         None => (
             None,
             (0..scope.index.len())
                 .filter(|&i| {
-                    scope.in_scope(i) && !scope.index.parents(i).iter().any(|p| scope.in_scope(*p as usize))
+                    scope.in_scope(i)
+                        && !scope
+                            .index
+                            .parents(i)
+                            .iter()
+                            .any(|p| scope.in_scope(*p as usize))
                 })
                 .collect(),
         ),
@@ -1466,7 +1642,15 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
     let mut out = Map::new();
     out.insert(
         "field".into(),
-        json!(field.fields.iter().map(|(m, f)| format!("{}.{}", s.models[*m].name, s.models[*m].fields[*f].reference)).collect::<Vec<_>>().join(", ")),
+        json!(field
+            .fields
+            .iter()
+            .map(|(m, f)| format!(
+                "{}.{}",
+                s.models[*m].name, s.models[*m].fields[*f].reference
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")),
     );
     if let Some(i) = at {
         out.insert(
@@ -1492,7 +1676,11 @@ fn browse(s: &Session, req: &BrowseRequest) -> Result<Value, String> {
     }
     v.insert(
         "counts".into(),
-        json!(if scope.rollup { "records carrying the term or a narrower one" } else { "records carrying exactly this term (no hierarchy in these layers)" }),
+        json!(if scope.rollup {
+            "records carrying the term or a narrower one"
+        } else {
+            "records carrying exactly this term (no hierarchy in these layers)"
+        }),
     );
     out.insert("vocabulary".into(), Value::Object(v));
     log_json(&resolver.log, &mut out);
@@ -1531,7 +1719,10 @@ fn keep_fields(v: &mut Value, wanted: &HashSet<&str>) -> bool {
 
 /// What a record's link fields point at: alias → the linked ids, and id → name
 /// for every one the tiles' title cache names.
-pub(crate) fn links_of(model: &crate::session::Model, tiles: &[alizarin_core::StaticTile]) -> (HashMap<String, Vec<String>>, HashMap<String, String>) {
+pub(crate) fn links_of(
+    model: &crate::session::Model,
+    tiles: &[alizarin_core::StaticTile],
+) -> (HashMap<String, Vec<String>>, HashMap<String, String>) {
     fn ids_in(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(o) => {
@@ -1555,16 +1746,19 @@ pub(crate) fn links_of(model: &crate::session::Model, tiles: &[alizarin_core::St
                 ids_in(v, ids);
             }
             // The emitter's title cache for this node: one entry, or a list under "_".
-            let Some(entry) = t.data.get("__cache").and_then(|c| c.get(&field.node_id)) else { continue };
+            let Some(entry) = t.data.get("__cache").and_then(|c| c.get(&field.node_id)) else {
+                continue;
+            };
             let items: Vec<&Value> = match entry.get("_").and_then(Value::as_array) {
                 Some(list) => list.iter().collect(),
                 None => vec![entry],
             };
             for e in items {
-                let title = e
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .or_else(|| e.get("descriptors").and_then(|d| d.get("name")).and_then(Value::as_str));
+                let title = e.get("title").and_then(Value::as_str).or_else(|| {
+                    e.get("descriptors")
+                        .and_then(|d| d.get("name"))
+                        .and_then(Value::as_str)
+                });
                 if let (Some(id), Some(title)) = (e.get("id").and_then(Value::as_str), title) {
                     if !title.is_empty() {
                         names.insert(id.to_string(), title.to_string());
@@ -1580,7 +1774,11 @@ pub(crate) fn links_of(model: &crate::session::Model, tiles: &[alizarin_core::St
 /// leaves either the bare id (no title cache) or the title alone (the id
 /// lost); `ids` are what the field links to in this record and `names` what
 /// they are called. A value that cannot be tied to one id is left as it is.
-fn name_links(v: &mut Value, links: &HashMap<String, Vec<String>>, names: &HashMap<String, String>) {
+fn name_links(
+    v: &mut Value,
+    links: &HashMap<String, Vec<String>>,
+    names: &HashMap<String, String>,
+) {
     fn leaf(v: &mut Value, ids: &[String], names: &HashMap<String, String>) {
         match v {
             Value::Array(a) => a.iter_mut().for_each(|x| leaf(x, ids, names)),
@@ -1588,7 +1786,9 @@ fn name_links(v: &mut Value, links: &HashMap<String, Vec<String>>, names: &HashM
                 let id = if ids.iter().any(|i| i == text) {
                     Some(text.clone())
                 } else {
-                    let mut same = ids.iter().filter(|i| names.get(*i).is_some_and(|n| n == text));
+                    let mut same = ids
+                        .iter()
+                        .filter(|i| names.get(*i).is_some_and(|n| n == text));
                     match (same.next(), same.next()) {
                         (Some(one), None) => Some(one.clone()),
                         _ => None,
@@ -1620,19 +1820,34 @@ fn name_links(v: &mut Value, links: &HashMap<String, Vec<String>>, names: &HashM
 
 fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     let given = req.id.trim();
-    let mut entries = s.reader.resource_entries(&[given.to_string()]).map_err(|e| e.to_string())?;
+    let mut entries = s
+        .reader
+        .resource_entries(&[given.to_string()])
+        .map_err(|e| e.to_string())?;
     let mut id = given.to_string();
     if entries.is_empty() {
         // A URL (or path) ending in the id.
-        if let Some(tail) = given.trim_end_matches('/').rsplit('/').next().filter(|t| !t.is_empty() && *t != given) {
-            entries = s.reader.resource_entries(&[tail.to_string()]).map_err(|e| e.to_string())?;
+        if let Some(tail) = given
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|t| !t.is_empty() && *t != given)
+        {
+            entries = s
+                .reader
+                .resource_entries(&[tail.to_string()])
+                .map_err(|e| e.to_string())?;
             id = tail.to_string();
         }
     }
     let Some((graph_id, _, name, description)) = entries.get(&id) else {
         return Err(format!("no record with id '{given}' in these layers"));
     };
-    let req = &GetRequest { id, fields: req.fields.clone(), history: req.history };
+    let req = &GetRequest {
+        id,
+        fields: req.fields.clone(),
+        history: req.history,
+    };
     let Some(m) = s.model_index(graph_id) else {
         return Err(format!(
             "record '{}' belongs to model {graph_id}, whose graph the server was not given",
@@ -1641,7 +1856,10 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     };
     let model = &s.models[m];
     let mut resolver = Resolver::new(s);
-    let mut tiles = s.reader.resource_tiles(&req.id).map_err(|e| e.to_string())?;
+    let mut tiles = s
+        .reader
+        .resource_tiles(&req.id)
+        .map_err(|e| e.to_string())?;
     // The record's tiles as the stack composes them: what a remembered fact
     // must be among to be one the answer shows.
     let visible: HashSet<String> = tiles.iter().filter_map(|t| t.tileid.clone()).collect();
@@ -1651,7 +1869,9 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
         // Only the named fields' nodegroups are hydrated.
         let mut groups: Vec<String> = Vec::new();
         for (i, slot) in req.fields.iter().enumerate() {
-            let Pick::Done(pick) = resolver.field(&[m], slot, Want::Any, &format!("fields[{i}]"))? else {
+            let Pick::Done(pick) =
+                resolver.field(&[m], slot, Want::Any, &format!("fields[{i}]"))?
+            else {
                 continue;
             };
             for (fm, f) in &pick.fields {
@@ -1662,7 +1882,12 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
                 let parts: Vec<&str> = field.path.split('.').collect();
                 for k in 1..=parts.len() {
                     let prefix = parts[..k].join(".");
-                    if let Some(ng) = model.fields.iter().find(|x| x.path == prefix).and_then(|x| x.nodegroup.clone()) {
+                    if let Some(ng) = model
+                        .fields
+                        .iter()
+                        .find(|x| x.path == prefix)
+                        .and_then(|x| x.nodegroup.clone())
+                    {
                         if !groups.contains(&ng) {
                             groups.push(ng);
                         }
@@ -1678,8 +1903,14 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     let langs: Vec<&str> = s.languages.iter().map(String::as_str).collect();
     // Read from the tiles before the tree builder takes them.
     let (links, mut link_names) = links_of(model, &tiles);
-    let mut tree = ros_madair_duck::hydrate_tiles_with_labels(tiles, &req.id, &model.graph, s.labels()?, &langs)
-        .map_err(|e| format!("hydrate: {e}"))?;
+    let mut tree = ros_madair_duck::hydrate_tiles_with_labels(
+        tiles,
+        &req.id,
+        &model.graph,
+        s.labels()?,
+        &langs,
+    )
+    .map_err(|e| format!("hydrate: {e}"))?;
     // Already said above as `id` and `model`; and no nulls in an answer.
     if let Some(o) = tree.as_object_mut() {
         o.remove("graph_id");
@@ -1715,8 +1946,16 @@ fn get(s: &Session, req: &GetRequest) -> Result<Value, String> {
     }
     let size = tree.to_string().chars().count();
     if size > MAX_RECORD_CHARS {
-        let keys: Vec<String> = tree.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-        out.insert("too_large".into(), json!(format!("the record is {size} characters; name the fields you need in \"fields\"")));
+        let keys: Vec<String> = tree
+            .as_object()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        out.insert(
+            "too_large".into(),
+            json!(format!(
+                "the record is {size} characters; name the fields you need in \"fields\""
+            )),
+        );
         out.insert("fields_present".into(), json!(keys));
     } else {
         out.insert("record".into(), tree);

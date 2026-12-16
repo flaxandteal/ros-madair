@@ -58,12 +58,10 @@ use std::path::PathBuf;
 
 use alizarin_core::graph::{compose_resource_across_layers, StaticGraph, StaticResource};
 use ros_madair_duck::{export_offline_layers, DuckReader, LayerSpec};
-use ros_madair_format::{ComposeMode, LayerCompose};
 use ros_madair_emit::{ClusterConfig, TextIndexConfig};
+use ros_madair_format::{ComposeMode, LayerCompose};
 use ros_madair_handlers::default_registry;
-use ros_madair_query::{
-    ConceptOp, Expr, FacetKey, FacetSpec, Measure, Query, TextMode,
-};
+use ros_madair_query::{ConceptOp, Expr, FacetKey, FacetSpec, Measure, Query, TextMode};
 use serde_json::{json, Value};
 
 use crate::skos_fixture;
@@ -160,25 +158,34 @@ fn graph_doc() -> Value {
     let coll = || json!({"rdmCollection": COLLECTION});
     let root = json!({"nodeid": ROOT, "name": "Place", "alias": "place", "datatype": "semantic",
                       "graph_id": GRAPH, "istopnode": true});
-    let ng = |id: &str, card: &str| {
-        json!({"nodegroupid": id, "cardinality": card, "parentnodegroup_id": null})
-    };
-    let nested = |id: &str, card: &str, parent: &str| {
-        json!({"nodegroupid": id, "cardinality": card, "parentnodegroup_id": parent})
-    };
+    let ng = |id: &str, card: &str| json!({"nodegroupid": id, "cardinality": card, "parentnodegroup_id": null});
+    let nested = |id: &str, card: &str, parent: &str| json!({"nodegroupid": id, "cardinality": card, "parentnodegroup_id": parent});
     let mut edges = Vec::new();
     for (from, to) in [
-        (ROOT, NG_STATE), (NG_STATE, N_STATUS), (NG_STATE, N_NOTE),
-        (ROOT, NG_MULTI), (NG_MULTI, N_MARK), (NG_MULTI, N_LABEL), (NG_MULTI, N_ALLY),
+        (ROOT, NG_STATE),
+        (NG_STATE, N_STATUS),
+        (NG_STATE, N_NOTE),
+        (ROOT, NG_MULTI),
+        (NG_MULTI, N_MARK),
+        (NG_MULTI, N_LABEL),
+        (NG_MULTI, N_ALLY),
         (NG_MULTI, N_WHEN),
-        (ROOT, NG_LISTS), (NG_LISTS, N_TAGS), (NG_LISTS, N_ALLIES),
-        (ROOT, NG_EXTRA), (NG_EXTRA, N_EXTRA),
-        (NG_MULTI, NG_CHILD), (NG_CHILD, N_DETAIL),
-        (NG_STATE, NG_SUB), (NG_SUB, N_SUB),
-        (ROOT, NG_SITE), (NG_SITE, N_SITE),
+        (ROOT, NG_LISTS),
+        (NG_LISTS, N_TAGS),
+        (NG_LISTS, N_ALLIES),
+        (ROOT, NG_EXTRA),
+        (NG_EXTRA, N_EXTRA),
+        (NG_MULTI, NG_CHILD),
+        (NG_CHILD, N_DETAIL),
+        (NG_STATE, NG_SUB),
+        (NG_SUB, N_SUB),
+        (ROOT, NG_SITE),
+        (NG_SITE, N_SITE),
     ] {
-        edges.push(json!({"edgeid": format!("e{}", edges.len()), "domainnode_id": from,
-                          "rangenode_id": to, "graph_id": GRAPH}));
+        edges.push(
+            json!({"edgeid": format!("e{}", edges.len()), "domainnode_id": from,
+                          "rangenode_id": to, "graph_id": GRAPH}),
+        );
     }
     json!({"graph": [{
         "graphid": GRAPH, "name": "Place", "root": root.clone(),
@@ -236,7 +243,11 @@ fn resource(n: usize, name: &str, tiles: Vec<TileSpec>) -> Value {
     let tiles: Vec<Value> = tiles
         .into_iter()
         .map(|(tileid, ng, mut data)| {
-            let parent = data.as_object_mut().unwrap().remove("__parent").unwrap_or(Value::Null);
+            let parent = data
+                .as_object_mut()
+                .unwrap()
+                .remove("__parent")
+                .unwrap_or(Value::Null);
             json!({"tileid": tileid, "nodegroup_id": ng, "parenttile_id": parent,
                    "resourceinstance_id": id, "sortorder": 0, "provisionaledits": null,
                    "data": data})
@@ -265,7 +276,11 @@ fn multi(layer: usize, n: usize, slot: usize, mark: &str, label: &str, ally: &st
     )
 }
 fn lists(layer: usize, n: usize, slot: usize, tag: &str, ally: &str) -> TileSpec {
-    (tile_id(layer, n, slot), NG_LISTS, json!({N_TAGS: [tag], N_ALLIES: link(ally)}))
+    (
+        tile_id(layer, n, slot),
+        NG_LISTS,
+        json!({N_TAGS: [tag], N_ALLIES: link(ally)}),
+    )
 }
 
 /// The base layer's resources, by number.
@@ -273,10 +288,16 @@ fn base() -> BTreeMap<usize, Value> {
     let name = |n: usize| format!("Place {n}");
     let mut out = BTreeMap::new();
     for n in [1, 2, 7, 8] {
-        out.insert(n, resource(n, &name(n), vec![state(0, n, 0, ALPHA, Some("basenote"))]));
+        out.insert(
+            n,
+            resource(n, &name(n), vec![state(0, n, 0, ALPHA, Some("basenote"))]),
+        );
     }
     for n in [3, 4] {
-        out.insert(n, resource(n, &name(n), vec![multi(0, n, 0, ALPHA, "baselabel", &f1())]));
+        out.insert(
+            n,
+            resource(n, &name(n), vec![multi(0, n, 0, ALPHA, "baselabel", &f1())]),
+        );
     }
     for n in [5, 6] {
         out.insert(n, resource(n, &name(n), vec![lists(0, n, 0, ALPHA, &f1())]));
@@ -284,28 +305,49 @@ fn base() -> BTreeMap<usize, Value> {
     // 9: two `multi` tiles, each with its own (cardinality-1) `child` tile.
     out.insert(
         9,
-        resource(9, &name(9), vec![
-            multi(0, 9, 0, ALPHA, "baselabel", &f1()),
-            multi(0, 9, 1, ALPHA, "baselabel", &f1()),
-            under(&tile_id(0, 9, 0), (tile_id(0, 9, 2), NG_CHILD, json!({N_DETAIL: ALPHA}))),
-            under(&tile_id(0, 9, 1), (tile_id(0, 9, 3), NG_CHILD, json!({N_DETAIL: GAMMA}))),
-        ]),
+        resource(
+            9,
+            &name(9),
+            vec![
+                multi(0, 9, 0, ALPHA, "baselabel", &f1()),
+                multi(0, 9, 1, ALPHA, "baselabel", &f1()),
+                under(
+                    &tile_id(0, 9, 0),
+                    (tile_id(0, 9, 2), NG_CHILD, json!({N_DETAIL: ALPHA})),
+                ),
+                under(
+                    &tile_id(0, 9, 1),
+                    (tile_id(0, 9, 3), NG_CHILD, json!({N_DETAIL: GAMMA})),
+                ),
+            ],
+        ),
     );
     // 10: a `state` tile with a (cardinality-n) `sub` tile under it.
     out.insert(
         10,
-        resource(10, &name(10), vec![
-            state(0, 10, 0, ALPHA, Some("basenote")),
-            under(&tile_id(0, 10, 0), (tile_id(0, 10, 1), NG_SUB, json!({N_SUB: GAMMA}))),
-        ]),
+        resource(
+            10,
+            &name(10),
+            vec![
+                state(0, 10, 0, ALPHA, Some("basenote")),
+                under(
+                    &tile_id(0, 10, 0),
+                    (tile_id(0, 10, 1), NG_SUB, json!({N_SUB: GAMMA})),
+                ),
+            ],
+        ),
     );
     // 11: two `multi` tiles; the overlay restates the first under its tile id.
     out.insert(
         11,
-        resource(11, &name(11), vec![
-            multi(0, 11, 0, ALPHA, "baselabel", &f1()),
-            multi(0, 11, 1, GAMMA, "keptlabel", &f1()),
-        ]),
+        resource(
+            11,
+            &name(11),
+            vec![
+                multi(0, 11, 0, ALPHA, "baselabel", &f1()),
+                multi(0, 11, 1, GAMMA, "keptlabel", &f1()),
+            ],
+        ),
     );
     // Every case resource has a point (the base's alone), inside `BBOX`.
     for n in CASES {
@@ -315,7 +357,10 @@ fn base() -> BTreeMap<usize, Value> {
         let site = json!({"tileid": tile_id(0, n, 9), "nodegroup_id": NG_SITE,
             "parenttile_id": null, "resourceinstance_id": place(n), "sortorder": 0,
             "provisionaledits": null, "data": {N_SITE: fc}});
-        out.get_mut(&n).unwrap()["tiles"].as_array_mut().unwrap().push(site);
+        out.get_mut(&n).unwrap()["tiles"]
+            .as_array_mut()
+            .unwrap()
+            .push(site);
     }
     for n in [101, 102] {
         out.insert(n, resource(n, &name(n), vec![]));
@@ -333,8 +378,14 @@ fn overlay() -> BTreeMap<usize, Value> {
     let mut out = BTreeMap::new();
     out.insert(1, resource(1, &name(1), vec![state(0, 1, 0, BETA, None)]));
     out.insert(2, resource(2, &name(2), vec![state(1, 2, 0, BETA, None)]));
-    out.insert(3, resource(3, &name(3), vec![multi(1, 3, 0, BETA, "toplabel", &f2())]));
-    out.insert(4, resource(4, &name(4), vec![multi(0, 4, 0, BETA, "toplabel", &f2())]));
+    out.insert(
+        3,
+        resource(3, &name(3), vec![multi(1, 3, 0, BETA, "toplabel", &f2())]),
+    );
+    out.insert(
+        4,
+        resource(4, &name(4), vec![multi(0, 4, 0, BETA, "toplabel", &f2())]),
+    );
     out.insert(5, resource(5, &name(5), vec![lists(0, 5, 0, BETA, &f2())]));
     out.insert(6, resource(6, &name(6), vec![lists(1, 6, 0, BETA, &f2())]));
     let extra = |n: usize| (tile_id(1, n, 1), NG_EXTRA, json!({N_EXTRA: GAMMA}));
@@ -343,15 +394,29 @@ fn overlay() -> BTreeMap<usize, Value> {
     // 9: restates the `child` under the FIRST `multi` tile only, under its own id.
     out.insert(
         9,
-        resource(9, &name(9), vec![under(
-            &tile_id(0, 9, 0),
-            (tile_id(1, 9, 2), NG_CHILD, json!({N_DETAIL: BETA})),
-        )]),
+        resource(
+            9,
+            &name(9),
+            vec![under(
+                &tile_id(0, 9, 0),
+                (tile_id(1, 9, 2), NG_CHILD, json!({N_DETAIL: BETA})),
+            )],
+        ),
     );
     // 10: overrides `state` under its own tile id; says nothing of `sub`.
-    out.insert(10, resource(10, &name(10), vec![state(1, 10, 0, BETA, None)]));
+    out.insert(
+        10,
+        resource(10, &name(10), vec![state(1, 10, 0, BETA, None)]),
+    );
     // 11: restates the first `multi` tile under the base's tile id.
-    out.insert(11, resource(11, &name(11), vec![multi(0, 11, 0, BETA, "toplabel", &f2())]));
+    out.insert(
+        11,
+        resource(
+            11,
+            &name(11),
+            vec![multi(0, 11, 0, BETA, "toplabel", &f2())],
+        ),
+    );
     out
 }
 
@@ -363,8 +428,11 @@ fn emit(tag: &str, resources: &BTreeMap<usize, Value>) -> PathBuf {
 fn emit_as(tag: &str, resources: &BTreeMap<usize, Value>, mode: ComposeMode) -> PathBuf {
     let input = scratch(&format!("{tag}-in"));
     std::fs::create_dir_all(input.join("graphs")).unwrap();
-    std::fs::write(input.join("graphs").join("place.json"), serde_json::to_vec(&graph_doc()).unwrap())
-        .unwrap();
+    std::fs::write(
+        input.join("graphs").join("place.json"),
+        serde_json::to_vec(&graph_doc()).unwrap(),
+    )
+    .unwrap();
     let cdir = input.join("reference_data").join("collections");
     std::fs::create_dir_all(&cdir).unwrap();
     let concepts: Vec<Value> = [(ALPHA, "Alpha"), (BETA, "Beta"), (GAMMA, "Gamma")]
@@ -392,7 +460,10 @@ fn emit_as(tag: &str, resources: &BTreeMap<usize, Value>, mode: ComposeMode) -> 
     by_graph.insert(
         GRAPH.to_string(),
         ClusterConfig {
-            text: Some(TextIndexConfig { all_string_nodes: true, ..Default::default() }),
+            text: Some(TextIndexConfig {
+                all_string_nodes: true,
+                ..Default::default()
+            }),
             ..Default::default()
         },
     );
@@ -419,8 +490,11 @@ type Tiles = BTreeSet<(String, String, String, Option<String>)>;
 fn tile_set<'a>(tiles: impl Iterator<Item = &'a alizarin_core::graph::StaticTile>) -> Tiles {
     tiles
         .map(|t| {
-            let data: BTreeMap<&String, &Value> =
-                t.data.iter().filter(|(k, _)| !k.starts_with("__")).collect();
+            let data: BTreeMap<&String, &Value> = t
+                .data
+                .iter()
+                .filter(|(k, _)| !k.starts_with("__"))
+                .collect();
             (
                 t.nodegroup_id.clone(),
                 t.tileid.clone().unwrap_or_default(),
@@ -462,20 +536,30 @@ fn held(tiles: &Tiles) -> Held {
                 }
                 Some(Value::Array(cs)) => {
                     for c in cs {
-                        out.concepts.insert((alias.to_string(), c.as_str().unwrap().to_string()));
+                        out.concepts
+                            .insert((alias.to_string(), c.as_str().unwrap().to_string()));
                     }
                 }
                 _ => {}
             }
         }
         for (alias, node) in LINK_FIELDS {
-            for t in data.get(node).and_then(Value::as_array).into_iter().flatten() {
-                out.links.insert((alias.to_string(), t["resourceId"].as_str().unwrap().to_string()));
+            for t in data
+                .get(node)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                out.links.insert((
+                    alias.to_string(),
+                    t["resourceId"].as_str().unwrap().to_string(),
+                ));
             }
         }
         for node in TEXT_NODES {
             if let Some(v) = data.get(node) {
-                out.words.insert(v["en"]["value"].as_str().unwrap().to_string());
+                out.words
+                    .insert(v["en"]["value"].as_str().unwrap().to_string());
             }
         }
     }
@@ -502,7 +586,13 @@ fn stack_as(tag: &str, mode: ComposeMode) -> Stack {
         emit_as(&format!("{tag}-top"), &overlay, mode),
     );
     let duck = DuckReader::open_layers(&[b.as_path(), o.as_path()]).expect("open_layers");
-    Stack { duck, graph: graph(), base, overlay, dirs: (b, o) }
+    Stack {
+        duck,
+        graph: graph(),
+        base,
+        overlay,
+        dirs: (b, o),
+    }
 }
 
 impl Stack {
@@ -519,22 +609,34 @@ impl Stack {
         )
         .expect("hydrate_layers")
         .to_string();
-        WORDS.iter().filter(|w| dump.contains(*w)).map(|w| w.to_string()).collect()
+        WORDS
+            .iter()
+            .filter(|w| dump.contains(*w))
+            .map(|w| w.to_string())
+            .collect()
     }
 
     /// The tiles the layered reader returns for resource `n`.
     fn rm_tiles(&self, n: usize) -> Tiles {
-        tile_set(self.duck.resource_tiles(&place(n)).expect("resource_tiles").iter())
+        tile_set(
+            self.duck
+                .resource_tiles(&place(n))
+                .expect("resource_tiles")
+                .iter(),
+        )
     }
 
     /// alizarin's composition of the same two layers of resource `n`.
     fn alizarin_tiles(&self, n: usize) -> Tiles {
         let layer = |m: &BTreeMap<usize, Value>| -> Option<StaticResource> {
-            m.get(&n).map(|v| serde_json::from_value(v.clone()).expect("resource"))
+            m.get(&n)
+                .map(|v| serde_json::from_value(v.clone()).expect("resource"))
         };
         // Topmost first.
-        let layers: Vec<StaticResource> =
-            [layer(&self.overlay), layer(&self.base)].into_iter().flatten().collect();
+        let layers: Vec<StaticResource> = [layer(&self.overlay), layer(&self.base)]
+            .into_iter()
+            .flatten()
+            .collect();
         let (composed, _warnings) =
             compose_resource_across_layers(layers, &self.graph, false).expect("compose");
         tile_set(composed.tiles.iter().flatten())
@@ -543,12 +645,23 @@ impl Stack {
     fn matches(&self, n: usize, leaf: Expr) -> bool {
         let q = Query {
             model: GRAPH.into(),
-            r#where: Some(Expr::All(vec![Expr::Resource { ids: vec![place(n)] }, leaf])),
+            r#where: Some(Expr::All(vec![
+                Expr::Resource {
+                    ids: vec![place(n)],
+                },
+                leaf,
+            ])),
             measures: vec![Measure::SelectIds],
             limit: None,
         };
-        let ids = self.duck.resolve_ids(&q, &self.graph, &default_registry()).expect("resolve");
-        assert!(ids.len() <= 1 && ids.iter().all(|i| *i == place(n)), "{ids:?}");
+        let ids = self
+            .duck
+            .resolve_ids(&q, &self.graph, &default_registry())
+            .expect("resolve");
+        assert!(
+            ids.len() <= 1 && ids.iter().all(|i| *i == place(n)),
+            "{ids:?}"
+        );
         !ids.is_empty()
     }
 
@@ -559,7 +672,11 @@ impl Stack {
         let mut out = Held::default();
         for (alias, _) in CONCEPT_FIELDS {
             for c in CONCEPTS {
-                let leaf = Expr::Concept { path: alias.into(), op: ConceptOp::Is, value: c.into() };
+                let leaf = Expr::Concept {
+                    path: alias.into(),
+                    op: ConceptOp::Is,
+                    value: c.into(),
+                };
                 if self.matches(n, leaf) {
                     out.concepts.insert((alias.to_string(), c.to_string()));
                 }
@@ -567,18 +684,31 @@ impl Stack {
         }
         for (alias, node) in LINK_FIELDS {
             for target in [f1(), f2()] {
-                let leaf = Expr::HasLink { path: alias.into(), target: Some(target.clone()) };
+                let leaf = Expr::HasLink {
+                    path: alias.into(),
+                    target: Some(target.clone()),
+                };
                 let forward = self.matches(n, leaf);
-                let reverse =
-                    self.duck.cited_by(node, &target).expect("cited_by").contains(&place(n));
-                assert_eq!(forward, reverse, "edges and reverse edges disagree: {alias} {target}");
+                let reverse = self
+                    .duck
+                    .cited_by(node, &target)
+                    .expect("cited_by")
+                    .contains(&place(n));
+                assert_eq!(
+                    forward, reverse,
+                    "edges and reverse edges disagree: {alias} {target}"
+                );
                 if forward {
                     out.links.insert((alias.to_string(), target));
                 }
             }
         }
         for w in WORDS {
-            let leaf = Expr::Text { query: w.into(), fields: vec![], mode: TextMode::Terms };
+            let leaf = Expr::Text {
+                query: w.into(),
+                fields: vec![],
+                mode: TextMode::Terms,
+            };
             if self.matches(n, leaf) {
                 out.words.insert(w.to_string());
             }
@@ -609,7 +739,9 @@ impl Stack {
     fn faceted(&self, n: usize) -> Held {
         let q = Query {
             model: GRAPH.into(),
-            r#where: Some(Expr::Resource { ids: vec![place(n)] }),
+            r#where: Some(Expr::Resource {
+                ids: vec![place(n)],
+            }),
             measures: vec![Measure::SelectIds],
             limit: None,
         };
@@ -622,9 +754,10 @@ impl Stack {
                 under: None,
             })
             .collect();
-        specs.extend(
-            LINK_FIELDS.iter().map(|(alias, _)| FacetSpec::Link { field: (*alias).into(), limit: None }),
-        );
+        specs.extend(LINK_FIELDS.iter().map(|(alias, _)| FacetSpec::Link {
+            field: (*alias).into(),
+            limit: None,
+        }));
         let r = self
             .duck
             .facet_counts(&q, &self.graph, &default_registry(), &specs)
@@ -645,7 +778,9 @@ impl Stack {
 }
 
 fn pairs(v: &[(&str, &str)]) -> BTreeSet<(String, String)> {
-    v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    v.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
 }
 fn words(v: &[&str]) -> BTreeSet<String> {
     v.iter().map(|s| s.to_string()).collect()
@@ -665,7 +800,10 @@ fn a_single_valued_override_replaces_the_whole_nodegroup_as_alizarin_does() {
         assert_eq!(rm, s.alizarin_tiles(n), "resource {n}: RM == alizarin");
         let got = held(&rm);
         assert_eq!(got.concepts, pairs(&[("status", BETA)]), "resource {n}");
-        assert!(got.words.is_empty(), "resource {n}: the base's note is not inherited");
+        assert!(
+            got.words.is_empty(),
+            "resource {n}: the base's note is not inherited"
+        );
     }
 }
 
@@ -697,7 +835,10 @@ fn b_a_second_tile_in_a_cardinality_n_nodegroup_replaces_where_alizarin_appends(
             words: words(&["toplabel"]),
         }
     );
-    assert!(rm.is_subset(&az) && rm != az, "RM holds the overlay's part of alizarin's result");
+    assert!(
+        rm.is_subset(&az) && rm != az,
+        "RM holds the overlay's part of alizarin's result"
+    );
 
     // Same tile id: the topmost tile by both rules.
     assert_eq!(s.rm_tiles(4), s.alizarin_tiles(4));
@@ -713,7 +854,11 @@ fn b_a_second_tile_in_a_cardinality_n_nodegroup_replaces_where_alizarin_appends(
 fn b_hydrate_layers_renders_what_the_layered_views_hold() {
     let s = stack("bh");
     for n in CASES {
-        assert_eq!(s.hydrated_words(n), held(&s.rm_tiles(n)).words, "resource {n}");
+        assert_eq!(
+            s.hydrated_words(n),
+            held(&s.rm_tiles(n)).words,
+            "resource {n}"
+        );
     }
     assert_eq!(s.hydrated_words(3), words(&["toplabel"]));
 }
@@ -775,9 +920,20 @@ fn d_resource_tiles_finds_lower_tiles_when_the_overlay_moves_the_cluster_key() {
     };
     assert_eq!(held(&s.alizarin_tiles(8)), union);
     assert_eq!(s.filtered(8), union, "the layered views hold the union");
-    assert_eq!(s.rm_tiles(8), s.alizarin_tiles(8), "resource_tiles == alizarin");
-    let tree = s.duck.hydrate(&place(8), &s.graph, &["en"]).expect("hydrate").to_string();
-    assert!(tree.contains("basenote"), "hydrate renders the base's note: {tree}");
+    assert_eq!(
+        s.rm_tiles(8),
+        s.alizarin_tiles(8),
+        "resource_tiles == alizarin"
+    );
+    let tree = s
+        .duck
+        .hydrate(&place(8), &s.graph, &["en"])
+        .expect("hydrate")
+        .to_string();
+    assert!(
+        tree.contains("basenote"),
+        "hydrate renders the base's note: {tree}"
+    );
 }
 
 /// **Case a, nested.** alizarin scopes a cardinality-1 nodegroup per PARENT
@@ -789,7 +945,11 @@ fn a_nested_single_valued_override_hides_the_siblings_under_other_parents() {
     let s = stack("an");
     let (rm, az) = (s.rm_tiles(9), s.alizarin_tiles(9));
     let details = |t: &Tiles| -> BTreeSet<(String, String)> {
-        held(t).concepts.into_iter().filter(|c| c.0 == "detail").collect()
+        held(t)
+            .concepts
+            .into_iter()
+            .filter(|c| c.0 == "detail")
+            .collect()
     };
     assert_eq!(details(&az), pairs(&[("detail", BETA), ("detail", GAMMA)]));
     assert_eq!(details(&rm), pairs(&[("detail", BETA)]));
@@ -807,9 +967,20 @@ fn a_children_of_an_overridden_tile_keep_a_parent_id_that_is_gone() {
     let (rm, az) = (s.rm_tiles(10), s.alizarin_tiles(10));
     let sub = |t: &Tiles| t.iter().find(|x| x.0 == NG_SUB).cloned().expect("sub tile");
     assert_eq!(held(&rm), held(&az), "the same values either way");
-    assert_eq!(sub(&az).3, Some(tile_id(1, 10, 0)), "alizarin: re-parented to the overlay's tile");
-    assert_eq!(sub(&rm).3, Some(tile_id(0, 10, 0)), "RM: still the base's tile id");
-    assert!(!rm.iter().any(|t| t.1 == tile_id(0, 10, 0)), "which the stack no longer holds");
+    assert_eq!(
+        sub(&az).3,
+        Some(tile_id(1, 10, 0)),
+        "alizarin: re-parented to the overlay's tile"
+    );
+    assert_eq!(
+        sub(&rm).3,
+        Some(tile_id(0, 10, 0)),
+        "RM: still the base's tile id"
+    );
+    assert!(
+        !rm.iter().any(|t| t.1 == tile_id(0, 10, 0)),
+        "which the stack no longer holds"
+    );
 }
 
 /// **Case e.** The derived stores — concept index, edges and reverse edges,
@@ -822,17 +993,38 @@ fn e_derived_stores_and_facets_agree_with_the_layered_tiles() {
     for n in CASES {
         let want = held(&s.rm_tiles(n));
         assert_eq!(s.filtered(n), want, "resource {n}: filters vs tiles");
-        assert_eq!(s.dated(n), years(&s.rm_tiles(n)), "resource {n}: date ranges vs tiles");
+        assert_eq!(
+            s.dated(n),
+            years(&s.rm_tiles(n)),
+            "resource {n}: date ranges vs tiles"
+        );
         let faceted = s.faceted(n);
-        assert_eq!(faceted.concepts, want.concepts, "resource {n}: concept facets vs tiles");
-        assert_eq!(faceted.links, want.links, "resource {n}: link facets vs tiles");
+        assert_eq!(
+            faceted.concepts, want.concepts,
+            "resource {n}: concept facets vs tiles"
+        );
+        assert_eq!(
+            faceted.links, want.links,
+            "resource {n}: link facets vs tiles"
+        );
     }
     assert_eq!(s.dated(3), years(&s.rm_tiles(3)));
-    assert_eq!(s.dated(3).into_iter().collect::<Vec<_>>(), ["1300"], "b: the overlay's date only");
+    assert_eq!(
+        s.dated(3).into_iter().collect::<Vec<_>>(),
+        ["1300"],
+        "b: the overlay's date only"
+    );
     let ids: Vec<String> = CASES.iter().map(|n| place(*n)).collect();
-    let many = s.duck.resource_tiles_many(&ids).expect("resource_tiles_many");
+    let many = s
+        .duck
+        .resource_tiles_many(&ids)
+        .expect("resource_tiles_many");
     for n in CASES {
-        assert_eq!(tile_set(many[&place(n)].iter()), s.rm_tiles(n), "resource {n}: batched read");
+        assert_eq!(
+            tile_set(many[&place(n)].iter()),
+            s.rm_tiles(n),
+            "resource {n}: batched read"
+        );
     }
 }
 
@@ -846,8 +1038,10 @@ fn e_derived_stores_and_facets_agree_with_the_layered_tiles() {
 fn the_stack_reports_nodegroups_with_more_than_one_writer() {
     let s = stack("mw");
     let report = s.duck.multi_writer_nodegroups().expect("report");
-    let got: Vec<(&str, u64, &[usize])> =
-        report.iter().map(|m| (m.nodegroup_id.as_str(), m.resources, m.layers.as_slice())).collect();
+    let got: Vec<(&str, u64, &[usize])> = report
+        .iter()
+        .map(|m| (m.nodegroup_id.as_str(), m.resources, m.layers.as_slice()))
+        .collect();
     assert_eq!(
         got,
         vec![
@@ -865,7 +1059,10 @@ fn the_stack_reports_nodegroups_with_more_than_one_writer() {
         .err()
         .expect("refused")
         .to_string();
-    assert!(err.contains(NG_STATE) && err.contains("3 resources") && err.contains("[0, 1]"), "{err}");
+    assert!(
+        err.contains(NG_STATE) && err.contains("3 resources") && err.contains("[0, 1]"),
+        "{err}"
+    );
 
     let alone = DuckReader::open_layers(&[s.dirs.0.as_path()]).expect("open");
     assert!(alone.multi_writer_nodegroups().expect("report").is_empty());
@@ -886,11 +1083,17 @@ fn a_contributing_head_declares_its_mode_and_single_nodegroups() {
     let contributing = emit_as("decl-contribute", &overlay, ComposeMode::Contribute);
     let manifest = |dir: &PathBuf| -> (ros_madair_format::Manifest, String) {
         let bytes = std::fs::read(dir.join("manifest.json")).unwrap();
-        (serde_json::from_slice(&bytes).unwrap(), String::from_utf8(bytes).unwrap())
+        (
+            serde_json::from_slice(&bytes).unwrap(),
+            String::from_utf8(bytes).unwrap(),
+        )
     };
     let (e, e_text) = manifest(&edit);
     let (c, _) = manifest(&contributing);
-    assert!(e.compose.is_none() && !e_text.contains("compose"), "absent = edit, and unwritten");
+    assert!(
+        e.compose.is_none() && !e_text.contains("compose"),
+        "absent = edit, and unwritten"
+    );
     assert_eq!(
         c.compose,
         Some(LayerCompose {
@@ -904,10 +1107,16 @@ fn a_contributing_head_declares_its_mode_and_single_nodegroups() {
             single_nested_nodegroups: vec![NG_CHILD.into()],
         })
     );
-    assert_ne!(e.snapshot_id, c.snapshot_id, "the declaration is covered by the snapshot id");
+    assert_ne!(
+        e.snapshot_id, c.snapshot_id,
+        "the declaration is covered by the snapshot id"
+    );
     // The data files do not depend on the mode.
     let hashes = |m: &ros_madair_format::Manifest| -> Vec<(String, String)> {
-        m.artifacts.iter().map(|a| (a.path.clone(), a.sha256.clone())).collect()
+        m.artifacts
+            .iter()
+            .map(|a| (a.path.clone(), a.sha256.clone()))
+            .collect()
     };
     assert_eq!(hashes(&e), hashes(&c));
     // Verification reads the declaration from the bytes it judged.
@@ -923,7 +1132,11 @@ fn a_contributing_head_declares_its_mode_and_single_nodegroups() {
 fn contributing_every_case_is_alizarins_composition() {
     let s = stack_as("ct", ComposeMode::Contribute);
     for n in CASES {
-        assert_eq!(s.rm_tiles(n), s.alizarin_tiles(n), "resource {n}: RM == alizarin");
+        assert_eq!(
+            s.rm_tiles(n),
+            s.alizarin_tiles(n),
+            "resource {n}: RM == alizarin"
+        );
     }
     // b: the list grows.
     assert_eq!(
@@ -935,8 +1148,11 @@ fn contributing_every_case_is_alizarins_composition() {
         }
     );
     // a′: the child under the other parent stays.
-    let details: BTreeSet<(String, String)> =
-        held(&s.rm_tiles(9)).concepts.into_iter().filter(|c| c.0 == "detail").collect();
+    let details: BTreeSet<(String, String)> = held(&s.rm_tiles(9))
+        .concepts
+        .into_iter()
+        .filter(|c| c.0 == "detail")
+        .collect();
     assert_eq!(details, pairs(&[("detail", BETA), ("detail", GAMMA)]));
     // a″: re-parented onto the overlay's tile.
     let rm = s.rm_tiles(10);
@@ -953,9 +1169,16 @@ fn contributing_every_case_is_alizarins_composition() {
     );
     // The batched read gives the same tiles, re-parenting included.
     let ids: Vec<String> = CASES.iter().map(|n| place(*n)).collect();
-    let many = s.duck.resource_tiles_many(&ids).expect("resource_tiles_many");
+    let many = s
+        .duck
+        .resource_tiles_many(&ids)
+        .expect("resource_tiles_many");
     for n in CASES {
-        assert_eq!(tile_set(many[&place(n)].iter()), s.rm_tiles(n), "resource {n}: batched read");
+        assert_eq!(
+            tile_set(many[&place(n)].iter()),
+            s.rm_tiles(n),
+            "resource {n}: batched read"
+        );
     }
     // The composed `tiles` view holds exactly those tiles (no more, no fewer).
     let total: usize = CASES.iter().map(|n| s.rm_tiles(*n).len()).sum();
@@ -974,13 +1197,35 @@ fn contributing_derived_stores_facets_and_hydrate_layers_agree_with_the_tiles() 
         let want = held(&s.rm_tiles(n));
         assert_eq!(s.filtered(n), want, "resource {n}: filters vs tiles");
         let faceted = s.faceted(n);
-        assert_eq!(faceted.concepts, want.concepts, "resource {n}: concept facets vs tiles");
-        assert_eq!(faceted.links, want.links, "resource {n}: link facets vs tiles");
-        assert_eq!(s.dated(n), years(&s.rm_tiles(n)), "resource {n}: date ranges vs tiles");
-        assert_eq!(s.hydrated_words(n), want.words, "resource {n}: hydrate_layers vs tiles");
-        let tree = s.duck.hydrate(&place(n), &s.graph, &["en"]).expect("hydrate").to_string();
+        assert_eq!(
+            faceted.concepts, want.concepts,
+            "resource {n}: concept facets vs tiles"
+        );
+        assert_eq!(
+            faceted.links, want.links,
+            "resource {n}: link facets vs tiles"
+        );
+        assert_eq!(
+            s.dated(n),
+            years(&s.rm_tiles(n)),
+            "resource {n}: date ranges vs tiles"
+        );
+        assert_eq!(
+            s.hydrated_words(n),
+            want.words,
+            "resource {n}: hydrate_layers vs tiles"
+        );
+        let tree = s
+            .duck
+            .hydrate(&place(n), &s.graph, &["en"])
+            .expect("hydrate")
+            .to_string();
         for w in WORDS {
-            assert_eq!(tree.contains(w), want.words.contains(w), "resource {n}: hydrate, {w}");
+            assert_eq!(
+                tree.contains(w),
+                want.words.contains(w),
+                "resource {n}: hydrate, {w}"
+            );
         }
     }
     // Ranked search sees the same words.
@@ -992,11 +1237,17 @@ fn contributing_derived_stores_facets_and_hydrate_layers_agree_with_the_tiles() 
             .iter()
             .any(|h| h.resource_id == place(n))
     };
-    assert!(hit("baselabel", 3) && hit("toplabel", 3), "b: both tiles' words");
+    assert!(
+        hit("baselabel", 3) && hit("toplabel", 3),
+        "b: both tiles' words"
+    );
     // The ordered store (date intervals): both tiles' dates; and for 11 the
     // restated tile's old date is gone while its sibling's stays.
     assert_eq!(s.dated(3).into_iter().collect::<Vec<_>>(), ["1200", "1300"]);
-    assert_eq!(s.dated(11).into_iter().collect::<Vec<_>>(), ["1300", "1400"]);
+    assert_eq!(
+        s.dated(11).into_iter().collect::<Vec<_>>(),
+        ["1300", "1400"]
+    );
     assert!(!hit("baselabel", 11) && hit("keptlabel", 11) && hit("toplabel", 11));
 }
 
@@ -1007,7 +1258,14 @@ fn contributing_derived_stores_facets_and_hydrate_layers_agree_with_the_tiles() 
 fn an_edit_layer_above_a_contributing_one_replaces_both() {
     let (base, overlay) = (base(), overlay());
     let mut top = BTreeMap::new();
-    top.insert(3, resource(3, "Place 3", vec![multi(2, 3, 0, GAMMA, "keptlabel", &f1())]));
+    top.insert(
+        3,
+        resource(
+            3,
+            "Place 3",
+            vec![multi(2, 3, 0, GAMMA, "keptlabel", &f1())],
+        ),
+    );
     let dirs = [
         emit("mix-base", &base),
         emit_as("mix-mid", &overlay, ComposeMode::Contribute),
@@ -1035,7 +1293,9 @@ fn an_edit_layer_above_a_contributing_one_replaces_both() {
     ];
     let paths: Vec<&std::path::Path> = dirs.iter().map(|d| d.as_path()).collect();
     let duck = DuckReader::open_layers(&paths).expect("open_layers");
-    let got = held(&tile_set(duck.resource_tiles(&place(3)).expect("tiles").iter()));
+    let got = held(&tile_set(
+        duck.resource_tiles(&place(3)).expect("tiles").iter(),
+    ));
     assert_eq!(got.concepts, pairs(&[("mark", BETA), ("mark", GAMMA)]));
     assert_eq!(got.words, words(&["toplabel", "keptlabel"]));
 }
@@ -1052,7 +1312,9 @@ fn the_in_memory_composition_follows_the_declared_mode() {
         tile: (),
     };
     let ids = |v: Vec<ComposeTile<()>>| -> Vec<(String, Option<String>)> {
-        v.into_iter().map(|t| (t.tile_id.unwrap(), t.parent_tile_id)).collect()
+        v.into_iter()
+            .map(|t| (t.tile_id.unwrap(), t.parent_tile_id))
+            .collect()
     };
     let edit = LayerCompose::default();
     let contribute = LayerCompose {
@@ -1072,16 +1334,33 @@ fn the_in_memory_composition_follows_the_declared_mode() {
             t("grandkid", "g1", Some("k1")),
         ]
     };
-    let top = || vec![t("many", "m3", None), t("one", "o2", None), t("kid", "k9", Some("m1"))];
+    let top = || {
+        vec![
+            t("many", "m3", None),
+            t("one", "o2", None),
+            t("kid", "k9", Some("m1")),
+        ]
+    };
     // Edit: the pairs the overlay holds are replaced whole.
     assert_eq!(
-        ids(compose_resource_tiles("r", vec![(&edit, base()), (&edit, top())])),
-        [("m3", None), ("o2", None), ("k9", Some("m1")), ("g1", Some("k1"))]
-            .map(|(a, b)| (a.to_string(), b.map(str::to_string)))
+        ids(compose_resource_tiles(
+            "r",
+            vec![(&edit, base()), (&edit, top())]
+        )),
+        [
+            ("m3", None),
+            ("o2", None),
+            ("k9", Some("m1")),
+            ("g1", Some("k1"))
+        ]
+        .map(|(a, b)| (a.to_string(), b.map(str::to_string)))
     );
     // Contribute: by tile; cardinality-1 per scope; children re-parented.
     assert_eq!(
-        ids(compose_resource_tiles("r", vec![(&edit, base()), (&contribute, top())])),
+        ids(compose_resource_tiles(
+            "r",
+            vec![(&edit, base()), (&contribute, top())]
+        )),
         [
             ("m3", None),
             ("o2", None),
@@ -1106,14 +1385,28 @@ fn the_in_memory_composition_follows_the_declared_mode() {
 fn contributing_keeps_the_topmost_single_tile_where_alizarin_keeps_the_lowest_sortorder() {
     use ros_madair_format::{compose_resource_tiles, ComposeTile};
     let res = |tile: &str, sortorder: i32, status: &str| -> StaticResource {
-        let mut v = resource(1, "Place 1", vec![(tile.to_string(), NG_STATE, json!({N_STATUS: status}))]);
+        let mut v = resource(
+            1,
+            "Place 1",
+            vec![(tile.to_string(), NG_STATE, json!({N_STATUS: status}))],
+        );
         v["tiles"][0]["sortorder"] = json!(sortorder);
         serde_json::from_value(v).unwrap()
     };
     let (top, base) = (res("top-tile", 1, BETA), res("base-tile", 0, ALPHA));
-    let (az, _) = compose_resource_across_layers(vec![top, base], &graph(), false).expect("compose");
-    let az: Vec<String> = az.tiles.unwrap().into_iter().filter_map(|t| t.tileid).collect();
-    assert_eq!(az, ["base-tile"], "alizarin: the lower sort order wins over the upper layer");
+    let (az, _) =
+        compose_resource_across_layers(vec![top, base], &graph(), false).expect("compose");
+    let az: Vec<String> = az
+        .tiles
+        .unwrap()
+        .into_iter()
+        .filter_map(|t| t.tileid)
+        .collect();
+    assert_eq!(
+        az,
+        ["base-tile"],
+        "alizarin: the lower sort order wins over the upper layer"
+    );
     let contribute = LayerCompose {
         mode: ComposeMode::Contribute,
         single_nodegroups: vec![NG_STATE.into()],
@@ -1127,7 +1420,10 @@ fn contributing_keeps_the_topmost_single_tile_where_alizarin_keeps_the_lowest_so
     };
     let rm = compose_resource_tiles(
         "r",
-        vec![(&LayerCompose::default(), vec![tile("base-tile")]), (&contribute, vec![tile("top-tile")])],
+        vec![
+            (&LayerCompose::default(), vec![tile("base-tile")]),
+            (&contribute, vec![tile("top-tile")]),
+        ],
     );
     let rm: Vec<String> = rm.into_iter().filter_map(|t| t.tile_id).collect();
     assert_eq!(rm, ["top-tile"], "RM: the topmost layer's tile");
@@ -1143,7 +1439,10 @@ fn a_slice_of_a_contributing_stack_composes_as_its_sources_did() {
     let s = stack_as("sl", ComposeMode::Contribute);
     let out = scratch("sl-slice");
     let summary = export_offline_layers(
-        &[LayerSpec::Local(s.dirs.0.clone()), LayerSpec::Local(s.dirs.1.clone())],
+        &[
+            LayerSpec::Local(s.dirs.0.clone()),
+            LayerSpec::Local(s.dirs.1.clone()),
+        ],
         BBOX,
         100,
         0,
@@ -1153,13 +1452,20 @@ fn a_slice_of_a_contributing_stack_composes_as_its_sources_did() {
     assert_eq!(summary.seed, CASES.len());
     let manifest: ros_madair_format::DerivedManifest =
         serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
-    assert!(manifest.layers[0].compose.is_none(), "the base declared nothing");
+    assert!(
+        manifest.layers[0].compose.is_none(),
+        "the base declared nothing"
+    );
     assert_eq!(
         manifest.layers[1].compose.as_ref().map(|c| c.mode),
         Some(ComposeMode::Contribute)
     );
-    let layer_dirs: Vec<&std::path::Path> = summary.layer_dirs.iter().map(|p| p.as_path()).collect();
-    for (how, dirs) in [("root", vec![out.as_path()]), ("layer dirs", layer_dirs.clone())] {
+    let layer_dirs: Vec<&std::path::Path> =
+        summary.layer_dirs.iter().map(|p| p.as_path()).collect();
+    for (how, dirs) in [
+        ("root", vec![out.as_path()]),
+        ("layer dirs", layer_dirs.clone()),
+    ] {
         let sliced = Stack {
             duck: DuckReader::open_layers(&dirs).expect("open the slice"),
             graph: graph(),
@@ -1169,27 +1475,51 @@ fn a_slice_of_a_contributing_stack_composes_as_its_sources_did() {
         };
         for n in CASES {
             let tiles = sliced.rm_tiles(n);
-            assert_eq!(tiles, s.rm_tiles(n), "{how}: resource {n}: slice == source stack");
+            assert_eq!(
+                tiles,
+                s.rm_tiles(n),
+                "{how}: resource {n}: slice == source stack"
+            );
             let want = held(&tiles);
-            assert_eq!(sliced.filtered(n), want, "{how}: resource {n}: filters vs tiles");
-            assert_eq!(sliced.faceted(n).concepts, want.concepts, "{how}: resource {n}");
-            assert_eq!(sliced.hydrated_words(n), want.words, "{how}: resource {n}: hydrate_layers");
+            assert_eq!(
+                sliced.filtered(n),
+                want,
+                "{how}: resource {n}: filters vs tiles"
+            );
+            assert_eq!(
+                sliced.faceted(n).concepts,
+                want.concepts,
+                "{how}: resource {n}"
+            );
+            assert_eq!(
+                sliced.hydrated_words(n),
+                want.words,
+                "{how}: resource {n}: hydrate_layers"
+            );
         }
     }
     // The same cut of the EDIT stack records nothing and composes as edit.
     let e = stack("sle");
     let out = scratch("sle-slice");
     export_offline_layers(
-        &[LayerSpec::Local(e.dirs.0.clone()), LayerSpec::Local(e.dirs.1.clone())],
+        &[
+            LayerSpec::Local(e.dirs.0.clone()),
+            LayerSpec::Local(e.dirs.1.clone()),
+        ],
         BBOX,
         100,
         0,
         &out,
     )
     .expect("export");
-    assert!(!std::fs::read_to_string(out.join("manifest.json")).unwrap().contains("compose"));
+    assert!(!std::fs::read_to_string(out.join("manifest.json"))
+        .unwrap()
+        .contains("compose"));
     let sliced = DuckReader::open_layers(&[out.as_path()]).expect("open the slice");
-    assert_eq!(tile_set(sliced.resource_tiles(&place(3)).unwrap().iter()), e.rm_tiles(3));
+    assert_eq!(
+        tile_set(sliced.resource_tiles(&place(3)).unwrap().iter()),
+        e.rm_tiles(3)
+    );
 }
 
 use crate::trust_fixture as fixture;
@@ -1200,9 +1530,13 @@ use crate::trust_fixture as fixture;
 #[ignore = "needs python3 and the httpfs extension; run explicitly with --ignored"]
 fn http_a_contributing_remote_overlay_composes_as_it_does_locally() {
     let s = stack_as("ht", ComposeMode::Contribute);
-    let (b, o) = (fixture::Server::start(&s.dirs.0), fixture::Server::start(&s.dirs.1));
+    let (b, o) = (
+        fixture::Server::start(&s.dirs.0),
+        fixture::Server::start(&s.dirs.1),
+    );
     let remote = Stack {
-        duck: DuckReader::open_http_layers(&[b.url.as_str(), o.url.as_str()]).expect("open_http_layers"),
+        duck: DuckReader::open_http_layers(&[b.url.as_str(), o.url.as_str()])
+            .expect("open_http_layers"),
         graph: graph(),
         base: s.base.clone(),
         overlay: s.overlay.clone(),
@@ -1211,8 +1545,16 @@ fn http_a_contributing_remote_overlay_composes_as_it_does_locally() {
     for n in CASES {
         let tiles = remote.rm_tiles(n);
         assert_eq!(tiles, s.rm_tiles(n), "resource {n}: remote == local");
-        assert_eq!(tiles, s.alizarin_tiles(n), "resource {n}: remote == alizarin");
-        assert_eq!(remote.filtered(n), held(&tiles), "resource {n}: filters vs tiles");
+        assert_eq!(
+            tiles,
+            s.alizarin_tiles(n),
+            "resource {n}: remote == alizarin"
+        );
+        assert_eq!(
+            remote.filtered(n),
+            held(&tiles),
+            "resource {n}: filters vs tiles"
+        );
     }
 }
 
@@ -1230,11 +1572,17 @@ fn ranked_search_sums_a_fields_postings_over_its_tiles() {
         .expect("search")
         .hits;
     let score = |n: usize| -> f64 {
-        let mine: Vec<f64> =
-            hits.iter().filter(|h| h.resource_id == place(n)).map(|h| h.score).collect();
+        let mine: Vec<f64> = hits
+            .iter()
+            .filter(|h| h.resource_id == place(n))
+            .map(|h| h.score)
+            .collect();
         assert_eq!(mine.len(), 1, "resource {n} is one hit");
         mine[0]
     };
-    assert!(score(9) > score(11), "tf 2 outranks tf 1 at the same field length");
+    assert!(
+        score(9) > score(11),
+        "tf 2 outranks tf 1 at the same field length"
+    );
     assert_eq!(score(3), score(4), "one tile each: the same score");
 }

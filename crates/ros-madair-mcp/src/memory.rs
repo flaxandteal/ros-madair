@@ -301,7 +301,10 @@ impl Retired {
 /// A reason as it is kept: one line, trimmed; `None` when empty. Refused
 /// when longer than [`BECAUSE_CHARS`].
 pub(crate) fn reason(path: &str, text: Option<&String>) -> Result<Option<String>, String> {
-    let Some(text) = text.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()) else {
+    let Some(text) = text
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty())
+    else {
         return Ok(None);
     };
     let n = text.chars().count();
@@ -470,9 +473,15 @@ pub fn journal_grafts(journal: &Path) -> Result<Vec<Graft>, String> {
 /// The grafts and extensions a journal names, in order. Other lines are not
 /// parsed; a line that says it is one of the two and cannot be read is an error.
 pub fn journal_schema(journal: &Path) -> Result<Vec<SchemaChange>, String> {
-    let Ok(text) = fs::read_to_string(journal) else { return Ok(Vec::new()) };
+    let Ok(text) = fs::read_to_string(journal) else {
+        return Ok(Vec::new());
+    };
     let mut out = Vec::new();
-    for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"op\":\"graft\"") || l.contains("\"op\":\"extend\"")) {
+    for (n, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("\"op\":\"graft\"") || l.contains("\"op\":\"extend\""))
+    {
         match serde_json::from_str::<Line>(line) {
             Ok(Line::Graft(g)) => out.push(SchemaChange::Graft(g)),
             Ok(Line::Extend(x)) => out.push(SchemaChange::Extend(x)),
@@ -496,16 +505,31 @@ fn apply(facts: &mut Vec<Fact>, retired: &mut Vec<Retired>, line: Line) {
                 // base entry, set again). The same data is the same fact
                 // restated (moved under another parent, or simply repeated).
                 if !old.scaffold && old.data != f.data {
-                    retired.push(Retired { retracted_at: f.at, because: f.because.clone(), replaced_by: Some(f.tile_id.clone()), fact: old });
+                    retired.push(Retired {
+                        retracted_at: f.at,
+                        because: f.because.clone(),
+                        replaced_by: Some(f.tile_id.clone()),
+                        fact: old,
+                    });
                 }
             }
             facts.push(f);
         }
-        Line::Forget { tile_id, at, because, replaced_by } => {
+        Line::Forget {
+            tile_id,
+            at,
+            because,
+            replaced_by,
+        } => {
             if let Some(i) = facts.iter().position(|x| x.tile_id == tile_id) {
                 let old = facts.remove(i);
                 if !old.scaffold {
-                    retired.push(Retired { fact: old, retracted_at: at, because, replaced_by });
+                    retired.push(Retired {
+                        fact: old,
+                        retracted_at: at,
+                        because,
+                        replaced_by,
+                    });
                 }
             }
         }
@@ -554,7 +578,12 @@ fn tier_text(tier: &ros_madair_emit::TierFilter) -> String {
         v.sort();
         v.join(",")
     };
-    format!("{}|models={}|nodegroups={}", tier.name, sorted(&tier.exclude_models), sorted(&tier.exclude_nodegroups))
+    format!(
+        "{}|models={}|nodegroups={}",
+        tier.name,
+        sorted(&tier.exclude_models),
+        sorted(&tier.exclude_nodegroups)
+    )
 }
 
 /// What one emit of a layer is made from, besides the facts: see
@@ -575,7 +604,10 @@ struct EmitInput<'a> {
 }
 
 pub(crate) fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn io(what: &str, path: &Path, e: std::io::Error) -> String {
@@ -593,7 +625,11 @@ impl Memory {
     /// (`manifest.provenance.owner_display_name`), which is what a reader of
     /// a stack sees in the layer's label. `None` keeps the name the directory
     /// already declares, if any.
-    pub fn open_named(dir: &Path, key: Option<&Path>, name: Option<&str>) -> Result<Memory, String> {
+    pub fn open_named(
+        dir: &Path,
+        key: Option<&Path>,
+        name: Option<&str>,
+    ) -> Result<Memory, String> {
         fs::create_dir_all(dir).map_err(|e| io("cannot create", dir, e))?;
         let lock_path = dir.join("lock");
         let lock = fs::OpenOptions::new()
@@ -610,8 +646,14 @@ impl Memory {
         }
         let layer_path = dir.join("layer.json");
         let given = match name.map(str::trim) {
-            Some(n) if n.is_empty() || n.chars().count() > LAYER_NAME_CHARS || n.chars().any(char::is_control) => {
-                return Err(format!("memory: a layer name is 1 to {LAYER_NAME_CHARS} characters on one line"));
+            Some(n)
+                if n.is_empty()
+                    || n.chars().count() > LAYER_NAME_CHARS
+                    || n.chars().any(char::is_control) =>
+            {
+                return Err(format!(
+                    "memory: a layer name is 1 to {LAYER_NAME_CHARS} characters on one line"
+                ));
             }
             other => other.map(String::from),
         };
@@ -620,8 +662,14 @@ impl Memory {
                 let v = serde_json::from_str::<Value>(&text).ok();
                 let ns = v
                     .as_ref()
-                    .and_then(|v| v["namespace"].as_str().and_then(|n| uuid::Uuid::parse_str(n).ok()))
-                    .ok_or_else(|| format!("memory: {} is not a layer file", layer_path.display()))?;
+                    .and_then(|v| {
+                        v["namespace"]
+                            .as_str()
+                            .and_then(|n| uuid::Uuid::parse_str(n).ok())
+                    })
+                    .ok_or_else(|| {
+                        format!("memory: {} is not a layer file", layer_path.display())
+                    })?;
                 (ns, v.and_then(|v| v["name"].as_str().map(String::from)))
             }
             Err(_) => {
@@ -629,9 +677,15 @@ impl Memory {
                     "{}|{}|{}",
                     dir.display(),
                     std::process::id(),
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0)
                 );
-                (uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes()), None)
+                (
+                    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, seed.as_bytes()),
+                    None,
+                )
             }
         };
         let name = given.or(declared.clone());
@@ -640,7 +694,8 @@ impl Memory {
             if let Some(n) = &name {
                 layer["name"] = json!(n);
             }
-            fs::write(&layer_path, layer.to_string()).map_err(|e| io("cannot write", &layer_path, e))?;
+            fs::write(&layer_path, layer.to_string())
+                .map_err(|e| io("cannot write", &layer_path, e))?;
         }
         let mut facts: Vec<Fact> = Vec::new();
         let mut retired: Vec<Retired> = Vec::new();
@@ -648,7 +703,11 @@ impl Memory {
         let mut schema: Vec<SchemaChange> = Vec::new();
         let journal = dir.join("journal.jsonl");
         if let Ok(text) = fs::read_to_string(&journal) {
-            for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+            for (n, line) in text
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| !l.trim().is_empty())
+            {
                 let line: Line = serde_json::from_str(line)
                     .map_err(|e| format!("memory: {} line {}: {e}", journal.display(), n + 1))?;
                 match &line {
@@ -667,7 +726,19 @@ impl Memory {
             .ok()
             .and_then(|g| g.trim().strip_prefix("gen-").and_then(|n| n.parse().ok()))
             .unwrap_or(0);
-        Ok(Memory { dir: dir.to_path_buf(), key: key.map(Path::to_path_buf), namespace, name, facts, retired, grafts, schema, generation, tier: None, _lock: lock })
+        Ok(Memory {
+            dir: dir.to_path_buf(),
+            key: key.map(Path::to_path_buf),
+            namespace,
+            name,
+            facts,
+            retired,
+            grafts,
+            schema,
+            generation,
+            tier: None,
+            _lock: lock,
+        })
     }
 
     pub fn dir(&self) -> &Path {
@@ -720,7 +791,10 @@ impl Memory {
     /// How many earlier facts the live fact `tile_id` of record `id` took the
     /// place of, directly.
     pub fn replaced_by(&self, id: &str, tile_id: &str) -> usize {
-        self.retired.iter().filter(|r| r.fact.resource_id == id && r.replaced_by.as_deref() == Some(tile_id)).count()
+        self.retired
+            .iter()
+            .filter(|r| r.fact.resource_id == id && r.replaced_by.as_deref() == Some(tile_id))
+            .count()
     }
 
     /// The overlay head to stack on the base: `None` while nothing is remembered.
@@ -801,7 +875,10 @@ impl Memory {
                 o.insert("tile".into(), json!(f.tile_id));
                 o.insert("fields".into(), Value::Object(f.shown.clone()));
                 if f.supersedes {
-                    o.insert("stands_in_for".into(), json!("the base's entry of the same tile id"));
+                    o.insert(
+                        "stands_in_for".into(),
+                        json!("the base's entry of the same tile id"),
+                    );
                 }
                 if let Some(n) = &f.note {
                     o.insert("note".into(), json!(n));
@@ -828,31 +905,48 @@ impl Memory {
     /// The retracted facts on record `id`, as a read that asks for history
     /// lists them, oldest retraction first.
     pub fn history_json(&self, id: &str) -> Vec<(u64, Value)> {
-        self.retired.iter().filter(|r| r.fact.resource_id == id).map(|r| (r.retracted_at, r.to_json())).collect()
+        self.retired
+            .iter()
+            .filter(|r| r.fact.resource_id == id)
+            .map(|r| (r.retracted_at, r.to_json()))
+            .collect()
     }
 
     /// Whether a value of field `node_id` on record `id` was remembered.
     pub fn holds(&self, id: &str, node_id: &str) -> bool {
-        self.facts.iter().any(|f| f.resource_id == id && f.data.contains_key(node_id))
+        self.facts
+            .iter()
+            .any(|f| f.resource_id == id && f.data.contains_key(node_id))
     }
 
     /// Whether the date `raw` of field `node_id` on record `id` was remembered
     /// (a record may hold several entries of one dated field, some the base's).
     pub fn dated(&self, id: &str, node_id: &str, raw: &str) -> bool {
-        self.facts.iter().any(|f| f.resource_id == id && f.data.get(node_id).is_some_and(|v| v.as_str() == Some(raw)))
+        self.facts.iter().any(|f| {
+            f.resource_id == id && f.data.get(node_id).is_some_and(|v| v.as_str() == Some(raw))
+        })
     }
 
     /// Whether the link from `id` through `node_id` to `target` was remembered.
     pub fn links(&self, id: &str, node_id: &str, target: &str) -> bool {
         self.facts.iter().any(|f| {
-            f.resource_id == id && f.data.get(node_id).is_some_and(|v| v.to_string().contains(&format!("\"{target}\"")))
+            f.resource_id == id
+                && f.data
+                    .get(node_id)
+                    .is_some_and(|v| v.to_string().contains(&format!("\"{target}\"")))
         })
     }
 
     /// The id of a tile of this layer. `parent`: the entry a nested tile
     /// sits under (a top-level tile's id is as it was before nesting was
     /// written, so an existing journal keeps its ids).
-    fn tile_id(&self, resource: &str, nodegroup: &str, parent: Option<&str>, data: Option<&Map<String, Value>>) -> String {
+    fn tile_id(
+        &self,
+        resource: &str,
+        nodegroup: &str,
+        parent: Option<&str>,
+        data: Option<&Map<String, Value>>,
+    ) -> String {
         let mut key = match data {
             // A list-valued group: one tile per distinct value.
             Some(d) => format!("{resource}|{nodegroup}|{}", Value::Object(d.clone())),
@@ -882,10 +976,18 @@ impl Memory {
         while at < out.len() {
             let parent = out[at].clone();
             at += 1;
-            if self.facts.iter().any(|f| f.tile_id == parent && f.supersedes) {
+            if self
+                .facts
+                .iter()
+                .any(|f| f.tile_id == parent && f.supersedes)
+            {
                 continue;
             }
-            for f in self.facts.iter().filter(|f| f.parent_tile.as_deref() == Some(parent.as_str())) {
+            for f in self
+                .facts
+                .iter()
+                .filter(|f| f.parent_tile.as_deref() == Some(parent.as_str()))
+            {
                 if !out.contains(&f.tile_id) && !kept.contains(f.tile_id.as_str()) {
                     out.push(f.tile_id.clone());
                 }
@@ -905,7 +1007,12 @@ impl Memory {
         let at = now();
         forget
             .iter()
-            .map(|f| Line::Forget { tile_id: f.tile_id.clone(), at, because: f.because.clone(), replaced_by: f.replaced_by.clone() })
+            .map(|f| Line::Forget {
+                tile_id: f.tile_id.clone(),
+                at,
+                because: f.because.clone(),
+                replaced_by: f.replaced_by.clone(),
+            })
             .chain(add.iter().cloned().map(Line::Fact))
             .collect()
     }
@@ -934,12 +1041,28 @@ impl Memory {
     /// Emitted under the tier of the stack the session reads through
     /// ([`Session::stack_tier`]), when it has one: the head then declares the
     /// stack's exclusions and holds nothing under them.
-    fn stage(&self, facts: &[Fact], retired: &[Retired], graphs: &HashMap<String, Value>, languages: &[String], base_uri: &str, value_concepts: &BTreeMap<String, String>) -> Result<(Option<PathBuf>, WriteCost), String> {
+    fn stage(
+        &self,
+        facts: &[Fact],
+        retired: &[Retired],
+        graphs: &HashMap<String, Value>,
+        languages: &[String],
+        base_uri: &str,
+        value_concepts: &BTreeMap<String, String>,
+    ) -> Result<(Option<PathBuf>, WriteCost), String> {
         if facts.is_empty() {
             return Ok((None, WriteCost::default()));
         }
         let out = self.dir.join(format!("gen-{}", self.generation + 1));
-        let input = EmitInput { graphs, languages, base_uri, value_concepts, tier: self.tier.as_ref(), withheld_targets: &[], key: self.key.as_deref() };
+        let input = EmitInput {
+            graphs,
+            languages,
+            base_uri,
+            value_concepts,
+            tier: self.tier.as_ref(),
+            withheld_targets: &[],
+            key: self.key.as_deref(),
+        };
         let cost = self.emit_layer(&self.dir.join("src"), &out, facts, retired, &input)?;
         Ok((Some(out), cost))
     }
@@ -948,8 +1071,23 @@ impl Memory {
     /// replacing what is there, emit it to `out` as a contributing head with
     /// this layer's name, and sign it when a key is given. `src` is left in
     /// place: the caller decides whether it is kept.
-    fn emit_layer(&self, src: &Path, out: &Path, facts: &[Fact], retired: &[Retired], input: &EmitInput<'_>) -> Result<WriteCost, String> {
-        let EmitInput { graphs, languages, base_uri, value_concepts, tier, withheld_targets, key } = *input;
+    fn emit_layer(
+        &self,
+        src: &Path,
+        out: &Path,
+        facts: &[Fact],
+        retired: &[Retired],
+        input: &EmitInput<'_>,
+    ) -> Result<WriteCost, String> {
+        let EmitInput {
+            graphs,
+            languages,
+            base_uri,
+            value_concepts,
+            tier,
+            withheld_targets,
+            key,
+        } = *input;
         let mut cost = WriteCost::default();
         let started = Instant::now();
         let _ = fs::remove_dir_all(src);
@@ -958,7 +1096,11 @@ impl Memory {
         // graph id → record id → (header, tiles), in a stable order.
         let mut by_graph: BTreeMap<&str, BTreeMap<&str, (&Header, Vec<Value>)>> = BTreeMap::new();
         for f in facts {
-            let record = by_graph.entry(&f.graph_id).or_default().entry(&f.resource_id).or_insert((&f.header, Vec::new()));
+            let record = by_graph
+                .entry(&f.graph_id)
+                .or_default()
+                .entry(&f.resource_id)
+                .or_insert((&f.header, Vec::new()));
             // The latest header is the one stated.
             record.0 = &f.header;
             record.1.push(json!({
@@ -972,7 +1114,11 @@ impl Memory {
         let mut restated = Map::new();
         for (id, (header, _)) in by_graph.values().flatten() {
             let mut e = Map::new();
-            for (key, value) in [("geo_descriptor", &header.geo_descriptor), ("render_summary", &header.render_summary), ("render_fields", &header.render_fields)] {
+            for (key, value) in [
+                ("geo_descriptor", &header.geo_descriptor),
+                ("render_summary", &header.render_summary),
+                ("render_fields", &header.render_fields),
+            ] {
                 if let Some(v) = value {
                     e.insert(key.into(), json!(v));
                 }
@@ -983,7 +1129,11 @@ impl Memory {
         }
         if !restated.is_empty() || !value_concepts.is_empty() {
             let path = src.join(ros_madair_emit::RESTATE_FILE);
-            fs::write(&path, json!({"value_concepts": value_concepts, "entries": restated}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+            fs::write(
+                &path,
+                json!({"value_concepts": value_concepts, "entries": restated}).to_string(),
+            )
+            .map_err(|e| io("cannot write", &path, e))?;
         }
         // When each fact was remembered and its note: emitted beside the
         // tiles (`memory_facts.parquet`), so a reader of the layer has them.
@@ -1005,13 +1155,23 @@ impl Memory {
             })
             .collect();
         let path = src.join(ros_madair_emit::MEMORY_FACTS_INPUT);
-        fs::write(&path, json!({"facts": told, "retracted": gone}).to_string()).map_err(|e| io("cannot write", &path, e))?;
-        let provenance = self.name.as_ref().map(|n| ros_madair_format::ProvenanceManifest { owner_display_name: Some(n.clone()), ..Default::default() });
+        fs::write(&path, json!({"facts": told, "retracted": gone}).to_string())
+            .map_err(|e| io("cannot write", &path, e))?;
+        let provenance = self
+            .name
+            .as_ref()
+            .map(|n| ros_madair_format::ProvenanceManifest {
+                owner_display_name: Some(n.clone()),
+                ..Default::default()
+            });
         let mut text_by_graph: HashMap<String, ClusterConfig> = HashMap::new();
         for (graph_id, records) in &by_graph {
-            let graph = graphs.get(*graph_id).ok_or_else(|| format!("memory: no model graph for {graph_id}"))?;
+            let graph = graphs
+                .get(*graph_id)
+                .ok_or_else(|| format!("memory: no model graph for {graph_id}"))?;
             let path = src.join("graphs").join(format!("{graph_id}.json"));
-            fs::write(&path, json!({"graph": [graph]}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+            fs::write(&path, json!({"graph": [graph]}).to_string())
+                .map_err(|e| io("cannot write", &path, e))?;
             let resources: Vec<Value> = records
                 .iter()
                 .map(|(id, (header, tiles))| {
@@ -1028,10 +1188,20 @@ impl Memory {
             let rdir = src.join("resources").join(graph_id);
             fs::create_dir_all(&rdir).map_err(|e| io("cannot create", &rdir, e))?;
             let path = rdir.join("memory.json");
-            fs::write(&path, json!({"business_data": {"resources": resources}}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+            fs::write(
+                &path,
+                json!({"business_data": {"resources": resources}}).to_string(),
+            )
+            .map_err(|e| io("cannot write", &path, e))?;
             text_by_graph.insert(
                 graph_id.to_string(),
-                ClusterConfig { text: Some(TextIndexConfig { all_string_nodes: true, ..Default::default() }), ..Default::default() },
+                ClusterConfig {
+                    text: Some(TextIndexConfig {
+                        all_string_nodes: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
             );
         }
         if !withheld_targets.is_empty() {
@@ -1049,7 +1219,11 @@ impl Memory {
             let rdir = src.join("resources").join("withheld-link-targets");
             fs::create_dir_all(&rdir).map_err(|e| io("cannot create", &rdir, e))?;
             let path = rdir.join("targets.json");
-            fs::write(&path, json!({"business_data": {"resources": stubs}}).to_string()).map_err(|e| io("cannot write", &path, e))?;
+            fs::write(
+                &path,
+                json!({"business_data": {"resources": stubs}}).to_string(),
+            )
+            .map_err(|e| io("cannot write", &path, e))?;
         }
         let _ = fs::remove_dir_all(out);
         ros_madair_emit::emit_parquet_composing(
@@ -1068,7 +1242,8 @@ impl Memory {
         cost.emit_ms = started.elapsed().as_secs_f64() * 1e3;
         if let Some(key) = key {
             let started = Instant::now();
-            ros_madair_emit::sign_head(out, key).map_err(|e| format!("memory: signing the overlay: {e}"))?;
+            ros_madair_emit::sign_head(out, key)
+                .map_err(|e| format!("memory: signing the overlay: {e}"))?;
             cost.sign_ms = started.elapsed().as_secs_f64() * 1e3;
         }
         Ok(cost)
@@ -1084,16 +1259,28 @@ impl Memory {
     /// Make a staged generation the one in use: journal the change durably
     /// FIRST (the journal is the truth; the head is derived from it), then
     /// switch `current` and drop the generation it replaces.
-    fn commit(&mut self, facts: Vec<Fact>, retired: Vec<Retired>, lines: &[Line], staged: Option<&Path>) -> Result<(), String> {
+    fn commit(
+        &mut self,
+        facts: Vec<Fact>,
+        retired: Vec<Retired>,
+        lines: &[Line],
+        staged: Option<&Path>,
+    ) -> Result<(), String> {
         if !lines.is_empty() {
             let path = self.dir.join("journal.jsonl");
-            let mut file = fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| io("cannot open", &path, e))?;
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .map_err(|e| io("cannot open", &path, e))?;
             let mut text = String::new();
             for line in lines {
                 text.push_str(&serde_json::to_string(line).unwrap());
                 text.push('\n');
             }
-            file.write_all(text.as_bytes()).and_then(|_| file.sync_all()).map_err(|e| io("cannot write", &path, e))?;
+            file.write_all(text.as_bytes())
+                .and_then(|_| file.sync_all())
+                .map_err(|e| io("cannot write", &path, e))?;
         }
         self.facts = facts;
         self.retired = retired;
@@ -1111,8 +1298,10 @@ impl Memory {
         match staged {
             Some(_) => {
                 let tmp = self.dir.join("current.tmp");
-                fs::write(&tmp, format!("gen-{}", old + 1)).map_err(|e| io("cannot write", &tmp, e))?;
-                fs::rename(&tmp, self.dir.join("current")).map_err(|e| io("cannot switch", &tmp, e))?;
+                fs::write(&tmp, format!("gen-{}", old + 1))
+                    .map_err(|e| io("cannot write", &tmp, e))?;
+                fs::rename(&tmp, self.dir.join("current"))
+                    .map_err(|e| io("cannot switch", &tmp, e))?;
                 self.generation = old + 1;
             }
             None => {
@@ -1244,7 +1433,12 @@ pub(crate) fn iso_utc(at: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3_600, rest % 3_600 / 60, rest % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
 }
 
 /// `remember` with `"list": true`: what the memory layer holds, the layer's
@@ -1255,9 +1449,16 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
         return Err("remember: \"list\" reads what is remembered and writes nothing: give it without \"facts\", \"forget\" or \"dry_run\"".into());
     }
     if req.because.is_some() {
-        return Err("remember: \"because\" gives the reason for a \"forget\"; a \"list\" writes nothing".into());
+        return Err(
+            "remember: \"because\" gives the reason for a \"forget\"; a \"list\" writes nothing"
+                .into(),
+        );
     }
-    let limit = req.limit.map(|l| l as usize).unwrap_or(LIST_PAGE).clamp(1, MAX_FACTS);
+    let limit = req
+        .limit
+        .map(|l| l as usize)
+        .unwrap_or(LIST_PAGE)
+        .clamp(1, MAX_FACTS);
     let offset = req.offset.unwrap_or(0) as usize;
     let about_of = |f: &Fact| {
         let mut about = Map::new();
@@ -1267,7 +1468,10 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
         }
         about.insert(
             "model".into(),
-            json!(s.model_index(&f.graph_id).map(|m| s.models[m].name.clone()).unwrap_or_else(|| f.graph_id.clone())),
+            json!(s
+                .model_index(&f.graph_id)
+                .map(|m| s.models[m].name.clone())
+                .unwrap_or_else(|| f.graph_id.clone())),
         );
         if f.header.created {
             about.insert("new_record".into(), json!(true));
@@ -1322,7 +1526,10 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
                 o.insert("under".into(), json!(p));
             }
             if f.supersedes {
-                o.insert("stands_in_for".into(), json!("the base's entry of the same tile id"));
+                o.insert(
+                    "stands_in_for".into(),
+                    json!("the base's entry of the same tile id"),
+                );
             }
             if let Some(n) = &f.note {
                 o.insert("note".into(), json!(n));
@@ -1352,7 +1559,10 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
         out.insert("layer".into(), json!(s.layer_label(own)));
     }
     if !mem.signed() {
-        out.insert("unsigned".into(), json!("the memory layer is not signed (no --memory-key)"));
+        out.insert(
+            "unsigned".into(),
+            json!("the memory layer is not signed (no --memory-key)"),
+        );
     }
     out.insert("source".into(), s.source(false));
     Ok(Value::Object(out))
@@ -1362,7 +1572,11 @@ fn list(s: &Session, req: &RememberRequest) -> Result<Value, String> {
 fn value_slot(v: &Value) -> Option<ValueSlot> {
     match v {
         Value::String(s) if !s.trim().is_empty() => Some(Slot::Exact(s.trim().to_string())),
-        Value::Object(o) if o.contains_key("guess") => serde_json::from_value::<GuessSpec>(v.clone()).ok().map(Slot::Guess),
+        Value::Object(o) if o.contains_key("guess") => {
+            serde_json::from_value::<GuessSpec>(v.clone())
+                .ok()
+                .map(Slot::Guess)
+        }
         _ => None,
     }
 }
@@ -1414,12 +1628,23 @@ pub fn is_name_field(model: &crate::session::Model, field: &crate::session::Fiel
         .functions_x_graphs
         .iter()
         .flatten()
-        .filter_map(|f| f.config.get("descriptor_types")?.get("name")?.get("string_template")?.as_str())
+        .filter_map(|f| {
+            f.config
+                .get("descriptor_types")?
+                .get("name")?
+                .get("string_template")?
+                .as_str()
+        })
         .peekable();
     if templates.peek().is_none() {
         return field.alias == "name";
     }
-    templates.any(|t| t.split('<').skip(1).filter_map(|rest| rest.split_once('>')).any(|(name, _)| name == field.name))
+    templates.any(|t| {
+        t.split('<')
+            .skip(1)
+            .filter_map(|rest| rest.split_once('>'))
+            .any(|(name, _)| name == field.name)
+    })
 }
 
 /// The field of `model` that holds, as ONE value, a record's NAME (`kind` =
@@ -1441,25 +1666,41 @@ pub fn is_name_field(model: &crate::session::Model, field: &crate::session::Fiel
 pub fn record_field(model: &crate::session::Model, kind: &str) -> Option<usize> {
     let one_value = |f: &crate::session::Field| {
         f.datatype == "string"
-            && f.nodegroup.as_deref().and_then(|ng| model.graph.get_nodegroup_by_id(ng)).is_some_and(|n| {
-                n.cardinality.as_deref() != Some("n") && n.parentnodegroup_id.as_deref().is_none_or(str::is_empty)
-            })
+            && f.nodegroup
+                .as_deref()
+                .and_then(|ng| model.graph.get_nodegroup_by_id(ng))
+                .is_some_and(|n| {
+                    n.cardinality.as_deref() != Some("n")
+                        && n.parentnodegroup_id.as_deref().is_none_or(str::is_empty)
+                })
     };
     let templates: Vec<&str> = model
         .graph
         .functions_x_graphs
         .iter()
         .flatten()
-        .filter_map(|f| f.config.get("descriptor_types")?.get(kind)?.get("string_template")?.as_str())
+        .filter_map(|f| {
+            f.config
+                .get("descriptor_types")?
+                .get(kind)?
+                .get("string_template")?
+                .as_str()
+        })
         .collect();
     match templates[..] {
-        [] => model.fields.iter().position(|f| f.alias == kind && one_value(f)),
+        [] => model
+            .fields
+            .iter()
+            .position(|f| f.alias == kind && one_value(f)),
         [template] => {
             let name = template.trim().strip_prefix('<')?.strip_suffix('>')?;
             if name.contains(['<', '>']) {
                 return None;
             }
-            model.fields.iter().position(|f| f.name == name && one_value(f))
+            model
+                .fields
+                .iter()
+                .position(|f| f.name == name && one_value(f))
         }
         _ => None,
     }
@@ -1497,7 +1738,10 @@ pub struct TextCap {
 
 impl TextCap {
     pub fn of(s: &Session) -> Option<TextCap> {
-        s.memory_text_cap.map(|text| TextCap { text, name: s.memory_name_cap.max(text) })
+        s.memory_text_cap.map(|text| TextCap {
+            text,
+            name: s.memory_name_cap.max(text),
+        })
     }
 
     /// The refusal for `text` at `path` when it is over the cap for its kind
@@ -1566,8 +1810,14 @@ pub fn field_list(s: &Session) -> Value {
         // Fields of one field group are shown together: set together they
         // make one entry.
         let mut groups: Vec<(String, Vec<&crate::session::Field>)> = Vec::new();
-        for f in model.fields.iter().filter(|f| f.datatype != "semantic" && s.denied(f).is_none()) {
-            let Some(ng) = f.nodegroup.clone() else { continue };
+        for f in model
+            .fields
+            .iter()
+            .filter(|f| f.datatype != "semantic" && s.denied(f).is_none())
+        {
+            let Some(ng) = f.nodegroup.clone() else {
+                continue;
+            };
             match groups.iter_mut().find(|g| g.0 == ng) {
                 Some(g) => g.1.push(f),
                 None => groups.push((ng, vec![f])),
@@ -1590,29 +1840,52 @@ pub fn field_list(s: &Session) -> Value {
                 .collect();
             if !targets.is_empty() {
                 let shown = &targets[..targets.len().min(FIELD_TARGETS)];
-                text.push_str(&format!(" > {}{}", shown.join("|"), if shown.len() < targets.len() { "|…" } else { "" }));
+                text.push_str(&format!(
+                    " > {}{}",
+                    shown.join("|"),
+                    if shown.len() < targets.len() {
+                        "|…"
+                    } else {
+                        ""
+                    }
+                ));
             }
             if let Some(d) = &f.description {
                 let d = d.split_whitespace().collect::<Vec<_>>().join(" ");
                 let cut: String = d.chars().take(FIELD_NOTE_CHARS).collect();
-                text.push_str(&format!(" ({cut}{})", if cut.len() < d.len() { "…" } else { "" }));
+                text.push_str(&format!(
+                    " ({cut}{})",
+                    if cut.len() < d.len() { "…" } else { "" }
+                ));
             }
             text
         };
         let mut parts: Vec<String> = Vec::new();
         for (ng, fields) in &groups {
-            let many = model.graph.get_nodegroup_by_id(ng).is_some_and(|n| n.cardinality.as_deref() == Some("n"));
+            let many = model
+                .graph
+                .get_nodegroup_by_id(ng)
+                .is_some_and(|n| n.cardinality.as_deref() == Some("n"));
             if let [f] = fields[..] {
                 parts.push(one(f, many));
             } else {
                 // The group's own name: its grouping node's alias, when it has one.
-                let name = model.fields.iter().find(|f| f.node_id == *ng && f.datatype == "semantic").map(|f| f.reference.as_str()).unwrap_or("");
+                let name = model
+                    .fields
+                    .iter()
+                    .find(|f| f.node_id == *ng && f.datatype == "semantic")
+                    .map(|f| f.reference.as_str())
+                    .unwrap_or("");
                 // Inside a named group the fields go by their bare aliases
                 // where those are what `remember` takes.
                 parts.push(format!(
                     "{name}{}{{{}}}",
                     if many { "+" } else { "" },
-                    fields.iter().map(|f| one(f, false)).collect::<Vec<_>>().join("; ")
+                    fields
+                        .iter()
+                        .map(|f| one(f, false))
+                        .collect::<Vec<_>>()
+                        .join("; ")
                 ));
             }
         }
@@ -1667,17 +1940,30 @@ struct Seen {
 
 /// The entries of record `id`: `existing` (the composed stack's tiles of it),
 /// overlaid with the facts planned in this call.
-fn entries_seen(mem: &Memory, id: &str, existing: &[alizarin_core::StaticTile], planned: &[&Fact]) -> Vec<Seen> {
+fn entries_seen(
+    mem: &Memory,
+    id: &str,
+    existing: &[alizarin_core::StaticTile],
+    planned: &[&Fact],
+) -> Vec<Seen> {
     let mut out: Vec<Seen> = existing
         .iter()
         .filter_map(|t| {
             let tid = t.tileid.clone()?;
-            let mine = mem.facts.iter().find(|f| f.tile_id == tid && f.resource_id == id);
+            let mine = mem
+                .facts
+                .iter()
+                .find(|f| f.tile_id == tid && f.resource_id == id);
             Some(Seen {
                 id: tid,
                 nodegroup: t.nodegroup_id.clone(),
                 parent: t.parenttile_id.clone().filter(|p| !p.is_empty()),
-                data: t.data.iter().filter(|(k, _)| k.as_str() != "__cache").map(|(k, v)| (k.clone(), v.clone())).collect(),
+                data: t
+                    .data
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "__cache")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
                 own: mine.is_some(),
                 supersedes: mine.is_some_and(|f| f.supersedes),
                 sortorder: t.sortorder.unwrap_or(0),
@@ -1786,21 +2072,42 @@ pub(crate) fn show(s: &Session, field: &crate::session::Field, v: &Value) -> Val
                     None => json!({"id": id}),
                 })
                 .collect();
-            if named.len() == 1 { named.remove(0) } else { Value::Array(named) }
+            if named.len() == 1 {
+                named.remove(0)
+            } else {
+                Value::Array(named)
+            }
         }
         "concept" | "concept-list" | "reference" => {
             let mut ids = Vec::new();
             concept_ids(s, v, &mut ids);
-            let mut labels: Vec<Value> =
-                ids.iter().map(|id| json!(s.vocab().ok().and_then(|voc| voc.label(id).map(String::from)).unwrap_or_else(|| id.clone()))).collect();
-            if labels.len() == 1 { labels.remove(0) } else { Value::Array(labels) }
+            let mut labels: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    json!(s
+                        .vocab()
+                        .ok()
+                        .and_then(|voc| voc.label(id).map(String::from))
+                        .unwrap_or_else(|| id.clone()))
+                })
+                .collect();
+            if labels.len() == 1 {
+                labels.remove(0)
+            } else {
+                Value::Array(labels)
+            }
         }
         "string" => {
             let mut out = Vec::new();
             crate::entity::strings_in(v, &s.languages, &mut out);
-            out.into_iter().next().map(Value::String).unwrap_or_else(|| v.clone())
+            out.into_iter()
+                .next()
+                .map(Value::String)
+                .unwrap_or_else(|| v.clone())
         }
-        "geojson-feature-collection" => ros_madair_handlers::geojson::summary(v).unwrap_or_else(|| v.clone()),
+        "geojson-feature-collection" => {
+            ros_madair_handlers::geojson::summary(v).unwrap_or_else(|| v.clone())
+        }
         _ => v.clone(),
     }
 }
@@ -1811,7 +2118,9 @@ const ENTRIES_NAMED: usize = 8;
 /// What the entry `t` says: field alias → the value as an answer shows it.
 fn entry_fields(s: &Session, model: &crate::session::Model, t: &Seen) -> Map<String, Value> {
     let mut fields = Map::new();
-    for field in model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(t.nodegroup.as_str()) && f.datatype != "semantic") {
+    for field in model.fields.iter().filter(|f| {
+        f.nodegroup.as_deref() == Some(t.nodegroup.as_str()) && f.datatype != "semantic"
+    }) {
         if let Some(v) = t.data.get(&field.node_id).filter(|v| !v.is_null()) {
             if s.denied(field).is_none() {
                 fields.insert(field.reference.clone(), show(s, field, v));
@@ -1827,14 +2136,22 @@ fn plainly(fields: &Map<String, Value>) -> String {
         match v {
             Value::String(t) => t.clone(),
             Value::Array(a) => a.iter().map(words).collect::<Vec<_>>().join(", "),
-            Value::Object(o) => match o.get("name").or_else(|| o.get("id")).and_then(Value::as_str) {
+            Value::Object(o) => match o
+                .get("name")
+                .or_else(|| o.get("id"))
+                .and_then(Value::as_str)
+            {
                 Some(name) => name.to_string(),
                 None => v.to_string(),
             },
             other => other.to_string(),
         }
     }
-    fields.iter().map(|(k, v)| format!("{k}: {}", words(v))).collect::<Vec<_>>().join(", ")
+    fields
+        .iter()
+        .map(|(k, v)| format!("{k}: {}", words(v)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What the entry no longer names once `new` stands where `old` did, for the
@@ -1844,9 +2161,20 @@ fn plainly(fields: &Map<String, Value>) -> String {
 /// one entry can drop items the caller did not mention. `named`: what the
 /// caller picked the entry by (node id → stored value); those it named
 /// itself, and they are not listed.
-fn no_longer_said(s: &Session, model: &crate::session::Model, ng: &str, old: &Map<String, Value>, new: &Map<String, Value>, named: &Map<String, Value>) -> Map<String, Value> {
+fn no_longer_said(
+    s: &Session,
+    model: &crate::session::Model,
+    ng: &str,
+    old: &Map<String, Value>,
+    new: &Map<String, Value>,
+    named: &Map<String, Value>,
+) -> Map<String, Value> {
     let mut out = Map::new();
-    for field in model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(ng) && s.denied(f).is_none()) {
+    for field in model
+        .fields
+        .iter()
+        .filter(|f| f.nodegroup.as_deref() == Some(ng) && s.denied(f).is_none())
+    {
         let keys = |v: &Value| {
             let mut ids = Vec::new();
             match field.datatype.as_str() {
@@ -1855,15 +2183,26 @@ fn no_longer_said(s: &Session, model: &crate::session::Model, ng: &str, old: &Ma
             }
             ids
         };
-        if !matches!(field.datatype.as_str(), "resource-instance-list" | "concept-list" | "reference") {
+        if !matches!(
+            field.datatype.as_str(),
+            "resource-instance-list" | "concept-list" | "reference"
+        ) {
             continue;
         }
-        let (Some(was), Some(now)) = (old.get(&field.node_id), new.get(&field.node_id)) else { continue };
+        let (Some(was), Some(now)) = (old.get(&field.node_id), new.get(&field.node_id)) else {
+            continue;
+        };
         let mut kept = keys(now);
         if let Some(n) = named.get(&field.node_id) {
             kept.extend(keys(n));
         }
-        let gone: Vec<Value> = was.as_array().into_iter().flatten().filter(|item| keys(item).iter().any(|k| !kept.contains(k))).cloned().collect();
+        let gone: Vec<Value> = was
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| keys(item).iter().any(|k| !kept.contains(k)))
+            .cloned()
+            .collect();
         if !gone.is_empty() {
             out.insert(field.reference.clone(), show(s, field, &Value::Array(gone)));
         }
@@ -1873,7 +2212,11 @@ fn no_longer_said(s: &Session, model: &crate::session::Model, ng: &str, old: &Ma
 
 /// The entries `tiles` as a refusal lists them: tile id and what each says.
 fn entries_said(s: &Session, model: &crate::session::Model, tiles: &[&Seen]) -> String {
-    let mut list: Vec<Value> = tiles.iter().take(ENTRIES_NAMED).map(|t| json!({"tile": t.id, "fields": entry_fields(s, model, t)})).collect();
+    let mut list: Vec<Value> = tiles
+        .iter()
+        .take(ENTRIES_NAMED)
+        .map(|t| json!({"tile": t.id, "fields": entry_fields(s, model, t)}))
+        .collect();
     if tiles.len() > ENTRIES_NAMED {
         list.push(json!(format!("… (+{} more)", tiles.len() - ENTRIES_NAMED)));
     }
@@ -1885,10 +2228,21 @@ fn entries_said(s: &Session, model: &crate::session::Model, tiles: &[&Seen]) -> 
 /// match, which the caller must settle (it is in `resolver.log`). A term the
 /// field's vocabulary does not hold is REFUSED, naming the nearest it has,
 /// whether it came as a label, a guess or an id.
-fn terms(s: &Session, resolver: &mut Resolver, m: usize, f: usize, items: &[&Value], path: &str, refuse: &dyn Fn(&str) -> String) -> Result<Option<Vec<(String, String)>>, String> {
+fn terms(
+    s: &Session,
+    resolver: &mut Resolver,
+    m: usize,
+    f: usize,
+    items: &[&Value],
+    path: &str,
+    refuse: &dyn Fn(&str) -> String,
+) -> Result<Option<Vec<(String, String)>>, String> {
     let field = &s.models[m].fields[f];
     let outside = |item: &Value, nearest: Vec<String>| -> Result<String, String> {
-        let count = s.scope(&[(m, f)]).map(|sc| (0..sc.index.len()).filter(|&i| sc.in_scope(i)).count()).unwrap_or(0);
+        let count = s
+            .scope(&[(m, f)])
+            .map(|sc| (0..sc.index.len()).filter(|&i| sc.in_scope(i)).count())
+            .unwrap_or(0);
         Ok(format!(
             "{path}: {item} is not a term of the vocabulary of '{}' ({count} terms), and a term outside the vocabulary cannot be remembered. The nearest it has: {}. If one of those is what you mean, pass its id; if none is, say it in a text field or the note instead (`browse` with the model and this field lists every term). Nothing was written",
             field.reference,
@@ -1898,7 +2252,9 @@ fn terms(s: &Session, resolver: &mut Resolver, m: usize, f: usize, items: &[&Val
     let mut out = Vec::new();
     let mut pending = false;
     for (n, item) in items.iter().enumerate() {
-        let slot = value_slot(item).ok_or_else(|| refuse("a term (its id, its label, or {\"guess\": …}), or a list of them"))?;
+        let slot = value_slot(item).ok_or_else(|| {
+            refuse("a term (its id, its label, or {\"guess\": …}), or a list of them")
+        })?;
         match resolver.concept(&[(m, f)], &slot, &format!("{path}[{n}]"))? {
             Pick::Done(id) => {
                 // An id is taken as given by the resolver (a read may name a
@@ -1920,13 +2276,24 @@ fn terms(s: &Session, resolver: &mut Resolver, m: usize, f: usize, items: &[&Val
                 // nearest few terms, not a choice among every term (which
                 // invites picking a wrong one). A tie between terms that DO
                 // match stays a choice.
-                if resolver.log.pending.last().is_some_and(|r| r.status == crate::slots::SlotStatus::Unmatched) {
+                if resolver
+                    .log
+                    .pending
+                    .last()
+                    .is_some_and(|r| r.status == crate::slots::SlotStatus::Unmatched)
+                {
                     let report = resolver.log.pending.pop().expect("just checked");
                     let nearest: Vec<String> = report
                         .candidates
                         .iter()
                         .take(NEAREST_NAMED)
-                        .map(|c| if c.label.is_empty() || c.label == c.id { c.id.clone() } else { format!("{} ({})", c.label, c.id) })
+                        .map(|c| {
+                            if c.label.is_empty() || c.label == c.id {
+                                c.id.clone()
+                            } else {
+                                format!("{} ({})", c.label, c.id)
+                            }
+                        })
                         .collect();
                     return Err(outside(item, nearest)?);
                 }
@@ -1945,10 +2312,23 @@ fn terms(s: &Session, resolver: &mut Resolver, m: usize, f: usize, items: &[&Val
 /// means a name in it needs the caller's choice (it is in `resolver.log`).
 /// `so_far`: the facts planned earlier in this call (a link may name a
 /// record made by one of them).
-fn stored_value(s: &Session, m: usize, f: usize, value: &Value, path: &str, resolver: &mut Resolver, so_far: &[Fact]) -> Result<Option<(Value, Value)>, String> {
+fn stored_value(
+    s: &Session,
+    m: usize,
+    f: usize,
+    value: &Value,
+    path: &str,
+    resolver: &mut Resolver,
+    so_far: &[Fact],
+) -> Result<Option<(Value, Value)>, String> {
     let field = &s.models[m].fields[f];
     let lang = s.languages.first().map(String::as_str).unwrap_or("en");
-    let refuse = |want: &str| format!("{path}: '{}' is a {} field and takes {want}; got {value}", field.reference, field.datatype);
+    let refuse = |want: &str| {
+        format!(
+            "{path}: '{}' is a {} field and takes {want}; got {value}",
+            field.reference, field.datatype
+        )
+    };
     let list = |value: &'_ Value| -> Vec<Value> {
         match value {
             Value::Array(a) => a.clone(),
@@ -2103,7 +2483,8 @@ impl Target<'_> {
         let def = self.model().graph.get_nodegroup_by_id(ng);
         (
             def.is_none_or(|n| n.cardinality.as_deref() != Some("n")),
-            def.and_then(|n| n.parentnodegroup_id.clone()).filter(|p| !p.is_empty()),
+            def.and_then(|n| n.parentnodegroup_id.clone())
+                .filter(|p| !p.is_empty()),
         )
     }
 
@@ -2112,11 +2493,24 @@ impl Target<'_> {
         let model = self.model();
         match model.fields.iter().find(|f| f.node_id == ng) {
             Some(f) => f.reference.clone(),
-            None => model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(ng) && f.datatype != "semantic").map(|f| f.reference.as_str()).collect::<Vec<_>>().join(", "),
+            None => model
+                .fields
+                .iter()
+                .filter(|f| f.nodegroup.as_deref() == Some(ng) && f.datatype != "semantic")
+                .map(|f| f.reference.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
         }
     }
 
-    fn fact(&self, tile_id: String, ng: &str, parent: Option<String>, data: Map<String, Value>, shown: Map<String, Value>) -> Fact {
+    fn fact(
+        &self,
+        tile_id: String,
+        ng: &str,
+        parent: Option<String>,
+        data: Map<String, Value>,
+        shown: Map<String, Value>,
+    ) -> Fact {
         Fact {
             tile_id,
             resource_id: self.id.to_string(),
@@ -2140,7 +2534,14 @@ impl Target<'_> {
     /// one the record has, or a new empty one (a scaffold, pushed to `made`)
     /// when it has none or `under` is `"new"`. Several, and no `under`: a
     /// refusal that lists them.
-    fn parent_entry(&self, parent_ng: &str, under: Option<&str>, seen: &[Seen], child: &Map<String, Value>, made: &mut Vec<Fact>) -> Result<String, String> {
+    fn parent_entry(
+        &self,
+        parent_ng: &str,
+        under: Option<&str>,
+        seen: &[Seen],
+        child: &Map<String, Value>,
+        made: &mut Vec<Fact>,
+    ) -> Result<String, String> {
         let at = self.at;
         if let Some(f) = made.iter().rev().find(|f| f.nodegroup_id == parent_ng) {
             return Ok(f.tile_id.clone());
@@ -2179,11 +2580,21 @@ impl Target<'_> {
             Some(g) => Some(self.parent_entry(&g, None, seen, child, made)?),
             None => None,
         };
-        if single && key.is_some() && seen.iter().any(|t| t.nodegroup == parent_ng && t.parent == above) {
+        if single
+            && key.is_some()
+            && seen
+                .iter()
+                .any(|t| t.nodegroup == parent_ng && t.parent == above)
+        {
             return Err(format!("{at}: \"under\": \"new\": '{name}' is single-valued and this record already has its entry; leave \"under\" out to write under that one. Nothing was written"));
         }
         let keyed = key.cloned().unwrap_or_default();
-        let tile_id = self.mem.tile_id(self.id, parent_ng, above.as_deref(), (!single).then_some(&keyed));
+        let tile_id = self.mem.tile_id(
+            self.id,
+            parent_ng,
+            above.as_deref(),
+            (!single).then_some(&keyed),
+        );
         let mut fact = self.fact(tile_id.clone(), parent_ng, above, Map::new(), Map::new());
         fact.scaffold = true;
         fact.note = None;
@@ -2195,10 +2606,19 @@ impl Target<'_> {
 /// Validate one fact and turn it into tiles (one per field group it sets).
 /// `Err` is a refusal; `Ok(None)` means a slot needs the caller's choice (it
 /// is in `resolver.log`).
-fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut Resolver, so_far: &[Fact]) -> Result<Option<Planned>, String> {
+fn plan_fact(
+    s: &Session,
+    mem: &Memory,
+    i: usize,
+    fact: &FactIn,
+    resolver: &mut Resolver,
+    so_far: &[Fact],
+) -> Result<Option<Planned>, String> {
     let at = format!("facts[{i}]");
     if fact.set.is_empty() {
-        return Err(format!("{at}: \"set\" is empty: give at least one field and its value"));
+        return Err(format!(
+            "{at}: \"set\" is empty: give at least one field and its value"
+        ));
     }
     // The experimental text cap: checked before anything is resolved.
     let cap = TextCap::of(s);
@@ -2319,7 +2739,8 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     let mut groups: Vec<Group> = Vec::new();
     let mut pending = false;
     for (key, value) in &fact.set {
-        let slot: FieldSlot = serde_json::from_value(json!(key)).map_err(|e| format!("{at}.set: {e}"))?;
+        let slot: FieldSlot =
+            serde_json::from_value(json!(key)).map_err(|e| format!("{at}.set: {e}"))?;
         let path = format!("{at}.set.{key}");
         let Pick::Done(pick) = resolver.field(&[m], &slot, Want::Any, &path)? else {
             pending = true;
@@ -2330,12 +2751,25 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         if let Some(refusal) = s.denied(field) {
             return Err(format!("{path}: {refusal}"));
         }
-        let Some(ng) = field.nodegroup.clone().filter(|_| field.datatype != "semantic") else {
-            return Err(format!("{path}: '{}' holds no value ({})", field.reference, unwritable("semantic").unwrap_or_default()));
+        let Some(ng) = field
+            .nodegroup
+            .clone()
+            .filter(|_| field.datatype != "semantic")
+        else {
+            return Err(format!(
+                "{path}: '{}' holds no value ({})",
+                field.reference,
+                unwritable("semantic").unwrap_or_default()
+            ));
         };
         if let (Some(cap), "string", Some(text)) = (cap, field.datatype.as_str(), value.as_str()) {
             let name = is_name_field(model, field);
-            cap.check(&path, &format!("the value for '{}'", field.reference), text, name)?;
+            cap.check(
+                &path,
+                &format!("the value for '{}'", field.reference),
+                text,
+                name,
+            )?;
         }
         let Some((stored, shown)) = stored_value(s, m, f, value, &path, resolver, so_far)? else {
             pending = true;
@@ -2367,9 +2801,16 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     // Other records that have the name this fact gives the record.
     let mut same_name: Vec<Value> = Vec::new();
     if header.created && !pending {
-        let of = |kind: &str| record_field(model, kind).filter(|f| s.denied(&model.fields[*f]).is_none());
+        let of = |kind: &str| {
+            record_field(model, kind).filter(|f| s.denied(&model.fields[*f]).is_none())
+        };
         let (name_field, description_field) = (of("name"), of("description"));
-        let set_text = |groups: &[Group], f: usize| groups.iter().find_map(|g| g.1.get(&model.fields[f].node_id)).and_then(|v| text_shown(s, v));
+        let set_text = |groups: &[Group], f: usize| {
+            groups
+                .iter()
+                .find_map(|g| g.1.get(&model.fields[f].node_id))
+                .and_then(|v| text_shown(s, v))
+        };
         if let Some(given) = &described {
             match description_field {
                 Some(f) => match set_text(&groups, f) {
@@ -2417,7 +2858,9 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
             }
         }
         if let (false, Some(f)) = (existed, name_field) {
-            if let Some(set) = set_text(&groups, f).filter(|set| Some(set.as_str()) != header.name.as_deref()) {
+            if let Some(set) =
+                set_text(&groups, f).filter(|set| Some(set.as_str()) != header.name.as_deref())
+            {
                 return Err(format!(
                     "{at}: two names were given for this record: '{}' in \"new\" and '{set}' as '{}' in \"set\". They are one thing (the record's name): give it once. Nothing was written",
                     header.name.as_deref().unwrap_or_default(),
@@ -2445,11 +2888,42 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         }
     }
     // When the record was first remembered (for a value it was made with).
-    let first_at = mem.facts.iter().chain(so_far.iter()).chain(mem.retired.iter().map(|r| &r.fact)).filter(|f| f.resource_id == id).map(|f| f.at).min().unwrap_or_else(now);
+    let first_at = mem
+        .facts
+        .iter()
+        .chain(so_far.iter())
+        .chain(mem.retired.iter().map(|r| &r.fact))
+        .filter(|f| f.resource_id == id)
+        .map(|f| f.at)
+        .min()
+        .unwrap_or_else(now);
     let group_count = groups.len();
-    let target = Target { s, mem, m, id: &id, header: &header, note: fact.note.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()), at: &at };
-    let existing = if is_new { Vec::new() } else { s.reader.resource_tiles(&id).map_err(|e| e.to_string())? };
-    let seen_now = |made: &[Fact]| entries_seen(mem, &id, &existing, &so_far.iter().chain(made.iter()).collect::<Vec<_>>());
+    let target = Target {
+        s,
+        mem,
+        m,
+        id: &id,
+        header: &header,
+        note: fact
+            .note
+            .as_ref()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty()),
+        at: &at,
+    };
+    let existing = if is_new {
+        Vec::new()
+    } else {
+        s.reader.resource_tiles(&id).map_err(|e| e.to_string())?
+    };
+    let seen_now = |made: &[Fact]| {
+        entries_seen(
+            mem,
+            &id,
+            &existing,
+            &so_far.iter().chain(made.iter()).collect::<Vec<_>>(),
+        )
+    };
     // The entry this fact CHANGES, when it names one: by tile id, or by what
     // the entry says.
     if fact.replaces.is_some() && fact.entry.is_some() {
@@ -2474,11 +2948,14 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     }
     if let Some(wanted) = &fact.entry {
         if wanted.is_empty() {
-            return Err(format!("{at}: \"entry\" is empty: give a field of the entry and the value it has now"));
+            return Err(format!(
+                "{at}: \"entry\" is empty: give a field of the entry and the value it has now"
+            ));
         }
         let mut checks: Vec<(usize, Value)> = Vec::new();
         for (key, value) in wanted {
-            let slot: FieldSlot = serde_json::from_value(json!(key)).map_err(|e| format!("{at}.entry: {e}"))?;
+            let slot: FieldSlot =
+                serde_json::from_value(json!(key)).map_err(|e| format!("{at}.entry: {e}"))?;
             let path = format!("{at}.entry.{key}");
             let Pick::Done(pick) = resolver.field(&[m], &slot, Want::Any, &path)? else {
                 pending = true;
@@ -2489,7 +2966,10 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
             if let Some(refusal) = s.denied(field) {
                 return Err(format!("{path}: {refusal}"));
             }
-            if field.datatype == "geojson-feature-collection" || field.nodegroup.is_none() || field.datatype == "semantic" {
+            if field.datatype == "geojson-feature-collection"
+                || field.nodegroup.is_none()
+                || field.datatype == "semantic"
+            {
                 return Err(format!("{path}: an entry cannot be picked by '{}'; name another field of it, or give \"replaces\": TILE_ID", field.reference));
             }
             match stored_value(s, m, f, value, &path, resolver, so_far)? {
@@ -2501,15 +2981,27 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
             for (f, stored) in &checks {
                 entry_named.insert(model.fields[*f].node_id.clone(), stored.clone());
             }
-            let ng = model.fields[checks[0].0].nodegroup.clone().unwrap_or_default();
-            if checks.iter().any(|(f, _)| model.fields[*f].nodegroup.as_deref() != Some(ng.as_str())) {
+            let ng = model.fields[checks[0].0]
+                .nodegroup
+                .clone()
+                .unwrap_or_default();
+            if checks
+                .iter()
+                .any(|(f, _)| model.fields[*f].nodegroup.as_deref() != Some(ng.as_str()))
+            {
                 return Err(format!("{at}: \"entry\" names fields of different field groups; an entry is ONE group's (here '{}')", target.group_name(&ng)));
             }
             let of_group: Vec<&Seen> = seen.iter().filter(|t| t.nodegroup == ng).collect();
             let hits: Vec<&Seen> = of_group
                 .iter()
                 .copied()
-                .filter(|t| checks.iter().all(|(f, want)| t.data.get(&model.fields[*f].node_id).is_some_and(|have| says(s, &model.fields[*f], want, have))))
+                .filter(|t| {
+                    checks.iter().all(|(f, want)| {
+                        t.data
+                            .get(&model.fields[*f].node_id)
+                            .is_some_and(|have| says(s, &model.fields[*f], want, have))
+                    })
+                })
                 .collect();
             changed = Some(match hits[..] {
                 [one] => one.clone(),
@@ -2567,33 +3059,45 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         let hit = changed.as_ref().filter(|t| t.nodegroup == ng);
         // The entry named may also be the PARENT: "in the entry that says
         // this, set that nested field".
-        let over = changed.as_ref().filter(|t| parent_ng.as_deref() == Some(t.nodegroup.as_str()));
+        let over = changed
+            .as_ref()
+            .filter(|t| parent_ng.as_deref() == Some(t.nodegroup.as_str()));
         change_applied |= hit.is_some() || over.is_some();
         let parent: Option<String> = match (&parent_ng, hit, over) {
             (None, _, _) => None,
             (Some(_), Some(t), _) => t.parent.clone(),
             (Some(_), None, Some(t)) => Some(t.id.clone()),
-            (Some(p), None, None) => Some(target.parent_entry(p, fact.under.as_deref(), &seen, &data, &mut made)?),
+            (Some(p), None, None) => {
+                Some(target.parent_entry(p, fact.under.as_deref(), &seen, &data, &mut made)?)
+            }
         };
         let under_same = |t: &&Seen| t.nodegroup == ng && t.parent == parent;
         let names: Vec<&str> = shown.keys().map(String::as_str).collect();
         let names = names.join(", ");
         let (mut data, mut shown) = (data, shown);
         let mut carried: Vec<String> = Vec::new();
-        let carry = |from: &Map<String, Value>, data: &mut Map<String, Value>, shown: Option<&mut Map<String, Value>>, carried: &mut Vec<String>| {
-            let mut shown = shown;
-            for field in model.fields.iter().filter(|f| f.nodegroup.as_deref() == Some(ng.as_str()) && f.datatype != "semantic") {
-                if let (false, Some(v)) = (data.contains_key(&field.node_id), from.get(&field.node_id)) {
-                    if !v.is_null() {
-                        data.insert(field.node_id.clone(), v.clone());
-                        carried.push(field.reference.clone());
-                        if let Some(shown) = shown.as_deref_mut() {
-                            shown.insert(field.reference.clone(), show(s, field, v));
+        let carry =
+            |from: &Map<String, Value>,
+             data: &mut Map<String, Value>,
+             shown: Option<&mut Map<String, Value>>,
+             carried: &mut Vec<String>| {
+                let mut shown = shown;
+                for field in model.fields.iter().filter(|f| {
+                    f.nodegroup.as_deref() == Some(ng.as_str()) && f.datatype != "semantic"
+                }) {
+                    if let (false, Some(v)) =
+                        (data.contains_key(&field.node_id), from.get(&field.node_id))
+                    {
+                        if !v.is_null() {
+                            data.insert(field.node_id.clone(), v.clone());
+                            carried.push(field.reference.clone());
+                            if let Some(shown) = shown.as_deref_mut() {
+                                shown.insert(field.reference.clone(), show(s, field, v));
+                            }
                         }
                     }
                 }
-            }
-        };
+            };
         // What `"replace": true` did here, said by field name in the answer:
         // an instruction is honoured or flagged, never dropped.
         let mut replace_said: Option<String> = None;
@@ -2618,10 +3122,22 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     restated_here = new_id == old.id;
                     if new_id != old.id {
                         replaces_here = true;
-                        forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: Some(new_id.clone()) });
+                        forget.push(Forgotten {
+                            tile_id: old.id.clone(),
+                            because: why.clone(),
+                            replaced_by: Some(new_id.clone()),
+                        });
                         // What was remembered under it moves with it.
-                        for child in mem.facts.iter().chain(so_far.iter()).filter(|f| f.parent_tile.as_deref() == Some(old.id.as_str())) {
-                            made.push(Fact { parent_tile: Some(new_id.clone()), ..child.clone() });
+                        for child in mem
+                            .facts
+                            .iter()
+                            .chain(so_far.iter())
+                            .filter(|f| f.parent_tile.as_deref() == Some(old.id.as_str()))
+                        {
+                            made.push(Fact {
+                                parent_tile: Some(new_id.clone()),
+                                ..child.clone()
+                            });
                         }
                     }
                     new_id
@@ -2648,14 +3164,29 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     // it on this record are replaced; the base's cannot be
                     // retracted (an entry that stands in for one of the
                     // base's is left as it is).
-                    let gone: Vec<&Seen> = seen.iter().filter(under_same).filter(|t| t.own && !t.supersedes && t.id != tile_id).collect();
+                    let gone: Vec<&Seen> = seen
+                        .iter()
+                        .filter(under_same)
+                        .filter(|t| t.own && !t.supersedes && t.id != tile_id)
+                        .collect();
                     let own: Vec<String> = gone.iter().map(|t| t.id.clone()).collect();
-                    let base = seen.iter().filter(under_same).filter(|t| !t.own || t.supersedes).count();
+                    let base = seen
+                        .iter()
+                        .filter(under_same)
+                        .filter(|t| !t.own || t.supersedes)
+                        .count();
                     // A caller must never lose entries without being told
                     // which: what each removed entry said, and the two ways
                     // to keep them.
-                    removed = gone.iter().map(|t| json!({"tile": t.id, "fields": entry_fields(s, model, t)})).collect();
-                    let mut what: Vec<String> = gone.iter().take(ENTRIES_NAMED).map(|t| plainly(&entry_fields(s, model, t))).collect();
+                    removed = gone
+                        .iter()
+                        .map(|t| json!({"tile": t.id, "fields": entry_fields(s, model, t)}))
+                        .collect();
+                    let mut what: Vec<String> = gone
+                        .iter()
+                        .take(ENTRIES_NAMED)
+                        .map(|t| plainly(&entry_fields(s, model, t)))
+                        .collect();
                     if gone.len() > ENTRIES_NAMED {
                         what.push(format!("… (+{} more)", gone.len() - ENTRIES_NAMED));
                     }
@@ -2676,7 +3207,11 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     for t in own {
                         if !forget.iter().any(|f| f.tile_id == t) {
                             replaces_here = true;
-                            forget.push(Forgotten { tile_id: t, because: why.clone(), replaced_by: Some(tile_id.clone()) });
+                            forget.push(Forgotten {
+                                tile_id: t,
+                                because: why.clone(),
+                                replaced_by: Some(tile_id.clone()),
+                            });
                         }
                     }
                 }
@@ -2687,9 +3222,20 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                     // the value the field has (node id → stored, alias → shown).
                     let (mut made_with, mut made_shown) = (Map::new(), Map::new());
                     if held.is_none() && existed && header_was.created && parent.is_none() {
-                        for (kind, was) in [("name", &header_was.name), ("description", &header_was.description)] {
-                            let field = record_field(model, kind).map(|f| &model.fields[f]).filter(|f| f.nodegroup.as_deref() == Some(ng.as_str()) && s.denied(f).is_none());
-                            if let (Some(field), Some(was)) = (field, was.as_deref().filter(|w| !w.trim().is_empty())) {
+                        for (kind, was) in [
+                            ("name", &header_was.name),
+                            ("description", &header_was.description),
+                        ] {
+                            let field =
+                                record_field(model, kind)
+                                    .map(|f| &model.fields[f])
+                                    .filter(|f| {
+                                        f.nodegroup.as_deref() == Some(ng.as_str())
+                                            && s.denied(f).is_none()
+                                    });
+                            if let (Some(field), Some(was)) =
+                                (field, was.as_deref().filter(|w| !w.trim().is_empty()))
+                            {
                                 made_with.insert(field.node_id.clone(), text_stored(s, was));
                                 made_shown.insert(field.reference.clone(), json!(was));
                             }
@@ -2722,13 +3268,24 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                             // moved here with a parent entry that changed):
                             // nothing merges two tiles of one layer, so the
                             // old one is forgotten.
-                            if old.own && !old.supersedes && old.id != tile_id && !forget.iter().any(|f| f.tile_id == old.id) {
-                                forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: Some(tile_id.clone()) });
+                            if old.own
+                                && !old.supersedes
+                                && old.id != tile_id
+                                && !forget.iter().any(|f| f.tile_id == old.id)
+                            {
+                                forget.push(Forgotten {
+                                    tile_id: old.id.clone(),
+                                    because: why.clone(),
+                                    replaced_by: Some(tile_id.clone()),
+                                });
                             }
                         }
                         // A value the record was made with stands there.
                         None if !made_with.is_empty() => {
-                            let differs = made_with.iter().any(|(node, was)| data.get(node).is_some_and(|now| text_shown(s, now) != text_shown(s, was)));
+                            let differs = made_with.iter().any(|(node, was)| {
+                                data.get(node)
+                                    .is_some_and(|now| text_shown(s, now) != text_shown(s, was))
+                            });
                             if differs {
                                 if !replace {
                                     return Err(format!(
@@ -2739,7 +3296,13 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                                 // was, journalled just before the one that
                                 // takes its place: it is then retracted, and
                                 // read as history, like any other.
-                                let mut earlier = target.fact(tile_id.clone(), &ng, None, made_with.clone(), made_shown.clone());
+                                let mut earlier = target.fact(
+                                    tile_id.clone(),
+                                    &ng,
+                                    None,
+                                    made_with.clone(),
+                                    made_shown.clone(),
+                                );
                                 earlier.header = header_was.clone();
                                 earlier.note = None;
                                 earlier.at = first_at;
@@ -2749,11 +3312,16 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
                                     "'{names}': the value given when the record was made is replaced by yours; it is kept as history (`get` with \"history\": true)"
                                 ));
                             } else {
-                                restated_here = made_with.keys().any(|node| data.contains_key(node));
+                                restated_here =
+                                    made_with.keys().any(|node| data.contains_key(node));
                             }
                             carry(&made_with, &mut data, None, &mut carried);
                         }
-                        None if fact.replace => replace_said = Some(format!("nothing to replace: '{names}' had no value on this record")),
+                        None if fact.replace => {
+                            replace_said = Some(format!(
+                                "nothing to replace: '{names}' had no value on this record"
+                            ))
+                        }
                         None => {}
                     }
                 }
@@ -2762,15 +3330,31 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         };
         // Said again exactly as it stands, under an instruction to change it.
         if restated_here && replace_said.is_none() && (fact.replace || hit.is_some()) {
-            replace_said = Some(format!("nothing replaced: '{names}' already says exactly this on this record"));
+            replace_said = Some(format!(
+                "nothing replaced: '{names}' already says exactly this on this record"
+            ));
         }
-        let gone_unsaid = stood.as_ref().map(|was| no_longer_said(s, model, &ng, was, &data, &entry_named)).unwrap_or_default();
+        let gone_unsaid = stood
+            .as_ref()
+            .map(|was| no_longer_said(s, model, &ng, was, &data, &entry_named))
+            .unwrap_or_default();
         // The grid (what `grid_box` reads) holds ONE footprint per record per
         // layer: a second geometry beside the first would leave one of them
         // out of it, so a record's geometry is replaced, not added to.
-        let geometry = model.fields.iter().find(|f| f.nodegroup.as_deref() == Some(ng.as_str()) && f.datatype == "geojson-feature-collection" && data.contains_key(&f.node_id));
+        let geometry = model.fields.iter().find(|f| {
+            f.nodegroup.as_deref() == Some(ng.as_str())
+                && f.datatype == "geojson-feature-collection"
+                && data.contains_key(&f.node_id)
+        });
         if let (Some(field), false) = (geometry, single) {
-            let others: Vec<&Seen> = seen.iter().filter(|t| t.nodegroup == ng && t.id != tile_id && !forget.iter().any(|f| f.tile_id == t.id)).collect();
+            let others: Vec<&Seen> = seen
+                .iter()
+                .filter(|t| {
+                    t.nodegroup == ng
+                        && t.id != tile_id
+                        && !forget.iter().any(|f| f.tile_id == t.id)
+                })
+                .collect();
             if !others.is_empty() {
                 return Err(format!(
                     "{at}: '{}' holds a list and this record already has {} entr{} of it; a second geometry cannot be added beside the first (only one footprint per record is indexed for the map grid). Change the one there: give \"replaces\": TILE_ID. {} there: {}. Nothing was written",
@@ -2786,7 +3370,10 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         if let Some(p) = &parent {
             tile["under"] = json!(p);
             if made.iter().any(|f| f.scaffold && f.tile_id == *p) {
-                tile["under_new_entry"] = json!(format!("'{}' had no entry to write under: an empty one was made", target.group_name(parent_ng.as_deref().unwrap_or_default())));
+                tile["under_new_entry"] = json!(format!(
+                    "'{}' had no entry to write under: an empty one was made",
+                    target.group_name(parent_ng.as_deref().unwrap_or_default())
+                ));
             }
         }
         if !carried.is_empty() {
@@ -2821,10 +3408,20 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
         if fact.replaces.is_some() && old.own && !old.supersedes {
             // As it always was: a remembered fact of another field group is
             // forgotten in favour of this one.
-            let stated: Vec<String> = tiles.iter().filter_map(|t| t["tile"].as_str().map(String::from)).collect();
-            forget.push(Forgotten { tile_id: old.id.clone(), because: why.clone(), replaced_by: stated.first().cloned() });
+            let stated: Vec<String> = tiles
+                .iter()
+                .filter_map(|t| t["tile"].as_str().map(String::from))
+                .collect();
+            forget.push(Forgotten {
+                tile_id: old.id.clone(),
+                because: why.clone(),
+                replaced_by: stated.first().cloned(),
+            });
             replaced_any = true;
-            for f in made.iter_mut().filter(|f| !f.scaffold && stated.contains(&f.tile_id)) {
+            for f in made
+                .iter_mut()
+                .filter(|f| !f.scaffold && stated.contains(&f.tile_id))
+            {
                 f.because = why.clone();
             }
         } else {
@@ -2853,7 +3450,13 @@ fn plan_fact(s: &Session, mem: &Memory, i: usize, fact: &FactIn, resolver: &mut 
     }
     said.insert("tiles".into(), Value::Array(tiles));
     if !forget.is_empty() {
-        said.insert("replaced".into(), json!(forget.iter().map(|f| f.tile_id.as_str()).collect::<Vec<_>>()));
+        said.insert(
+            "replaced".into(),
+            json!(forget
+                .iter()
+                .map(|f| f.tile_id.as_str())
+                .collect::<Vec<_>>()),
+        );
     }
     match (&why, replaced_any) {
         (Some(w), true) => {
@@ -2914,7 +3517,11 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         let s: &Session = s;
         let mem = s.memory.as_ref().unwrap();
         let mut resolver = Resolver::new(s);
-        let mut plan = Plan { facts: Vec::new(), forget: Vec::new(), said: Vec::new() };
+        let mut plan = Plan {
+            facts: Vec::new(),
+            forget: Vec::new(),
+            said: Vec::new(),
+        };
         // Why the tiles in "forget" go: one reason for the call, or one per tile.
         let call_why = reason("because", req.because.as_ref())?;
         if call_why.is_some() && req.forget.is_empty() {
@@ -2930,7 +3537,11 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         for (n, item) in req.forget.iter().enumerate() {
             let (id, because) = match item {
                 ForgetIn::Tile(id) => (id, call_why.clone()),
-                ForgetIn::Why(w) => (&w.tile, reason(&format!("forget[{n}].because"), w.because.as_ref())?.or_else(|| call_why.clone())),
+                ForgetIn::Why(w) => (
+                    &w.tile,
+                    reason(&format!("forget[{n}].because"), w.because.as_ref())?
+                        .or_else(|| call_why.clone()),
+                ),
             };
             if !mem.facts.iter().any(|f| f.tile_id == *id) {
                 return Err(format!(
@@ -2938,7 +3549,11 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
                 ));
             }
             unreasoned += because.is_none() as usize;
-            plan.forget.push(Forgotten { tile_id: id.clone(), because, replaced_by: None });
+            plan.forget.push(Forgotten {
+                tile_id: id.clone(),
+                because,
+                replaced_by: None,
+            });
         }
         let mut pending = false;
         for (i, fact) in req.facts.iter().enumerate() {
@@ -2965,18 +3580,36 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         let kept: HashSet<&str> = plan.facts.iter().map(|f| f.tile_id.as_str()).collect();
         let named: Vec<String> = plan.forget.iter().map(|f| f.tile_id.clone()).collect();
         let all = mem.with_children(&named, &kept);
-        let beneath: Vec<String> = all.iter().filter(|id| !named.contains(id)).cloned().collect();
+        let beneath: Vec<String> = all
+            .iter()
+            .filter(|id| !named.contains(id))
+            .cloned()
+            .collect();
         drop(kept);
         let mut full: Vec<Forgotten> = Vec::new();
         for id in &all {
             let mut asked = plan.forget.iter().filter(|f| f.tile_id == *id);
             // Named twice (forgotten and replaced in one call): the replacement is the fuller word.
-            let picked = asked.clone().find(|f| f.replaced_by.is_some()).or_else(|| asked.next()).cloned();
+            let picked = asked
+                .clone()
+                .find(|f| f.replaced_by.is_some())
+                .or_else(|| asked.next())
+                .cloned();
             full.push(picked.unwrap_or_else(|| {
                 // It sat under an entry that goes: it goes for that entry's reason.
-                let parent = mem.facts.iter().find(|f| f.tile_id == *id).and_then(|f| f.parent_tile.clone());
-                let because = parent.and_then(|p| full.iter().find(|f| f.tile_id == p)).and_then(|f| f.because.clone());
-                Forgotten { tile_id: id.clone(), because, replaced_by: None }
+                let parent = mem
+                    .facts
+                    .iter()
+                    .find(|f| f.tile_id == *id)
+                    .and_then(|f| f.parent_tile.clone());
+                let because = parent
+                    .and_then(|p| full.iter().find(|f| f.tile_id == p))
+                    .and_then(|f| f.because.clone());
+                Forgotten {
+                    tile_id: id.clone(),
+                    because,
+                    replaced_by: None,
+                }
             }));
         }
         plan.forget = full;
@@ -2988,7 +3621,14 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         out.insert("remembered".into(), Value::Array(plan.said));
     }
     if !plan.forget.is_empty() {
-        out.insert("forgotten".into(), json!(plan.forget.iter().map(|f| f.tile_id.as_str()).collect::<Vec<_>>()));
+        out.insert(
+            "forgotten".into(),
+            json!(plan
+                .forget
+                .iter()
+                .map(|f| f.tile_id.as_str())
+                .collect::<Vec<_>>()),
+        );
     }
     if unreasoned > 0 {
         out.insert(
@@ -3022,7 +3662,13 @@ pub fn remember(s: &mut Session, req: &RememberRequest) -> Result<Value, String>
         );
     }
     if !beneath.is_empty() {
-        out.insert("forgotten_beneath".into(), json!(format!("{} of those sat under an entry that was forgotten and went with it", beneath.len())));
+        out.insert(
+            "forgotten_beneath".into(),
+            json!(format!(
+                "{} of those sat under an entry that was forgotten and went with it",
+                beneath.len()
+            )),
+        );
     }
     if !log.resolved.is_empty() {
         out.insert("resolved_as".into(), Value::Array(log.resolved_json()));
@@ -3064,7 +3710,12 @@ impl Session {
 
     /// [`attach_memory`](Self::attach_memory), declaring the layer's display
     /// name ([`Memory::open_named`]).
-    pub fn attach_memory_named(&mut self, dir: &Path, key: Option<&Path>, name: Option<&str>) -> Result<(), String> {
+    pub fn attach_memory_named(
+        &mut self,
+        dir: &Path,
+        key: Option<&Path>,
+        name: Option<&str>,
+    ) -> Result<(), String> {
         let mut mem = Memory::open_named(dir, key, name)?;
         // The journal's grafts and extensions first, in journal order: the
         // facts after them are filed under the fields they add. One that
@@ -3074,7 +3725,12 @@ impl Session {
         self.replay_schema(&schema)?;
         // The reader is the base alone at this point: refresh what the
         // overlay restates of it.
-        let touched: Vec<String> = mem.facts.iter().filter(|f| !f.header.created).map(|f| f.resource_id.clone()).collect();
+        let touched: Vec<String> = mem
+            .facts
+            .iter()
+            .filter(|f| !f.header.created)
+            .map(|f| f.resource_id.clone())
+            .collect();
         let now = self.entries(&touched)?;
         let mut orphaned: HashSet<String> = HashSet::new();
         let mut headers: HashMap<String, Header> = HashMap::new();
@@ -3082,7 +3738,8 @@ impl Session {
             match now.get(&f.resource_id) {
                 Some(e) => {
                     if !headers.contains_key(&f.resource_id) {
-                        headers.insert(f.resource_id.clone(), self.entry_header(&f.resource_id, e)?);
+                        headers
+                            .insert(f.resource_id.clone(), self.entry_header(&f.resource_id, e)?);
                     }
                     f.header = headers[&f.resource_id].clone();
                 }
@@ -3126,14 +3783,37 @@ impl Session {
     /// has already cut from it what the caller may not see. To be called
     /// before the layer holds anything for the record (its own row would
     /// otherwise be what is read back).
-    pub(crate) fn entry_header(&self, id: &str, e: &crate::session::Entry) -> Result<Header, String> {
+    pub(crate) fn entry_header(
+        &self,
+        id: &str,
+        e: &crate::session::Entry,
+    ) -> Result<Header, String> {
         let ids = [id.to_string()];
-        let legacy_id = self.reader.resource_entries(&ids).map_err(|e| e.to_string())?.remove(id).and_then(|row| row.1).filter(|l| !l.is_empty());
-        let (geo_descriptor, render_summary, render_fields) = match self.reader.render_summaries(&ids).map_err(|e| e.to_string())?.remove(id) {
+        let legacy_id = self
+            .reader
+            .resource_entries(&ids)
+            .map_err(|e| e.to_string())?
+            .remove(id)
+            .and_then(|row| row.1)
+            .filter(|l| !l.is_empty());
+        let (geo_descriptor, render_summary, render_fields) = match self
+            .reader
+            .render_summaries(&ids)
+            .map_err(|e| e.to_string())?
+            .remove(id)
+        {
             Some((_, geo, summary, fields)) => (geo, summary, fields),
             None => (None, None, None),
         };
-        Ok(Header { name: e.name.clone(), description: e.description.clone(), created: false, legacy_id, geo_descriptor, render_summary, render_fields })
+        Ok(Header {
+            name: e.name.clone(),
+            description: e.description.clone(),
+            created: false,
+            legacy_id,
+            geo_descriptor,
+            render_summary,
+            render_fields,
+        })
     }
 
     /// **A record this layer made says what its fields say.** The name and
@@ -3157,28 +3837,62 @@ impl Session {
     /// Derived from the journal's replay and the models at every start and
     /// every write, never journalled: the same journal gives the same result.
     pub(crate) fn settle_made(&self, facts: &mut [Fact], retired: &mut Vec<Retired>) {
-        let mut made: Vec<(String, String)> = facts.iter().filter(|f| f.header.created).map(|f| (f.resource_id.clone(), f.graph_id.clone())).collect();
+        let mut made: Vec<(String, String)> = facts
+            .iter()
+            .filter(|f| f.header.created)
+            .map(|f| (f.resource_id.clone(), f.graph_id.clone()))
+            .collect();
         made.sort();
         made.dedup();
         for (id, graph_id) in made {
-            let Some(m) = self.model_index(&graph_id) else { continue };
+            let Some(m) = self.model_index(&graph_id) else {
+                continue;
+            };
             let model = &self.models[m];
-            let first_at = facts.iter().chain(retired.iter().map(|r| &r.fact)).filter(|f| f.resource_id == id).map(|f| f.at).min().unwrap_or(0);
+            let first_at = facts
+                .iter()
+                .chain(retired.iter().map(|r| &r.fact))
+                .filter(|f| f.resource_id == id)
+                .map(|f| f.at)
+                .min()
+                .unwrap_or(0);
             for is_name in [true, false] {
-                let Some(field) = record_field(model, if is_name { "name" } else { "description" }).map(|f| &model.fields[f]) else { continue };
+                let Some(field) = record_field(model, if is_name { "name" } else { "description" })
+                    .map(|f| &model.fields[f])
+                else {
+                    continue;
+                };
                 let node = field.node_id.as_str();
                 let text = |fact: &Fact| fact.data.get(node).and_then(|v| text_shown(self, v));
-                let stated = |h: &Header| if is_name { h.name.clone() } else { h.description.clone() };
+                let stated = |h: &Header| {
+                    if is_name {
+                        h.name.clone()
+                    } else {
+                        h.description.clone()
+                    }
+                };
                 // What the record was made with, where a journal of before
                 // the fix left it beside the field's value.
-                let mut known: Vec<String> = retired.iter().filter(|r| r.fact.resource_id == id).filter_map(|r| text(&r.fact)).collect();
+                let mut known: Vec<String> = retired
+                    .iter()
+                    .filter(|r| r.fact.resource_id == id)
+                    .filter_map(|r| text(&r.fact))
+                    .collect();
                 let mut earlier: Vec<Retired> = Vec::new();
                 {
-                    let mut holders: Vec<&Fact> = retired.iter().map(|r| &r.fact).chain(facts.iter()).filter(|f| f.resource_id == id && f.data.contains_key(node)).collect();
+                    let mut holders: Vec<&Fact> = retired
+                        .iter()
+                        .map(|r| &r.fact)
+                        .chain(facts.iter())
+                        .filter(|f| f.resource_id == id && f.data.contains_key(node))
+                        .collect();
                     holders.sort_by_key(|f| f.at);
                     for held in holders {
-                        let (Some(own), Some(was)) = (text(held), stated(&held.header)) else { continue };
-                        if was.trim().is_empty() || was.trim() == own.trim() || known.contains(&was) {
+                        let (Some(own), Some(was)) = (text(held), stated(&held.header)) else {
+                            continue;
+                        };
+                        if was.trim().is_empty() || was.trim() == own.trim() || known.contains(&was)
+                        {
                             continue;
                         }
                         known.push(was.clone());
@@ -3186,7 +3900,16 @@ impl Session {
                         data.insert(node.to_string(), text_stored(self, &was));
                         shown.insert(field.reference.clone(), json!(was));
                         earlier.push(Retired {
-                            fact: Fact { data, shown, note: None, because: None, at: first_at, supersedes: false, scaffold: false, ..held.clone() },
+                            fact: Fact {
+                                data,
+                                shown,
+                                note: None,
+                                because: None,
+                                at: first_at,
+                                supersedes: false,
+                                scaffold: false,
+                                ..held.clone()
+                            },
                             retracted_at: held.at,
                             because: None,
                             replaced_by: Some(held.tile_id.clone()),
@@ -3194,13 +3917,26 @@ impl Session {
                     }
                 }
                 for r in earlier {
-                    let at = retired.iter().position(|x| x.retracted_at >= r.retracted_at).unwrap_or(retired.len());
+                    let at = retired
+                        .iter()
+                        .position(|x| x.retracted_at >= r.retracted_at)
+                        .unwrap_or(retired.len());
                     retired.insert(at, r);
                 }
-                let live = facts.iter().rev().filter(|f| f.resource_id == id).find_map(&text);
+                let live = facts
+                    .iter()
+                    .rev()
+                    .filter(|f| f.resource_id == id)
+                    .find_map(&text);
                 let value = match live {
                     Some(text) => Some(text),
-                    None if !is_name && retired.iter().any(|r| r.fact.resource_id == id && r.fact.data.contains_key(node)) => None,
+                    None if !is_name
+                        && retired.iter().any(|r| {
+                            r.fact.resource_id == id && r.fact.data.contains_key(node)
+                        }) =>
+                    {
+                        None
+                    }
                     None => continue,
                 };
                 for f in facts.iter_mut().filter(|f| f.resource_id == id) {
@@ -3235,7 +3971,12 @@ impl Session {
             .filter_map(|t| serde_json::from_slice::<Value>(t.manifest_bytes()?).ok())
             .find_map(|m| m["tier"]["name"].as_str().map(String::from))
             .unwrap_or_else(|| "stack".to_string());
-        Some(ros_madair_emit::TierFilter { name, exclude_nodegroups, exclude_models, include_resources: None })
+        Some(ros_madair_emit::TierFilter {
+            name,
+            exclude_nodegroups,
+            exclude_models,
+            include_resources: None,
+        })
     }
 
     /// The concept each label value id stored in `facts` stands for: the
@@ -3300,16 +4041,31 @@ impl Session {
     /// What is NOT inspected: free text the owner wrote and the tier keeps (a
     /// text field's value, a record's name, a note, a reason). A sentence can
     /// say anything.
-    pub fn cut_memory(&self, tier: &ros_madair_emit::TierFilter, below: &[PathBuf], out: &Path, key: Option<&Path>) -> Result<Value, String> {
+    pub fn cut_memory(
+        &self,
+        tier: &ros_madair_emit::TierFilter,
+        below: &[PathBuf],
+        out: &Path,
+        key: Option<&Path>,
+    ) -> Result<Value, String> {
         let mem = self.memory.as_ref().ok_or("no memory directory")?;
-        if out.exists() && fs::read_dir(out).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        if out.exists()
+            && fs::read_dir(out)
+                .map(|mut d| d.next().is_some())
+                .unwrap_or(true)
+        {
             return Err(format!("memory: {} exists and is not an empty directory: a cut is written to a new directory", out.display()));
         }
         let recipient = match below {
             [] => None,
             dirs => {
                 let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
-                Some(ros_madair_duck::DuckReader::open_layers_with_policy(&refs, self.policy()).map_err(|e| format!("memory: the layers the cut is for do not open: {e}"))?)
+                Some(
+                    ros_madair_duck::DuckReader::open_layers_with_policy(&refs, self.policy())
+                        .map_err(|e| {
+                            format!("memory: the layers the cut is for do not open: {e}")
+                        })?,
+                )
             }
         };
         let mut tier = tier.clone();
@@ -3318,7 +4074,8 @@ impl Session {
         tier.include_resources = None;
         if let Some(r) = &recipient {
             tier.exclude_models.extend(r.excluded_models());
-            tier.exclude_nodegroups.extend(r.excluded_nodegroups().iter().cloned());
+            tier.exclude_nodegroups
+                .extend(r.excluded_nodegroups().iter().cloned());
             if tier.name.is_empty() {
                 tier.name = r
                     .layer_trust()
@@ -3340,7 +4097,11 @@ impl Session {
         loop {
             let before = groups.len();
             for ng in self.models.iter().flat_map(|m| m.graph.nodegroups_slice()) {
-                if ng.parentnodegroup_id.as_deref().is_some_and(|p| groups.contains(p)) {
+                if ng
+                    .parentnodegroup_id
+                    .as_deref()
+                    .is_some_and(|p| groups.contains(p))
+                {
                     groups.insert(ng.nodegroupid.clone());
                 }
             }
@@ -3358,18 +4119,39 @@ impl Session {
             if tier.exclude_models.contains(&f.graph_id) {
                 withheld.insert(f.resource_id.clone(), f.graph_id.clone());
                 *left_out.entry("facts_of_a_withheld_model").or_default() += 1;
-            } else if groups.contains(&f.nodegroup_id) || f.parent_tile.as_ref().is_some_and(|p| mem.facts.iter().any(|x| &x.tile_id == p && groups.contains(&x.nodegroup_id))) {
-                *left_out.entry("facts_under_a_withheld_field_group").or_default() += 1;
+            } else if groups.contains(&f.nodegroup_id)
+                || f.parent_tile.as_ref().is_some_and(|p| {
+                    mem.facts
+                        .iter()
+                        .any(|x| &x.tile_id == p && groups.contains(&x.nodegroup_id))
+                })
+            {
+                *left_out
+                    .entry("facts_under_a_withheld_field_group")
+                    .or_default() += 1;
             } else {
                 facts.push(f.clone());
             }
         }
-        let mut retired: Vec<Retired> = mem.retired.iter().filter(|r| !tier.exclude_models.contains(&r.fact.graph_id) && !groups.contains(&r.fact.nodegroup_id)).cloned().collect();
+        let mut retired: Vec<Retired> = mem
+            .retired
+            .iter()
+            .filter(|r| {
+                !tier.exclude_models.contains(&r.fact.graph_id)
+                    && !groups.contains(&r.fact.nodegroup_id)
+            })
+            .cloned()
+            .collect();
         *left_out.entry("retracted_facts").or_default() += mem.retired.len() - retired.len();
         // The base records touched: restated as the recipient's stack shows
         // them, or left out where it does not show them.
         let base_ids: Vec<String> = {
-            let mut ids: Vec<String> = facts.iter().chain(retired.iter().map(|r| &r.fact)).filter(|f| !f.header.created).map(|f| f.resource_id.clone()).collect();
+            let mut ids: Vec<String> = facts
+                .iter()
+                .chain(retired.iter().map(|r| &r.fact))
+                .filter(|f| !f.header.created)
+                .map(|f| f.resource_id.clone())
+                .collect();
             ids.sort();
             ids.dedup();
             ids
@@ -3382,14 +4164,32 @@ impl Session {
                     let mut rows = r.resource_entries(chunk).map_err(|e| e.to_string())?;
                     let mut renders = r.render_summaries(chunk).map_err(|e| e.to_string())?;
                     for id in chunk {
-                        let filed = facts.iter().chain(retired.iter().map(|r| &r.fact)).find(|f| &f.resource_id == id).map(|f| f.graph_id.as_str());
+                        let filed = facts
+                            .iter()
+                            .chain(retired.iter().map(|r| &r.fact))
+                            .find(|f| &f.resource_id == id)
+                            .map(|f| f.graph_id.as_str());
                         match rows.remove(id) {
-                            Some((graph_id, legacy_id, name, description)) if Some(graph_id.as_str()) == filed => {
-                                let (geo_descriptor, render_summary, render_fields) = match renders.remove(id) {
-                                    Some((_, geo, summary, fields)) => (geo, summary, fields),
-                                    None => (None, None, None),
-                                };
-                                headers.insert(id.clone(), Header { name, description, created: false, legacy_id: legacy_id.filter(|l| !l.is_empty()), geo_descriptor, render_summary, render_fields });
+                            Some((graph_id, legacy_id, name, description))
+                                if Some(graph_id.as_str()) == filed =>
+                            {
+                                let (geo_descriptor, render_summary, render_fields) =
+                                    match renders.remove(id) {
+                                        Some((_, geo, summary, fields)) => (geo, summary, fields),
+                                        None => (None, None, None),
+                                    };
+                                headers.insert(
+                                    id.clone(),
+                                    Header {
+                                        name,
+                                        description,
+                                        created: false,
+                                        legacy_id: legacy_id.filter(|l| !l.is_empty()),
+                                        geo_descriptor,
+                                        render_summary,
+                                        render_fields,
+                                    },
+                                );
                             }
                             _ => {
                                 not_shown.insert(id.clone());
@@ -3399,17 +4199,35 @@ impl Session {
                 }
             }
             None => {
-                for f in facts.iter().chain(retired.iter().map(|r| &r.fact)).filter(|f| !f.header.created) {
-                    headers.insert(f.resource_id.clone(), Header { geo_descriptor: None, render_summary: None, render_fields: None, ..f.header.clone() });
+                for f in facts
+                    .iter()
+                    .chain(retired.iter().map(|r| &r.fact))
+                    .filter(|f| !f.header.created)
+                {
+                    headers.insert(
+                        f.resource_id.clone(),
+                        Header {
+                            geo_descriptor: None,
+                            render_summary: None,
+                            render_fields: None,
+                            ..f.header.clone()
+                        },
+                    );
                 }
             }
         }
         let before = (facts.len(), retired.len());
         facts.retain(|f| !not_shown.contains(&f.resource_id));
         retired.retain(|r| !not_shown.contains(&r.fact.resource_id));
-        *left_out.entry("facts_of_a_record_the_recipient_is_not_shown").or_default() += before.0 - facts.len();
+        *left_out
+            .entry("facts_of_a_record_the_recipient_is_not_shown")
+            .or_default() += before.0 - facts.len();
         *left_out.entry("retracted_facts").or_default() += before.1 - retired.len();
-        for f in facts.iter_mut().chain(retired.iter_mut().map(|r| &mut r.fact)).filter(|f| !f.header.created) {
+        for f in facts
+            .iter_mut()
+            .chain(retired.iter_mut().map(|r| &mut r.fact))
+            .filter(|f| !f.header.created)
+        {
             if let Some(h) = headers.get(&f.resource_id) {
                 f.header = h.clone();
             }
@@ -3418,12 +4236,18 @@ impl Session {
         // model is a target the recipient is being handed; every other target
         // is looked up in THIS session's stack, and one that is of an excluded
         // model, or that cannot be found, is cut.
-        let made: HashSet<&str> = facts.iter().filter(|f| f.header.created).map(|f| f.resource_id.as_str()).collect();
+        let made: HashSet<&str> = facts
+            .iter()
+            .filter(|f| f.header.created)
+            .map(|f| f.resource_id.as_str())
+            .collect();
         let links_of = |f: &Fact| -> Vec<String> {
             let mut out = Vec::new();
             if let Some(m) = self.model_index(&f.graph_id) {
                 for (node_id, value) in &f.data {
-                    if self.models[m].fields.iter().any(|x| &x.node_id == node_id && x.datatype.starts_with("resource-instance")) {
+                    if self.models[m].fields.iter().any(|x| {
+                        &x.node_id == node_id && x.datatype.starts_with("resource-instance")
+                    }) {
                         link_ids(value, &mut out);
                     }
                 }
@@ -3431,12 +4255,25 @@ impl Session {
             out
         };
         if !tier.exclude_models.is_empty() {
-            let any_withheld = tier.exclude_models.iter().min().cloned().unwrap_or_default();
-            let mut targets: Vec<String> = facts.iter().chain(retired.iter().map(|r| &r.fact)).flat_map(&links_of).filter(|id| !made.contains(id.as_str()) && !withheld.contains_key(id)).collect();
+            let any_withheld = tier
+                .exclude_models
+                .iter()
+                .min()
+                .cloned()
+                .unwrap_or_default();
+            let mut targets: Vec<String> = facts
+                .iter()
+                .chain(retired.iter().map(|r| &r.fact))
+                .flat_map(&links_of)
+                .filter(|id| !made.contains(id.as_str()) && !withheld.contains_key(id))
+                .collect();
             targets.sort();
             targets.dedup();
             for chunk in targets.chunks(500) {
-                let rows = self.reader.resource_entries(chunk).map_err(|e| e.to_string())?;
+                let rows = self
+                    .reader
+                    .resource_entries(chunk)
+                    .map_err(|e| e.to_string())?;
                 for id in chunk {
                     match rows.get(id) {
                         Some((graph_id, ..)) if !tier.exclude_models.contains(graph_id) => {}
@@ -3460,7 +4297,10 @@ impl Session {
                 f.because = None;
             }
         }
-        let kept_text = facts.iter().filter(|f| f.note.is_some() || f.because.is_some()).count();
+        let kept_text = facts
+            .iter()
+            .filter(|f| f.note.is_some() || f.because.is_some())
+            .count();
         let mut report = json!({
             "tier": {"name": tier.name, "exclude_models": tier.exclude_models.iter().collect::<std::collections::BTreeSet<_>>(),
                      "exclude_nodegroups": groups.iter().collect::<std::collections::BTreeSet<_>>()},
@@ -3484,22 +4324,41 @@ impl Session {
             .models
             .iter()
             .filter(|m| !tier.exclude_models.contains(&m.graph_id))
-            .map(|m| (m.graph_id.clone(), serde_json::to_value(&m.graph).unwrap_or(Value::Null)))
+            .map(|m| {
+                (
+                    m.graph_id.clone(),
+                    serde_json::to_value(&m.graph).unwrap_or(Value::Null),
+                )
+            })
             .collect();
         let base_uri = self.base_uri().unwrap_or_else(|| BASE_URI.to_string());
         let value_concepts = self.value_concepts_of(&facts);
         let withheld: Vec<(String, String)> = withheld.into_iter().collect();
-        let input = EmitInput { graphs: &graphs, languages: &self.languages, base_uri: &base_uri, value_concepts: &value_concepts, tier: Some(&tier), withheld_targets: &withheld, key };
+        let input = EmitInput {
+            graphs: &graphs,
+            languages: &self.languages,
+            base_uri: &base_uri,
+            value_concepts: &value_concepts,
+            tier: Some(&tier),
+            withheld_targets: &withheld,
+            key,
+        };
         // The emit input is written beside `out` and removed whatever happens:
         // it holds what the cut leaves out.
-        let src = out.with_file_name(format!(".{}.cut-input-{}", out.file_name().and_then(|n| n.to_str()).unwrap_or("cut"), std::process::id()));
+        let src = out.with_file_name(format!(
+            ".{}.cut-input-{}",
+            out.file_name().and_then(|n| n.to_str()).unwrap_or("cut"),
+            std::process::id()
+        ));
         let emitted = mem.emit_layer(&src, out, &facts, &retired, &input);
         let _ = fs::remove_dir_all(&src);
         if let Err(e) = emitted {
             let _ = fs::remove_dir_all(out);
             return Err(e);
         }
-        let written = ros_madair_duck::DuckReader::open_layers(&[out]).and_then(|r| Ok((r.layer_facts(0)?.len(), r.layer_retracted(0)?.len()))).map_err(|e| format!("memory: the cut does not open: {e}"))?;
+        let written = ros_madair_duck::DuckReader::open_layers(&[out])
+            .and_then(|r| Ok((r.layer_facts(0)?.len(), r.layer_retracted(0)?.len())))
+            .map_err(|e| format!("memory: the cut does not open: {e}"))?;
         report["layer"] = json!(out.display().to_string());
         report["facts_written"] = json!(written.0);
         report["retracted_facts_written"] = json!(written.1);
@@ -3512,7 +4371,11 @@ impl Session {
     /// unsigned overlay under a strict policy, a key that is not among the
     /// pinned signers) nothing is written and the session is as it was.
     /// Returns the cost and the milliseconds the reopen took.
-    pub(crate) fn write_memory(&mut self, add: Vec<Fact>, forget: &[Forgotten]) -> Result<(WriteCost, f64), String> {
+    pub(crate) fn write_memory(
+        &mut self,
+        add: Vec<Fact>,
+        forget: &[Forgotten],
+    ) -> Result<(WriteCost, f64), String> {
         self.write_memory_changing(add, forget, None)
     }
 
@@ -3520,13 +4383,23 @@ impl Session {
     /// an extension) first. The session's model must already BE the changed
     /// one (the overlay is emitted from the session's model graphs); the
     /// caller puts the old model back if this fails.
-    pub(crate) fn write_memory_changing(&mut self, add: Vec<Fact>, forget: &[Forgotten], change: Option<SchemaChange>) -> Result<(WriteCost, f64), String> {
+    pub(crate) fn write_memory_changing(
+        &mut self,
+        add: Vec<Fact>,
+        forget: &[Forgotten],
+        change: Option<SchemaChange>,
+    ) -> Result<(WriteCost, f64), String> {
         let graphs: HashMap<String, Value> = self
             .models
             .iter()
             .enumerate()
             .filter(|(m, _)| self.denied_model(*m).is_none())
-            .map(|(_, m)| (m.graph_id.clone(), serde_json::to_value(&m.graph).unwrap_or(Value::Null)))
+            .map(|(_, m)| {
+                (
+                    m.graph_id.clone(),
+                    serde_json::to_value(&m.graph).unwrap_or(Value::Null),
+                )
+            })
             .collect();
         let base_uri = self.base_uri().unwrap_or_else(|| BASE_URI.to_string());
         let mem = self.memory.as_ref().ok_or("no memory directory")?;
@@ -3539,7 +4412,14 @@ impl Session {
         let (mut facts, mut retired) = mem.after(&lines);
         self.settle_made(&mut facts, &mut retired);
         let value_concepts = self.value_concepts_of(&facts);
-        let (staged, cost) = mem.stage(&facts, &retired, &graphs, &self.languages, &base_uri, &value_concepts)?;
+        let (staged, cost) = mem.stage(
+            &facts,
+            &retired,
+            &graphs,
+            &self.languages,
+            &base_uri,
+            &value_concepts,
+        )?;
         let started = Instant::now();
         let reader = match self.open_with(staged.as_deref()) {
             Ok(r) => r,
@@ -3548,7 +4428,10 @@ impl Session {
                 return Err(format!("{e}. NOTHING WAS WRITTEN"));
             }
         };
-        self.memory.as_mut().unwrap().commit(facts, retired, &lines, staged.as_deref())?;
+        self.memory
+            .as_mut()
+            .unwrap()
+            .commit(facts, retired, &lines, staged.as_deref())?;
         self.install(reader, staged.as_deref());
         Ok((cost, started.elapsed().as_secs_f64() * 1e3))
     }

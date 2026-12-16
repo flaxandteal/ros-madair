@@ -57,9 +57,16 @@ impl DuckReader {
     /// no entry row (its model is then unknown, so it cannot be cleared).
     pub fn links_to(&self, targets: &[String], cap: usize) -> Result<IncomingLinks, DuckError> {
         if targets.is_empty() || !self.has_edges || !self.has_resources {
-            return Ok(IncomingLinks { links: Vec::new(), complete: true });
+            return Ok(IncomingLinks {
+                links: Vec::new(),
+                complete: true,
+            });
         }
-        let view = if self.has_view("edges_rev") { "edges_rev" } else { "edges" };
+        let view = if self.has_view("edges_rev") {
+            "edges_rev"
+        } else {
+            "edges"
+        };
         let list = targets
             .iter()
             .map(|t| format!("'{}'", sql_lit(t)))
@@ -122,13 +129,25 @@ impl DuckReader {
     /// of an excluded model is LEFT OUT of the answer rather than refused, so
     /// one such id among many does not fail the read: the caller cannot tell
     /// it from an id no layer has.
-    pub fn resource_tiles_many(&self, ids: &[String]) -> Result<HashMap<String, Vec<StaticTile>>, DuckError> {
+    pub fn resource_tiles_many(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, Vec<StaticTile>>, DuckError> {
         let mut out: HashMap<String, Vec<StaticTile>> = HashMap::new();
         if ids.is_empty() || !self.has_resources {
             return Ok(out);
         }
-        let from = if self.layer_trust.len() > 1 && self.has_view(RESOURCES_ALL) { RESOURCES_ALL } else { "resources" };
-        let list = |ids: &[&String]| ids.iter().map(|u| format!("'{}'", sql_lit(u))).collect::<Vec<_>>().join(", ");
+        let from = if self.layer_trust.len() > 1 && self.has_view(RESOURCES_ALL) {
+            RESOURCES_ALL
+        } else {
+            "resources"
+        };
+        let list = |ids: &[&String]| {
+            ids.iter()
+                .map(|u| format!("'{}'", sql_lit(u)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let all: Vec<&String> = ids.iter().collect();
         let excluded = self.excluded_models();
         let mut keys: Vec<u64> = Vec::new();
@@ -140,7 +159,11 @@ impl DuckReader {
                 list(&all)
             ))?;
             let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<u64>>(1)?, r.get::<_, Option<String>>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<u64>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             })?;
             for row in rows {
                 let (id, key, graph) = row?;
@@ -175,7 +198,11 @@ impl DuckReader {
                     continue;
                 }
                 tiles.sort_by(|a, b| {
-                    (&a.nodegroup_id, a.sortorder, &a.tileid).cmp(&(&b.nodegroup_id, b.sortorder, &b.tileid))
+                    (&a.nodegroup_id, a.sortorder, &a.tileid).cmp(&(
+                        &b.nodegroup_id,
+                        b.sortorder,
+                        &b.tileid,
+                    ))
                 });
                 out.insert(id.clone(), tiles);
             }
@@ -194,7 +221,8 @@ impl DuckReader {
             ),
         };
         let held_refs: Vec<&String> = held.iter().collect();
-        let mut stmt = self.conn.prepare(&format!(
+        let mut stmt =
+            self.conn.prepare(&format!(
             "SELECT resource_id, nodegroup_id, tileid, parenttile_id, sortorder, data FROM tiles \
              WHERE cluster_key IN ({}) AND resource_id IN ({}){field_cut} \
              ORDER BY resource_id, nodegroup_id, sortorder, tileid",
@@ -215,15 +243,17 @@ impl DuckReader {
             let (resource_id, nodegroup_id, tileid, parenttile_id, sortorder, data_json) = row?;
             let data = serde_json::from_str(&data_json)
                 .map_err(|e| DuckError::Compile(format!("tile data JSON: {e}")))?;
-            out.entry(resource_id.clone()).or_default().push(StaticTile {
-                data,
-                nodegroup_id,
-                resourceinstance_id: resource_id,
-                tileid,
-                parenttile_id,
-                provisionaledits: None,
-                sortorder,
-            });
+            out.entry(resource_id.clone())
+                .or_default()
+                .push(StaticTile {
+                    data,
+                    nodegroup_id,
+                    resourceinstance_id: resource_id,
+                    tileid,
+                    parenttile_id,
+                    provisionaledits: None,
+                    sortorder,
+                });
         }
         // The stack's link cut, record by record (`crate::layers`).
         for tiles in out.values_mut() {
@@ -249,7 +279,12 @@ impl DuckReader {
         }
         let conds = tokens
             .iter()
-            .map(|t| format!("contains(lower(strip_accents(descriptor)), '{}')", sql_lit(t)))
+            .map(|t| {
+                format!(
+                    "contains(lower(strip_accents(descriptor)), '{}')",
+                    sql_lit(t)
+                )
+            })
             .collect::<Vec<_>>()
             .join(" AND ");
         let excluded = self.excluded_models();
@@ -260,7 +295,10 @@ impl DuckReader {
                 ids.sort();
                 format!(
                     " AND graph_id NOT IN ({})",
-                    ids.iter().map(|g| format!("'{}'", sql_lit(g))).collect::<Vec<_>>().join(", ")
+                    ids.iter()
+                        .map(|g| format!("'{}'", sql_lit(g)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )
             }
         };

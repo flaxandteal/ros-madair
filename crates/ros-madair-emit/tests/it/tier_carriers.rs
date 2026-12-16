@@ -68,9 +68,7 @@ fn write_corpus(dir: &Path) {
                "graph_id": g, "istopnode": false, "is_collector": id == ng, "isrequired": false,
                "issearchable": true, "exportable": false, "sortorder": 0})
     };
-    let edge = |g: &str, n: usize, from: &str, to: &str| {
-        json!({"edgeid": format!("e{n}"), "domainnode_id": from, "rangenode_id": to, "graph_id": g})
-    };
+    let edge = |g: &str, n: usize, from: &str, to: &str| json!({"edgeid": format!("e{n}"), "domainnode_id": from, "rangenode_id": to, "graph_id": g});
     let ng = |id: &str| json!({"nodegroupid": id, "cardinality": "1", "parentnodegroup_id": null});
     let root_b = json!({"nodeid": ROOT_B, "name": "Building", "alias": "building",
                         "datatype": "semantic", "graph_id": G_BUILDING, "istopnode": true});
@@ -101,10 +99,16 @@ fn write_corpus(dir: &Path) {
         "nodegroups": [ng(NG_PNAME)],
         "edges": [edge(G_PERSON, 1, ROOT_P, NG_PNAME), edge(G_PERSON, 2, NG_PNAME, N_PNAME)],
     }]});
-    std::fs::write(dir.join("graphs").join("building.json"), serde_json::to_vec(&building).unwrap())
-        .unwrap();
-    std::fs::write(dir.join("graphs").join("person.json"), serde_json::to_vec(&person).unwrap())
-        .unwrap();
+    std::fs::write(
+        dir.join("graphs").join("building.json"),
+        serde_json::to_vec(&building).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("graphs").join("person.json"),
+        serde_json::to_vec(&person).unwrap(),
+    )
+    .unwrap();
 
     let text = |s: &str| json!({"en": {"value": s, "direction": "ltr"}});
     let resource = |g: &str, id: &str, name: &str, tiles: Vec<(&str, Value)>| {
@@ -251,11 +255,26 @@ fn per_resource_columns_carry_nothing_of_an_excluded_field_or_model() {
     let (full, tiered) = heads("cols");
     let mut found: Vec<String> = Vec::new();
     for (what, token) in [
-        ("a render field configured on an excluded node", "zebrakeeper"),
-        ("the title of a record linked through an excluded field", "Quentin Zebedee"),
-        ("the title of an excluded model's record linked through a KEPT field", "Ursula Yarrow"),
-        ("a coordinate of a geometry in an excluded nodegroup", "12.345678"),
-        ("the id of a record linked only through an excluded field", QUENTIN),
+        (
+            "a render field configured on an excluded node",
+            "zebrakeeper",
+        ),
+        (
+            "the title of a record linked through an excluded field",
+            "Quentin Zebedee",
+        ),
+        (
+            "the title of an excluded model's record linked through a KEPT field",
+            "Ursula Yarrow",
+        ),
+        (
+            "a coordinate of a geometry in an excluded nodegroup",
+            "12.345678",
+        ),
+        (
+            "the id of a record linked only through an excluded field",
+            QUENTIN,
+        ),
         ("an excluded node's id", N_KEYROLE),
         ("an excluded node's id", N_SPOT),
         ("an excluded node's id", N_KEYHOLDER),
@@ -263,13 +282,20 @@ fn per_resource_columns_carry_nothing_of_an_excluded_field_or_model() {
         let control = files_containing(&full, token);
         // Raw bytes or decoded rows: the stores are compressed, so a string
         // that repeats need not be in the raw bytes even where it is stored.
-        assert!(!control.is_empty(), "control: {token:?} ({what}) is in the untiered head");
+        assert!(
+            !control.is_empty(),
+            "control: {token:?} ({what}) is in the untiered head"
+        );
         let hits = files_containing(&tiered, token);
         if !hits.is_empty() {
             found.push(format!("{what}: {token:?} in {hits:?}"));
         }
     }
-    assert!(found.is_empty(), "in the tiered head:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "in the tiered head:\n{}",
+        found.join("\n")
+    );
 
     // What the kept fields give is still there.
     let resources = format!("resources_{G_BUILDING}.parquet");
@@ -279,17 +305,29 @@ fn per_resource_columns_carry_nothing_of_an_excluded_field_or_model() {
     );
     assert_eq!(
         column(&full, &resources, "render_fields"),
-        vec![Some(r#"{"keyrole":"zebrakeeper","kind":"granary"}"#.to_string())]
+        vec![Some(
+            r#"{"keyrole":"zebrakeeper","kind":"granary"}"#.to_string()
+        )]
     );
     // The only geometry is excluded: no representative point, and no grid row.
     assert_eq!(column(&tiered, &resources, "geo_descriptor"), vec![None]);
     assert!(column(&full, &resources, "geo_descriptor")[0].is_some());
-    assert!(column(&tiered, &format!("grid_{G_BUILDING}.parquet"), "resource_id").is_empty());
-    assert_eq!(column(&full, &format!("grid_{G_BUILDING}.parquet"), "resource_id").len(), 1);
+    assert!(column(
+        &tiered,
+        &format!("grid_{G_BUILDING}.parquet"),
+        "resource_id"
+    )
+    .is_empty());
+    assert_eq!(
+        column(&full, &format!("grid_{G_BUILDING}.parquet"), "resource_id").len(),
+        1
+    );
     // No title reaches the summary: one link is through an excluded field, the
     // other's target is a record of an excluded model.
     assert_eq!(column(&tiered, &resources, "render_summary"), vec![None]);
-    let full_summary = column(&full, &resources, "render_summary")[0].clone().unwrap();
+    let full_summary = column(&full, &resources, "render_summary")[0]
+        .clone()
+        .unwrap();
     assert!(full_summary.contains("Quentin Zebedee") && full_summary.contains("Ursula Yarrow"));
 }
 
@@ -318,21 +356,35 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
         serde_json::from_slice(&std::fs::read(head.join(&sidecar)).unwrap()).unwrap()
     };
     assert_eq!(intervals(&tiered), json!({NG_OPEN: [0, 0]}));
-    assert_eq!(intervals(&_full), json!({NG_OPEN: [0, 0], NG_CLOSED: [1, 1]}));
+    assert_eq!(
+        intervals(&_full),
+        json!({NG_OPEN: [0, 0], NG_CLOSED: [1, 1]})
+    );
     assert_eq!(
         files_containing(&tiered, G_PERSON),
         BTreeSet::from(["manifest.json".to_string()])
     );
     // Control: the untiered head holds the link.
     let ursula = files_containing(&_full, URSULA);
-    for f in [format!("edges_{G_BUILDING}.parquet"), format!("tiles_{G_BUILDING}.parquet")] {
+    for f in [
+        format!("edges_{G_BUILDING}.parquet"),
+        format!("tiles_{G_BUILDING}.parquet"),
+    ] {
         assert!(ursula.contains(&f), "{f}: {ursula:?}");
     }
     assert_eq!(files_containing(&tiered, URSULA), BTreeSet::new());
     assert!(files_containing(&tiered, "Ursula").is_empty());
     // The kept tile is still there with its other value.
-    assert_eq!(column(&tiered, &format!("tiles_{G_BUILDING}.parquet"), "nodegroup_id"), vec![Some(NG_OPEN.to_string())]);
-    let m: Value = serde_json::from_slice(&std::fs::read(tiered.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(
+        column(
+            &tiered,
+            &format!("tiles_{G_BUILDING}.parquet"),
+            "nodegroup_id"
+        ),
+        vec![Some(NG_OPEN.to_string())]
+    );
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(tiered.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(m["tier"]["links_cut"], json!(true));
 }
 

@@ -112,9 +112,10 @@ pub(crate) fn with_descendants(tier: &TierFilter, models: &[LoadedModel]) -> Tie
     let mut out = tier.clone();
     out.exclude_nodegroups = descendants_closed(
         &tier.exclude_nodegroups,
-        models.iter().flat_map(|m| m.graph.nodegroups_slice()).map(|ng| {
-            (ng.nodegroupid.as_str(), ng.parentnodegroup_id.as_deref())
-        }),
+        models
+            .iter()
+            .flat_map(|m| m.graph.nodegroups_slice())
+            .map(|ng| (ng.nodegroupid.as_str(), ng.parentnodegroup_id.as_deref())),
     );
     out
 }
@@ -173,7 +174,9 @@ impl DescriptorCut {
             }
         }
         cut.point = graph.nodes_slice().iter().any(|n| {
-            n.nodegroup_id.as_deref().is_some_and(|ng| excluded.contains(ng))
+            n.nodegroup_id
+                .as_deref()
+                .is_some_and(|ng| excluded.contains(ng))
                 && matches!(
                     datatype_index_spec(
                         &n.datatype,
@@ -235,7 +238,10 @@ pub(crate) fn targets_all_excluded(
     config: Option<&serde_json::Value>,
     excluded_models: &HashSet<String>,
 ) -> bool {
-    let Some(graphs) = config.and_then(|c| c.get("graphs")).and_then(|g| g.as_array()) else {
+    let Some(graphs) = config
+        .and_then(|c| c.get("graphs"))
+        .and_then(|g| g.as_array())
+    else {
         return false;
     };
     !graphs.is_empty()
@@ -283,20 +289,32 @@ pub(crate) struct ModelLinkCut {
 
 impl ModelLinkCut {
     /// The link fields of `graph` outside the (applied) field cut.
-    pub(crate) fn of(graph: &StaticGraph, tier: &TierFilter, registry: &ExtensionTypeRegistry) -> Self {
+    pub(crate) fn of(
+        graph: &StaticGraph,
+        tier: &TierFilter,
+        registry: &ExtensionTypeRegistry,
+    ) -> Self {
         let mut out = Self::default();
         if tier.exclude_models.is_empty() {
             return out;
         }
         let mut closed_kinds: Vec<String> = Vec::new();
         for n in graph.nodes_slice() {
-            if n.nodegroup_id.as_deref().is_some_and(|ng| tier.exclude_nodegroups.contains(ng)) {
+            if n.nodegroup_id
+                .as_deref()
+                .is_some_and(|ng| tier.exclude_nodegroups.contains(ng))
+            {
                 continue;
             }
             let config = serde_json::to_value(&n.config).ok();
             let link = matches!(
-                datatype_index_spec(&n.datatype, &serde_json::Value::Null, config.as_ref(), Some(registry))
-                    .class,
+                datatype_index_spec(
+                    &n.datatype,
+                    &serde_json::Value::Null,
+                    config.as_ref(),
+                    Some(registry)
+                )
+                .class,
                 IndexClass::Link
             );
             let closed = targets_all_excluded(config.as_ref(), &tier.exclude_models);
@@ -311,7 +329,14 @@ impl ModelLinkCut {
                     }
                 }
             }
-            out.fields.insert(n.nodeid.clone(), LinkField { closed, link, kinds });
+            out.fields.insert(
+                n.nodeid.clone(),
+                LinkField {
+                    closed,
+                    link,
+                    kinds,
+                },
+            );
         }
         out.closed_descriptors = descriptor_cut_of(&closed_kinds);
         // To a fixpoint, for a parent emptied once its child is.
@@ -320,7 +345,9 @@ impl ModelLinkCut {
                 .nodegroups_slice()
                 .iter()
                 .map(|ng| ng.nodegroupid.as_str())
-                .filter(|id| !tier.exclude_nodegroups.contains(*id) && !out.emptied_nodegroups.contains(*id))
+                .filter(|id| {
+                    !tier.exclude_nodegroups.contains(*id) && !out.emptied_nodegroups.contains(*id)
+                })
                 .filter(|id| {
                     let mut any_closed = false;
                     let only_grouping = graph
@@ -391,10 +418,15 @@ impl LinkCut {
             let Some(node) = graph.get_node_by_id(node_id) else {
                 return false;
             };
-            datatype_index_spec(&node.datatype, value, serde_json::to_value(&node.config).ok().as_ref(), Some(registry))
-                .keys
-                .iter()
-                .any(|k| self.is_cut(k))
+            datatype_index_spec(
+                &node.datatype,
+                value,
+                serde_json::to_value(&node.config).ok().as_ref(),
+                Some(registry),
+            )
+            .keys
+            .iter()
+            .any(|k| self.is_cut(k))
         })
     }
 
@@ -483,7 +515,10 @@ impl LinkCut {
 
 /// The descriptor kinds whose template, in any function of `graph` carrying
 /// `descriptor_types`, has a `<Node Name>` placeholder for which `named` holds.
-pub(crate) fn descriptor_kinds_naming(graph: &StaticGraph, named: &dyn Fn(&str) -> bool) -> Vec<String> {
+pub(crate) fn descriptor_kinds_naming(
+    graph: &StaticGraph,
+    named: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
     let none = HashSet::new();
     let mut out = Vec::new();
     for f in graph.functions_x_graphs.iter().flatten() {
@@ -503,7 +538,10 @@ pub(crate) fn descriptor_kinds_naming(graph: &StaticGraph, named: &dyn Fn(&str) 
 /// function of `graph` that carries `descriptor_types`, draws on a nodegroup in
 /// `excluded`. Read from the raw function config, so a function this build
 /// does not know is still covered.
-pub(crate) fn descriptor_kinds_over(graph: &StaticGraph, excluded: &HashSet<String>) -> Vec<String> {
+pub(crate) fn descriptor_kinds_over(
+    graph: &StaticGraph,
+    excluded: &HashSet<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for f in graph.functions_x_graphs.iter().flatten() {
         let Some(types) = f.config.get("descriptor_types").and_then(|t| t.as_object()) else {
@@ -515,7 +553,11 @@ pub(crate) fn descriptor_kinds_over(graph: &StaticGraph, excluded: &HashSet<Stri
                     .nodes_slice()
                     .iter()
                     .filter(|n| n.name == name)
-                    .any(|n| n.nodegroup_id.as_deref().is_some_and(|ng| excluded.contains(ng)))
+                    .any(|n| {
+                        n.nodegroup_id
+                            .as_deref()
+                            .is_some_and(|ng| excluded.contains(ng))
+                    })
             }) && !out.contains(kind)
             {
                 out.push(kind.clone());
@@ -554,7 +596,10 @@ pub(crate) fn descriptor_type_draws_on(
 
 /// The `Node Name`s of a template's `<Node Name>` placeholders.
 fn placeholders(template: &str) -> impl Iterator<Item = &str> {
-    template.split('<').skip(1).filter_map(|rest| rest.split_once('>').map(|(name, _)| name))
+    template
+        .split('<')
+        .skip(1)
+        .filter_map(|rest| rest.split_once('>').map(|(name, _)| name))
 }
 
 #[cfg(test)]
@@ -574,11 +619,20 @@ mod tests {
             ("b", None),
             ("b1", Some("b")),
         ];
-        assert_eq!(descendants_closed(&set(&["a"]), ngs.iter().copied()), set(&["a", "a1", "a11"]));
-        assert_eq!(descendants_closed(&set(&["a1"]), ngs.iter().copied()), set(&["a1", "a11"]));
+        assert_eq!(
+            descendants_closed(&set(&["a"]), ngs.iter().copied()),
+            set(&["a", "a1", "a11"])
+        );
+        assert_eq!(
+            descendants_closed(&set(&["a1"]), ngs.iter().copied()),
+            set(&["a1", "a11"])
+        );
         assert_eq!(descendants_closed(&set(&[]), ngs.iter().copied()), set(&[]));
         // An id no model has stays listed.
-        assert_eq!(descendants_closed(&set(&["zz"]), ngs.iter().copied()), set(&["zz"]));
+        assert_eq!(
+            descendants_closed(&set(&["zz"]), ngs.iter().copied()),
+            set(&["zz"])
+        );
     }
 
     #[test]
@@ -606,6 +660,9 @@ mod tests {
             &excluded,
             &|name| name == "B"
         ));
-        assert_eq!(placeholders("<A> of <B C>, plain").collect::<Vec<_>>(), vec!["A", "B C"]);
+        assert_eq!(
+            placeholders("<A> of <B C>, plain").collect::<Vec<_>>(),
+            vec!["A", "B C"]
+        );
     }
 }

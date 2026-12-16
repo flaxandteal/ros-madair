@@ -76,7 +76,9 @@ pub fn concept_labels_select(layers: &[Vec<String>]) -> Option<String> {
             let union = many
                 .iter()
                 .map(|(i, files)| format!("SELECT *, {i} AS _layer FROM {}", src(files)))
-                .chain(std::iter::once(format!("SELECT *, -1 AS _layer FROM ({SHAPE})")))
+                .chain(std::iter::once(format!(
+                    "SELECT *, -1 AS _layer FROM ({SHAPE})"
+                )))
                 .collect::<Vec<_>>()
                 .join("\nUNION ALL BY NAME\n");
             // Every window partitions by (collection_id, concept_id, …), so a
@@ -195,12 +197,9 @@ mod tests {
 
     #[test]
     fn several_layers_are_ranked_base_first() {
-        let sql = concept_labels_select(&[
-            vec!["a.parquet".into()],
-            vec![],
-            vec!["c.parquet".into()],
-        ])
-        .unwrap();
+        let sql =
+            concept_labels_select(&[vec!["a.parquet".into()], vec![], vec!["c.parquet".into()]])
+                .unwrap();
         assert!(sql.contains("0 AS _layer FROM read_parquet(['a.parquet']"));
         assert!(sql.contains("2 AS _layer FROM read_parquet(['c.parquet']"));
         assert!(sql.contains("kind IN ('alt', 'hidden') OR _layer = _top"));

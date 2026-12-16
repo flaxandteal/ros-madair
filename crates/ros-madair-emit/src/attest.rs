@@ -207,8 +207,13 @@ pub fn sign_slice(slice_dir: &Path, key_path: &Path) -> Result<String, EmitError
     let manifest_path = slice_dir.join("manifest.json");
     let bytes = fs::read(&manifest_path)
         .map_err(|e| format!("sign_slice: cannot read {} ({e})", manifest_path.display()))?;
-    let manifest: ros_madair_format::DerivedManifest = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("sign_slice: {} is not a slice manifest: {e}", manifest_path.display()))?;
+    let manifest: ros_madair_format::DerivedManifest =
+        serde_json::from_slice(&bytes).map_err(|e| {
+            format!(
+                "sign_slice: {} is not a slice manifest: {e}",
+                manifest_path.display()
+            )
+        })?;
     if manifest.kind != ros_madair_format::SLICE_KIND {
         return Err(format!(
             "sign_slice: {} is not an offline-slice manifest (kind {:?})",

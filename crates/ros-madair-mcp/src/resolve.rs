@@ -17,7 +17,9 @@ use ros_madair_resolve::{describe, ranked, score, Candidate, Guess, LabelKind, S
 use serde_json::json;
 
 use crate::fields::{resolve_field_with, resolve_model_with, FieldPick, ModelPick, Want};
-use crate::request::{ConceptOpIn, GExpr, GFacet, GuessKind, GuessSpec, QueryRequest, Scalar, Slot, ValueSlot};
+use crate::request::{
+    ConceptOpIn, GExpr, GFacet, GuessKind, GuessSpec, QueryRequest, Scalar, Slot, ValueSlot,
+};
 use crate::session::{Scope, Session};
 use crate::slots::{CandidateOut, Log, Pick, ResolvedSlot, SlotReport, SlotStatus, CANDIDATE_CAP};
 
@@ -105,7 +107,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn model(&mut self, slot: &crate::request::ModelSlot, path: &str) -> Result<Pick<ModelPick>, String> {
+    fn model(
+        &mut self,
+        slot: &crate::request::ModelSlot,
+        path: &str,
+    ) -> Result<Pick<ModelPick>, String> {
         resolve_model_with(
             &self.session.models,
             slot,
@@ -142,7 +148,12 @@ impl<'a> Resolver<'a> {
     fn field_names(&self, fields: &[(usize, usize)]) -> String {
         fields
             .iter()
-            .map(|(m, f)| format!("{}.{}", self.session.models[*m].name, self.session.models[*m].fields[*f].reference))
+            .map(|(m, f)| {
+                format!(
+                    "{}.{}",
+                    self.session.models[*m].name, self.session.models[*m].fields[*f].reference
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -190,8 +201,11 @@ impl<'a> Resolver<'a> {
         }
         let hints = spec.hints();
         let in_scope = |i: usize| scope.in_scope(i);
-        let scope_size = (0..scope.index.len()).filter(|&i| scope.in_scope(i)).count();
-        let browse_hint = format!("`browse` with this model and field walks the vocabulary of {field_names}.");
+        let scope_size = (0..scope.index.len())
+            .filter(|&i| scope.in_scope(i))
+            .count();
+        let browse_hint =
+            format!("`browse` with this model and field walks the vocabulary of {field_names}.");
 
         // The semantic channel, when the session has one: the stored vectors
         // of this scope's strings (kept for the session, like the scope).
@@ -200,7 +214,8 @@ impl<'a> Resolver<'a> {
         if let (GuessKind::Description, Some(iv)) = (spec.kind, vectors.as_deref()) {
             // By meaning, against scope notes (a term with none stands in
             // with its label). Still never resolved: a list to choose from.
-            let found = semantic.described(&scope.index, Some(iv), &names, &in_scope, CANDIDATE_CAP);
+            let found =
+                semantic.described(&scope.index, Some(iv), &names, &in_scope, CANDIDATE_CAP);
             if found.offers.is_empty() && !found.floor.is_none() {
                 // Nothing over the floor: say so, list nothing.
                 self.log.pending.push(
@@ -243,7 +258,8 @@ impl<'a> Resolver<'a> {
                 );
                 return Ok(Pick::Pending);
             }
-            let found = describe(&scope.index, &names.join(" "), &in_scope, CANDIDATE_CAP).unwrap_or_default();
+            let found = describe(&scope.index, &names.join(" "), &in_scope, CANDIDATE_CAP)
+                .unwrap_or_default();
             self.log.pending.push(
                 SlotReport::new(path, SlotStatus::Described)
                     .guess(&names, &hints)
@@ -257,14 +273,31 @@ impl<'a> Resolver<'a> {
         for h in &hints {
             guess = guess.under(h.clone());
         }
-        let (scores, params) = semantic.score(&scope.index, vectors.as_deref(), &guess, &self.session.params);
+        let (scores, params) = semantic.score(
+            &scope.index,
+            vectors.as_deref(),
+            &guess,
+            &self.session.params,
+        );
         let all = ranked(&scope.index, &scores, &in_scope);
         // Blended: what spelling alone says is the referee (it may veto a
         // resolution, never grant one).
         let blended = vectors.is_some() && semantic.is_active();
-        let spelt = blended
-            .then(|| ranked(&scope.index, &score(&scope.index, &guess, &self.session.params), &in_scope));
-        let decision = semantic.decide(&all, &params, spelt.as_deref(), &self.session.params, &guess, CANDIDATE_CAP);
+        let spelt = blended.then(|| {
+            ranked(
+                &scope.index,
+                &score(&scope.index, &guess, &self.session.params),
+                &in_scope,
+            )
+        });
+        let decision = semantic.decide(
+            &all,
+            &params,
+            spelt.as_deref(),
+            &self.session.params,
+            &guess,
+            CANDIDATE_CAP,
+        );
         let mut outcome = decision.outcome;
         if outcome.status == Status::Ambiguous {
             // Terms that tie only because accents are folded: a guess written
@@ -272,7 +305,15 @@ impl<'a> Resolver<'a> {
             let texts: Vec<Vec<&str>> = outcome
                 .candidates
                 .iter()
-                .map(|c| scope.index.item(c.item).labels.iter().map(|l| l.text.as_str()).collect())
+                .map(|c| {
+                    scope
+                        .index
+                        .item(c.item)
+                        .labels
+                        .iter()
+                        .map(|l| l.text.as_str())
+                        .collect()
+                })
                 .collect();
             if let Some(i) = crate::lang::accent_pick(&names, &texts, self.session.irish()) {
                 let others = outcome.candidates.len() - 1;
@@ -297,7 +338,11 @@ impl<'a> Resolver<'a> {
                     id: id.clone(),
                     label,
                     path: scope.index.path_string(c.item),
-                    matched: format!("{} ({})", matched_text(&scope, c, &names), scope.origin(c.item)),
+                    matched: format!(
+                        "{} ({})",
+                        matched_text(&scope, c, &names),
+                        scope.origin(c.item)
+                    ),
                     records: Some(scope.records[c.item]),
                 });
                 // The family the term sits in. An exact match on a leaf ("red")
@@ -322,7 +367,12 @@ impl<'a> Resolver<'a> {
                         b.insert("records".into(), json!(scope.records[p]));
                         family.insert("broader".into(), serde_json::Value::Object(b));
                     }
-                    let narrower = scope.index.children(c.item).iter().filter(|k| scope.in_scope(**k as usize)).count();
+                    let narrower = scope
+                        .index
+                        .children(c.item)
+                        .iter()
+                        .filter(|k| scope.in_scope(**k as usize))
+                        .count();
                     if narrower > 0 {
                         family.insert("narrower".into(), json!(narrower));
                     }
@@ -330,16 +380,31 @@ impl<'a> Resolver<'a> {
                 if scope.records[c.item] == 0 {
                     family.insert(
                         "no_records".into(),
-                        json!(if scope.rollup { "no record carries this term or a narrower one" } else { "no record carries this term" }),
+                        json!(if scope.rollup {
+                            "no record carries this term or a narrower one"
+                        } else {
+                            "no record carries this term"
+                        }),
                     );
                 }
                 if !family.is_empty() {
-                    self.log.extras.insert(path.to_string(), serde_json::Value::Object(family));
+                    self.log
+                        .extras
+                        .insert(path.to_string(), serde_json::Value::Object(family));
                 }
                 crate::explain::alternatives(
-                    &mut self.log, path, &names, &hints, c, &scope.index, &self.session.params,
-                    Some(semantic), vectors.as_deref(), &in_scope,
-                    &|_| {}, &|i| concept_candidate(&scope, i, "").to_json(),
+                    &mut self.log,
+                    path,
+                    &names,
+                    &hints,
+                    c,
+                    &scope.index,
+                    &self.session.params,
+                    Some(semantic),
+                    vectors.as_deref(),
+                    &in_scope,
+                    &|_| {},
+                    &|i| concept_candidate(&scope, i, "").to_json(),
                 );
                 Ok(Pick::Done(id))
             }
@@ -372,7 +437,15 @@ impl<'a> Resolver<'a> {
             Status::Unmatched => {
                 // With the semantic channel: the nearest by spelling and by
                 // meaning, merged by rank, each saying which found it.
-                let offers = semantic.offers(&scope.index, vectors.as_deref(), &all, &names, &hints, &in_scope, CANDIDATE_CAP);
+                let offers = semantic.offers(
+                    &scope.index,
+                    vectors.as_deref(),
+                    &all,
+                    &names,
+                    &hints,
+                    &in_scope,
+                    CANDIDATE_CAP,
+                );
                 let mut list: Vec<CandidateOut> = match &offers {
                     Some(offered) => offered
                         .offers
@@ -391,7 +464,9 @@ impl<'a> Resolver<'a> {
                     None => all
                         .iter()
                         .take(CANDIDATE_CAP)
-                        .map(|c| concept_candidate(&scope, c.item, &matched_text(&scope, c, &names)))
+                        .map(|c| {
+                            concept_candidate(&scope, c.item, &matched_text(&scope, c, &names))
+                        })
                         .collect(),
                 };
                 let mut report = SlotReport::new(path, SlotStatus::Unmatched).guess(&names, &hints);
@@ -408,9 +483,14 @@ impl<'a> Resolver<'a> {
                     // Recall first: fill up with the field's most used terms.
                     if list.len() < CANDIDATE_CAP {
                         let mut rest: Vec<usize> = (0..scope.index.len())
-                            .filter(|&i| scope.in_scope(i) && !all.iter().take(CANDIDATE_CAP).any(|c| c.item == i))
+                            .filter(|&i| {
+                                scope.in_scope(i)
+                                    && !all.iter().take(CANDIDATE_CAP).any(|c| c.item == i)
+                            })
                             .collect();
-                        rest.sort_by(|a, b| scope.records[*b].cmp(&scope.records[*a]).then(a.cmp(b)));
+                        rest.sort_by(|a, b| {
+                            scope.records[*b].cmp(&scope.records[*a]).then(a.cmp(b))
+                        });
                         let nearest = list.len();
                         list.extend(
                             rest.into_iter()
@@ -444,7 +524,10 @@ impl<'a> Resolver<'a> {
                 self.log.pending.push(report.candidates(list));
                 if by_meaning {
                     // A list by meaning often holds a term and its broader term.
-                    crate::explain::relate(&scope, self.log.pending.last_mut().expect("just pushed"));
+                    crate::explain::relate(
+                        &scope,
+                        self.log.pending.last_mut().expect("just pushed"),
+                    );
                 }
                 Ok(Pick::Pending)
             }
@@ -453,10 +536,11 @@ impl<'a> Resolver<'a> {
 
     /// The summary rows of the given link fields: `(target graph or None, edges)`.
     fn link_targets(&self, fields: &[(usize, usize)]) -> (bool, BTreeMap<Option<String>, u64>) {
-        let (known, rows): (bool, Vec<SummaryRow>) = match self.session.reader.relationships(None, None, None) {
-            SummaryAnswer::Known(r) => (true, r),
-            SummaryAnswer::Unknown { partial } => (false, partial),
-        };
+        let (known, rows): (bool, Vec<SummaryRow>) =
+            match self.session.reader.relationships(None, None, None) {
+                SummaryAnswer::Known(r) => (true, r),
+                SummaryAnswer::Unknown { partial } => (false, partial),
+            };
         let mut out: BTreeMap<Option<String>, u64> = BTreeMap::new();
         for r in rows {
             if fields
@@ -469,7 +553,11 @@ impl<'a> Resolver<'a> {
         (known, out)
     }
 
-    fn target_candidates(&self, targets: &BTreeMap<Option<String>, u64>, declared: &[String]) -> Vec<CandidateOut> {
+    fn target_candidates(
+        &self,
+        targets: &BTreeMap<Option<String>, u64>,
+        declared: &[String],
+    ) -> Vec<CandidateOut> {
         let mut ids: Vec<(String, Option<u64>)> = targets
             .iter()
             .filter_map(|(g, n)| g.clone().map(|g| (g, Some(*n))))
@@ -492,7 +580,10 @@ impl<'a> Resolver<'a> {
                 };
                 match links {
                     Some(n) => c.extra.insert("links".into(), json!(n)),
-                    None => c.extra.insert("links".into(), json!("declared by the model; none in this head")),
+                    None => c.extra.insert(
+                        "links".into(),
+                        json!("declared by the model; none in this head"),
+                    ),
                 };
                 c
             })
@@ -512,10 +603,14 @@ impl<'a> Resolver<'a> {
         let (known, targets) = self.link_targets(fields);
         let field_names = self.field_names(fields);
         let unreachable = match &target.reference {
-            ModelRef::Id(g) => known && !targets.contains_key(&Some(g.clone())) && !targets.contains_key(&None),
+            ModelRef::Id(g) => {
+                known && !targets.contains_key(&Some(g.clone())) && !targets.contains_key(&None)
+            }
             ModelRef::Class(class) => {
                 // By class: what the relationship summary can rule out.
-                let start = from.iter().find_map(|m| self.session.models[*m].classes.first().cloned());
+                let start = from
+                    .iter()
+                    .find_map(|m| self.session.models[*m].classes.first().cloned());
                 let shape = PathShape {
                     start_class: start,
                     steps: vec![ShapeStep {
@@ -523,7 +618,10 @@ impl<'a> Resolver<'a> {
                         class: Some(class.clone()),
                     }],
                 };
-                self.session.reader.can_reach_expanding(&shape, &self.session.expansion) == Reach::No
+                self.session
+                    .reader
+                    .can_reach_expanding(&shape, &self.session.expansion)
+                    == Reach::No
             }
         };
         if !unreachable {
@@ -549,7 +647,9 @@ impl<'a> Resolver<'a> {
         } else {
             report = report.note("What it does reach is listed.");
         }
-        self.log.pending.push(report.candidates(self.target_candidates(&targets, &declared)));
+        self.log
+            .pending
+            .push(report.candidates(self.target_candidates(&targets, &declared)));
         false
     }
 
@@ -562,10 +662,21 @@ impl<'a> Resolver<'a> {
 
     /// The `(lower, upper)` keys of a human value on an ordered field: the first
     /// and last day of a date, or a number twice.
-    fn quantize(&self, fields: &[(usize, usize)], alias: &str, raw: &Scalar, path: &str) -> Result<(i64, i64), String> {
+    fn quantize(
+        &self,
+        fields: &[(usize, usize)],
+        alias: &str,
+        raw: &Scalar,
+        path: &str,
+    ) -> Result<(i64, i64), String> {
         let (m, _) = fields.first().ok_or_else(|| format!("{path}: no field"))?;
-        ros_madair_compile::quantize_ordered_bounds(&self.session.models[*m].graph, alias, &self.session.registry, &raw.raw())
-            .map_err(|e| format!("{path}: {}", e.0))
+        ros_madair_compile::quantize_ordered_bounds(
+            &self.session.models[*m].graph,
+            alias,
+            &self.session.registry,
+            &raw.raw(),
+        )
+        .map_err(|e| format!("{path}: {}", e.0))
     }
 
     /// Say, once per field, how many of a dated field's values are not in the
@@ -634,12 +745,19 @@ impl<'a> Resolver<'a> {
             GExpr::Not(inner) => self
                 .expr(inner, scope, &format!("{path}.not"))?
                 .map(|x| Expr::Not(Box::new(x))),
-            GExpr::Concept { path: field, op, value } => {
+            GExpr::Concept {
+                path: field,
+                op,
+                value,
+            } => {
                 let p = format!("{path}.concept");
-                let Pick::Done(pick) = self.field(scope, field, Want::Concept, &format!("{p}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Concept, &format!("{p}.path"))?
+                else {
                     return Ok(None);
                 };
-                let Pick::Done(id) = self.concept(&pick.fields, value, &format!("{p}.value"))? else {
+                let Pick::Done(id) = self.concept(&pick.fields, value, &format!("{p}.value"))?
+                else {
                     return Ok(None);
                 };
                 let has_catalogue = self.session.reader.has_concept_catalog();
@@ -655,8 +773,13 @@ impl<'a> Resolver<'a> {
                     value: id,
                 })
             }
-            GExpr::HasLink { path: field, target } => {
-                let Pick::Done(pick) = self.field(scope, field, Want::Link, &format!("{path}.has_link.path"))? else {
+            GExpr::HasLink {
+                path: field,
+                target,
+            } => {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Link, &format!("{path}.has_link.path"))?
+                else {
                     return Ok(None);
                 };
                 Some(Expr::HasLink {
@@ -669,78 +792,156 @@ impl<'a> Resolver<'a> {
                 let tag = if missing { "missing" } else { "has_value" };
                 // Any field: a field the tier excludes is refused here, in the
                 // compiler's words, never reported as having no value.
-                let Pick::Done(pick) = self.field(scope, field, Want::Any, &format!("{path}.{tag}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Any, &format!("{path}.{tag}.path"))?
+                else {
                     return Ok(None);
                 };
-                if let Some((m, f)) = pick.fields.iter().find(|(m, f)| self.session.models[*m].fields[*f].datatype == "semantic") {
+                if let Some((m, f)) = pick
+                    .fields
+                    .iter()
+                    .find(|(m, f)| self.session.models[*m].fields[*f].datatype == "semantic")
+                {
                     let group = &self.session.models[*m].fields[*f];
                     return Err(format!(
                         "{path}.{tag}.path: '{}' is a grouping node and holds no value itself; name one of the fields beneath it",
                         group.reference
                     ));
                 }
-                let has = Expr::HasValue { path: Self::alias(&pick) };
-                Some(if missing { Expr::Not(Box::new(has)) } else { has })
+                let has = Expr::HasValue {
+                    path: Self::alias(&pick),
+                };
+                Some(if missing {
+                    Expr::Not(Box::new(has))
+                } else {
+                    has
+                })
             }
-            GExpr::Range { path: field, lo, hi, from, to, within } => {
+            GExpr::Range {
+                path: field,
+                lo,
+                hi,
+                from,
+                to,
+                within,
+            } => {
                 let p = format!("{path}.range");
-                let Pick::Done(pick) = self.field(scope, field, Want::Range, &format!("{p}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Range, &format!("{p}.path"))?
+                else {
                     return Ok(None);
                 };
                 let alias = Self::alias(&pick);
-                if within.is_some() && (lo.is_some() || hi.is_some() || from.is_some() || to.is_some()) {
+                if within.is_some()
+                    && (lo.is_some() || hi.is_some() || from.is_some() || to.is_some())
+                {
                     return Err(format!("{p}: \"in\" stands for both ends; give it alone, or give \"from\" / \"to\""));
                 }
                 // The LOWER bound of the first value and the UPPER bound of the
                 // last: "from 0812 to 0812" is the whole year.
-                let (from, to) = (from.as_ref().or(within.as_ref()), to.as_ref().or(within.as_ref()));
+                let (from, to) = (
+                    from.as_ref().or(within.as_ref()),
+                    to.as_ref().or(within.as_ref()),
+                );
                 let lo = match (lo, from) {
                     (Some(v), _) => *v,
-                    (None, Some(raw)) => self.quantize(&pick.fields, &alias, raw, &format!("{p}.from"))?.0,
+                    (None, Some(raw)) => {
+                        self.quantize(&pick.fields, &alias, raw, &format!("{p}.from"))?
+                            .0
+                    }
                     (None, None) => i64::MIN + 1,
                 };
                 let hi = match (hi, to) {
                     (Some(v), _) => *v,
-                    (None, Some(raw)) => self.quantize(&pick.fields, &alias, raw, &format!("{p}.to"))?.1,
+                    (None, Some(raw)) => {
+                        self.quantize(&pick.fields, &alias, raw, &format!("{p}.to"))?
+                            .1
+                    }
                     (None, None) => i64::MAX,
                 };
                 self.note_unindexed(&pick.fields);
-                Some(Expr::Range { path: alias, lo, hi })
+                Some(Expr::Range {
+                    path: alias,
+                    lo,
+                    hi,
+                })
             }
             GExpr::Before { path: field, value } | GExpr::After { path: field, value } => {
                 let before = matches!(e, GExpr::Before { .. });
                 let p = format!("{path}.{}", if before { "before" } else { "after" });
-                let Pick::Done(pick) = self.field(scope, field, Want::Range, &format!("{p}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Range, &format!("{p}.path"))?
+                else {
                     return Ok(None);
                 };
                 let alias = Self::alias(&pick);
-                let (lower, upper) = self.quantize(&pick.fields, &alias, value, &format!("{p}.value"))?;
+                let (lower, upper) =
+                    self.quantize(&pick.fields, &alias, value, &format!("{p}.value"))?;
                 self.note_unindexed(&pick.fields);
                 // Wholly before: ends before the value begins. Wholly after:
                 // begins after the value ends.
                 Some(if before {
-                    Expr::Before { path: alias, key: lower }
+                    Expr::Before {
+                        path: alias,
+                        key: lower,
+                    }
                 } else {
-                    Expr::After { path: alias, key: upper }
+                    Expr::After {
+                        path: alias,
+                        key: upper,
+                    }
                 })
             }
-            GExpr::Bbox { path: field, min_lng, min_lat, max_lng, max_lat }
-            | GExpr::GridBox { path: field, min_lng, min_lat, max_lng, max_lat } => {
+            GExpr::Bbox {
+                path: field,
+                min_lng,
+                min_lat,
+                max_lng,
+                max_lat,
+            }
+            | GExpr::GridBox {
+                path: field,
+                min_lng,
+                min_lat,
+                max_lng,
+                max_lat,
+            } => {
                 let grid = matches!(e, GExpr::GridBox { .. });
                 let tag = if grid { "grid_box" } else { "bbox" };
-                let Pick::Done(pick) = self.field(scope, field, Want::Bbox, &format!("{path}.{tag}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Bbox, &format!("{path}.{tag}.path"))?
+                else {
                     return Ok(None);
                 };
-                let (path, min_lng, min_lat, max_lng, max_lat) = (Self::alias(&pick), *min_lng, *min_lat, *max_lng, *max_lat);
+                let (path, min_lng, min_lat, max_lng, max_lat) =
+                    (Self::alias(&pick), *min_lng, *min_lat, *max_lng, *max_lat);
                 Some(if grid {
-                    Expr::GridBox { path, min_lng, min_lat, max_lng, max_lat }
+                    Expr::GridBox {
+                        path,
+                        min_lng,
+                        min_lat,
+                        max_lng,
+                        max_lat,
+                    }
                 } else {
-                    Expr::Bbox { path, min_lng, min_lat, max_lng, max_lat }
+                    Expr::Bbox {
+                        path,
+                        min_lng,
+                        min_lat,
+                        max_lng,
+                        max_lat,
+                    }
                 })
             }
-            GExpr::OnLink { path: field, model, r#where } => {
+            GExpr::OnLink {
+                path: field,
+                model,
+                r#where,
+            } => {
                 let p = format!("{path}.on_link");
-                let Pick::Done(pick) = self.field(scope, field, Want::Link, &format!("{p}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Link, &format!("{p}.path"))?
+                else {
                     return Ok(None);
                 };
                 let target = match model {
@@ -759,7 +960,9 @@ impl<'a> Resolver<'a> {
                         let declared: Vec<String> = pick
                             .fields
                             .iter()
-                            .flat_map(|(m, f)| self.session.models[*m].fields[*f].target_models.clone())
+                            .flat_map(|(m, f)| {
+                                self.session.models[*m].fields[*f].target_models.clone()
+                            })
                             .collect();
                         let candidates = self.target_candidates(&targets, &declared);
                         let known: Vec<&CandidateOut> = candidates
@@ -814,21 +1017,27 @@ impl<'a> Resolver<'a> {
                     r#where: Box::new(inner),
                 })
             }
-            GExpr::OnBacklink { path: field, model, r#where } => {
+            GExpr::OnBacklink {
+                path: field,
+                model,
+                r#where,
+            } => {
                 let p = format!("{path}.on_backlink");
                 let Pick::Done(source) = self.model(model, &format!("{p}.model"))? else {
                     return Ok(None);
                 };
-                let Pick::Done(pick) = self.field(&source.models, field, Want::Link, &format!("{p}.path"))? else {
+                let Pick::Done(pick) =
+                    self.field(&source.models, field, Want::Link, &format!("{p}.path"))?
+                else {
                     return Ok(None);
                 };
                 // The link must be able to arrive at a model in scope.
                 if !pick.fields.is_empty() {
                     let (known, targets) = self.link_targets(&pick.fields);
                     let arrives = targets.contains_key(&None)
-                        || scope
-                            .iter()
-                            .any(|m| targets.contains_key(&Some(self.session.models[*m].graph_id.clone())));
+                        || scope.iter().any(|m| {
+                            targets.contains_key(&Some(self.session.models[*m].graph_id.clone()))
+                        });
                     if known && !arrives {
                         let declared: Vec<String> = Vec::new();
                         let here = scope
@@ -855,9 +1064,15 @@ impl<'a> Resolver<'a> {
                     r#where: Box::new(inner),
                 })
             }
-            GExpr::Backlink { target } => Some(Expr::Backlink { target: target.clone() }),
+            GExpr::Backlink { target } => Some(Expr::Backlink {
+                target: target.clone(),
+            }),
             GExpr::Resource { ids } => Some(Expr::Resource { ids: ids.clone() }),
-            GExpr::Text { query, fields, mode } => {
+            GExpr::Text {
+                query,
+                fields,
+                mode,
+            } => {
                 self.log.text_used = true;
                 if !self.session.reader.has_text_index() {
                     return Err(format!(
@@ -869,7 +1084,11 @@ impl<'a> Resolver<'a> {
                 let mut any: Vec<Expr> = query
                     .to_vec()
                     .into_iter()
-                    .map(|q| Expr::Text { query: q, fields: fields.clone(), mode: *mode })
+                    .map(|q| Expr::Text {
+                        query: q,
+                        fields: fields.clone(),
+                        mode: *mode,
+                    })
                     .collect();
                 match any.len() {
                     0 => return Err(format!("{path}.text: the query is empty")),
@@ -880,16 +1099,34 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    fn facet(&mut self, f: &GFacet, scope: &[usize], path: &str) -> Result<Option<FacetSpec>, String> {
+    fn facet(
+        &mut self,
+        f: &GFacet,
+        scope: &[usize],
+        path: &str,
+    ) -> Result<Option<FacetSpec>, String> {
         Ok(match f {
             GFacet::Model => Some(FacetSpec::Model),
-            GFacet::Concept { field, limit, rollup, under } => {
-                let Pick::Done(pick) = self.field(scope, field, Want::Concept, &format!("{path}.concept.field"))? else {
+            GFacet::Concept {
+                field,
+                limit,
+                rollup,
+                under,
+            } => {
+                let Pick::Done(pick) = self.field(
+                    scope,
+                    field,
+                    Want::Concept,
+                    &format!("{path}.concept.field"),
+                )?
+                else {
                     return Ok(None);
                 };
                 let under = match under {
                     Some(slot) => {
-                        let Pick::Done(id) = self.concept(&pick.fields, slot, &format!("{path}.concept.under"))? else {
+                        let Pick::Done(id) =
+                            self.concept(&pick.fields, slot, &format!("{path}.concept.under"))?
+                        else {
                             return Ok(None);
                         };
                         Some(id)
@@ -905,13 +1142,23 @@ impl<'a> Resolver<'a> {
                 })
             }
             GFacet::Ordered { field, boundaries } => {
-                let Pick::Done(pick) = self.field(scope, field, Want::Range, &format!("{path}.ordered.field"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Range, &format!("{path}.ordered.field"))?
+                else {
                     return Ok(None);
                 };
                 let alias = Self::alias(&pick);
                 let mut keys = Vec::with_capacity(boundaries.len());
                 for (i, b) in boundaries.iter().enumerate() {
-                    keys.push(self.quantize(&pick.fields, &alias, b, &format!("{path}.ordered.boundaries[{i}]"))?.0);
+                    keys.push(
+                        self.quantize(
+                            &pick.fields,
+                            &alias,
+                            b,
+                            &format!("{path}.ordered.boundaries[{i}]"),
+                        )?
+                        .0,
+                    );
                 }
                 self.note_unindexed(&pick.fields);
                 Some(FacetSpec::Ordered {
@@ -920,7 +1167,9 @@ impl<'a> Resolver<'a> {
                 })
             }
             GFacet::Link { field, limit } => {
-                let Pick::Done(pick) = self.field(scope, field, Want::Link, &format!("{path}.link.field"))? else {
+                let Pick::Done(pick) =
+                    self.field(scope, field, Want::Link, &format!("{path}.link.field"))?
+                else {
                     return Ok(None);
                 };
                 Some(FacetSpec::Link {
@@ -935,9 +1184,9 @@ impl<'a> Resolver<'a> {
     pub fn request(&mut self, req: &QueryRequest) -> Result<Option<Plan>, String> {
         let Pick::Done(model) = self.model(&req.model, "model")? else {
             if req.r#where.is_some() || !req.facets.is_empty() {
-                self.log
-                    .notes
-                    .push("the other slots were not checked: they depend on which model is meant.".into());
+                self.log.notes.push(
+                    "the other slots were not checked: they depend on which model is meant.".into(),
+                );
             }
             return Ok(None);
         };

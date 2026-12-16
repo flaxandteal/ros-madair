@@ -15,7 +15,9 @@ use ros_madair_duck::{
     TrustPolicy,
 };
 use ros_madair_handlers::{default_registry, ontology};
-use ros_madair_query::{FacetKey, FacetSpec, FieldRef, Measure, ModelCatalog, NodePredicate, Query};
+use ros_madair_query::{
+    FacetKey, FacetSpec, FieldRef, Measure, ModelCatalog, NodePredicate, Query,
+};
 use ros_madair_resolve::{Index, IndexOptions, Item, LabelKind, Params};
 use serde_json::{json, Value};
 
@@ -307,7 +309,10 @@ fn count_string_tags(v: &Value, out: &mut BTreeMap<String, u64>) {
         Value::Array(a) => a.iter().for_each(|x| count_string_tags(x, out)),
         Value::Object(o) => {
             for (tag, x) in o {
-                if x.get("value").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty()) {
+                if x.get("value")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.trim().is_empty())
+                {
                     *out.entry(tag.clone()).or_default() += 1;
                 }
             }
@@ -327,9 +332,10 @@ fn model_counts(reader: &DuckReader) -> HashMap<String, u64> {
         }
     }
     match reader.models(None) {
-        SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => {
-            list.into_iter().map(|m| (m.graph_id.clone(), m.resource_count())).collect()
-        }
+        SummaryAnswer::Known(list) | SummaryAnswer::Unknown { partial: list } => list
+            .into_iter()
+            .map(|m| (m.graph_id.clone(), m.resource_count()))
+            .collect(),
     }
 }
 
@@ -363,7 +369,9 @@ pub fn load_graphs(paths: &[PathBuf]) -> Result<Vec<StaticGraph>, String> {
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|f| {
                     f.extension().is_some_and(|x| x == "json")
-                        && !f.file_stem().is_some_and(|s| s.to_string_lossy().starts_with('_'))
+                        && !f
+                            .file_stem()
+                            .is_some_and(|s| s.to_string_lossy().starts_with('_'))
                 })
                 .collect();
             found.sort();
@@ -374,15 +382,17 @@ pub fn load_graphs(paths: &[PathBuf]) -> Result<Vec<StaticGraph>, String> {
     }
     let mut graphs: Vec<StaticGraph> = Vec::new();
     for f in files {
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("reading {}: {e}", f.display()))?;
-        let raw: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
+        let text =
+            std::fs::read_to_string(&f).map_err(|e| format!("reading {}: {e}", f.display()))?;
+        let raw: Value =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
         let docs: Vec<Value> = match raw.get("graph").and_then(Value::as_array) {
             Some(list) => list.clone(),
             None => vec![raw],
         };
         for doc in docs {
-            let mut graph: StaticGraph =
-                serde_json::from_value(doc).map_err(|e| format!("{}: not a model graph: {e}", f.display()))?;
+            let mut graph: StaticGraph = serde_json::from_value(doc)
+                .map_err(|e| format!("{}: not a model graph: {e}", f.display()))?;
             graph.build_indices();
             if !graphs.iter().any(|g| g.graph_id() == graph.graph_id()) {
                 graphs.push(graph);
@@ -452,15 +462,19 @@ impl Session {
             return Err("no layer directory given".into());
         }
         let dirs: Vec<&Path> = config.layers.iter().map(PathBuf::as_path).collect();
-        let reader = DuckReader::open_layers_with_policy(&dirs, &config.policy).map_err(|e| e.to_string())?;
+        let reader = DuckReader::open_layers_with_policy(&dirs, &config.policy)
+            .map_err(|e| e.to_string())?;
         let registry = default_registry();
         let graphs = load_graphs(&config.graphs)?;
         if graphs.is_empty() {
             return Err("no model graph found (give --graphs <dir>)".into());
         }
         let counts = model_counts(&reader);
-        let languages: Vec<String> =
-            if config.languages.is_empty() { vec!["en".into()] } else { config.languages.clone() };
+        let languages: Vec<String> = if config.languages.is_empty() {
+            vec!["en".into()]
+        } else {
+            config.languages.clone()
+        };
         let mut models: Vec<Model> = graphs
             .into_iter()
             .map(|graph| {
@@ -472,7 +486,8 @@ impl Session {
         // covers it: a condition restricted to one that none does is refused.
         for model in &mut models {
             for field in &mut model.fields {
-                field.text = field.text && reader.text_indexes_field(&model.graph_id, &field.node_id);
+                field.text =
+                    field.text && reader.text_indexes_field(&model.graph_id, &field.node_id);
             }
         }
         let mut session = Session {
@@ -483,7 +498,11 @@ impl Session {
             expansion: config.expansion.clone(),
             params: Params::default(),
             semantic: crate::semantic::SemanticState::not_configured(),
-            layer_names: config.layers.iter().map(|p| p.display().to_string()).collect(),
+            layer_names: config
+                .layers
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect(),
             vocab: OnceCell::new(),
             scopes: RefCell::new(HashMap::new()),
             labels: OnceCell::new(),
@@ -517,7 +536,12 @@ impl Session {
     pub fn lang_profile(&self) -> &crate::lang::Profile {
         self.lang_profile.get_or_init(|| {
             let mut profile = crate::lang::Profile {
-                labels: self.reader.label_languages().unwrap_or_default().into_iter().collect(),
+                labels: self
+                    .reader
+                    .label_languages()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             };
             // Round-robin over the models, so one model's fields do not use up the cap.
@@ -531,8 +555,15 @@ impl Session {
                     model
                         .fields
                         .iter()
-                        .filter(|f| ros_madair_handlers::text::is_text_datatype(&f.datatype) && self.denied(f).is_none())
-                        .filter(|f| f.nodegroup.as_ref().is_some_and(|ng| seen.insert(ng.clone())))
+                        .filter(|f| {
+                            ros_madair_handlers::text::is_text_datatype(&f.datatype)
+                                && self.denied(f).is_none()
+                        })
+                        .filter(|f| {
+                            f.nodegroup
+                                .as_ref()
+                                .is_some_and(|ng| seen.insert(ng.clone()))
+                        })
                         .collect()
                 })
                 .collect();
@@ -545,7 +576,11 @@ impl Session {
                     }
                     profile.fields_sampled += 1;
                     let ng = field.nodegroup.as_deref().unwrap_or_default();
-                    for data in self.reader.tile_data_sample(ng, LANG_SAMPLE_TILES).unwrap_or_default() {
+                    for data in self
+                        .reader
+                        .tile_data_sample(ng, LANG_SAMPLE_TILES)
+                        .unwrap_or_default()
+                    {
                         if let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&data) {
                             if let Some(v) = o.get(&field.node_id) {
                                 count_string_tags(v, &mut profile.strings);
@@ -605,7 +640,12 @@ impl Session {
             }
         }
         self.reader = reader;
-        self.layer_names = self.base_layers.iter().chain(overlay.map(Path::to_path_buf).iter()).map(|p| p.display().to_string()).collect();
+        self.layer_names = self
+            .base_layers
+            .iter()
+            .chain(overlay.map(Path::to_path_buf).iter())
+            .map(|p| p.display().to_string())
+            .collect();
         self.scopes.borrow_mut().clear();
         self.overlay_on = overlay.is_some();
         self.restack();
@@ -626,7 +666,9 @@ impl Session {
     /// The base URI the first base layer's manifest states, if it has one.
     pub fn base_uri(&self) -> Option<String> {
         let bytes = self.reader.layer_trust().first()?.manifest_bytes()?;
-        serde_json::from_slice::<Value>(bytes).ok()?["base_uri"].as_str().map(String::from)
+        serde_json::from_slice::<Value>(bytes).ok()?["base_uri"]
+            .as_str()
+            .map(String::from)
     }
 
     /// Turn the semantic channel on with `embedder`, if a layer carries term
@@ -646,9 +688,11 @@ impl Session {
     pub fn has_ontology(&self) -> bool {
         self.models.iter().any(|m| {
             !m.classes.is_empty()
-                || m.fields
-                    .iter()
-                    .any(|f| !f.classes.is_empty() || !f.domain_classes.is_empty() || !f.properties.is_empty())
+                || m.fields.iter().any(|f| {
+                    !f.classes.is_empty()
+                        || !f.domain_classes.is_empty()
+                        || !f.properties.is_empty()
+                })
         })
     }
 
@@ -709,8 +753,10 @@ impl Session {
         wanted.sort();
         wanted.dedup();
         for chunk in wanted.chunks(500) {
-            for (id, (graph_id, _, name, description)) in
-                self.reader.resource_entries(chunk).map_err(|e| e.to_string())?
+            for (id, (graph_id, _, name, description)) in self
+                .reader
+                .resource_entries(chunk)
+                .map_err(|e| e.to_string())?
             {
                 if excluded.contains(&graph_id) {
                     continue;
@@ -734,14 +780,21 @@ impl Session {
     /// from `DuckReader::descriptors` is whatever the layers hold; a full
     /// layer under a tiered one holds the names the tier leaves out. Nothing
     /// is read when no model is excluded.
-    pub fn withhold_excluded_names(&self, names: &mut HashMap<String, String>) -> Result<(), String> {
+    pub fn withhold_excluded_names(
+        &self,
+        names: &mut HashMap<String, String>,
+    ) -> Result<(), String> {
         let excluded = self.excluded();
         if excluded.is_empty() || names.is_empty() {
             return Ok(());
         }
         let ids: Vec<String> = names.keys().cloned().collect();
         for chunk in ids.chunks(500) {
-            for (id, (graph_id, ..)) in self.reader.resource_entries(chunk).map_err(|e| e.to_string())? {
+            for (id, (graph_id, ..)) in self
+                .reader
+                .resource_entries(chunk)
+                .map_err(|e| e.to_string())?
+            {
                 if excluded.contains(&graph_id) {
                     names.remove(&id);
                 }
@@ -754,7 +807,10 @@ impl Session {
     /// (`DuckReader::multi_writer_nodegroups`), named by model and field group
     /// where a graph says. `None` when there is none (or one layer).
     pub fn multi_writer_report(&self) -> Result<Option<Value>, String> {
-        let found = self.reader.multi_writer_nodegroups().map_err(|e| e.to_string())?;
+        let found = self
+            .reader
+            .multi_writer_nodegroups()
+            .map_err(|e| e.to_string())?;
         if found.is_empty() {
             return Ok(None);
         }
@@ -766,7 +822,11 @@ impl Session {
             let owner = self
                 .models
                 .iter()
-                .find(|m| m.fields.iter().any(|f| f.nodegroup.as_deref() == Some(w.nodegroup_id.as_str())))
+                .find(|m| {
+                    m.fields
+                        .iter()
+                        .any(|f| f.nodegroup.as_deref() == Some(w.nodegroup_id.as_str()))
+                })
                 .map(|m| m.name.clone())
                 .unwrap_or_else(|| "(a model the server has no graph for)".to_string());
             let e = by_model.entry(owner).or_default();
@@ -781,9 +841,13 @@ impl Session {
         layers.sort_unstable();
         let models: serde_json::Map<String, Value> = by_model
             .into_iter()
-            .map(|(name, (groups, records))| (name, json!({"field_groups": groups, "records": records})))
+            .map(|(name, (groups, records))| {
+                (name, json!({"field_groups": groups, "records": records}))
+            })
             .collect();
-        Ok(Some(json!({"field_groups": found.len(), "layers": layers, "models": models})))
+        Ok(Some(
+            json!({"field_groups": found.len(), "layers": layers, "models": models}),
+        ))
     }
 
     /// Whether a field's nodegroup was cut by the tier; the refusal, if so, in
@@ -803,9 +867,16 @@ impl Session {
     pub fn concept_values(&self) -> Result<&ConceptValues, String> {
         if self.concept_values.get().is_none() {
             let mut out = ConceptValues::default();
-            for (concept, lang, value) in self.reader.concept_value_ids().map_err(|e| e.to_string())? {
-                out.concept_of.entry(value.clone()).or_insert_with(|| concept.clone());
-                out.of_concept.entry(concept).or_default().push((lang, value));
+            for (concept, lang, value) in
+                self.reader.concept_value_ids().map_err(|e| e.to_string())?
+            {
+                out.concept_of
+                    .entry(value.clone())
+                    .or_insert_with(|| concept.clone());
+                out.of_concept
+                    .entry(concept)
+                    .or_default()
+                    .push((lang, value));
             }
             let _ = self.concept_values.set(out);
         }
@@ -834,13 +905,19 @@ impl Session {
                 None => (self.languages.len() + 2, String::new()),
             }
         };
-        Ok(values.iter().min_by_key(|(lang, value)| (rank(lang), value.clone())).map(|(_, v)| v.clone()))
+        Ok(values
+            .iter()
+            .min_by_key(|(lang, value)| (rank(lang), value.clone()))
+            .map(|(_, v)| v.clone()))
     }
 
     /// The concept a stored id stands for: the concept of a label value id,
     /// or the id itself when it is not one (a concept stored under its own id).
     pub fn concept_of_value(&self, id: &str) -> String {
-        self.concept_values().ok().and_then(|v| v.concept_of.get(id).cloned()).unwrap_or_else(|| id.to_string())
+        self.concept_values()
+            .ok()
+            .and_then(|v| v.concept_of.get(id).cloned())
+            .unwrap_or_else(|| id.to_string())
     }
 
     /// The concept id → label map hydration renders references with.
@@ -849,7 +926,10 @@ impl Session {
             // In the session's languages: a record's concept values then read as
             // `browse` and `find` label the same concepts.
             let langs: Vec<&str> = self.languages.iter().map(String::as_str).collect();
-            let map = self.reader.concept_labels_in(&langs).map_err(|e| e.to_string())?;
+            let map = self
+                .reader
+                .concept_labels_in(&langs)
+                .map_err(|e| e.to_string())?;
             let _ = self.labels.set(map);
         }
         Ok(self.labels.get().unwrap())
@@ -910,7 +990,10 @@ impl Session {
                 "alt" => LabelKind::Alternative,
                 "hidden" => LabelKind::Hidden,
                 "note" => {
-                    notes.entry(l.concept_id.clone()).or_default().push(l.text.clone());
+                    notes
+                        .entry(l.concept_id.clone())
+                        .or_default()
+                        .push(l.text.clone());
                     continue;
                 }
                 _ => LabelKind::Alternative,
@@ -922,7 +1005,11 @@ impl Session {
             // without it (a hidden label: matched, never shown), as a guess
             // "the X" already finds an English "X". Only where the label says
             // it is Irish.
-            if kind != LabelKind::Hidden && l.lang.as_deref().is_some_and(|t| crate::lang::primary_of(t) == "ga") {
+            if kind != LabelKind::Hidden
+                && l.lang
+                    .as_deref()
+                    .is_some_and(|t| crate::lang::primary_of(t) == "ga")
+            {
                 if let Some(bare) = crate::lang::without_article(&l.text) {
                     if !info.labels.iter().any(|(_, t)| *t == bare) {
                         info.labels.push((LabelKind::Hidden, bare));
@@ -946,8 +1033,13 @@ impl Session {
         // concept with several rows (one per collection it belongs to) gets a
         // parent from each. Rows of different layers lie in separate bands of
         // numbers, so a row's parent is always a row of its own layer.
-        let mut rows_sorted: Vec<&ros_madair_duck::ConceptInterval> = rows.intervals.iter().collect();
-        rows_sorted.sort_by(|a, b| a.dfs_enter.cmp(&b.dfs_enter).then(b.dfs_leave.cmp(&a.dfs_leave)));
+        let mut rows_sorted: Vec<&ros_madair_duck::ConceptInterval> =
+            rows.intervals.iter().collect();
+        rows_sorted.sort_by(|a, b| {
+            a.dfs_enter
+                .cmp(&b.dfs_enter)
+                .then(b.dfs_leave.cmp(&a.dfs_leave))
+        });
         let mut stack: Vec<(i64, &str)> = Vec::new();
         for r in rows_sorted {
             while stack.last().is_some_and(|(leave, _)| *leave < r.dfs_enter) {
@@ -994,7 +1086,11 @@ impl Session {
         };
         let mut ids: Vec<&String> = vocab.concepts.keys().collect();
         ids.sort();
-        let mut items: Vec<Item> = vocab.collections.keys().map(|c| vocab.collection_item(c)).collect();
+        let mut items: Vec<Item> = vocab
+            .collections
+            .keys()
+            .map(|c| vocab.collection_item(c))
+            .collect();
         items.extend(ids.into_iter().map(|id| vocab.item(id, true)));
         vocab.index = Index::build(items, &IndexOptions::default());
         Ok(vocab)
@@ -1005,7 +1101,12 @@ impl Session {
     pub fn scope(&self, fields: &[(usize, usize)]) -> Result<Rc<Scope>, String> {
         let key = fields
             .iter()
-            .map(|(m, f)| format!("{}|{}", self.models[*m].graph_id, self.models[*m].fields[*f].node_id))
+            .map(|(m, f)| {
+                format!(
+                    "{}|{}",
+                    self.models[*m].graph_id, self.models[*m].fields[*f].node_id
+                )
+            })
             .collect::<Vec<_>>()
             .join(",");
         if let Some(s) = self.scopes.borrow().get(&key) {
@@ -1039,7 +1140,14 @@ impl Session {
                 };
                 let res = self
                     .reader
-                    .facet_counts_linked_expanding(&query, graph, &linked, &self.registry, &self.expansion, &[spec])
+                    .facet_counts_linked_expanding(
+                        &query,
+                        graph,
+                        &linked,
+                        &self.registry,
+                        &self.expansion,
+                        &[spec],
+                    )
                     .map_err(|e| e.to_string())?;
                 for b in res.facets.into_iter().flat_map(|f| f.buckets) {
                     if let FacetKey::Concept(id) = b.key {
@@ -1174,7 +1282,10 @@ impl Session {
         }
         // Say what vocabulary detail these layers carry when it is less than all of it.
         let has_store = self.reader.has_concept_store();
-        match (self.reader.has_concept_labels(), self.reader.has_concept_catalog()) {
+        match (
+            self.reader.has_concept_labels(),
+            self.reader.has_concept_catalog(),
+        ) {
             (true, _) => {}
             (false, true) => {
                 out["vocabulary"] = json!("catalogue only: one label per concept; no collections, alternative labels or scope notes, so a field's vocabulary is what its records use");

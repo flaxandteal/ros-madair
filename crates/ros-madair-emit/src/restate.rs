@@ -113,7 +113,11 @@ mod tests {
         let d = scratch("absent");
         let r = load(&d).unwrap();
         assert!(r.value_concepts.is_empty() && r.entries.is_empty());
-        std::fs::write(d.join(RESTATE_FILE), r#"{"value_concepts": {"v": "c"}, "entries": {"r": {"geo_descriptor": "p"}}}"#).unwrap();
+        std::fs::write(
+            d.join(RESTATE_FILE),
+            r#"{"value_concepts": {"v": "c"}, "entries": {"r": {"geo_descriptor": "p"}}}"#,
+        )
+        .unwrap();
         let r = load(&d).unwrap();
         assert_eq!(r.value_concepts["v"], "c");
         assert_eq!(r.entries["r"].geo_descriptor.as_deref(), Some("p"));

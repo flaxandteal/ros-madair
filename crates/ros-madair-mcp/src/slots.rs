@@ -54,7 +54,11 @@ pub fn short_path(path: &str) -> String {
     if parts.len() <= 5 {
         return path.to_string();
     }
-    format!("{} > … > {}", parts[0], parts[parts.len() - 3..].join(" > "))
+    format!(
+        "{} > … > {}",
+        parts[0],
+        parts[parts.len() - 3..].join(" > ")
+    )
 }
 
 impl CandidateOut {
@@ -233,7 +237,9 @@ impl Log {
             .map(|r| {
                 let mut v = r.to_json();
                 for more in [&self.extras, &self.alternatives] {
-                    if let (Some(o), Some(Value::Object(m))) = (v.as_object_mut(), more.get(&r.slot)) {
+                    if let (Some(o), Some(Value::Object(m))) =
+                        (v.as_object_mut(), more.get(&r.slot))
+                    {
                         o.extend(m.clone());
                     }
                 }

@@ -82,7 +82,11 @@ impl TextIndexConfig {
         let fields_var = std::env::var("ROS_MADAIR_EMIT_TEXT_FIELDS").unwrap_or_default();
         let mut all = false;
         let mut fields = Vec::new();
-        for f in fields_var.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+        for f in fields_var
+            .split(',')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+        {
             if f == "*" {
                 all = true;
             } else {
@@ -281,7 +285,10 @@ pub(crate) fn keyed_by_tile(graph: &StaticGraph, nodegroup_id: &str) -> bool {
     match graph.get_nodegroup_by_id(nodegroup_id) {
         Some(ng) => {
             ng.cardinality.as_deref() == Some("n")
-                || ng.parentnodegroup_id.as_deref().is_some_and(|p| !p.is_empty())
+                || ng
+                    .parentnodegroup_id
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty())
         }
         None => true,
     }
@@ -303,7 +310,11 @@ fn stage_stats(conn: &Connection, slug: &str) -> Result<TextStats, EmitError> {
          WHERE model_slug = ? GROUP BY node_id ORDER BY node_id",
     )?;
     let rows = stmt.query_map(params![slug], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
     })?;
     for row in rows {
         let (node, docs, len) = row?;
@@ -379,10 +390,17 @@ pub(crate) fn stage_indexed_fields(
 
 /// The `KV_METADATA` clause carrying the tokeniser id, `stats` and — when the
 /// model's indexed fields were staged — which fields the store indexes.
-pub(crate) fn kv_metadata(stats: &TextStats, fields: Option<&[String]>) -> Result<String, EmitError> {
+pub(crate) fn kv_metadata(
+    stats: &TextStats,
+    fields: Option<&[String]>,
+) -> Result<String, EmitError> {
     let lit = |s: &str| s.replace('\'', "''");
     let fields = match fields {
-        Some(fields) => format!(", '{}': '{}'", KV_FIELDS, lit(&serde_json::to_string(fields)?)),
+        Some(fields) => format!(
+            ", '{}': '{}'",
+            KV_FIELDS,
+            lit(&serde_json::to_string(fields)?)
+        ),
         None => String::new(),
     };
     Ok(format!(
@@ -486,8 +504,13 @@ mod tests {
 
     #[test]
     fn kv_metadata_is_stable_and_quoted() {
-        let mut stats = TextStats { docs: 1, ..Default::default() };
-        stats.fields.insert("o'node".into(), FieldStats { docs: 1, len: 2 });
+        let mut stats = TextStats {
+            docs: 1,
+            ..Default::default()
+        };
+        stats
+            .fields
+            .insert("o'node".into(), FieldStats { docs: 1, len: 2 });
         assert_eq!(
             kv_metadata(&stats, None).unwrap(),
             "KV_METADATA {'rm.text.tokenizer': 'rm-fold-1', 'rm.text.stats': \

@@ -107,7 +107,14 @@ fn clip(text: &str, max: usize) -> (String, bool) {
     if n <= max {
         (text.to_string(), false)
     } else {
-        (format!("{}… (+{} characters)", text.chars().take(max).collect::<String>(), n - max), true)
+        (
+            format!(
+                "{}… (+{} characters)",
+                text.chars().take(max).collect::<String>(),
+                n - max
+            ),
+            true,
+        )
     }
 }
 
@@ -144,7 +151,11 @@ fn flatten(v: &Value, model: &Model, out: &mut Vec<(String, Vec<Value>)>, clippe
     match v {
         Value::Object(o) => {
             for (k, x) in o {
-                match model.fields.iter().find(|f| f.alias == *k && f.datatype != "semantic") {
+                match model
+                    .fields
+                    .iter()
+                    .find(|f| f.alias == *k && f.datatype != "semantic")
+                {
                     Some(f) if filter_of(f) == "link" => {}
                     Some(f) if filter_of(f) == "bbox" => {
                         if let Some(summary) = ros_madair_handlers::geojson::summary(x) {
@@ -177,8 +188,9 @@ fn flatten(v: &Value, model: &Model, out: &mut Vec<(String, Vec<Value>)>, clippe
 
 /// CIDOC-CRM's temporal entities: E2 and every class beneath it (CRM 7.1).
 const CRM_TEMPORAL: [&str; 31] = [
-    "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13", "E14", "E15", "E16", "E17", "E63",
-    "E64", "E65", "E66", "E67", "E68", "E69", "E79", "E80", "E81", "E83", "E85", "E86", "E87", "E96",
+    "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13", "E14", "E15",
+    "E16", "E17", "E63", "E64", "E65", "E66", "E67", "E68", "E69", "E79", "E80", "E81", "E83",
+    "E85", "E86", "E87", "E96",
 ];
 /// The same idea in vocabularies that have no such codes (`schema:Event`).
 const HAPPENING_NAMES: [&str; 4] = ["Event", "Activity", "Action", "Period"];
@@ -192,14 +204,20 @@ const CRM_E2: &str = "http://www.cidoc-crm.org/cidoc-crm/E2_Temporal_Entity";
 /// resident's birth, a group's founding) is that record's own.
 fn is_happening(s: &Session, model: usize) -> bool {
     s.models[model].classes.iter().any(|stored| {
-        CRM_TEMPORAL.iter().chain(HAPPENING_NAMES.iter()).any(|c| ros_madair_resolve::onto::term_matches(c, stored))
+        CRM_TEMPORAL
+            .iter()
+            .chain(HAPPENING_NAMES.iter())
+            .any(|c| ros_madair_resolve::onto::term_matches(c, stored))
             || s.expansion.class_matches(CRM_E2, stored)
     })
 }
 
 /// The local name of a field's first ontology property, if it has one.
 fn property_of(field: &Field) -> Option<String> {
-    field.properties.first().map(|p| ros_madair_resolve::onto::local_name(p).to_string())
+    field
+        .properties
+        .first()
+        .map(|p| ros_madair_resolve::onto::local_name(p).to_string())
 }
 
 /// One record being packed.
@@ -238,7 +256,10 @@ fn target_json(s: &Session, id: &str, entries: &HashMap<String, Entry>) -> Value
             }
             o.insert(
                 "model".into(),
-                json!(e.model.map(|m| s.models[m].name.clone()).unwrap_or_else(|| e.graph_id.clone())),
+                json!(e
+                    .model
+                    .map(|m| s.models[m].name.clone())
+                    .unwrap_or_else(|| e.graph_id.clone())),
             );
             Value::Object(o)
         }
@@ -247,13 +268,19 @@ fn target_json(s: &Session, id: &str, entries: &HashMap<String, Entry>) -> Value
 }
 
 fn name_or_id(id: &str, entries: &HashMap<String, Entry>) -> String {
-    entries.get(id).and_then(|e| e.name.clone()).unwrap_or_else(|| id.to_string())
+    entries
+        .get(id)
+        .and_then(|e| e.name.clone())
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// `{.., "to"|"from": [first MAX_TARGETS], "more": n}` for one link group.
 fn group_json(mut head: Map<String, Value>, key: &str, targets: Vec<Value>) -> Value {
     let more = targets.len().saturating_sub(MAX_TARGETS);
-    head.insert(key.into(), Value::Array(targets.into_iter().take(MAX_TARGETS).collect()));
+    head.insert(
+        key.into(),
+        Value::Array(targets.into_iter().take(MAX_TARGETS).collect()),
+    );
     if more > 0 {
         head.insert("more".into(), json!(more));
     }
@@ -277,8 +304,21 @@ fn outgoing(s: &Session, model: &Model, tiles: &[StaticTile]) -> Vec<(usize, Vec
 
 /// The dated values of one record's tiles, per date field.
 #[allow(clippy::too_many_arguments)]
-fn facts_of(s: &Session, id: &str, model: usize, tiles: &[StaticTile], with: &[String], facts: &mut Vec<Fact>, undated: &mut Vec<Value>, entries: &HashMap<String, Entry>) {
-    for field in s.models[model].fields.iter().filter(|f| matches!(f.datatype.as_str(), "date" | "edtf")) {
+fn facts_of(
+    s: &Session,
+    id: &str,
+    model: usize,
+    tiles: &[StaticTile],
+    with: &[String],
+    facts: &mut Vec<Fact>,
+    undated: &mut Vec<Value>,
+    entries: &HashMap<String, Entry>,
+) {
+    for field in s.models[model]
+        .fields
+        .iter()
+        .filter(|f| matches!(f.datatype.as_str(), "date" | "edtf"))
+    {
         if s.denied(field).is_some() {
             continue;
         }
@@ -355,13 +395,26 @@ fn window_of(s: &Session, req: &SceneRequest, fact: &Fact) -> Result<(Option<boo
 }
 
 /// Resolve one `about` entry to a record, or say why not.
-pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Option<Value>), Value>, String> {
+pub(crate) fn subject_of(
+    s: &Session,
+    about: &str,
+) -> Result<Result<(String, Option<Value>), Value>, String> {
     let given = about.trim();
     let excluded = s.excluded();
-    let tail = given.trim_end_matches('/').rsplit('/').next().filter(|t| !t.is_empty() && *t != given);
+    let tail = given
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|t| !t.is_empty() && *t != given);
     // Something with a space in it is a name, not an id: no id lookup for it.
-    for id in std::iter::once(given).chain(tail).filter(|id| !id.contains(char::is_whitespace)) {
-        let raw = s.reader.resource_entries(&[id.to_string()]).map_err(|e| e.to_string())?;
+    for id in std::iter::once(given)
+        .chain(tail)
+        .filter(|id| !id.contains(char::is_whitespace))
+    {
+        let raw = s
+            .reader
+            .resource_entries(&[id.to_string()])
+            .map_err(|e| e.to_string())?;
         if let Some((graph_id, ..)) = raw.get(id) {
             if excluded.contains(graph_id) {
                 // The refusal `get` gives, for this entry alone.
@@ -379,7 +432,12 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
             return Ok(Ok((id.to_string(), None)));
         }
     }
-    let found = lookup(s, std::slice::from_ref(&given.to_string()), None, UNRESOLVED_SHOWN)?;
+    let found = lookup(
+        s,
+        std::slice::from_ref(&given.to_string()),
+        None,
+        UNRESOLVED_SHOWN,
+    )?;
     if found.status == LookupStatus::Unique {
         let top = &found.candidates[0];
         let mut by = Map::new();
@@ -398,16 +456,27 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
     o.insert("about".into(), json!(about));
     o.insert("status".into(), json!(found.status.as_str()));
     if !found.candidates.is_empty() {
-        o.insert("candidates".into(), Value::Array(found.candidates.iter().map(|f| f.to_json(s)).collect()));
+        o.insert(
+            "candidates".into(),
+            Value::Array(found.candidates.iter().map(|f| f.to_json(s)).collect()),
+        );
     }
     if found.more > 0 {
         o.insert("more".into(), json!(found.more));
     }
     if !found.related.is_empty() {
         // Not matches for the name: records of a related kind, by meaning.
-        o.insert("related_by_meaning".into(), Value::Array(found.related.iter().map(|f| f.to_json(s)).collect()));
+        o.insert(
+            "related_by_meaning".into(),
+            Value::Array(found.related.iter().map(|f| f.to_json(s)).collect()),
+        );
     }
-    if !found.candidates.iter().any(|c| c.how <= crate::entity::How::Alias) && s.base_form_hint().is_some() {
+    if !found
+        .candidates
+        .iter()
+        .any(|c| c.how <= crate::entity::How::Alias)
+        && s.base_form_hint().is_some()
+    {
         o.insert("base_form".into(), json!(crate::lang::UNMATCHED_NOTE));
     }
     Ok(Err(Value::Object(o)))
@@ -415,7 +484,14 @@ pub(crate) fn subject_of(s: &Session, about: &str) -> Result<Result<(String, Opt
 
 /// The record `id` at one end of the link `from —node→ to`, as a link shows
 /// it, marked when the link (or the record) is one the caller remembered.
-fn shown_target(s: &Session, entries: &HashMap<String, Entry>, id: &str, from: &str, node: &str, to: &str) -> Value {
+fn shown_target(
+    s: &Session,
+    entries: &HashMap<String, Entry>,
+    id: &str,
+    from: &str,
+    node: &str,
+    to: &str,
+) -> Value {
     let mut v = target_json(s, id, entries);
     // Whose word this is: a link a memory layer states, or a published link
     // to a record that exists only in memory (and, in a stack of several
@@ -448,15 +524,32 @@ fn paired_groups(s: &Session, model: &Model, tiles: &[StaticTile]) -> Vec<(Strin
         let fields: Vec<&Field> = model
             .fields
             .iter()
-            .filter(|f| f.nodegroup.as_deref() == Some(id) && f.datatype != "semantic" && s.denied(f).is_none())
+            .filter(|f| {
+                f.nodegroup.as_deref() == Some(id)
+                    && f.datatype != "semantic"
+                    && s.denied(f).is_none()
+            })
             .collect();
         if fields.len() < 2 {
             continue;
         }
-        let parents: Vec<&str> = fields.iter().filter_map(|f| f.path.rsplit_once('.').map(|(up, _)| up.rsplit('.').next().unwrap_or(up))).collect();
+        let parents: Vec<&str> = fields
+            .iter()
+            .filter_map(|f| {
+                f.path
+                    .rsplit_once('.')
+                    .map(|(up, _)| up.rsplit('.').next().unwrap_or(up))
+            })
+            .collect();
         let key = match parents.first() {
-            Some(first) if parents.len() == fields.len() && parents.iter().all(|p| p == first) => first.to_string(),
-            _ => fields.iter().map(|f| f.alias.as_str()).collect::<Vec<_>>().join("+"),
+            Some(first) if parents.len() == fields.len() && parents.iter().all(|p| p == first) => {
+                first.to_string()
+            }
+            _ => fields
+                .iter()
+                .map(|f| f.alias.as_str())
+                .collect::<Vec<_>>()
+                .join("+"),
         };
         out.push((id.to_string(), key));
     }
@@ -485,8 +578,11 @@ fn links_json(
     let mut links = Vec::new();
     for (f, ids) in out_links {
         let field = &s.models[model].fields[*f];
-        let targets: Vec<Value> =
-            ids.iter().filter(|id| !skip.contains(*id)).map(|id| show(id, subject, &field.node_id, id)).collect();
+        let targets: Vec<Value> = ids
+            .iter()
+            .filter(|id| !skip.contains(*id))
+            .map(|id| show(id, subject, &field.node_id, id))
+            .collect();
         if targets.is_empty() {
             continue;
         }
@@ -500,8 +596,11 @@ fn links_json(
     let mut linked_from = Vec::new();
     for (m, f, ids) in incoming {
         let field = &s.models[*m].fields[*f];
-        let sources: Vec<Value> =
-            ids.iter().filter(|id| !skip.contains(*id)).map(|id| show(id, id, &field.node_id, subject)).collect();
+        let sources: Vec<Value> = ids
+            .iter()
+            .filter(|id| !skip.contains(*id))
+            .map(|id| show(id, id, &field.node_id, subject))
+            .collect();
         if sources.is_empty() {
             continue;
         }
@@ -518,11 +617,22 @@ fn links_json(
 
 /// Incoming links per target, grouped by the source's `(model, field)`.
 #[allow(clippy::type_complexity)]
-fn incoming_groups(s: &Session, rows: &[ros_madair_duck::IncomingLink]) -> HashMap<String, Vec<(usize, usize, Vec<String>)>> {
+fn incoming_groups(
+    s: &Session,
+    rows: &[ros_madair_duck::IncomingLink],
+) -> HashMap<String, Vec<(usize, usize, Vec<String>)>> {
     let mut out: HashMap<String, Vec<(usize, usize, Vec<String>)>> = HashMap::new();
     for r in rows {
-        let Some(m) = s.model_index(&r.src_graph) else { continue };
-        let Some(f) = s.models[m].fields.iter().position(|f| f.node_id == r.src_node) else { continue };
+        let Some(m) = s.model_index(&r.src_graph) else {
+            continue;
+        };
+        let Some(f) = s.models[m]
+            .fields
+            .iter()
+            .position(|f| f.node_id == r.src_node)
+        else {
+            continue;
+        };
         if s.denied(&s.models[m].fields[f]).is_some() {
             continue;
         }
@@ -573,7 +683,9 @@ fn longest_group(out: &Value, floor: usize) -> Option<(usize, &'static str, usiz
 
 /// Pop one target off the longest link list that has more than `floor`.
 fn cut_target(out: &mut Value, cut: &mut Cut, floor: usize) -> bool {
-    let Some((e, key, g)) = longest_group(out, floor) else { return false };
+    let Some((e, key, g)) = longest_group(out, floor) else {
+        return false;
+    };
     let list = if key == "links" { "to" } else { "from" };
     let group = out["entities"][e][key][g].as_object_mut().unwrap();
     let targets = group.get_mut(list).and_then(Value::as_array_mut).unwrap();
@@ -602,13 +714,22 @@ fn cut_group_entry(out: &mut Value, cut: &mut Cut, floor: usize) -> bool {
             }
         }
     }
-    let Some((n, e, key)) = best else { return false };
+    let Some((n, e, key)) = best else {
+        return false;
+    };
     let entity = out["entities"][e].as_object_mut().unwrap();
-    let groups = entity.get_mut("groups").and_then(Value::as_object_mut).unwrap();
+    let groups = entity
+        .get_mut("groups")
+        .and_then(Value::as_object_mut)
+        .unwrap();
     if n == 1 {
         groups.remove(&key);
     } else {
-        groups.get_mut(&key).and_then(Value::as_array_mut).unwrap().pop();
+        groups
+            .get_mut(&key)
+            .and_then(Value::as_array_mut)
+            .unwrap()
+            .pop();
     }
     if groups.is_empty() {
         entity.remove("groups");
@@ -624,7 +745,10 @@ fn cut_text(out: &mut Value, cut: &mut Cut) -> bool {
     let mut longest: Option<(usize, usize, String, usize)> = None;
     for (e, entity) in out["entities"].as_array().into_iter().flatten().enumerate() {
         for (k, v) in entity["fields"].as_object().into_iter().flatten() {
-            let values: Vec<&Value> = v.as_array().map(|a| a.iter().collect()).unwrap_or_else(|| vec![v]);
+            let values: Vec<&Value> = v
+                .as_array()
+                .map(|a| a.iter().collect())
+                .unwrap_or_else(|| vec![v]);
             for (i, x) in values.into_iter().enumerate() {
                 let n = x.as_str().map_or(0, |t| t.chars().count());
                 if n > SHORT_CHARS + 24 && longest.as_ref().is_none_or(|l| n > l.0) {
@@ -632,12 +756,16 @@ fn cut_text(out: &mut Value, cut: &mut Cut) -> bool {
                 }
             }
         }
-        let n = entity["description"].as_str().map_or(0, |t| t.chars().count());
+        let n = entity["description"]
+            .as_str()
+            .map_or(0, |t| t.chars().count());
         if n > SHORT_CHARS + 24 && longest.as_ref().is_none_or(|l| n > l.0) {
             longest = Some((n, e, String::new(), 0));
         }
     }
-    let Some((_, e, k, i)) = longest else { return false };
+    let Some((_, e, k, i)) = longest else {
+        return false;
+    };
     let entity = &mut out["entities"][e];
     let slot = if k.is_empty() {
         &mut entity["description"]
@@ -647,7 +775,10 @@ fn cut_text(out: &mut Value, cut: &mut Cut) -> bool {
         &mut entity["fields"][&k]
     };
     let text = slot.as_str().unwrap_or_default().to_string();
-    *slot = json!(format!("{}… (cut)", text.chars().take(SHORT_CHARS).collect::<String>()));
+    *slot = json!(format!(
+        "{}… (cut)",
+        text.chars().take(SHORT_CHARS).collect::<String>()
+    ));
     cut.text += 1;
     true
 }
@@ -673,10 +804,22 @@ fn cut_once(out: &mut Value, cut: &mut Cut) -> bool {
         return true;
     }
     // Candidates of unresolved names, beyond two each.
-    for u in out.get_mut("unresolved").and_then(Value::as_array_mut).into_iter().flatten() {
+    for u in out
+        .get_mut("unresolved")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         let o = u.as_object_mut().unwrap();
-        if o.get("candidates").and_then(Value::as_array).map_or(0, Vec::len) > 2 {
-            o.get_mut("candidates").and_then(Value::as_array_mut).unwrap().pop();
+        if o.get("candidates")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+            > 2
+        {
+            o.get_mut("candidates")
+                .and_then(Value::as_array_mut)
+                .unwrap()
+                .pop();
             let more = o.get("more").and_then(Value::as_u64).unwrap_or(0) + 1;
             o.insert("more".into(), json!(more));
             cut.candidates += 1;
@@ -707,11 +850,18 @@ fn cut_once(out: &mut Value, cut: &mut Cut) -> bool {
         .max_by_key(|(n, e)| (*n, std::cmp::Reverse(*e)));
     if let Some((n, e)) = most.filter(|(n, _)| *n > 0) {
         let entity = out["entities"][e].as_object_mut().unwrap();
-        let fields = entity.get_mut("fields").and_then(Value::as_object_mut).unwrap();
+        let fields = entity
+            .get_mut("fields")
+            .and_then(Value::as_object_mut)
+            .unwrap();
         let last = fields.keys().next_back().cloned().unwrap();
         fields.remove(&last);
         cut.fields += 1;
-        let dropped = entity.get("fields_omitted").and_then(Value::as_u64).unwrap_or(0) + 1;
+        let dropped = entity
+            .get("fields_omitted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            + 1;
         entity.insert("fields_omitted".into(), json!(dropped));
         if n == 1 {
             entity.remove("fields");
@@ -743,7 +893,11 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
     if !(1..=2).contains(&hops) {
         return Err("scene: \"hops\" is 1 (the records and their links) or 2 (also the linked records' links)".into());
     }
-    let budget = req.budget.map(|b| b as usize).unwrap_or(DEFAULT_BUDGET).clamp(MIN_BUDGET, MAX_BUDGET);
+    let budget = req
+        .budget
+        .map(|b| b as usize)
+        .unwrap_or(DEFAULT_BUDGET)
+        .clamp(MIN_BUDGET, MAX_BUDGET);
     let mut truncated: Map<String, Value> = Map::new();
     let mut unresolved: Vec<Value> = Vec::new();
     let mut subjects: Vec<Subject> = Vec::new();
@@ -759,36 +913,46 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                     not_packed.push(about.clone());
                     continue;
                 }
-                subjects.push(Subject { id, model: usize::MAX, tiles: Vec::new(), found_by });
+                subjects.push(Subject {
+                    id,
+                    model: usize::MAX,
+                    tiles: Vec::new(),
+                    found_by,
+                });
             }
         }
     }
     if !not_packed.is_empty() {
-        truncated.insert(
-            "about_not_packed".into(),
-            json!(not_packed),
-        );
+        truncated.insert("about_not_packed".into(), json!(not_packed));
     }
     let subject_ids: Vec<String> = subjects.iter().map(|x| x.id.clone()).collect();
     // The records' models and tiles, in one read each.
     let own = s.entries(&subject_ids)?;
-    let mut own_tiles = s.reader.resource_tiles_many(&subject_ids).map_err(|e| e.to_string())?;
+    let mut own_tiles = s
+        .reader
+        .resource_tiles_many(&subject_ids)
+        .map_err(|e| e.to_string())?;
     for x in &mut subjects {
         // `subject_of` took only records of a model the server has and may read.
-        x.model = own.get(&x.id).and_then(|e| e.model).ok_or_else(|| format!("scene: record '{}' is no longer readable", x.id))?;
+        x.model = own
+            .get(&x.id)
+            .and_then(|e| e.model)
+            .ok_or_else(|| format!("scene: record '{}' is no longer readable", x.id))?;
         x.tiles = own_tiles.remove(&x.id).unwrap_or_default();
     }
     let subject_set: HashSet<String> = subject_ids.iter().cloned().collect();
 
     // Links out (from the tiles) and in (the reverse edge store).
-    let out_links: Vec<Vec<(usize, Vec<String>)>> =
-        subjects.iter().map(|x| outgoing(s, &s.models[x.model], &x.tiles)).collect();
-    let incoming = s.reader.links_to(&subject_ids, INCOMING_CAP).map_err(|e| e.to_string())?;
+    let out_links: Vec<Vec<(usize, Vec<String>)>> = subjects
+        .iter()
+        .map(|x| outgoing(s, &s.models[x.model], &x.tiles))
+        .collect();
+    let incoming = s
+        .reader
+        .links_to(&subject_ids, INCOMING_CAP)
+        .map_err(|e| e.to_string())?;
     if !incoming.complete {
-        truncated.insert(
-            "links_in_read_up_to".into(),
-            json!(INCOMING_CAP),
-        );
+        truncated.insert("links_in_read_up_to".into(), json!(INCOMING_CAP));
     }
     let in_groups = incoming_groups(s, &incoming.links);
 
@@ -798,14 +962,14 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
     // packed record holds the link).
     let mut touches: HashMap<String, Vec<(usize, String, bool)>> = HashMap::new();
     for (i, x) in subjects.iter().enumerate() {
-        let outs = out_links[i]
-            .iter()
-            .flat_map(|(f, ids)| ids.iter().map(|id| (id, s.models[x.model].fields[*f].reference.clone(), true)));
-        let ins = in_groups
-            .get(&x.id)
-            .into_iter()
-            .flatten()
-            .flat_map(|g| g.2.iter().map(|id| (id, s.models[g.0].fields[g.1].reference.clone(), false)));
+        let outs = out_links[i].iter().flat_map(|(f, ids)| {
+            ids.iter()
+                .map(|id| (id, s.models[x.model].fields[*f].reference.clone(), true))
+        });
+        let ins = in_groups.get(&x.id).into_iter().flatten().flat_map(|g| {
+            g.2.iter()
+                .map(|id| (id, s.models[g.0].fields[g.1].reference.clone(), false))
+        });
         for (id, field, outward) in outs.chain(ins) {
             if subject_set.contains(id) {
                 continue;
@@ -814,7 +978,10 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 neighbours.push(id.clone());
             }
             let t = touches.entry(id.clone()).or_default();
-            if !t.iter().any(|have| have.0 == i && have.1 == field && have.2 == outward) {
+            if !t
+                .iter()
+                .any(|have| have.0 == i && have.1 == field && have.2 == outward)
+            {
                 t.push((i, field, outward));
             }
         }
@@ -829,17 +996,30 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
     let mut facts: Vec<Fact> = Vec::new();
     let mut undated: Vec<Value> = Vec::new();
     for x in &subjects {
-        facts_of(s, &x.id, x.model, &x.tiles, &[], &mut facts, &mut undated, &entries);
+        facts_of(
+            s,
+            &x.id,
+            x.model,
+            &x.tiles,
+            &[],
+            &mut facts,
+            &mut undated,
+            &entries,
+        );
     }
     let dated_model = |m: usize| {
-        s.models[m].fields.iter().any(|f| matches!(f.datatype.as_str(), "date" | "edtf") && s.denied(f).is_none())
+        s.models[m]
+            .fields
+            .iter()
+            .any(|f| matches!(f.datatype.as_str(), "date" | "edtf") && s.denied(f).is_none())
     };
     // One read for the tiles of every neighbour that will be looked at: those
     // with dated fields (up to the cap), and those `nearby` expands.
     // Which linked records' dates belong on the timeline: those of models
     // whose records are happenings, when the models say which are; every
     // dated one when none does (no ontology classes: it cannot be told).
-    let events_known = (0..s.models.len()).any(|m| s.denied_model(m).is_none() && is_happening(s, m));
+    let events_known =
+        (0..s.models.len()).any(|m| s.denied_model(m).is_none() && is_happening(s, m));
     let mut wanted: Vec<String> = Vec::new();
     let mut unread = 0usize;
     let mut not_events = 0usize;
@@ -857,10 +1037,18 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
     }
     let dated_reads: HashSet<String> = wanted.iter().cloned().collect();
     if hops == 2 {
-        wanted.extend(neighbours.iter().take(MAX_NEARBY).filter(|id| !dated_reads.contains(*id)).cloned());
+        wanted.extend(
+            neighbours
+                .iter()
+                .take(MAX_NEARBY)
+                .filter(|id| !dated_reads.contains(*id))
+                .cloned(),
+        );
     }
-    let mut neighbour_tiles: HashMap<String, Vec<StaticTile>> =
-        s.reader.resource_tiles_many(&wanted).map_err(|e| e.to_string())?;
+    let mut neighbour_tiles: HashMap<String, Vec<StaticTile>> = s
+        .reader
+        .resource_tiles_many(&wanted)
+        .map_err(|e| e.to_string())?;
     let no_tiles: Vec<StaticTile> = Vec::new();
     for id in neighbours.iter().filter(|id| dated_reads.contains(*id)) {
         let m = entries[id].model.unwrap();
@@ -880,10 +1068,7 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         facts_of(s, id, m, tiles, &with, &mut facts, &mut undated, &entries);
     }
     if unread > 0 {
-        truncated.insert(
-            "dated_records_not_read".into(),
-            json!(unread),
-        );
+        truncated.insert("dated_records_not_read".into(), json!(unread));
     }
     let windowed = req.before.is_some() || req.after.is_some() || req.within.is_some();
     let mut outside = 0usize;
@@ -897,7 +1082,9 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 (Some(false), reaches) => {
                     outside += 1;
                     if reaches {
-                        straddling.push(json!({"date": f.raw, "what": name_or_id(&f.id, &entries), "id": f.id}));
+                        straddling.push(
+                            json!({"date": f.raw, "what": name_or_id(&f.id, &entries), "id": f.id}),
+                        );
                     }
                 }
                 _ => kept.push(f),
@@ -906,8 +1093,16 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         facts = kept;
     }
     facts.sort_by(|a, b| {
-        let key = |f: &Fact| (f.lower.or(f.upper).unwrap_or(i64::MIN), f.upper.or(f.lower).unwrap_or(i64::MAX));
-        key(a).cmp(&key(b)).then_with(|| a.id.cmp(&b.id)).then_with(|| a.field.cmp(&b.field))
+        let key = |f: &Fact| {
+            (
+                f.lower.or(f.upper).unwrap_or(i64::MIN),
+                f.upper.or(f.lower).unwrap_or(i64::MAX),
+            )
+        };
+        key(a)
+            .cmp(&key(b))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.field.cmp(&b.field))
     });
 
     // The records.
@@ -920,29 +1115,57 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         // Entries of a paired group stay whole (one object per tile); every
         // other tile is flattened into per-field lists as before.
         let paired = paired_groups(s, model, &x.tiles);
-        let (grouped, rest): (Vec<StaticTile>, Vec<StaticTile>) =
-            x.tiles.iter().cloned().partition(|t| paired.iter().any(|(ng, _)| *ng == t.nodegroup_id));
+        let (grouped, rest): (Vec<StaticTile>, Vec<StaticTile>) = x
+            .tiles
+            .iter()
+            .cloned()
+            .partition(|t| paired.iter().any(|(ng, _)| *ng == t.nodegroup_id));
         let mut groups: Map<String, Value> = Map::new();
         let mut groups_more: Map<String, Value> = Map::new();
         for (ng, key) in &paired {
             let mut list: Vec<Value> = Vec::new();
-            let of_group: Vec<&StaticTile> = grouped.iter().filter(|t| t.nodegroup_id == *ng).collect();
+            let of_group: Vec<&StaticTile> =
+                grouped.iter().filter(|t| t.nodegroup_id == *ng).collect();
             for t in of_group.iter().take(MAX_TARGETS) {
                 let one = std::slice::from_ref(*t);
-                let mut tree = ros_madair_duck::hydrate_tiles_with_labels(one.to_vec(), &x.id, &model.graph, s.labels()?, &langs)
-                    .map_err(|e| format!("hydrate: {e}"))?;
+                let mut tree = ros_madair_duck::hydrate_tiles_with_labels(
+                    one.to_vec(),
+                    &x.id,
+                    &model.graph,
+                    s.labels()?,
+                    &langs,
+                )
+                .map_err(|e| format!("hydrate: {e}"))?;
                 crate::tools::drop_nulls(&mut tree);
                 let mut values: Vec<(String, Vec<Value>)> = Vec::new();
                 flatten(&tree, model, &mut values, &mut clipped);
                 let mut entry: Map<String, Value> = values
                     .into_iter()
-                    .map(|(k, mut v)| (k, if v.len() == 1 { v.remove(0) } else { Value::Array(v) }))
+                    .map(|(k, mut v)| {
+                        (
+                            k,
+                            if v.len() == 1 {
+                                v.remove(0)
+                            } else {
+                                Value::Array(v)
+                            },
+                        )
+                    })
                     .collect();
                 for (f, ids) in outgoing(s, model, one) {
                     let field = &model.fields[f];
-                    let mut targets: Vec<Value> =
-                        ids.iter().map(|id| shown_target(s, &entries, id, &x.id, &field.node_id, id)).collect();
-                    entry.insert(field.reference.clone(), if targets.len() == 1 { targets.remove(0) } else { Value::Array(targets) });
+                    let mut targets: Vec<Value> = ids
+                        .iter()
+                        .map(|id| shown_target(s, &entries, id, &x.id, &field.node_id, id))
+                        .collect();
+                    entry.insert(
+                        field.reference.clone(),
+                        if targets.len() == 1 {
+                            targets.remove(0)
+                        } else {
+                            Value::Array(targets)
+                        },
+                    );
                 }
                 if !entry.is_empty() {
                     list.push(Value::Object(entry));
@@ -956,9 +1179,19 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             }
         }
         // Read from the tiles before the tree builder takes them.
-        let shown_links = if paired.is_empty() { out_links[i].clone() } else { outgoing(s, model, &rest) };
-        let mut tree = ros_madair_duck::hydrate_tiles_with_labels(rest, &x.id, &model.graph, s.labels()?, &langs)
-            .map_err(|e| format!("hydrate: {e}"))?;
+        let shown_links = if paired.is_empty() {
+            out_links[i].clone()
+        } else {
+            outgoing(s, model, &rest)
+        };
+        let mut tree = ros_madair_duck::hydrate_tiles_with_labels(
+            rest,
+            &x.id,
+            &model.graph,
+            s.labels()?,
+            &langs,
+        )
+        .map_err(|e| format!("hydrate: {e}"))?;
         crate::tools::drop_nulls(&mut tree);
         let mut fields: Vec<(String, Vec<Value>)> = Vec::new();
         flatten(&tree, model, &mut fields, &mut clipped);
@@ -984,13 +1217,28 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         // A TEXT field that only repeats the display name says nothing new (a
         // term that happens to be the record's name does: it stays).
         fields.retain(|(alias, v)| {
-            let text = model.fields.iter().any(|f| f.alias == *alias && ros_madair_handlers::text::is_text_datatype(&f.datatype));
-            !(text && v.len() == 1 && v[0].as_str().is_some_and(|t| Some(t) == entry.name.as_deref()))
+            let text = model.fields.iter().any(|f| {
+                f.alias == *alias && ros_madair_handlers::text::is_text_datatype(&f.datatype)
+            });
+            !(text
+                && v.len() == 1
+                && v[0]
+                    .as_str()
+                    .is_some_and(|t| Some(t) == entry.name.as_deref()))
         });
         if !fields.is_empty() {
             let map: Map<String, Value> = fields
                 .into_iter()
-                .map(|(k, mut v)| (k, if v.len() == 1 { v.remove(0) } else { Value::Array(v) }))
+                .map(|(k, mut v)| {
+                    (
+                        k,
+                        if v.len() == 1 {
+                            v.remove(0)
+                        } else {
+                            Value::Array(v)
+                        },
+                    )
+                })
                 .collect();
             o.insert("fields".into(), Value::Object(map));
         }
@@ -1002,8 +1250,16 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
         }
         let none = Vec::new();
         // The links of a paired group are in its entries, beside what they go with.
-        let (links, linked_from) =
-            links_json(s, &x.id, x.model, &shown_links, in_groups.get(&x.id).unwrap_or(&none), &entries, false, &no_skip);
+        let (links, linked_from) = links_json(
+            s,
+            &x.id,
+            x.model,
+            &shown_links,
+            in_groups.get(&x.id).unwrap_or(&none),
+            &entries,
+            false,
+            &no_skip,
+        );
         if !links.is_empty() {
             o.insert("links".into(), Value::Array(links));
         }
@@ -1023,12 +1279,12 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 json!(neighbours.len() - shown.len()),
             );
         }
-        let theirs = s.reader.links_to(&shown, INCOMING_CAP).map_err(|e| e.to_string())?;
+        let theirs = s
+            .reader
+            .links_to(&shown, INCOMING_CAP)
+            .map_err(|e| e.to_string())?;
         if !theirs.complete {
-            truncated.insert(
-                "nearby_links_in_read_up_to".into(),
-                json!(INCOMING_CAP),
-            );
+            truncated.insert("nearby_links_in_read_up_to".into(), json!(INCOMING_CAP));
         }
         let their_groups = incoming_groups(s, &theirs.links);
         let mut their_out: Vec<Vec<(usize, Vec<String>)>> = Vec::new();
@@ -1038,7 +1294,13 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
             let tiles = neighbour_tiles.remove(id).unwrap_or_default();
             let outs = outgoing(s, &s.models[m], &tiles);
             second.extend(outs.iter().flat_map(|(_, ids)| ids.iter().cloned()));
-            second.extend(their_groups.get(id).into_iter().flatten().flat_map(|g| g.2.iter().cloned()));
+            second.extend(
+                their_groups
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|g| g.2.iter().cloned()),
+            );
             their_out.push(outs);
         }
         second.retain(|id| !entries.contains_key(id));
@@ -1052,13 +1314,24 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 o.insert("name".into(), json!(n));
             }
             o.insert("model".into(), json!(s.models[m].name));
-            let mut near: Vec<String> = touches[id].iter().map(|t| name_or_id(&subjects[t.0].id, &entries)).collect();
+            let mut near: Vec<String> = touches[id]
+                .iter()
+                .map(|t| name_or_id(&subjects[t.0].id, &entries))
+                .collect();
             near.dedup();
             o.insert("near".into(), json!(near));
             let none = Vec::new();
             // Links back to the packed records are already theirs.
-            let (links, linked_from) =
-                links_json(s, id, m, outs, their_groups.get(id).unwrap_or(&none), &entries, true, &subject_set);
+            let (links, linked_from) = links_json(
+                s,
+                id,
+                m,
+                outs,
+                their_groups.get(id).unwrap_or(&none),
+                &entries,
+                true,
+                &subject_set,
+            );
             if !links.is_empty() {
                 o.insert("links".into(), Value::Array(links));
             }
@@ -1104,7 +1377,11 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
     }
     if windowed {
         let mut w = Map::new();
-        for (key, v) in [("before", &req.before), ("after", &req.after), ("in", &req.within)] {
+        for (key, v) in [
+            ("before", &req.before),
+            ("after", &req.after),
+            ("in", &req.within),
+        ] {
             if let Some(v) = v {
                 w.insert(key.into(), json!(v.raw()));
             }
@@ -1169,11 +1446,15 @@ pub fn scene(s: &Session, req: &SceneRequest) -> Result<Value, String> {
                 .flat_map(|e| e["groups_more"].as_object().into_iter().flatten())
                 .filter_map(|(_, n)| n.as_u64())
                 .sum::<u64>();
-        let unreadable = out["entities"].to_string().matches("\"unreadable\":true").count();
+        let unreadable = out["entities"]
+            .to_string()
+            .matches("\"unreadable\":true")
+            .count();
         // A value that could not be placed in the timeline is not "left out",
         // but an answer that holds one is not the whole ordered story either.
         let undated = out["undated"].as_array().map_or(0, Vec::len);
-        let complete = truncated.is_empty() && preset_more == 0 && unreadable == 0 && undated == 0 && fits;
+        let complete =
+            truncated.is_empty() && preset_more == 0 && unreadable == 0 && undated == 0 && fits;
         let o = out.as_object_mut().unwrap();
         if !truncated.is_empty() {
             o.insert("truncated".into(), Value::Object(truncated));

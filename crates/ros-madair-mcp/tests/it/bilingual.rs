@@ -89,11 +89,17 @@ fn a_model_named_in_two_languages_has_one_name_per_language_and_one_slug() {
 
 #[test]
 fn a_records_strings_and_concept_values_follow_the_language() {
-    for (lang, epithet, label, role) in [("ga", "Sean-Bhran", "Brannoc Ó Riada", "Óstóir"), ("en", "Old Bran", "Brannoc Reed", "Innkeeper")] {
+    for (lang, epithet, label, role) in [
+        ("ga", "Sean-Bhran", "Brannoc Ó Riada", "Óstóir"),
+        ("en", "Old Bran", "Brannoc Reed", "Innkeeper"),
+    ] {
         let s = open(lang);
         let v = ok(&s, "get", json!({"id": P1}));
         let rec = &v["record"];
-        assert_eq!(rec["epithet_group"][0]["epithet"], epithet, "--lang {lang}: {v}");
+        assert_eq!(
+            rec["epithet_group"][0]["epithet"], epithet,
+            "--lang {lang}: {v}"
+        );
         assert_eq!(rec["label_group"][0]["label"], label, "{v}");
         // The concept value reads as `browse` labels the same concept.
         assert_eq!(rec["role_group"][0]["role"], role, "{v}");
