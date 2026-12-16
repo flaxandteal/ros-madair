@@ -2,7 +2,7 @@
 
 **Status:** spike / design note. Evidence from
 `crates/ros-madair-duck/tests/clustering_spike.rs`
-(`cargo test -p ros-madair-duck --test clustering_spike -- --ignored --nocapture`).
+(`cargo test -p ros-madair-duck --test it clustering_spike:: -- --ignored --nocapture`).
 
 ## Problem
 

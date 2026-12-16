@@ -224,7 +224,7 @@ counts, bytes and latencies: `bench/mcp-scene/`.
 ## Tests
 
 ```bash
-cargo test --release -j2 -p ros-madair-mcp --lib --test fields --test tools --test stdio --test scene --test memory
+cargo test --release -j2 -p ros-madair-mcp --lib --test it
 ```
 
 `tests/stdio.rs` spawns the binary against a head emitted in the test and

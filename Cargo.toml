@@ -48,7 +48,10 @@ debug = false
 strip = true
 
 [profile.dev]
-debug = true
+# File and line in a panic or a backtrace, and no more: every test binary links all of
+# DuckDB, and with full debug info each was about 0.9 GB (BRACE's hand-off of 2026-11-29).
+# Set `debug = true` locally to step through a test in a debugger.
+debug = "line-tables-only"
 
 
 [workspace.dependencies]

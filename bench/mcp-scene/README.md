@@ -9,7 +9,7 @@ test, and the test writes the numbers:
 
 ```bash
 RM_SCENE_REPORT=$PWD/bench/mcp-scene/results/scene.md \
-  cargo test --release -j2 -p ros-madair-mcp --test scene a_scripted_game_scene
+  cargo test --release -j2 -p ros-madair-mcp --test it scene::a_scripted_game_scene
 ```
 
 - The script and every assertion: `crates/ros-madair-mcp/tests/scene.rs`
