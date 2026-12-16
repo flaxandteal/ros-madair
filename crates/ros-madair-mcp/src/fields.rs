@@ -377,7 +377,7 @@ pub fn resolve_model_with(
                 _ => {
                     log.pending.push(
                         SlotReport::new(slot_path, SlotStatus::Ambiguous)
-                            .guess(&[s.clone()], &[])
+                            .guess(std::slice::from_ref(s), &[])
                             .note("several models have this name; pass one by id.")
                             .candidates(which.iter().map(|m| model_candidate(&models[*m], "name")).collect()),
                     );
@@ -428,7 +428,7 @@ pub fn resolve_model_with(
             have.dedup();
             log.pending.push(
                 SlotReport::new(&format!("{slot_path}.class"), SlotStatus::Unmatched)
-                    .guess(&[class.clone()], &[])
+                    .guess(std::slice::from_ref(class), &[])
                     .note("no model carries this class, or one the ontology (if the server has it) places beneath it (a class beside a guess is a hard constraint). The classes models carry are listed.")
                     .candidates(
                         have.iter()
@@ -783,7 +783,7 @@ pub fn resolve_field_with(
                 _ => {
                     log.pending.push(
                         SlotReport::new(slot_path, SlotStatus::Ambiguous)
-                            .guess(&[p.clone()], &[])
+                            .guess(std::slice::from_ref(p), &[])
                             .note("several fields carry this property; this condition takes one field. Pass its alias.")
                             .candidates(
                                 found
@@ -830,7 +830,7 @@ pub fn resolve_field_with(
             have.dedup();
             log.pending.push(
                 SlotReport::new(&format!("{slot_path}.{sub_slot}"), SlotStatus::Unmatched)
-                    .guess(&[given.clone()], &[])
+                    .guess(std::slice::from_ref(given), &[])
                     .note(format!(
                         "no field of {scope_names} that is {} carries this class (a class beside a guess is a hard constraint). The classes such fields carry are listed.",
                         want.describe()
@@ -847,6 +847,7 @@ pub fn resolve_field_with(
             );
             return Ok(Pick::Pending);
         }
+        #[allow(clippy::needless_range_loop)]
         for i in 0..index.len() {
             if allowed[i] {
                 allowed[i] = field_at(i)
@@ -936,6 +937,7 @@ pub fn resolve_field_with(
 
     // The property: evidence, not a filter.
     let bump = |scores: &mut Scores, iri: &str| {
+        #[allow(clippy::needless_range_loop)]
         for i in 0..index.len() {
             let Some(f) = field_at(i) else { continue };
             if !allowed[i] || f.properties.is_empty() {

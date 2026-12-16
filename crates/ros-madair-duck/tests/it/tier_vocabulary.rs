@@ -102,6 +102,7 @@ fn site(n: usize) -> String {
 }
 
 /// (site, period, tag, secret).
+#[allow(clippy::type_complexity)]
 const SITES: [(usize, Option<&str>, Option<&str>, Option<&str>); 6] = [
     (1, Some(EARLY), Some(OAK), Some(HUSH)),
     (2, Some(LATE), Some(FAUNA), None),

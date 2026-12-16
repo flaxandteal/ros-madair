@@ -785,6 +785,7 @@ fn k4_links_to_and_from_the_reclassified_record() {
 
 const AT: u64 = 1_800_000_000;
 
+#[allow(clippy::too_many_arguments)]
 fn fact_line(tile_id: &str, record: &str, graph: &str, nodegroup: &str, data: Value, shown: Value, name: &str, created: bool) -> Value {
     json!({"op": "fact", "tile_id": tile_id, "resource_id": record, "graph_id": graph, "nodegroup_id": nodegroup,
            "data": data, "shown": shown, "header": {"name": name, "description": null, "created": created}, "at": AT})
@@ -1005,7 +1006,7 @@ fn k6_the_tier_and_a_kind_that_differs_by_layer() {
             for (which, id) in [("moved OUT of the excluded model", &out_id), ("moved INTO the excluded model", &in_id)] {
                 let name = if *id == a { "Brother Alder" } else { "Hollowmere" };
                 let w = format!("{label}: {name}, {which}");
-                note(t, &format!("{w}: duck entry row"), format!("{:?}", duck.resource_entries(&[id.clone()]).unwrap().get(id).map(|e| model_name(&e.0).to_string())));
+                note(t, &format!("{w}: duck entry row"), format!("{:?}", duck.resource_entries(std::slice::from_ref(id)).unwrap().get(id).map(|e| model_name(&e.0).to_string())));
                 note(t, &format!("{w}: duck resource_tiles"), duck.resource_tiles(id).map(|ts| format!("{} tiles", ts.len())).unwrap_or_else(|e| format!("REFUSED {}", e.to_string().chars().take(110).collect::<String>())));
                 note(t, &format!("{w}: mcp get"), said(&call(&s, "get", json!({"id": id})), 330));
                 note(t, &format!("{w}: mcp find by name"), said(&call(&s, "find", json!({"name": name})).map(|v| v["candidates"].clone()), 260));
@@ -1509,9 +1510,9 @@ fn t1_a_tiered_reader_sees_what_is_filed_under_the_model_it_reads_and_nothing_el
             if exclude == N {
                 for grid in [false, true] {
                     let q = Query { model: P.into(), r#where: hollowmere_box(grid), measures: vec![Measure::SelectIds], limit: None };
-                    assert_eq!(duck.resolve_ids(&q, &g, &default_registry()).unwrap(), [h.clone()], "{label}: grid {grid}");
+                    assert_eq!(duck.resolve_ids(&q, &g, &default_registry()).unwrap(), std::slice::from_ref(&h), "{label}: grid {grid}");
                 }
-                assert_eq!(by_place, [h.clone()], "{label}");
+                assert_eq!(by_place, std::slice::from_ref(&h), "{label}");
                 assert!(pin.is_some(), "{label}: the base's pin");
             } else {
                 assert!(by_place.is_empty(), "{label}: found by a polygon the caller cannot read: {by_place:?}");
@@ -1672,7 +1673,7 @@ fn t4_memory_layers_that_file_one_record_under_two_models() {
             let (duck, s) = tiered_readers(&[base.as_path(), head_tier.as_path(), upper[0], upper[1]]);
             // The model does not follow the order of the layers.
             assert_eq!(one_answer(&label, &duck, &s, visible, &a), Some((model_name(visible).to_string(), "Brother Alder".to_string())), "{label}");
-            counts_agree(&label, &duck, &s, visible, if visible == N { 4 } else { 4 });
+            counts_agree(&label, &duck, &s, visible, 4);
             let swept = sweep(&s, visible);
             no_withheld_word(&label, &swept, exclude);
             let mut got = call(&s, "get", json!({"id": a, "history": true})).unwrap();

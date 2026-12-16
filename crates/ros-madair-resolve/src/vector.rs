@@ -922,6 +922,7 @@ mod tests {
         )
     }
 
+    #[allow(clippy::type_complexity)]
     fn vectors(
         ix: &Index,
     ) -> (

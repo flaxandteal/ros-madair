@@ -6,16 +6,12 @@
 //! A file that sets environment variables stays beside this directory as a binary of its own:
 //! the emitter reads them, so it must not share a process with other emitting tests.
 
-#[allow(dead_code, unused_imports)]
 #[path = "../support/fixture.rs"]
 mod fixture;
-#[allow(dead_code, unused_imports)]
 #[path = "../support/notes_world.rs"]
 mod notes_world;
-#[allow(dead_code, unused_imports)]
 #[path = "../support/scene_world.rs"]
 mod scene_world;
-#[allow(dead_code, unused_imports)]
 #[path = "../support/structured_world.rs"]
 mod structured_world;
 

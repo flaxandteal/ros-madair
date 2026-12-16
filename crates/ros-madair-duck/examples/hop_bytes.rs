@@ -732,9 +732,9 @@ fn model_hop(
 /// 5. An EMPTY build side pushes nothing; the probe stops early, but each scan thread
 ///    has already claimed a row group: up to `min(threads, band row groups)` row groups
 ///    are read (the first ones in scan order — an approximation).
-/// Survivor counts are exact, from the local file (frontier membership is exact; the
-/// runtime Bloom filter's false positives are ignored).
-/// Returns the pieces fetched: (file index, row group, column | `~bloom:c` | `~tail`, bytes).
+///    Survivor counts are exact, from the local file (frontier membership is exact; the
+///    runtime Bloom filter's false positives are ignored).
+///    Returns the pieces fetched: (file index, row group, column | `~bloom:c` | `~tail`, bytes).
 fn lazy_hop(
     conn: &Connection,
     files: &[FileMeta],
@@ -1579,7 +1579,7 @@ fn main() {
                 let mut full_rows = None;
                 if let Some(ir) = &q.full_ir {
                     let sql = compile_ir(ir, seed, &schema, &params, &head);
-                    let reps = if a.repeat_only.iter().any(|x| *x == q.id) { a.repeats } else { 1 };
+                    let reps = if a.repeat_only.contains(&q.id) { a.repeats } else { 1 };
                     for r in 0..reps {
                         let l = |p: &str| format!("{run_tag}/{}/{sid}/full{r}/{p}", q.id);
                         let (got, lab) = bracket(url, &l, || {

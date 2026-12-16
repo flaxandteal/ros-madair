@@ -56,6 +56,7 @@ use serde_json::{json, Value};
 
 use crate::fixture::{link, scratch, ENV_LOCK};
 
+#[allow(clippy::duplicate_mod)]
 #[path = "../../../ros-madair-emit/tests/support/skos_fixture.rs"]
 mod skos_fixture;
 

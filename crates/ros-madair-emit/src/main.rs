@@ -674,7 +674,7 @@ fn main() -> ExitCode {
         || owner_colour.is_some()
         || as_of.is_some()
         || freshness_window_secs.is_some())
-    .then(|| ros_madair_emit::ProvenanceManifest {
+    .then_some(ros_madair_emit::ProvenanceManifest {
         owner_display_name: owner_name,
         as_of,
         owner_colour,
@@ -732,7 +732,7 @@ fn main() -> ExitCode {
                     window_secs: closed_window_secs.unwrap_or(1800),
                     grants: closed_grants,
                     request,
-                    friction: (closed_friction_reason || closed_friction_hold).then(|| {
+                    friction: (closed_friction_reason || closed_friction_hold).then_some({
                         ros_madair_format::Friction {
                             reason: closed_friction_reason,
                             hold: closed_friction_hold,

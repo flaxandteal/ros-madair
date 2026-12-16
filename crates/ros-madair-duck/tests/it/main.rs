@@ -6,13 +6,10 @@
 //! A file that sets environment variables stays beside this directory as a binary of its own:
 //! the emitter reads them, so it must not share a process with other emitting tests.
 
-#[allow(dead_code, unused_imports)]
 #[path = "../support/absence_scan.rs"]
 mod absence_scan;
-#[allow(dead_code, unused_imports)]
 #[path = "../../../ros-madair-emit/tests/support/skos_fixture.rs"]
 mod skos_fixture;
-#[allow(dead_code, unused_imports)]
 #[path = "../support/trust_fixture.rs"]
 mod trust_fixture;
 

@@ -8,7 +8,6 @@ use std::path::Path;
 
 use alizarin_core::graph::StaticGraph;
 use ros_madair_duck::DuckReader;
-use ros_madair_handlers::ExtensionTypeRegistry;
 use ros_madair_query::{Expr, Query};
 use serde_json::json;
 
@@ -143,10 +142,8 @@ fn main() {
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .expect("rows");
-        for row in rows {
-            if let Ok((label, id)) = row {
-                l2id.insert(label, id);
-            }
+        for (label, id) in rows.flatten() {
+            l2id.insert(label, id);
         }
     }
     // This Aonach data stores concept VALUES as labels in the melted store, so the

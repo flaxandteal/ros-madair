@@ -491,7 +491,7 @@ impl Ontology {
             return Err(format!(
                 "{} is a literal class (a value), and {p} does not take a literal (declared range: {})",
                 short(c),
-                ranges.map(|r| shorts(r)).unwrap_or_else(|| "none".into())
+                ranges.map(shorts).unwrap_or_else(|| "none".into())
             ));
         }
         Ok(())
@@ -762,7 +762,6 @@ pub fn check_base(ontology: &Ontology, models: &[(&str, &StaticGraph, bool)], ex
             }
         }
     }
-    drop(note);
     out.disagreements = found.into_values().collect();
     out.disagreements.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.why.cmp(&b.why)));
     out.ms = started.elapsed().as_secs_f64() * 1e3;

@@ -181,7 +181,7 @@ fn main() {
             });
             f50s = format!("{f50:.2}");
             f95s = format!("{f95:.2}");
-            let sum: u64 = r.facets[0].buckets.iter().map(|b| b.count as u64).sum();
+            let sum: u64 = r.facets[0].buckets.iter().map(|b| b.count).sum();
             tail = format!(
                 "{} buckets, counts sum {sum}, missing {}",
                 r.facets[0].buckets.len(),

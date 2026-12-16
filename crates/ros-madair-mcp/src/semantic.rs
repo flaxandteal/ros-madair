@@ -68,6 +68,7 @@ pub struct SemanticState {
     /// when the channel is absent, or the model has no calibrated floor.
     pub floor: Floor,
     /// How the model's tokenizer cuts a text into word pieces, per text.
+    #[allow(clippy::type_complexity)]
     pieces: RefCell<HashMap<String, Option<Rc<Vec<Vec<String>>>>>>,
     /// Stored vectors matched to a long-lived index, by the index's address.
     index_cache: RefCell<HashMap<usize, Rc<IndexVectors>>>,
@@ -623,6 +624,7 @@ impl SemanticState {
     /// vectors never grant a resolution. What `explain::alternatives` asks of
     /// each other name of a list, so that "this name alone would have meant X"
     /// is the answer the server would really have given.
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve_alone(
         &self,
         index: &Index,

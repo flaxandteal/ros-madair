@@ -774,6 +774,7 @@ impl DuckReader {
         };
         // The top-level model addressed by id is the caller's `graph`.
         check(&query.model, Some(graph.graphid.as_str()))?;
+        #[allow(clippy::type_complexity)]
         fn walk(
             e: &Expr,
             check: &dyn Fn(&ModelRef, Option<&str>) -> Result<(), DuckError>,

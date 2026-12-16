@@ -269,7 +269,7 @@ pub(crate) fn write_concept_labels(rows: &[LabelRow], path: &Path) -> Result<usi
     // the 5,563-concept AAT extract: 0.68 MB against 1.76 MB uncompressed. Fixed
     // level, for stable bytes.
     let props = WriterProperties::builder()
-        .set_max_row_group_size(ROW_GROUP_SIZE)
+        .set_max_row_group_row_count(Some(ROW_GROUP_SIZE))
         .set_compression(Compression::ZSTD(ZstdLevel::try_new(3)?))
         .build();
     let file = fs::File::create(path)?;

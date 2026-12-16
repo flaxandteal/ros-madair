@@ -71,6 +71,7 @@ const VOCABULARY: [(&str, &str, &str, Option<&str>); 9] = [
 const METALS_NAME: &str = "Restricted metals register";
 
 /// (site, period, alloy, tag).
+#[allow(clippy::type_complexity)]
 const SITES: [(usize, Option<&str>, Option<&str>, Option<&str>); 3] = [
     (1, Some(BRONZE), Some(BRASS), Some(NATURE)),
     (2, Some(MED), Some(BRONZE), None),

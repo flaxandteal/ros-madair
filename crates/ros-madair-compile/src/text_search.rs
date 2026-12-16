@@ -303,8 +303,9 @@ pub fn read_footers(
     let mut refuse = |why: String| {
         refusal.get_or_insert(why);
     };
-    let mut seen: BTreeMap<String, (Option<String>, Option<String>, Option<String>)> =
-        BTreeMap::new();
+    // Per file: the three key-value entries read from its metadata, where present.
+    type Entries = (Option<String>, Option<String>, Option<String>);
+    let mut seen: BTreeMap<String, Entries> = BTreeMap::new();
     for (file, key, value) in rows {
         let entry = seen.entry(file).or_default();
         if key == KV_TOKENIZER {

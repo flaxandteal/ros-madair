@@ -418,7 +418,7 @@ fn labels_notes_and_times_show_nothing_of_what_a_tier_withholds() {
 fn the_fact_store_is_signed_with_the_layer_and_a_layer_without_it_still_opens() {
     let (full, graphs) = full().clone();
     let call = json!({"facts": [{"about": event(1), "set": {"participants": person(3)}, "note": "Ysolde said so"}]});
-    let (head, _) = memory_layer(&[&full], &graphs, "stack-store", Some("Ann"), true, &[call.clone()]);
+    let (head, _) = memory_layer(&[&full], &graphs, "stack-store", Some("Ann"), true, std::slice::from_ref(&call));
     let store = head.join(ros_madair_format::MEMORY_FACTS_FILE);
     let manifest: Value = serde_json::from_slice(&std::fs::read(head.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["format_version"], ros_madair_format::FORMAT_VERSION, "no version bump");

@@ -1057,10 +1057,10 @@ fn a_stack_answers_nothing_about_the_dates_of_what_a_tier_excludes() {
             }
             let facet = ros_madair_query::FacetSpec::Ordered { field: alias.into(), boundaries: vec![0] };
             let all = Query { model: G_BUILDING.into(), r#where: None, measures: vec![Measure::SelectIds], limit: None };
-            denied("facet", duck.facet_counts(&all, &building, &registry, &[facet.clone()]).map(|v| format!("{v:?}")), ng);
+            denied("facet", duck.facet_counts(&all, &building, &registry, std::slice::from_ref(&facet)).map(|v| format!("{v:?}")), ng);
             denied(
                 "facet (entry-table plan)",
-                duck.facet_counts_from_entry_table(&all, &building, &[], &registry, &Default::default(), &[facet.clone()])
+                duck.facet_counts_from_entry_table(&all, &building, &[], &registry, &Default::default(), std::slice::from_ref(&facet))
                     .map(|v| format!("{v:?}")),
                 ng,
             );

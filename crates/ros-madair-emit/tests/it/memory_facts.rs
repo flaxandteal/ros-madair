@@ -102,6 +102,7 @@ fn manifest(out: &Path) -> Value {
 }
 
 /// `(resource, tile, nodegroup, remembered_at, note, new_record, stands_in)` per row, in file order.
+#[allow(clippy::type_complexity)]
 fn store(out: &Path) -> Vec<(String, String, String, i64, Option<String>, bool, bool)> {
     let conn = Connection::open_in_memory().unwrap();
     let sql = format!(

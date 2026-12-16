@@ -663,6 +663,7 @@ fn main() -> std::io::Result<()> {
         let mut nodes = simple_nodes(&csv, m)?;
         let levels = 8;
         let nm = n(m);
+        #[allow(clippy::needless_range_loop)]
         for i in 0..nm {
             let k_hk = rng.zipf_deg(5.0);
             let hk = distinct_picks(&mut rng, n(M::Building), k_hk, None);

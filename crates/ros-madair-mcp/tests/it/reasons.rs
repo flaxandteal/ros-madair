@@ -86,6 +86,7 @@ fn memory_layer(base: &[&Path], graphs: &Path, tag: &str, name: &str, calls: &[V
 }
 
 /// The store's rows, as `(tile, retracted_at IS NOT NULL, because, replaced_by, was)`.
+#[allow(clippy::type_complexity)]
 fn store_rows(head: &Path) -> Vec<(String, bool, Option<String>, Option<String>, Option<String>)> {
     let conn = duckdb::Connection::open_in_memory().unwrap();
     let sql = format!(

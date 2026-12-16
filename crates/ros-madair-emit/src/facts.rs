@@ -112,6 +112,7 @@ struct FactsIn {
 /// tier, those `tier_keeps(graph id, nodegroup id, data)` lets through (see
 /// the module docs). Present and not of the documented shape: the emit fails,
 /// naming the file. Returns the rows written (`None`: no input).
+#[allow(clippy::type_complexity)]
 pub(crate) fn emit_step(
     conn: &Connection,
     data_dir: &Path,

@@ -215,6 +215,7 @@ struct World<'a> {
     /// curves ask for it some hundreds of times.
     shipped: std::cell::RefCell<HashMap<usize, std::rc::Rc<Shipped>>>,
     /// [`artefact`](Self::artefact) per (query, item, label), for the same reason.
+    #[allow(clippy::type_complexity)]
     artefacts: std::cell::RefCell<HashMap<(usize, usize, Option<usize>), bool>>,
 }
 

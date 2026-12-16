@@ -243,7 +243,7 @@ pub fn write_term_vectors(
     // zstd at a fixed level for stable bytes. int8 vectors are close to
     // incompressible; the keys are hashes.
     let props = WriterProperties::builder()
-        .set_max_row_group_size(ROW_GROUP_SIZE)
+        .set_max_row_group_row_count(Some(ROW_GROUP_SIZE))
         .set_compression(Compression::ZSTD(ZstdLevel::try_new(3)?))
         .set_key_value_metadata(Some(metadata))
         .build();

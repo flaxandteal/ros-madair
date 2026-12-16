@@ -1410,7 +1410,7 @@ fn emit_err(input: &Path) -> String {
         None,
         &mut |_| std::ops::ControlFlow::Continue(()),
     );
-    let e = result.err().expect("the emit must refuse").to_string();
+    let e = result.expect_err("the emit must refuse").to_string();
     assert!(
         !out.join("concept_catalog.parquet").exists() && !out.join("manifest.json").exists(),
         "nothing is written for a refused vocabulary"

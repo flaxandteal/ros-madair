@@ -381,7 +381,7 @@ fn c1_a_cut_for_withheld_field_groups_holds_none_of_their_values() {
     let w = bo("c1");
     let head = tiered("groups");
     let out = fixture::scratch("mlt-c1-cut").join("cut");
-    let report = w.session.cut_memory(&TierFilter::default(), &[head.clone()], &out, None).unwrap();
+    let report = w.session.cut_memory(&TierFilter::default(), std::slice::from_ref(head), &out, None).unwrap();
     seen("cut", "field groups: report", &report);
     let files = files_of(&out);
     seen("cut", "field groups: the directory", files.keys().cloned().collect::<Vec<_>>().join(" "));
@@ -422,7 +422,7 @@ fn c1_a_cut_for_withheld_field_groups_holds_none_of_their_values() {
     let found = call(&s, "find", json!({"name": "The Drowned Chapel"})).unwrap();
     assert_eq!(found["candidates"].as_array().map(Vec::len), Some(1), "{found}");
     // The memory directory is as it was.
-    assert!(holding(&files_of(&w.dir), "Razed by fire").iter().any(|f| *f == "journal.jsonl"));
+    assert!(holding(&files_of(&w.dir), "Razed by fire").contains(&"journal.jsonl"));
 }
 
 /// The same cut given only the exclusion LISTS (no layer to read over): no
@@ -455,7 +455,7 @@ fn c3_a_cut_made_for_a_head_restates_what_that_head_shows() {
     let w = bo("c3");
     let head = tiered("status");
     let out = fixture::scratch("mlt-c3-cut").join("cut");
-    w.session.cut_memory(&TierFilter::default(), &[head.clone()], &out, None).unwrap();
+    w.session.cut_memory(&TierFilter::default(), std::slice::from_ref(head), &out, None).unwrap();
     holds_none("the cut", &out, &[("the base's status", "Burned".into()), ("a status the owner wrote", "Razed by fire".into()), ("a status of a record the owner made", "Sunken deep".into())]);
     let duck = DuckReader::open_layers_with_policy(&[head.as_path(), out.as_path()], &refusing()).unwrap();
     let h = place(1);
@@ -473,7 +473,7 @@ fn c4_a_cut_for_a_withheld_model_holds_no_record_of_it() {
     let w = bo("c4");
     let head = tiered("npc");
     let out = fixture::scratch("mlt-c4-cut").join("cut");
-    let report = w.session.cut_memory(&TierFilter::default(), &[head.clone()], &out, None).unwrap();
+    let report = w.session.cut_memory(&TierFilter::default(), std::slice::from_ref(head), &out, None).unwrap();
     seen("cut", "NPC withheld: report", &report);
     let before = files_of(&w.layer());
     for (what, needle) in npc_needles(&w) {
@@ -511,7 +511,7 @@ fn c5_a_cut_removes_links_into_a_withheld_model_and_what_was_said_about_them() {
         remember(&mut w.session, json!({"forget": [tile], "because": "she moved on"}));
     }
     let out = fixture::scratch("mlt-c5-cut").join("cut");
-    let report = w.session.cut_memory(&TierFilter::default(), &[head.clone()], &out, None).unwrap();
+    let report = w.session.cut_memory(&TierFilter::default(), std::slice::from_ref(head), &out, None).unwrap();
     seen("cut", "Place withheld: report", &report);
     let before = files_of(&w.layer());
     for (what, needle) in place_needles(&w) {
@@ -550,7 +550,7 @@ fn c6_a_record_the_recipients_head_does_not_show_is_left_out() {
     let rows = TierFilter { name: "rows".into(), exclude_nodegroups: [group(P, PHOTO)].into(), include_resources: Some([place(1)].into()), ..Default::default() };
     let head = publish("t-rows", Some(&rows));
     let out = fixture::scratch("mlt-c6-cut").join("cut");
-    let report = w.session.cut_memory(&TierFilter::default(), &[head.clone()], &out, None).unwrap();
+    let report = w.session.cut_memory(&TierFilter::default(), std::slice::from_ref(&head), &out, None).unwrap();
     seen("cut", "a row cut: report", &report);
     holds_none("the cut", &out, &[("a base record the head does not carry (Cael Tower)", place(3)), ("a fact about it", "Razed by fire".into()), ("a base NPC the head does not carry", npc(2)), ("its restated name", "Marta".into())]);
     let files = files_of(&out);
@@ -707,7 +707,7 @@ fn w2_a_directory_attached_under_a_tier_is_re_emitted_under_it() {
     assert_eq!(manifest(&layer)["tier"]["exclude_nodegroups"], manifest(head)["tier"]["exclude_nodegroups"]);
     assert!(s.reader.tier_gaps().is_empty());
     let whole = files_of(&dir);
-    assert!(holding(&whole, "Razed by fire").iter().any(|f| *f == "journal.jsonl"), "the journal is the owner's and is not cut");
+    assert!(holding(&whole, "Razed by fire").contains(&"journal.jsonl"), "the journal is the owner's and is not cut");
 }
 
 // ------------------------------------------------- 5. no regression, untiered

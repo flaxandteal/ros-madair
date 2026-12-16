@@ -351,8 +351,7 @@ impl<'a> Work<'a> {
         // An item's context label: its preferred labels (weight 1), or every
         // label it has when none is preferred.
         let mut own = vec![0f32; n];
-        for i in 0..n {
-            let entries = &self.index.entries[i];
+        for (best, entries) in own.iter_mut().zip(&self.index.entries) {
             let any_preferred = entries.iter().any(|e| e.weight >= 1.0);
             for e in entries {
                 if any_preferred && e.weight < 1.0 {
@@ -365,13 +364,13 @@ impl<'a> Work<'a> {
                         v = sv;
                     }
                 }
-                if v > own[i] {
-                    own[i] = v;
+                if v > *best {
+                    *best = v;
                 }
             }
         }
         let mut out = vec![0f32; n];
-        for i in 0..n {
+        for (i, slot) in out.iter_mut().enumerate() {
             let mut best = 0f32;
             for a in self.index.ancestors(i) {
                 let sim = own[a.item as usize];
@@ -386,7 +385,7 @@ impl<'a> Work<'a> {
                     best = w * sim;
                 }
             }
-            out[i] = best;
+            *slot = best;
         }
         let out = Rc::new(out);
         self.context.insert(text.to_string(), out.clone());

@@ -779,8 +779,8 @@ fn relationships_agree_with_the_full_query() {
     let engine = engine_ids(
         &duck,
         G_SURVEY,
-        &by_class(E7),
-        on_link(&by_property(P14), &by_class(E21), everything()),
+        by_class(E7),
+        on_link(by_property(P14), by_class(E21), everything()),
     );
     assert_eq!(engine, [S1, S2, EV1]);
     assert_eq!(
@@ -930,11 +930,11 @@ fn can_reach_agrees_with_the_full_query() {
         engine_ids(
             &duck,
             G_SURVEY,
-            &by_class(E7),
+            by_class(E7),
             on_link(
-                &by_property(P14),
-                &by_class(E21),
-                Box::new(on_link(&by_property(P107I), &by_class(last_class), everything())),
+                by_property(P14),
+                by_class(E21),
+                Box::new(on_link(by_property(P107I), by_class(last_class), everything())),
             ),
         )
     };
@@ -957,7 +957,7 @@ fn can_reach_agrees_with_the_full_query() {
         &duck,
         G_PERSON,
         G_PERSON,
-        on_link(&by_property(P107I), &by_class(E21), everything())
+        on_link(by_property(P107I), by_class(E21), everything())
     )
     .is_empty());
 
@@ -1058,8 +1058,8 @@ fn layers_concatenate_and_counts_are_upper_bounds() {
     let actual = engine_ids(
         &duck,
         G_SURVEY,
-        &by_class(E7),
-        on_link(&by_property(P14), &by_class(E21), everything()),
+        by_class(E7),
+        on_link(by_property(P14), by_class(E21), everything()),
     );
     assert_eq!(actual, [S2, EV1], "S1 now points at an Organisation");
     assert_eq!(summed_sources, 3);
@@ -1095,9 +1095,9 @@ fn can_reach_consults_every_layer_and_never_says_a_false_no() {
             G_SURVEY,
             G_SURVEY,
             on_link(
-                &by_property(ASSISTED),
-                &by_class(E21),
-                Box::new(on_link(&by_property(P107I), &by_class(E74), everything())),
+                by_property(ASSISTED),
+                by_class(E21),
+                Box::new(on_link(by_property(P107I), by_class(E74), everything())),
             ),
         )
     };

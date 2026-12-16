@@ -532,6 +532,6 @@ fn asking_for_vectors_without_the_feature_is_an_error_not_a_silent_no_op() {
         &mut |_| std::ops::ControlFlow::Continue(()),
     );
     std::env::remove_var(MODEL_ENV);
-    let err = result.err().expect("refused").to_string();
+    let err = result.expect_err("refused").to_string();
     assert!(err.contains("without the `vectors` feature"), "{err}");
 }

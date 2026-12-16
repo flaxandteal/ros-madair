@@ -263,10 +263,7 @@ pub fn branches(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result
         ontology = env("RM_MCP_ONTOLOGY").map(|s| s.split(':').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
     }
     memory |= env("RM_MCP_MEMORY").is_some_and(|m| !m.trim().is_empty());
-    match (&dir, ontology.is_empty()) {
-        (Some(_), true) => return Err("--branches was given without --ontology: a branch is offered only when every class and property in it has been checked against the base's ontology".into()),
-        _ => {}
-    }
+    if let (Some(_), true) = (&dir, ontology.is_empty()) { return Err("--branches was given without --ontology: a branch is offered only when every class and property in it has been checked against the base's ontology".into()) }
     if dir.is_some() && !memory {
         return Err("--branches was given without --memory".into());
     }

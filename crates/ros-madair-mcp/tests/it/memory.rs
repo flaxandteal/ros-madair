@@ -366,6 +366,7 @@ fn what_does_not_fit_the_models_or_the_vocabulary_is_refused_and_nothing_is_writ
         assert!(e.contains("The nearest it has:") && e.contains(&concept(BATTLE)), "it names terms with their ids: {e}");
         assert!(!e.contains("needs_choice"), "{e}");
     }
+    #[allow(clippy::single_element_loop)]
     // A field that is not one stays a question, and nothing is written.
     for args in [
         json!({"facts": [{"about": event(1), "set": {"colour of the sky": "red"}}]}),

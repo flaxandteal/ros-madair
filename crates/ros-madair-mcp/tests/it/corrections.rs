@@ -99,7 +99,7 @@ fn a_description_given_when_a_record_is_made_is_replaced_like_any_other_value() 
         "set": {"refers_to": ["Hroth", "Sister Alda"]}, "note": "said by Sister Alda"}]}));
     let id = id_of(&v);
     assert_eq!(ok(&s, "get", json!({"id": id}))["description"], HEARSAY);
-    assert_eq!(found(&s, "antlers against the flames"), [id.clone()], "the description of a made record is searched");
+    assert_eq!(found(&s, "antlers against the flames"), std::slice::from_ref(&id), "the description of a made record is searched");
 
     // A value is already there: as for any single-valued field, the caller
     // must say that it is to be replaced.
@@ -136,7 +136,7 @@ fn a_description_given_when_a_record_is_made_is_replaced_like_any_other_value() 
         assert_eq!(l["retracted"][0]["was"]["description"], HEARSAY, "{when}: {l}");
         // And it is found by nothing: the text index holds the live text only.
         assert!(found(s, "antlers against the flames").is_empty(), "{when}");
-        assert_eq!(found(s, "confessed she lied"), [id.clone()], "{when}");
+        assert_eq!(found(s, "confessed she lied"), std::slice::from_ref(&id), "{when}");
         let q = ok(s, "query", json!({"model": "document", "where": {"text": {"query": "antlers"}}}));
         assert_eq!(q["count"], 0, "{when}: {q}");
     };

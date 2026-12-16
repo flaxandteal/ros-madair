@@ -44,6 +44,7 @@
 
 #![allow(dead_code)]
 
+#[allow(clippy::duplicate_mod)]
 #[path = "../../../ros-madair-emit/tests/support/skos_fixture.rs"]
 mod skos_fixture;
 use std::collections::{HashMap, HashSet};

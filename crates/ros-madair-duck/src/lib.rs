@@ -528,9 +528,7 @@ pub const DEFAULT_MAX_THREADS: usize = 8;
 pub fn default_threads() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
-        .unwrap_or(1)
-        .min(DEFAULT_MAX_THREADS)
-        .max(1)
+        .unwrap_or(1).clamp(1, DEFAULT_MAX_THREADS)
 }
 
 /// Why a DuckDB read failed.
@@ -1052,14 +1050,14 @@ impl DuckReader {
         let has_resources = create_url_view(&conn, "resources", &s.resources, false)?;
         let has_catalog = create_url_view(&conn, "concepts", &s.catalog, false)?;
         // The vocabulary detail, only if the judged manifest lists it.
-        let has_concept_labels = register_concept_labels(&conn, &[s.labels.clone()])?;
+        let has_concept_labels = register_concept_labels(&conn, std::slice::from_ref(&s.labels))?;
         // Relationship summary: ONE small file, fetched here at open (httpfs reads
         // its footer and its single row group), so existence / count / planning
         // questions cost no further requests. Only if the manifest lists it.
         let excluded_nodegroups = tier_exclusions([&head.manifest]);
         let date_coverage = merged_date_coverage([&head.manifest], &excluded_nodegroups);
         layers::register_tier(&conn, &layers::excluded_models_of([&head.manifest]), &excluded_nodegroups)?;
-        let summary = summary::LayerSummaries::load(&conn, &[s.summary.clone()])?;
+        let summary = summary::LayerSummaries::load(&conn, std::slice::from_ref(&s.summary))?;
         let text = text::TextState::register(
             &conn,
             &[text::LayerText::remote(&head.base, &head.manifest)],
@@ -1855,17 +1853,17 @@ impl DuckReader {
     ///  * one of its `layer-<i>` directories (what
     ///    [`ExportSummary::layer_dirs`] holds) — recognised by the slice manifest
     ///    in its PARENT directory.
-    /// Either way the WHOLE slice is judged once
-    /// ([`ros_madair_format::verify::verify_slice`]: every listed file re-hashed,
-    /// no unlisted data file, the carried source evidence, the device signature)
-    /// and passes the same two gates: the exact FORMAT_VERSION rule on the slice
-    /// manifest, and the policy — by default `Failed` is refused and a `Slice`
-    /// or unsigned slice opens. Its layers inherit the tier exclusions of the
-    /// source manifests the slice carries. A directory inside a slice root that
-    /// the slice manifest does not list (and that has no manifest of its own) is
-    /// refused. A `layer-<i>` directory MOVED out of its slice root is no longer
-    /// recognisable as part of a slice: it is then a directory with no manifest,
-    /// which the default policy opens ungated and a strict policy refuses.
+    ///    Either way the WHOLE slice is judged once
+    ///    ([`ros_madair_format::verify::verify_slice`]: every listed file re-hashed,
+    ///    no unlisted data file, the carried source evidence, the device signature)
+    ///    and passes the same two gates: the exact FORMAT_VERSION rule on the slice
+    ///    manifest, and the policy — by default `Failed` is refused and a `Slice`
+    ///    or unsigned slice opens. Its layers inherit the tier exclusions of the
+    ///    source manifests the slice carries. A directory inside a slice root that
+    ///    the slice manifest does not list (and that has no manifest of its own) is
+    ///    refused. A `layer-<i>` directory MOVED out of its slice root is no longer
+    ///    recognisable as part of a slice: it is then a directory with no manifest,
+    ///    which the default policy opens ungated and a strict policy refuses.
     pub fn open_layers(dirs: &[&Path]) -> Result<Self, DuckError> {
         Self::open_layers_with_policy(dirs, &TrustPolicy::default())
     }
@@ -3116,6 +3114,7 @@ fn open_specs(
 
 /// Turn what a layer's reader established at open into the slice's record of that
 /// source, plus the evidence files to carry: `(file name, bytes)`.
+#[allow(clippy::type_complexity)]
 fn source_record<'a>(
     trust: &'a LayerTrust,
     layer_dir: &str,

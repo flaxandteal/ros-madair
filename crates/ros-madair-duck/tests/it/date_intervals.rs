@@ -242,6 +242,7 @@ fn open(head: &Path) -> DuckReader {
 }
 
 /// Rows of an ordered store, read straight from the file.
+#[allow(clippy::type_complexity)]
 fn ordered_rows(head: &Path) -> Vec<(String, String, Option<i64>, Option<i64>, bool, bool)> {
     let con = duckdb::Connection::open_in_memory().unwrap();
     // `open_ends` says exactly which bound is NULL, on every row.

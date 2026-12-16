@@ -569,7 +569,7 @@ fn range_reader_fetches_kilobytes_not_the_fileset() {
     // ---------------------------------------------------------------------------
     let one = facts[N / 2].id.clone();
     let entries = duck
-        .resource_entries(&[one.clone()])
+        .resource_entries(std::slice::from_ref(&one))
         .expect("resource_entries");
     assert!(
         entries.contains_key(&one),

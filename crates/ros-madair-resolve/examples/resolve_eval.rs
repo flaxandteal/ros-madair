@@ -191,7 +191,7 @@ pub fn load_queries(path: &Path) -> Vec<(String, String, Option<String>, Vec<Str
 
 pub fn is_dev(cls: &str, q: &str, ctx: &Option<String>) -> bool {
     let key = format!("{cls}|{q}|{}", ctx.as_deref().unwrap_or(""));
-    md5(key.as_bytes())[0] % 2 == 0
+    md5(key.as_bytes())[0].is_multiple_of(2)
 }
 
 pub fn concept_queries(dir: &Path, rows: &[Row], index: &Index) -> Vec<Query> {

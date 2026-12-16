@@ -84,6 +84,7 @@ fn strs(xs: &[&str]) -> Vec<String> {
 
 /// The reader API: on by default for local openers, switchable either way per reader.
 #[test]
+#[allow(clippy::assertions_on_constants)]
 fn the_cache_is_on_by_default_locally_and_can_be_switched() {
     let dir = scratch("api");
     write_head(&dir, &["r1"], "a");

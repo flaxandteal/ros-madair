@@ -375,7 +375,7 @@ fn q2_origin_class_and_property() {
     let doc = serde_json::to_value(&g).unwrap();
     let dir = fixture::scratch("graft-q2-graphs");
     std::fs::write(dir.join("being.json"), json!({"graph": [doc.clone()]}).to_string()).unwrap();
-    let loaded = load_graphs(&[dir.clone()]).expect("load");
+    let loaded = load_graphs(std::slice::from_ref(&dir)).expect("load");
     assert_eq!(loaded[0].nodes_slice().iter().filter(|n| n.sourcebranchpublication_id.as_deref() == Some(publication.as_str())).count(), 4);
     // WAS A GAP: the branch's GRAPH id was nowhere in the host. It is now on
     // the grafted root's field group, and only there.
@@ -718,7 +718,7 @@ fn q3_a_branch_field_across_two_hosts() {
     assert!(run("model {class Sign} (the BRANCH's class)", by_class(SIGN), &w.npc_s, &[&w.place_s], has("sign_meaning")).unwrap_err().contains("no supplied model has class"));
 
     // By branch origin: nothing in Rós Madair reads it. The prototype.
-    let hosts = load_graphs(&[w.ov_graphs.clone()]).expect("the layer's graph files");
+    let hosts = load_graphs(std::slice::from_ref(&w.ov_graphs)).expect("the layer's graph files");
     let (found, called) = records_with_branch_field(&duck, &w.branch, "sign_meaning", &hosts);
     note(t, "PROTOTYPE: records with a value in the branch's `sign_meaning`", format!("{:?} (called {called:?})", found.iter().map(|i| who(i)).collect::<Vec<_>>()));
     assert_eq!(found, everyone);
@@ -823,7 +823,7 @@ fn q3b_the_field_is_called_something_else_in_one_host() {
         assert!(r.get("needs_choice").is_some() && count(&r).is_none(), "{what}");
     }
     // The prototype is indifferent to the alias: it goes by the id.
-    let hosts = load_graphs(&[w.ov_graphs.clone()]).unwrap();
+    let hosts = load_graphs(std::slice::from_ref(&w.ov_graphs)).unwrap();
     let (found, called) = records_with_branch_field(&duck, &w.branch, "sign_meaning", &hosts);
     note(t, "PROTOTYPE: records with a value in the branch's `sign_meaning`", format!("{:?} (called {called:?})", found.iter().map(|i| who(i)).collect::<Vec<_>>()));
     assert_eq!(found, everyone);
