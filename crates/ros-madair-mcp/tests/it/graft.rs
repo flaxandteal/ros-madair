@@ -2646,6 +2646,21 @@ fn the_base_is_checked_against_the_ontology_when_the_server_starts() {
         ok(&s, "get", json!({"id": npc(1)}))["record"]["sign"]["sign_meaning"],
         "a horse's head"
     );
+    // What overview lists as no longer fitting is marked as possibly the ontology's doing.
+    let drift = ok(&s, "overview", json!({}))["source"]["schema_drift"].clone();
+    eprintln!("DRIFT|base disagrees|{drift}");
+    assert!(
+        drift["fields"].as_array().is_some_and(|f| !f.is_empty()),
+        "{drift}"
+    );
+    assert!(
+        drift["ontology_in_doubt"]
+            .as_str()
+            .is_some_and(|d| d.starts_with(
+                "the base's own models disagree with the ontology this server was given in "
+            ) && d.ends_with("not of a change to the models")),
+        "{drift}"
+    );
     assert!(!s.grafting_offered());
     let e = refused(
         &mut s,
@@ -2656,6 +2671,71 @@ fn the_base_is_checked_against_the_ontology_when_the_server_starts() {
         e.contains("NOT OFFERED") && e.contains("in 1 places (1 kinds)"),
         "{e}"
     );
+}
+
+/// A branch whose link points at a withheld model that is not of the link's class: refused
+/// under the tier without the model's id, name or class.
+#[test]
+fn a_graft_refused_over_a_withheld_model_names_nothing_of_it() {
+    use scene_world::{full, player, G_INFORMANT, G_PLACE};
+    let crm = |l: &str| format!("{}{l}", fixture::CRM);
+    // `seen_at` is a place; Informant (withheld under the player's tier) is a person.
+    let sighting = create(vec![
+        json!({"CreateGraph": {"name": "Sighting", "is_resource": false, "root_alias": "sighting", "root_ontology_class": crm("E13_Attribute_Assignment")}}),
+        add(
+            None,
+            "seen_at",
+            "resource-instance",
+            "1",
+            Some(&crm("E53_Place")),
+            &crm("P7_took_place_at"),
+            json!({"graphs": [{"graphid": G_PLACE}, {"graphid": G_INFORMANT}]}),
+        ),
+    ]);
+    let with_p7 = CRM_ONT.replace(
+        "</rdf:RDF>",
+        r#"  <rdf:Property rdf:about="P7_took_place_at">
+    <rdfs:domain rdf:resource="E13_Attribute_Assignment"/><rdfs:range rdf:resource="E53_Place"/>
+  </rdf:Property>
+</rdf:RDF>"#,
+    );
+    let (lib, ont) = library("tier-misfit", &with_p7, &[("sighting.json", sighting)]);
+    let by = crm("P140i_was_attributed_by");
+    let (full_head, graphs) = full().clone();
+    let (tier, _) = player().clone();
+    let mem = fixture::scratch("graft-mem-tier-misfit");
+    let mut s = open(&Setup {
+        layers: vec![full_head, tier],
+        graphs: vec![graphs],
+        library: Some((&lib, &ont)),
+        memory: Some(&mem),
+    })
+    .unwrap();
+    assert_eq!(
+        s.branches.as_ref().unwrap().branches.len(),
+        1,
+        "{:?}",
+        s.branches
+            .as_ref()
+            .unwrap()
+            .rejected
+            .iter()
+            .map(|r| &r.why)
+            .collect::<Vec<_>>()
+    );
+    let e = call_mut(
+        &mut s,
+        "graft",
+        json!({"branch": "Sighting", "into": "person", "property": by}),
+    )
+    .unwrap_err();
+    eprintln!("TIER MISFIT|{e}");
+    assert!(
+        !e.contains(G_INFORMANT) && !e.to_lowercase().contains("informant") && !e.contains("E21"),
+        "{e}"
+    );
+    assert_eq!(e, "denied: branch Sighting has a link to a model that is out of scope for this tier, and cannot be grafted under it. Nothing was written");
+    assert_eq!(journal(&mem).len(), 0);
 }
 
 /// The scene world's graphs, each published as `{graph id}-v1`, then edited.

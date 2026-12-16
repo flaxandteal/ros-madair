@@ -469,20 +469,23 @@ fn a_nickname_is_added_written_read_and_replayed_with_the_same_ids() {
     assert_eq!(s.memory.as_ref().unwrap().extensions().count(), 1);
     drop(s);
 
-    // Without the ontology the memory is not attached, and says why.
-    let e = open(&Setup {
+    // Without the ontology the memory is attached all the same (a replay consults none), the
+    // value is read, and overview says that nothing was checked. No new field can be added.
+    let unchecked = open(&Setup {
         ontology: None,
         ..setup.clone()
     })
-    .err()
-    .expect("not attached");
-    eprintln!("REPLAY REFUSED|{e}");
-    assert!(
-        e.contains("the memory journal's extension 1 (field 'nickname' added to model NPC")
-            && e.contains("this server was started without the ontology (--ontology)")
-            && e.contains("so the memory is not attached"),
-        "{e}"
+    .expect("attached");
+    assert_eq!(
+        ok(&unchecked, "get", json!({"id": npc(1)}))["record"]["nickname"],
+        "Old Alder"
     );
+    assert_eq!(
+        ok(&unchecked, "overview", json!({}))["source"]["schema_drift"],
+        json!({"not_checked": "this server was given no ontology (--ontology), so the fields this memory added to the models are read but not checked against the models as they are now"})
+    );
+    assert!(!unchecked.extending_offered());
+    drop(unchecked);
     // An ontology that no longer allows the edge: the memory is attached all the same (a replay
     // is not checked against the ontology), the value is read, and overview says what no longer holds.
     let narrowed = ontology_file("nickname-narrowed", &ONT.replace(r#"<rdfs:domain rdf:resource="E1_CRM_Entity"/><rdfs:range rdf:resource="E41_Appellation"/>"#, r#"<rdfs:domain rdf:resource="E53_Place"/><rdfs:range rdf:resource="E41_Appellation"/>"#));
@@ -498,6 +501,10 @@ fn a_nickname_is_added_written_read_and_replayed_with_the_same_ids() {
     let drift = ok(&drifted, "overview", json!({}))["source"]["schema_drift"].clone();
     eprintln!("DRIFT|ontology narrowed|{drift}");
     let fits = drift["fields"][0]["no_longer_fits"][0].as_str().unwrap();
+    eprintln!(
+        "DRIFT|ontology narrowed|in doubt|{}",
+        drift["ontology_in_doubt"]
+    );
     assert!(fits.starts_with("'nickname' hangs from 'npc' by P1_is_identified_by, which no longer holds: Property 'P1_is_identified_by' is not valid for domain class 'E21_Person'") && fits.ends_with("What its values mean there is in doubt"), "{drift}");
     drop(drifted);
     // A journal whose ids are not the ones a replay gives.
@@ -532,7 +539,7 @@ fn a_nickname_is_added_written_read_and_replayed_with_the_same_ids() {
         expansion: Default::default(),
     })
     .unwrap();
-    assert!(s.attach_memory(&mem, None).is_err());
+    assert!(s.attach_memory(&other, None).is_err());
     assert!(
         s.memory.is_none()
             && !field_ids(&ok(&s, "browse", json!({"model": "npc"}))).contains(&"nickname")
@@ -1752,7 +1759,7 @@ fn published_graphs(tag: &str, edit: &dyn Fn(&str, &mut Value)) -> PathBuf {
         let g = &mut doc["graph"][0];
         g["publication"] = json!({"publicationid": format!("{id}-v1")});
         for n in g["nodes"].as_array_mut().unwrap() {
-            if n["alias"] == "lives_in_group" {
+            if n["alias"] == "lives_in_group" || n["alias"] == "secret_notes_group" {
                 n["ontologyclass"] = json!([crm("E53_Place")]);
             }
         }
@@ -1911,7 +1918,7 @@ fn drift_a_host_that_no_longer_allows_the_edge_a_field_hangs_by() {
     let done = write(
         &mut s,
         "extend",
-        json!({"into": "person", "name": "Postcode", "class": "E41", "property": "P87", "type": "text"}),
+        json!({"into": "person", "at": "lives_in_group", "name": "Postcode", "class": "E41", "property": "P87", "type": "text"}),
     );
     assert_eq!(done["extended"]["at"], "lives_in_group");
     write(
@@ -2165,4 +2172,81 @@ fn drift_a_field_two_layers_added_is_listed_once() {
             &json!(["wren@unsigned", "memory"])
         )
     );
+}
+
+/// A field a broader tier added under a field group this tier withholds: when its host no
+/// longer allows it, a reader under this tier is told nothing of the field or of the group.
+#[test]
+fn drift_names_nothing_a_tier_withholds() {
+    use scene_world::{full, person, player, G_PERSON, WITHHELD};
+    let ont = ontology_file("drift-tier", ONT);
+    let mem = fixture::scratch("extend-mem-drift-tier");
+    let mut s = open(&drift_setup(
+        &ont,
+        &mem,
+        published_graphs("tier-made", &|_, _| {}),
+    ))
+    .unwrap();
+    write(
+        &mut s,
+        "extend",
+        json!({"into": "person", "at": "secret_notes_group", "name": "Hideout code", "class": "E41", "property": "P87", "type": "text"}),
+    );
+    write(
+        &mut s,
+        "remember",
+        json!({"facts": [{"about": person(1), "set": {"hideout_code": "HM1"}}]}),
+    );
+    drop(s);
+    let drifted = || {
+        published_graphs("tier", &|id, g| {
+            if id == G_PERSON {
+                republish(g);
+                for n in g["nodes"].as_array_mut().unwrap() {
+                    if n["alias"] == "secret_notes_group" {
+                        n["ontologyclass"] = json!([crm("E5_Event")]);
+                    }
+                }
+            }
+        })
+    };
+    // The full reader is told.
+    let s = open(&drift_setup(&ont, &mem, drifted())).expect("attached");
+    assert!(
+        drift_of(&s)
+            .to_string()
+            .contains("'hideout_code' hangs from 'secret_notes_group'"),
+        "{}",
+        drift_of(&s)
+    );
+    drop(s);
+    // The player is not: the memory is read under the tier, and nothing of the field is said.
+    match open(&Setup {
+        layers: vec![full().0.clone(), player().0.clone()],
+        graphs: vec![drifted()],
+        ontology: Some(&ont),
+        library: None,
+        memory: Some(&mem),
+    }) {
+        Ok(s) => {
+            let overview = ok(&s, "overview", json!({}));
+            let text = overview["source"].to_string().to_lowercase();
+            eprintln!("DRIFT|tier|{}", overview["source"]["schema_drift"]);
+            assert!(
+                !text.contains("secret") && !text.contains("hideout"),
+                "{overview}"
+            );
+            for word in WITHHELD {
+                assert!(!text.contains(word), "'{word}': {overview}");
+            }
+        }
+        // Refusing to attach is tier-safe too, so long as the refusal names nothing withheld.
+        Err(e) => {
+            eprintln!("DRIFT|tier|not attached|{e}");
+            assert!(
+                !e.to_lowercase().contains("secret") && !e.to_lowercase().contains("hideout"),
+                "{e}"
+            );
+        }
+    }
 }

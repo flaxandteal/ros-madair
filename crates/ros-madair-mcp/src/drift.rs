@@ -20,6 +20,12 @@
 //!
 //! Nothing is repaired, and a term field whose list has left the vocabulary is
 //! not looked at.
+//!
+//! The tier: a line whose nodes sit under a field group the tier withholds
+//! (or hang from one) is not listed, and a withheld model is neither looked at
+//! nor named. Where the base's own models disagree with the ontology, the
+//! report says so ("ontology_in_doubt"): the cause may be the ontology file.
+//! With no ontology nothing is judged, and that is said ("not_checked").
 
 use std::collections::BTreeMap;
 
@@ -98,6 +104,18 @@ impl Session {
                 .filter(|n| n.nodeid == x.node_id)
                 .collect(),
         };
+        // The tier: a line with a node under a field group the tier withholds
+        // (its own, or the one it hangs from) is not spoken of at all.
+        let excluded = self.reader.excluded_nodegroups();
+        let hidden = |n: &StaticNode| crate::extend::withheld(graph, n, excluded);
+        if nodes.iter().any(|n| hidden(n))
+            || graph
+                .nodes_slice()
+                .iter()
+                .any(|n| n.nodeid == *at && hidden(n))
+        {
+            return None;
+        }
         let mut broken: Vec<String> = Vec::new();
         // The edge the line hangs by.
         if let Some(parent) = graph.nodes_slice().iter().find(|n| n.nodeid == *at) {
@@ -168,6 +186,20 @@ impl Session {
     /// The tier: a line into a model the caller may not read is not listed,
     /// and a withheld model is neither compared nor named.
     pub fn schema_drift(&self) -> Option<Value> {
+        // With no ontology nothing can be judged; say so where there is something to judge.
+        let Some(checked) = &self.ontology else {
+            let readable = |graph_id: &str| {
+                self.model_index(graph_id)
+                    .is_some_and(|m| self.denied_model(m).is_none())
+            };
+            let any = self.memory.as_ref().is_some_and(|m| {
+                m.schema().iter().any(|c| match c {
+                    SchemaChange::Graft(g) => readable(&g.graph_id),
+                    SchemaChange::Extend(x) => readable(&x.graph_id),
+                })
+            });
+            return any.then(|| json!({"not_checked": "this server was given no ontology (--ontology), so the fields this memory added to the models are read but not checked against the models as they are now"}));
+        };
         let mut list: Vec<Value> = Vec::new();
         // One entry per field, with every layer whose journal has the line.
         let mut see = |layer: Value, change: &SchemaChange| {
@@ -210,9 +242,18 @@ impl Session {
         if list.is_empty() {
             return None;
         }
-        Some(json!({
+        let mut out = json!({
             "fields": list,
             "means": "these were added (a grafted branch, or a field from `extend`) over models that have changed since, and no longer fit them. \"no_longer_fits\" says what no longer holds; \"models_changed\" names the models published again since, where the journal kept their ids. \"layers\": whose journal has the line. Their values are kept and still shown; nothing was changed.",
-        }))
+        });
+        // An ontology the base's own models disagree with is not taken to be the one
+        // they were built against: what is listed may come of the file, not of a change.
+        if !checked.base.agrees() {
+            out["ontology_in_doubt"] = json!(format!(
+                "the base's own models disagree with the ontology this server was given in {} places (`overview` lists them): what is listed here may come of that ontology file, not of a change to the models",
+                checked.base.failing()
+            ));
+        }
+        Some(out)
     }
 }

@@ -175,9 +175,6 @@ impl Walk<'_> {
     }
 }
 
-/// How a link property is shown: its readable name (`P74 has current or
-/// former residence`) the first time the map names it, its code alone
-/// (`P74`) after that. A property with no code is always shown whole.
 /// The target models of one link: [`TARGETS_NAMED`] named at most, the rest
 /// counted; `?` when none can be named.
 fn targets_said(mut targets: Vec<String>) -> String {
@@ -192,6 +189,9 @@ fn targets_said(mut targets: Vec<String>) -> String {
     targets.join("|")
 }
 
+/// How a link property is shown: its readable name (`P74 has current or
+/// former residence`) the first time the map names it, its code alone
+/// (`P74`) after that. A property with no code is always shown whole.
 fn property_said(property: &str, named: &mut HashSet<String>) -> String {
     if property.is_empty() {
         return "(no property)".to_string();

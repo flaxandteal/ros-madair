@@ -241,7 +241,7 @@ fn valid_said(ontology: &Ontology, domain: &[String], range: &[String]) -> Strin
 }
 
 /// Whether `node` is in a field group the tier withholds, or under one.
-fn withheld(graph: &StaticGraph, node: &StaticNode, excluded: &HashSet<String>) -> bool {
+pub(crate) fn withheld(graph: &StaticGraph, node: &StaticNode, excluded: &HashSet<String>) -> bool {
     let mut group = node.nodegroup_id.clone();
     let mut steps = 0;
     while let Some(g) = group.filter(|g| !g.is_empty()) {
@@ -362,7 +362,7 @@ pub fn node_id_for(graph_id: &str, alias: &str) -> String {
 /// the tool and for replay. `exact`: replay, where a node of this alias that
 /// IS this extension (a handed graph that already carries it) is accepted.
 pub fn plan(
-    ontology: &Ontology,
+    ontology: Option<&Ontology>,
     targets: &Targets,
     host: &StaticGraph,
     model: &str,
@@ -428,32 +428,31 @@ pub fn plan(
         return Err(format!("model {model} already has a node or field group with the id a field '{alias}' is given ({node_id}), under another name"));
     }
     let parent_classes = classes_of(parent);
-    // A replay is not checked against the ontology: see [`Targets`].
-    let checked = targets.strict();
-    if checked && parent_classes.is_empty() {
-        return Err(format!(
-            "'{at_said}' of model {model} has no ontology class, so no property from it to '{alias}' can be checked against the ontology, and nothing unchecked is added"
-        ));
-    }
-    if let Err(why) = ontology
-        .check(
+    // A replay is not checked against the ontology (see [`Targets`]): it is given none.
+    let checked = ontology.filter(|_| targets.strict());
+    if let Some(ontology) = checked {
+        if parent_classes.is_empty() {
+            return Err(format!(
+                "'{at_said}' of model {model} has no ontology class, so no property from it to '{alias}' can be checked against the ontology, and nothing unchecked is added"
+            ));
+        }
+        if let Err(why) = ontology.check(
             &parent_classes,
             &def.property,
             std::slice::from_ref(&def.class),
-        )
-        .or_else(|why| if checked { Err(why) } else { Ok(()) })
-    {
-        let declared = if ontology.declared(&def.property).is_some() {
-            format!("{}; here", ontology.declared_said(&def.property))
-        } else {
-            "Here".to_string()
-        };
-        return Err(format!(
-            "{why}. {declared} it would run from '{at_said}' of {model} ({}) to the new field '{alias}' ({}). {}",
-            shorts(&parent_classes),
-            short(&def.class),
-            valid_said(ontology, &parent_classes, std::slice::from_ref(&def.class))
-        ));
+        ) {
+            let declared = if ontology.declared(&def.property).is_some() {
+                format!("{}; here", ontology.declared_said(&def.property))
+            } else {
+                "Here".to_string()
+            };
+            return Err(format!(
+                "{why}. {declared} it would run from '{at_said}' of {model} ({}) to the new field '{alias}' ({}). {}",
+                shorts(&parent_classes),
+                short(&def.class),
+                valid_said(ontology, &parent_classes, std::slice::from_ref(&def.class))
+            ));
+        }
     }
     // alizarin finds the parent by its alias.
     let parent_alias = if is_root {
@@ -494,8 +493,8 @@ pub fn plan(
     let options = MutatorOptions {
         autocreate_card: false,
         autocreate_widget: false,
-        ontology_validator: targets.validator(ontology),
-        strict_ontology: targets.strict(),
+        ontology_validator: checked.map(Ontology::validator),
+        strict_ontology: checked.is_some(),
         alias_clash: AliasClash::Refuse,
         skip_publication: true,
         target_graphs,
@@ -625,11 +624,6 @@ impl Session {
         let fail = |why: String| {
             format!("{said} cannot be replayed: {why}. The layer's facts under the added field cannot be read without it, so the memory is not attached")
         };
-        let Some(checked) = &self.ontology else {
-            return Err(fail(
-                "this server was started without the ontology (--ontology)".into(),
-            ));
-        };
         let Some(m) = self.model_index(&x.graph_id) else {
             return Err(fail(format!(
                 "this server was given no model graph {}",
@@ -640,8 +634,9 @@ impl Session {
             return Err(fail(denied));
         }
         let model = &self.models[m];
+        // Structural: no ontology is needed, and none is consulted.
         let (graph, node, group) = match plan(
-            &checked.ontology,
+            None,
             &Targets::as_made(),
             &model.graph,
             &model.name,
@@ -878,8 +873,8 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             to: to.clone(),
         };
         let planned = plan(
-            ontology,
-            &Targets::of(s),
+            Some(ontology),
+            &Targets::for_models(s, &to),
             &model.graph,
             &model.name,
             &def,

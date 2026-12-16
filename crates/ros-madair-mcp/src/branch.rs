@@ -158,10 +158,6 @@ pub(crate) fn shorts<'a>(uris: impl IntoIterator<Item = &'a String>) -> String {
     }
 }
 
-/// The ontology grafts are validated against: alizarin's validator over the
-/// RDFS files the server was given, each property's DECLARED domain and range
-/// (the validator keeps them private; a refusal names them), and the classes
-/// that are literal (for the wording of a refusal).
 /// What a link or a term field may point at, as this session knows it: its models,
 /// and the term lists its vocabulary names. From alizarin alpha.155 (the realign
 /// hand-off, item 4) a strict mutation refuses a field that points at anything
@@ -183,13 +179,50 @@ pub struct Targets {
 }
 
 impl Targets {
-    /// Read from the session as it stands now (not from its cached vocabulary:
-    /// a replay runs while layers are still being attached).
-    pub fn of(s: &Session) -> Self {
+    /// What the link and term fields among `nodes` point at, and no more: the
+    /// model graphs their links name, and, only where one of them can be a
+    /// term field, the term lists the head's vocabulary names. A failed read
+    /// of the vocabulary is an error, not an empty list (alizarin would then
+    /// refuse a term field as pointing at an unknown list).
+    ///
+    /// A model the tier withholds is given like any other: a branch may link
+    /// to one, and alizarin must find it. That its class fits is the caller's
+    /// to check first, in words that name nothing withheld
+    /// ([`withheld_link_misfit`]).
+    pub fn for_nodes<'a>(
+        s: &Session,
+        nodes: impl IntoIterator<Item = &'a StaticNode>,
+    ) -> Result<Self, String> {
         use alizarin_core::rdm_cache::{RdmCache, RdmCollection};
-        let graphs = s.models.iter().map(|m| Arc::new(m.graph.clone())).collect();
+        // Datatypes that never take a term list (alizarin's `node_targets`).
+        const NO_LIST: [&str; 8] = [
+            "semantic",
+            "string",
+            "number",
+            "date",
+            "edtf",
+            "boolean",
+            "resource-instance",
+            "resource-instance-list",
+        ];
+        let (mut models, mut terms) = (BTreeSet::new(), false);
+        for n in nodes {
+            models.extend(
+                ros_madair_handlers::ontology::link_declared_targets(n)
+                    .into_iter()
+                    .map(String::from),
+            );
+            terms |= !NO_LIST.contains(&n.datatype.as_str());
+        }
+        let graphs = s
+            .models
+            .iter()
+            .filter(|m| models.contains(&m.graph_id))
+            .map(|m| Arc::new(m.graph.clone()))
+            .collect();
         let mut ids = BTreeSet::new();
-        if let Ok(rows) = s.reader.vocabulary() {
+        if terms {
+            let rows = s.reader.vocabulary().map_err(|e| format!("the vocabulary could not be read, so the term lists a field may use are not known: {e}"))?;
             for l in &rows.labels {
                 if l.kind == "collection" {
                     ids.insert(l.concept_id.clone());
@@ -206,9 +239,24 @@ impl Targets {
             }
             Arc::new(cache)
         });
-        Targets {
+        Ok(Targets {
             graphs,
             concepts,
+            strict: true,
+        })
+    }
+
+    /// For one link field to the models `to` (graph ids), or a field that points at nothing.
+    pub fn for_models(s: &Session, to: &[String]) -> Self {
+        let graphs = s
+            .models
+            .iter()
+            .filter(|m| to.contains(&m.graph_id))
+            .map(|m| Arc::new(m.graph.clone()))
+            .collect();
+        Targets {
+            graphs,
+            concepts: None,
             strict: true,
         }
     }
@@ -243,6 +291,10 @@ impl Targets {
     }
 }
 
+/// The ontology grafts are validated against: alizarin's validator over the
+/// RDFS files the server was given, each property's DECLARED domain and range
+/// (the validator keeps them private; a refusal names them), and the classes
+/// that are literal (for the wording of a refusal).
 pub struct Ontology {
     /// Shared: alizarin's mutator takes it by `Arc` (from alpha.155), so a checked mutation does not copy it.
     validator: Arc<OntologyValidator>,
@@ -1350,6 +1402,46 @@ pub(crate) fn link_class_refusal<'a>(
         })
 }
 
+/// Whether model `i` is of one of `classes` or beneath it, as alizarin judges a
+/// link's target (a model with no class is passed).
+fn target_fits(ontology: &Ontology, s: &Session, i: usize, classes: &[String]) -> bool {
+    let validator = ontology.validator();
+    let roots = classes_of(s.models[i].graph.get_root());
+    roots.is_empty()
+        || roots.iter().any(|root| {
+            classes
+                .iter()
+                .any(|class| validator.is_class_or_beneath(root, class))
+        })
+}
+
+/// Whether a link among `nodes` points at a model the tier WITHHOLDS that is
+/// not of the link's class. alizarin would refuse it naming the model's graph
+/// id; the caller refuses first, naming nothing ([`link_class_refusal`] looks
+/// at readable models only).
+pub(crate) fn withheld_link_misfit<'a>(
+    ontology: &Ontology,
+    s: &Session,
+    nodes: impl IntoIterator<Item = &'a StaticNode>,
+) -> bool {
+    nodes
+        .into_iter()
+        .filter(|n| {
+            matches!(
+                n.datatype.as_str(),
+                "resource-instance" | "resource-instance-list"
+            )
+        })
+        .any(|n| {
+            let classes = classes_of(n);
+            !classes.is_empty()
+                && ros_madair_handlers::ontology::link_declared_targets(n)
+                    .into_iter()
+                    .filter_map(|id| s.model_index(id))
+                    .any(|i| s.denied_model(i).is_some() && !target_fits(ontology, s, i, &classes))
+        })
+}
+
 /// [`link_class_refusal`] for one link field, by its alias, classes and the
 /// graph ids of the models it points at.
 pub(crate) fn link_class_refusal_of(
@@ -1362,20 +1454,11 @@ pub(crate) fn link_class_refusal_of(
     if classes.is_empty() {
         return None;
     }
-    let validator = ontology.validator();
-    let fits = |i: usize| {
-        let roots = classes_of(s.models[i].graph.get_root());
-        roots.is_empty()
-            || roots.iter().any(|root| {
-                classes
-                    .iter()
-                    .any(|class| validator.is_class_or_beneath(root, class))
-            })
-    };
+    let fits = |i: usize| target_fits(ontology, s, i, classes);
     let readable = |i: &usize| s.denied_model(*i).is_none();
     let wrong: Vec<String> = targets
         .iter()
-        .filter_map(|id| s.models.iter().position(|m| m.graph_id == *id))
+        .filter_map(|id| s.model_index(id))
         .filter(readable)
         .filter(|i| !fits(*i))
         .map(|i| {
@@ -1441,9 +1524,13 @@ pub fn plan(
             ontology.valid_said(&host_classes, &branch.root_classes)
         ));
     }
-    if let Err(why) = ontology
-        .check(&host_classes, property, &branch.root_classes)
-        .or_else(|why| if checked { Err(why) } else { Ok(()) })
+    if let Some(why) = checked
+        .then(|| {
+            ontology
+                .check(&host_classes, property, &branch.root_classes)
+                .err()
+        })
+        .flatten()
     {
         // The declared domain and range, where the ontology has the property.
         let declared = if ontology.declared(property).is_some() {
@@ -2098,9 +2185,14 @@ pub fn graft(s: &mut Session, req: &GraftRequest) -> Result<Value, String> {
         if let Some(why) = link_class_refusal(&library.ontology, s, branch.graph.nodes_slice()) {
             return Err(refuse(format!("branch {}: {why}", branch.name)));
         }
+        // As any tool says a thing the tier withholds: not the model, its id or its class.
+        if withheld_link_misfit(&library.ontology, s, branch.graph.nodes_slice()) {
+            return Err(format!("denied: branch {} has a link to a model that is out of scope for this tier, and cannot be grafted under it. {NOT_WRITTEN}", branch.name));
+        }
+        let targets = Targets::for_nodes(s, branch.graph.nodes_slice()).map_err(&refuse)?;
         let planned = plan(
             &library.ontology,
-            &Targets::of(s),
+            &targets,
             &model.graph,
             &model.name,
             branch,
