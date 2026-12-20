@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-compile"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-duck"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "duckdb",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-embed"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "ort",
  "ros-madair-format",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-emit"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "arrow",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-format"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "base64 0.22.1",
  "bs58",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-handlers"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-clm-core",
  "alizarin-core",
@@ -2125,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-mcp"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "duckdb",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-python"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "pyo3",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-query"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",
@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-resolve"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "flate2",
  "getrandom 0.2.17",
@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-wasm"
-version = "0.1.0-alpha.34"
+version = "0.1.0-alpha.35"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",

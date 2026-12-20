@@ -413,7 +413,11 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 // `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
 // world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
 // byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "6c2e7fcc7cdebba9";
+// Re-taken for the 0.1.0-alpha.35 version bump (was `6c2e7fcc7cdebba9`): the manifest's `handlers` also records this
+// workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
+// world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
+// handler versions and the `snapshot_id`).
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "5241914bc8f9c068";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

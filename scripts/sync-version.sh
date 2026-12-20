@@ -36,9 +36,11 @@ fi
 
 # Update the inter-crate path-dep versions (path is used for local builds; the version
 # is required for `cargo publish` to crates.io — keep it in lockstep with the workspace).
+# EXACT (`=`): the crates only work as one version. A caret lets a published older crate
+# resolve a newer sibling (an alpha.34 emitter with the alpha.35 format crate).
 for f in "$ROOT_DIR"/crates/ros-madair-*/Cargo.toml; do
     [ -f "$f" ] || continue
-    sed -i -E "s#(ros-madair-[a-z]+ = \{ path = \"[^\"]+\", version = \")[^\"]+\"#\1$CARGO_VERSION\"#g" "$f"
+    sed -i -E "s#(ros-madair-[a-z]+ = \{ path = \"[^\"]+\", version = \")[^\"]+\"#\1=$CARGO_VERSION\"#g" "$f"
 done
 echo "  ✓ inter-crate dep versions"
 

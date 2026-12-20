@@ -20,14 +20,14 @@ alizarin-core.workspace = true
 # A8.2: geometry → bounding box at emit. Native-only — the query side needs no
 # geojson (it compares f64 corners), so this never reaches the WASM query path.
 geojson = "0.24"
-ros-madair-handlers = { path = "../ros-madair-handlers", version = "0.1.0-alpha.34" }
-ros-madair-format = { path = "../ros-madair-format", version = "0.1.0-alpha.34" }
+ros-madair-handlers = { path = "../ros-madair-handlers", version = "=0.1.0-alpha.35" }
+ros-madair-format = { path = "../ros-madair-format", version = "=0.1.0-alpha.35" }
 # `onto::label_forms` only: the forms an ontology term is matched by name
 # under, so the term vectors cover the strings a resolver looks up. Pure.
-ros-madair-resolve = { path = "../ros-madair-resolve", version = "0.1.0-alpha.34" }
+ros-madair-resolve = { path = "../ros-madair-resolve", version = "=0.1.0-alpha.35" }
 # The ONNX embedding supplier for `terms_vectors.parquet`. Optional, and heavy
 # (ONNX Runtime): only the `vectors` feature pulls it in.
-ros-madair-embed = { path = "../ros-madair-embed", version = "0.1.0-alpha.34", optional = true, features = ["onnx"] }
+ros-madair-embed = { path = "../ros-madair-embed", version = "=0.1.0-alpha.35", optional = true, features = ["onnx"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

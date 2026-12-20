@@ -16,7 +16,7 @@ alizarin-core.workspace = true
 # The ONE reading of a model's ontology annotations (`handlers::ontology`), shared
 # with the compiler and the emitter: the catalogue reports exactly what they match.
 # Handlers is wasm-clean and depends on neither this crate nor the compiler.
-ros-madair-handlers = { path = "../ros-madair-handlers", version = "0.1.0-alpha.34" }
+ros-madair-handlers = { path = "../ros-madair-handlers", version = "=0.1.0-alpha.35" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

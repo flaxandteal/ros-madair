@@ -20,15 +20,15 @@ name = "ros-madair-mcp"
 path = "src/main.rs"
 
 [dependencies]
-ros-madair-duck = { path = "../ros-madair-duck", version = "0.1.0-alpha.34" }
-ros-madair-query = { path = "../ros-madair-query", version = "0.1.0-alpha.34" }
-ros-madair-compile = { path = "../ros-madair-compile", version = "0.1.0-alpha.34" }
-ros-madair-handlers = { path = "../ros-madair-handlers", version = "0.1.0-alpha.34" }
-ros-madair-resolve = { path = "../ros-madair-resolve", version = "0.1.0-alpha.34" }
+ros-madair-duck = { path = "../ros-madair-duck", version = "=0.1.0-alpha.35" }
+ros-madair-query = { path = "../ros-madair-query", version = "=0.1.0-alpha.35" }
+ros-madair-compile = { path = "../ros-madair-compile", version = "=0.1.0-alpha.35" }
+ros-madair-handlers = { path = "../ros-madair-handlers", version = "=0.1.0-alpha.35" }
+ros-madair-resolve = { path = "../ros-madair-resolve", version = "=0.1.0-alpha.35" }
 alizarin-core.workspace = true
 # `remember` (a server started with --memory) re-emits its overlay with the
 # real emitter and signs it.
-ros-madair-emit = { path = "../ros-madair-emit", version = "0.1.0-alpha.34" }
+ros-madair-emit = { path = "../ros-madair-emit", version = "=0.1.0-alpha.35" }
 # Deterministic (v5) ids for remembered records and tiles.
 uuid = { version = "1", features = ["v5"] }
 # `graft` (a server started with --branches): the declared domain and range of
@@ -44,10 +44,10 @@ serde_json = "1"
 unicode-normalization = "0.1"
 # The term-vector contract (`Embedder`, the vector space a head's
 # `terms_vectors.parquet` names). Light: no model here.
-ros-madair-format = { path = "../ros-madair-format", version = "0.1.0-alpha.34" }
+ros-madair-format = { path = "../ros-madair-format", version = "=0.1.0-alpha.35" }
 # The ONNX embedding supplier, for the semantic channel of resolution. Optional
 # and heavy (ONNX Runtime): only the `vectors` feature pulls it in.
-ros-madair-embed = { path = "../ros-madair-embed", version = "0.1.0-alpha.34", optional = true, features = ["onnx"] }
+ros-madair-embed = { path = "../ros-madair-embed", version = "=0.1.0-alpha.35", optional = true, features = ["onnx"] }
 
 [features]
 default = []

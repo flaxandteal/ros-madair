@@ -50,7 +50,11 @@ const RESOURCES: usize = 600;
 // `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
 // world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
 // byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "436c7cb762661b4d";
+// Re-taken for the 0.1.0-alpha.35 version bump (was `436c7cb762661b4d`): the manifest's `handlers` also records this
+// workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
+// world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
+// handler versions and the `snapshot_id`).
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "b51910e3b9655897";
 
 const WORDS: &[&str] = &[
     "abhainn",
