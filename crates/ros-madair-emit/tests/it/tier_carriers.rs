@@ -409,7 +409,11 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 // Re-taken for alizarin 2.0.0-alpha.157 (was `fc84d1be8cdf6754`): compared file by file with the head the
 // alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "db3ddeab18d94ee9";
+// Re-taken for alizarin 2.0.0-alpha.158 (was `db3ddeab18d94ee9`): the manifest's `handlers` (the provider version of
+// `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
+// world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
+// byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "6c2e7fcc7cdebba9";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

@@ -1162,7 +1162,11 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 // Re-taken for alizarin 2.0.0-alpha.157 (was `38d0dc572b62ab1c`): compared file by file with the head the
 // alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_UNTIERED_BEFORE: &str = "892c6680d1b48461";
+// Re-taken for alizarin 2.0.0-alpha.158 (was `892c6680d1b48461`): the manifest's `handlers` (the provider version of
+// `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
+// world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
+// byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
+const SNAPSHOT_UNTIERED_BEFORE: &str = "2b3247df1ec89bb6";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

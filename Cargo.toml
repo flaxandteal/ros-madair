@@ -61,10 +61,10 @@ debug = "line-tables-only"
 # version to move alizarin. alizarin-clm-core (handlers) is the same version from crates.io.
 # (No [patch] blocks: one registry source already unifies every alizarin-core in the graph.)
 # EXACT pin: a caret would resolve back to the semver-HIGHER 2.0.0-beta.9, so `=` forces the
-# alpha. alpha.157 is the pinned line (150 was skipped; 153 adds quantize_edtf; 154 answers
+# alpha. alpha.158 is the pinned line (150 was skipped; 153 adds quantize_edtf; 154 answers
 # docs/alizarin-handoff-branch-graft.md and CHANGES every grafted id, see docs/design/branch-graft.md; 155 and 156 answer
-# docs/alizarin-handoff-realign.md and CHANGE every built model's publication id once; 157 adds nothing RM uses). a144's publish
+# docs/alizarin-handoff-realign.md and CHANGE every built model's publication id once; 157 adds nothing RM uses; 158 renames one core function RM does not call and is otherwise a break in the JS, WASM, NAPI and Python bindings). a144's publish
 # failed, fixed in a145/146; a149 was briefly built from a local release/2.0 [patch] while
 # unpublished — now removed. No [patch] block — one registry source unifies every alizarin-core
 # in the graph, and CI / a clean clone builds without the sibling checkout.
-alizarin-core = "=2.0.0-alpha.157"
+alizarin-core = "=2.0.0-alpha.158"

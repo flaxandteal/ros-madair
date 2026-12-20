@@ -101,7 +101,11 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 // Re-taken for alizarin 2.0.0-alpha.157 (was `4d313b67a18608cd`): compared file by file with the head the
 // alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "4aab472d65f26332";
+// Re-taken for alizarin 2.0.0-alpha.158 (was `4aab472d65f26332`): the manifest's `handlers` (the provider version of
+// `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
+// world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
+// byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "a2943d797b6ea462";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -1065,7 +1069,11 @@ fn no_catalogue_no_labels_file() {
 // Re-taken for alizarin 2.0.0-alpha.157 (was `ffd9d3b40a91ce62`): compared file by file with the head the
 // alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "de460fb29bb64a01";
+// Re-taken for alizarin 2.0.0-alpha.158 (was `de460fb29bb64a01`): the manifest's `handlers` (the provider version of
+// `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
+// world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
+// byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "837eae14007e57c3";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {

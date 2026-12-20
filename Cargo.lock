@@ -34,9 +34,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-clm-core"
-version = "2.0.0-alpha.157"
+version = "2.0.0-alpha.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81d87d1f24e638be6acc06d2e9effe06cfb1b2c26a786ba9f81d4491f27bbff0"
+checksum = "9fdd2f15f73aa3e6e37e6217236815dfe3b00a563e4a954e44715187f9f103da"
 dependencies = [
  "alizarin-core",
  "alizarin-extension-api",
@@ -49,9 +49,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-core"
-version = "2.0.0-alpha.157"
+version = "2.0.0-alpha.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adecb43163be6d48198b66ffa1853cf8326c3ee293c5fb8ccc7b90b8934a07ba"
+checksum = "16b54501634c34658a422b25134be031b2b277f90910487386d5c1e019e51578"
 dependencies = [
  "alizarin-extension-api",
  "chrono",
@@ -72,9 +72,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-extension-api"
-version = "2.0.0-alpha.157"
+version = "2.0.0-alpha.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41d71ba26d4103f9d6c274cc908b742e2bae7dc94d65e262794fc93e5842a06d"
+checksum = "9daa0723fa62d7e4409dbb4a93f1d8a0014c85b1b030cf5859c9e9002f8bfad5"
 dependencies = [
  "serde",
  "serde_json",

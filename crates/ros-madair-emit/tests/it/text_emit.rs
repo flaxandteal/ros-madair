@@ -46,7 +46,11 @@ const RESOURCES: usize = 600;
 // Re-taken for alizarin 2.0.0-alpha.157 (was `55b0e4fee89081fa`): compared file by file with the head the
 // alpha.156 build emitted, every data file is byte-identical; only the manifest's `handlers`
 // (the provider version of `alizarin-clm-core`) and the `snapshot_id` made from it differ.
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "0c061afc5e4949c6";
+// Re-taken for alizarin 2.0.0-alpha.158 (was `0c061afc5e4949c6`): the manifest's `handlers` (the provider version of
+// `alizarin-clm-core`) and the `snapshot_id` made from it moved, as at every alizarin bump. Checked on the Cairn
+// world (124 files, with the text index) emitted by the alpha.157 and alpha.158 builds: every file is
+// byte-identical bar `manifest.json`, which differs in those two values only. This fixture was not compared.
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "436c7cb762661b4d";
 
 const WORDS: &[&str] = &[
     "abhainn",
