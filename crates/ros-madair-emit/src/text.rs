@@ -210,7 +210,7 @@ pub(crate) fn append_resource_postings(
     let mut fields: BTreeMap<(String, String), FieldTokens> = BTreeMap::new();
     if cfg.descriptors {
         let d = &r.resourceinstance.descriptors;
-        for (field, text) in [(FIELD_NAME, &d.name), (FIELD_DESCRIPTION, &d.description)] {
+        for (field, text) in [(FIELD_NAME, d.name()), (FIELD_DESCRIPTION, d.description())] {
             if let Some(text) = text {
                 fields
                     .entry((DESCRIPTOR_NODEGROUP.to_string(), field.to_string()))

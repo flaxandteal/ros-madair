@@ -109,7 +109,7 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "c0dc921fdf57686f";
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "851e94a39c349d16";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -1081,7 +1081,7 @@ fn no_catalogue_no_labels_file() {
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "3250964860a9e5a7";
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "266bff206a351ebd";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {

@@ -1745,25 +1745,16 @@ pub(crate) fn links_of(
             if let Some(v) = t.data.get(&field.node_id) {
                 ids_in(v, ids);
             }
-            // The emitter's title cache for this node: one entry, or a list under "_".
-            let Some(entry) = t.data.get("__cache").and_then(|c| c.get(&field.node_id)) else {
-                continue;
-            };
-            let items: Vec<&Value> = match entry.get("_").and_then(Value::as_array) {
-                Some(list) => list.iter().collect(),
-                None => vec![entry],
-            };
-            for e in items {
-                let title = e.get("title").and_then(Value::as_str).or_else(|| {
-                    e.get("descriptors")
-                        .and_then(|d| d.get("name"))
-                        .and_then(Value::as_str)
-                });
-                if let (Some(id), Some(title)) = (e.get("id").and_then(Value::as_str), title) {
-                    if !title.is_empty() {
-                        names.insert(id.to_string(), title.to_string());
-                    }
-                }
+        }
+    }
+    // The emitter's title cache, in either form a head carries it.
+    for t in tiles {
+        let Some(cache) = t.data.get(ros_madair_handlers::linkcut::CACHE_KEY) else {
+            continue;
+        };
+        for e in ros_madair_handlers::linkcut::cache_entries(cache) {
+            if let Some((id, title)) = ros_madair_handlers::linkcut::entry_title(e, None) {
+                names.insert(id.to_string(), title);
             }
         }
     }

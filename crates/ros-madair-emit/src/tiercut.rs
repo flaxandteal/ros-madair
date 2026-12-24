@@ -198,14 +198,16 @@ impl DescriptorCut {
         }
         let d = &mut r.resourceinstance.descriptors;
         if self.name {
-            d.name = None;
+            // Descriptors are per language (alizarin alpha.159): a cut removes
+            // the field in EVERY language, or the other languages would ship.
+            d.languages.values_mut().for_each(|l| l.name = None);
             r.resourceinstance.name = String::new();
         }
         if self.description {
-            d.description = None;
+            d.languages.values_mut().for_each(|l| l.description = None);
         }
         if self.map_popup {
-            d.map_popup = None;
+            d.languages.values_mut().for_each(|l| l.map_popup = None);
         }
         if self.slug {
             d.slug = None;
@@ -501,13 +503,12 @@ impl LinkCut {
         }
         // The cache the input may carry: no entry for a cut target, none under
         // a closed field.
-        if let Some(serde_json::Value::Object(slices)) = r.cache.as_mut() {
-            for slice in slices.values_mut() {
-                linkcut::cut_cache_slice(slice, &is_cut);
-                if let serde_json::Value::Object(nodes) = slice {
-                    nodes.retain(|node_id, _| !model.fields.get(node_id).is_some_and(|f| f.closed));
-                }
-            }
+        // (The cache is a table by target; a tile carries only the entries its
+        // own remaining link values name, so a closed field, whose values are
+        // gone, carries none. A cache by tile and node, from before alizarin
+        // alpha.160, is not read at all.)
+        if let Some(cache) = r.cache.as_mut() {
+            linkcut::cut_cache_slice(cache, &is_cut);
         }
         descriptor_cut_of(kinds).apply(r);
     }

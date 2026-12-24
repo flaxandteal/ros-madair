@@ -494,12 +494,16 @@ fn a_cache_the_input_carries_is_cut_too() {
     write_corpus(&input);
     let path = input.join("resources").join("all").join("all.json");
     let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    doc["business_data"]["resources"][0]["__cache"] = json!({
-        T_MAIN: {N_OWNERS: {"_": [
-            {"id": ORG, "title": "Zqorg", "type": "Org", "graphId": G_ORG},
-            {"id": P1, "title": "Zqperson One", "type": "Person", "graphId": G_PERSON}]}},
-        T_CONTACT_NOTE: {N_CONTACT: {"id": P2, "title": "Zqperson Two", "type": "Person", "graphId": G_PERSON}},
-    });
+    // As alizarin keeps a cache (alpha.160 on): a table of related resources by id.
+    let entry = |id: &str, title: &str, kind: &str, graph: &str| {
+        json!({"datatype": "resource-instance", "id": id, "title": title,
+               "type": kind, "graphId": graph})
+    };
+    doc["business_data"]["resources"][0]["__cache"] = json!({"resources": {
+        ORG: entry(ORG, "Zqorg", "Org", G_ORG),
+        P1: entry(P1, "Zqperson One", "Person", G_PERSON),
+        P2: entry(P2, "Zqperson Two", "Person", G_PERSON),
+    }});
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     std::env::set_var("ROS_MADAIR_EMIT_RENDER_CACHE", "0");
     let full = scratch("cache-full");

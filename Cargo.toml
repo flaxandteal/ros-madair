@@ -67,4 +67,4 @@ debug = "line-tables-only"
 # failed, fixed in a145/146; a149 was briefly built from a local release/2.0 [patch] while
 # unpublished — now removed. No [patch] block — one registry source unifies every alizarin-core
 # in the graph, and CI / a clean clone builds without the sibling checkout.
-alizarin-core = "=2.0.0-alpha.158"
+alizarin-core = "=2.0.0-alpha.161"

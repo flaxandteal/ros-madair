@@ -417,7 +417,7 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "5241914bc8f9c068";
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "920e5fbd53865281";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

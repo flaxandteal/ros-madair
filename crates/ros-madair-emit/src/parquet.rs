@@ -773,47 +773,97 @@ fn push_related(e: &serde_json::Value, acc: &mut Vec<serde_json::Value>) {
     }
 }
 
-/// Project the per-tile hydration cache (`r.cache` = `{tileId: {nodeId:
-/// CacheEntry}}`, where a `CacheEntry` is an untagged single `{id,title,…}` or a
-/// list `{"_":[…]}`) into a COMPACT per-resource render summary
-/// `{nodeId: [{id, title}]}` — the handful of related titles a result card shows
-/// (e.g. the linked site's name → ward). Merged across the resource's tiles so
-/// it is one blob per resource, carried on the entry table / grid edge instead
-/// of buried per-tile. `None` when there is no cache (render cache off, or the
-/// resource has no links). This is the Q1 fix: the render header lives with the
-/// resource, not scattered across its ~10 nodegroup-partition tile rows.
-/// `excluded_tiles` are the ids of this resource's tiles in a nodegroup the tier
-/// excludes: their cache slices are not read, so a title reached only through an
-/// excluded link field is not in the summary.
-fn build_render_summary(
-    cache: Option<&serde_json::Value>,
-    excluded_tiles: &std::collections::HashSet<&str>,
-) -> Option<String> {
-    let serde_json::Value::Object(tiles) = cache? else {
-        return None;
-    };
-    let mut by_node: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
-        std::collections::BTreeMap::new();
-    for (tile_id, slice) in tiles {
-        if excluded_tiles.contains(tile_id.as_str()) {
+/// The related-resource table of a resource's cache (`r.cache`, alizarin's value
+/// cache: `{"resources": {target id: entry}, …}`), if it has one.
+fn related_table(cache: Option<&serde_json::Value>) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    cache?
+        .get(ros_madair_handlers::linkcut::CACHE_RESOURCES)?
+        .as_object()
+        .filter(|t| !t.is_empty())
+}
+
+/// The cache entries one tile's own link values name, by node: for each
+/// `resource-instance` / `resource-instance-list` node of the tile's nodegroup
+/// with a value, the entries of its targets that `table` holds, in the value's
+/// order. Read from the tile as it stands, so a value the tier's link cut
+/// removed (a cut target, a closed field) names nothing here.
+fn tile_related<'a>(
+    tile: &alizarin_core::StaticTile,
+    graph: &StaticGraph,
+    table: &'a serde_json::Map<String, serde_json::Value>,
+) -> std::collections::BTreeMap<String, Vec<&'a serde_json::Value>> {
+    let mut by_node = std::collections::BTreeMap::new();
+    for node in graph.get_nodes_in_nodegroup(&tile.nodegroup_id) {
+        if node.datatype != "resource-instance" && node.datatype != "resource-instance-list" {
             continue;
         }
-        let serde_json::Value::Object(nodes) = slice else {
+        let Some(value) = tile.data.get(&node.nodeid).filter(|v| !v.is_null()) else {
             continue;
         };
-        for (node_id, entry) in nodes {
-            let acc = by_node.entry(node_id.clone()).or_default();
-            match entry {
-                // List cache entry: the related resources live under "_".
-                serde_json::Value::Object(o) if o.get("_").is_some() => {
-                    if let Some(serde_json::Value::Array(list)) = o.get("_") {
-                        for e in list {
-                            push_related(e, acc);
-                        }
-                    }
-                }
-                // Single cache entry: the object itself is the relation.
-                _ => push_related(entry, acc),
+        let entries: Vec<&serde_json::Value> = alizarin_core::value_cache::resource_ids(value)
+            .filter_map(|id| table.get(id))
+            .collect();
+        if !entries.is_empty() {
+            by_node.insert(node.nodeid.clone(), entries);
+        }
+    }
+    by_node
+}
+
+/// One tile's slice of the resource's cache, as it is embedded in the tile's
+/// `data` under `__cache`: `{"resources": {target id: entry}}`, each target of
+/// the tile's link values once. `None` when the tile names no cached target.
+/// Only the related-resource table is carried: concept labels have their own
+/// stores (under the tier's vocabulary cut), and no extension keeps entries
+/// here.
+fn tile_cache_slice(
+    tile: &alizarin_core::StaticTile,
+    graph: &StaticGraph,
+    table: &serde_json::Map<String, serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let mut resources: std::collections::BTreeMap<&str, &serde_json::Value> =
+        std::collections::BTreeMap::new();
+    for entries in tile_related(tile, graph, table).into_values() {
+        for e in entries {
+            if let Some(id) = e.get("id").and_then(|v| v.as_str()) {
+                resources.insert(id, e);
+            }
+        }
+    }
+    (!resources.is_empty())
+        .then(|| serde_json::json!({ ros_madair_handlers::linkcut::CACHE_RESOURCES: resources }))
+}
+
+/// Project the resource's cache into a COMPACT per-resource render summary
+/// `{nodeId: [{id, title}]}` — the handful of related titles a result card shows
+/// (e.g. the linked site's name → ward). Merged across the resource's tiles (in
+/// tile-id order) so it is one blob per resource, carried on the entry table /
+/// grid edge instead of buried per-tile. `None` when there is no cache (render
+/// cache off, or the resource has no links). This is the Q1 fix: the render
+/// header lives with the resource, not scattered across its ~10
+/// nodegroup-partition tile rows.
+/// A tile in a nodegroup the tier excludes is not read, so a title reached only
+/// through an excluded link field is not in the summary.
+fn build_render_summary(
+    r: &StaticResource,
+    graph: &StaticGraph,
+    exclude_nodegroups: &std::collections::HashSet<String>,
+) -> Option<String> {
+    let table = related_table(r.cache.as_ref())?;
+    let mut tiles: Vec<&alizarin_core::StaticTile> = r
+        .tiles
+        .iter()
+        .flatten()
+        .filter(|t| t.tileid.is_some() && !exclude_nodegroups.contains(t.nodegroup_id.as_str()))
+        .collect();
+    tiles.sort_by(|a, b| a.tileid.cmp(&b.tileid));
+    let mut by_node: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+        std::collections::BTreeMap::new();
+    for tile in tiles {
+        for (node_id, entries) in tile_related(tile, graph, table) {
+            let acc = by_node.entry(node_id).or_default();
+            for e in entries {
+                push_related(e, acc);
             }
         }
     }
@@ -904,7 +954,7 @@ fn append_resource_rows(
             exclude_nodegroups,
         )?;
     }
-    let name = r.resourceinstance.descriptors.name.clone();
+    let name = r.resourceinstance.descriptors.name().map(str::to_string);
     let geo_bbox = first_geo_bbox(r, graph, registry, exclude_nodegroups);
     let centroid = geo_bbox.map(|(mnx, mny, mxx, mxy)| ((mnx + mxx) / 2.0, (mny + mxy) / 2.0));
     let key = cluster_key(&cfg.dimensions, centroid, name.as_deref().unwrap_or(""));
@@ -935,20 +985,10 @@ fn append_resource_rows(
     // nonspatial-render-row.md.)
     // The gloss (description) — carried on the entry table alongside the name, so an install-time
     // reader (a dictionary's FTS) can index English/definition without geometry (handoff 1.3).
-    let description = r.resourceinstance.descriptors.description.clone();
+    let description = r.resourceinstance.descriptors.description().map(str::to_string);
     // The tier's field cut applies to these per-resource columns as it does to the
     // per-tile stores below: nothing is read from a tile in an excluded nodegroup.
-    let excluded_tiles: std::collections::HashSet<&str> = if exclude_nodegroups.is_empty() {
-        std::collections::HashSet::new()
-    } else {
-        r.tiles
-            .iter()
-            .flatten()
-            .filter(|t| exclude_nodegroups.contains(t.nodegroup_id.as_str()))
-            .filter_map(|t| t.tileid.as_deref())
-            .collect()
-    };
-    let summary = build_render_summary(r.cache.as_ref(), &excluded_tiles);
+    let summary = build_render_summary(r, graph, exclude_nodegroups);
     let fields = r
         .tiles
         .as_ref()
@@ -1227,16 +1267,16 @@ fn append_resource_rows(
             .map(|(k, v)| ((*k).clone(), (*v).clone()))
             .collect();
         // Render-summary carry (anti-N+1): embed this tile's slice of the resource
-        // `__cache` (populate_caches filled `r.cache = {tileId: {nodeId: CacheEntry}}`
-        // with each linked target's title + descriptors) under a reserved "__cache"
-        // key. Hydrate reads it to resolve related-resource display from the single
-        // `data` fetch instead of loading every linked target; it strips the key back
-        // out before building StaticTiles. BTreeMap keeps the column byte-identical.
-        if let (Some(serde_json::Value::Object(cache)), Some(tid)) =
-            (r.cache.as_ref(), tile.tileid.as_deref())
-        {
-            if let Some(slice) = cache.get(tid) {
-                data_obj.insert("__cache".to_string(), slice.clone());
+        // cache (populate_caches filled `r.cache` with alizarin's value cache; its
+        // `resources` table holds each linked target's title + descriptors) under
+        // the reserved "__cache" key, as `{"resources": {target id: entry}}` for
+        // the targets this tile's own link values name. Hydrate reads it to
+        // resolve related-resource display from the single `data` fetch instead of
+        // loading every linked target; it strips the key back out before building
+        // StaticTiles. BTreeMap keeps the column byte-identical.
+        if let (Some(table), Some(_)) = (related_table(r.cache.as_ref()), tile.tileid.as_deref()) {
+            if let Some(slice) = tile_cache_slice(tile, graph, table) {
+                data_obj.insert(ros_madair_handlers::linkcut::CACHE_KEY.to_string(), slice);
             }
         }
         let data_json = serde_json::to_string(&data_obj)?;

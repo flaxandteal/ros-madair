@@ -410,10 +410,23 @@ fn resource(
                    "data": data})
         })
         .collect();
+    // The slug and the point have no language: they sit beside the language
+    // entries, not inside one (alizarin reads them nowhere else).
+    let name = descriptors["name"].clone();
+    let mut by_language = descriptors;
+    let mut all = serde_json::Map::new();
+    if let Some(entry) = by_language.as_object_mut() {
+        for key in ["slug", "point"] {
+            if let Some(v) = entry.remove(key) {
+                all.insert(key.to_string(), v);
+            }
+        }
+    }
+    all.insert("en".to_string(), by_language);
     json!({
         "resourceinstance": {"resourceinstanceid": id, "graph_id": g,
-            "name": descriptors["name"].clone(), "legacyid": null,
-            "descriptors": {"en": descriptors}},
+            "name": name, "legacyid": null,
+            "descriptors": Value::Object(all)},
         "tiles": tiles,
     })
 }
@@ -1170,7 +1183,7 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_UNTIERED_BEFORE: &str = "95196b92af751871";
+const SNAPSHOT_UNTIERED_BEFORE: &str = "7715f371d227c2f6";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

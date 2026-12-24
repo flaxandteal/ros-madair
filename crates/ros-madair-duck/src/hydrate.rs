@@ -58,7 +58,7 @@ pub fn hydrate_tiles_with_labels(
     // `populate_caches`), so a related resource's title renders WITHOUT a second
     // query to fetch that target — the anti-N+1 the static substrate needs.
     let link_resolver = CacheResolver {
-        titles: collect_cache_titles(&tiles),
+        titles: collect_cache_titles(&tiles, languages),
     };
     let registry = default_registry();
     // `options` carries mode + the language preference chain; `ctx` carries the
@@ -89,7 +89,7 @@ fn build_metadata(
     let descriptors = graph.build_descriptors(tiles);
     StaticResourceMetadata {
         graph_id: graph.graph_id().to_string(),
-        name: descriptors.name.clone().unwrap_or_default(),
+        name: descriptors.name().unwrap_or_default().to_string(),
         descriptors,
         resourceinstanceid: uuid.to_string(),
         publication_id: None,
@@ -138,32 +138,19 @@ impl ResourceDisplayResolver for CacheResolver {
 }
 
 /// Collect `resource_id -> title` from every tile's `__cache` slice (the reserved
-/// key the emitter wrote into `data`). A cache entry is either a single
-/// `RelatedResourceEntry` (`{id, title, descriptors}`) or a list under `"_"`;
-/// title falls back to `descriptors.name` when `title` is absent.
-fn collect_cache_titles(tiles: &[StaticTile]) -> HashMap<String, String> {
+/// key the emitter wrote into `data`), in either form a head carries it
+/// (`ros_madair_handlers::linkcut::cache_entries`); a title falls back to the
+/// entry's descriptor name, in the first of `languages`.
+fn collect_cache_titles(tiles: &[StaticTile], languages: &[&str]) -> HashMap<String, String> {
+    use ros_madair_handlers::linkcut::{cache_entries, entry_title, CACHE_KEY};
     let mut out = HashMap::new();
     for t in tiles {
-        let Some(serde_json::Value::Object(cache)) = t.data.get("__cache") else {
+        let Some(cache) = t.data.get(CACHE_KEY) else {
             continue;
         };
-        for entry in cache.values() {
-            let items: Vec<&serde_json::Value> = match entry.get("_").and_then(|v| v.as_array()) {
-                Some(list) => list.iter().collect(),
-                None => vec![entry],
-            };
-            for e in items {
-                let Some(id) = e.get("id").and_then(|v| v.as_str()) else {
-                    continue;
-                };
-                let title = e.get("title").and_then(|v| v.as_str()).or_else(|| {
-                    e.get("descriptors")
-                        .and_then(|d| d.get("name"))
-                        .and_then(|v| v.as_str())
-                });
-                if let Some(title) = title {
-                    out.insert(id.to_string(), title.to_string());
-                }
+        for e in cache_entries(cache) {
+            if let Some((id, title)) = entry_title(e, languages.first().copied()) {
+                out.insert(id.to_string(), title);
             }
         }
     }
