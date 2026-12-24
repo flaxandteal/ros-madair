@@ -239,6 +239,126 @@ fn node<'a>(graph: &'a Value, alias: &str) -> &'a Value {
 }
 
 // ---------------------------------------------------------------------------
+// 0. A term field: its terms are those of a collection the head has.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_term_field_takes_its_terms_from_a_collection_the_head_has() {
+    let (mut s, mem, graphs, ont) = server("term", "wren");
+    let haunt = json!({"into": "NPC", "at": "npc", "name": "Haunt", "class": "E55 Type", "property": "P2",
+        "type": "term", "collection": "place kinds", "because": "the kind of place he keeps to"});
+    let done = write(&mut s, "extend", haunt.clone());
+    eprintln!("EXTEND|{done}");
+    let x = &done["extended"];
+    assert_eq!(
+        (x["field"].as_str(), x["type"].as_str(), x["holds"].as_str()),
+        (Some("haunt"), Some("term"), Some("one per record"))
+    );
+    // The collection was found by its label, whatever its case, and is said by id and label.
+    assert_eq!(
+        (
+            x["collection"]["id"].as_str(),
+            x["collection"]["label"].as_str()
+        ),
+        (Some(C_KINDS), Some("Place Kinds"))
+    );
+
+    // The journal keeps the collection; the node's config names it.
+    let lines = journal(&mem);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        (
+            lines[0]["datatype"].as_str(),
+            lines[0]["collection"].as_str()
+        ),
+        (Some("concept"), Some(C_KINDS))
+    );
+    let graph = npc_graph(&s);
+    let made = node(&graph, "haunt").clone();
+    assert_eq!(
+        (
+            made["datatype"].as_str(),
+            made["config"]["rdmCollection"].as_str()
+        ),
+        (Some("concept"), Some(C_KINDS))
+    );
+
+    // `browse` lists it as a term field; a term of the collection is written and read.
+    let browse = ok(&s, "browse", json!({"model": "npc"}));
+    let field = browse["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "haunt")
+        .expect("browse lists it")
+        .clone();
+    eprintln!("BROWSE|{field}");
+    let told = write(
+        &mut s,
+        "remember",
+        json!({"facts": [{"about": npc(1), "set": {"haunt": "Ford"}}]}),
+    );
+    eprintln!("REMEMBER|{told}");
+    let got = ok(&s, "get", json!({"id": npc(1)}));
+    eprintln!("GET|{got}");
+    assert!(got["record"]["haunt"].to_string().contains("Ford"), "{got}");
+
+    // A term of another collection is not one of this field's.
+    let e = call_mut(
+        &mut s,
+        "remember",
+        json!({"facts": [{"about": npc(2), "set": {"haunt": "Ally"}}]}),
+    )
+    .unwrap_err();
+    eprintln!("OUTSIDE|{e}");
+    assert!(
+        e.contains("is not a term of the vocabulary of 'haunt'"),
+        "{e}"
+    );
+
+    // The same field again is refused; `terms` is a list of them.
+    let e = refused(&mut s, &mem, haunt);
+    assert!(e.contains("already has a node 'haunt'"), "{e}");
+    let done = write(
+        &mut s,
+        "extend",
+        json!({"into": "NPC", "at": "npc", "name": "Old haunts", "class": "E55", "property": "P2", "type": "terms", "collection": C_KINDS}),
+    );
+    assert_eq!(done["extended"]["type"], "terms");
+    write(
+        &mut s,
+        "remember",
+        json!({"facts": [{"about": npc(1), "set": {"old_haunts": ["Ford", "Tower"]}}]}),
+    );
+
+    // Replayed from the journal: the same node, the same collection, the same value.
+    drop(s);
+    let s = open(&Setup {
+        layers: vec![head().0.clone()],
+        graphs: vec![graphs],
+        ontology: Some(&ont),
+        library: None,
+        memory: Some(&mem),
+    })
+    .expect("reopen");
+    let graph = npc_graph(&s);
+    assert_eq!(node(&graph, "haunt"), &made);
+    let got = ok(&s, "get", json!({"id": npc(1)}));
+    eprintln!("GET AGAIN|{got}");
+    assert!(got["record"]["haunt"].to_string().contains("Ford"), "{got}");
+    let both = got["record"]["old_haunts"].to_string();
+    assert!(both.contains("Ford") && both.contains("Tower"), "{got}");
+    // And the term filter reads it like any term field.
+    let found = ok(
+        &s,
+        "query",
+        json!({"model": "npc", "where": {"concept": {"path": "haunt", "op": "is", "value": {"guess": "Ford"}}}}),
+    );
+    eprintln!("QUERY|{found}");
+    assert_eq!(found["count"], 1, "{found}");
+}
+
+// ---------------------------------------------------------------------------
 // 1. A nickname: added, written, read, replayed with the same ids.
 // ---------------------------------------------------------------------------
 
@@ -824,10 +944,30 @@ fn where_a_field_goes_and_what_is_refused() {
         &mem,
         json!({"into": "npc", "name": "N", "class": "E41", "property": "P1", "type": "term"}),
     );
+    // A term field names the collection its terms come from: one the head has.
     assert!(
-        e.contains("\"type\": \"term\" is not offered")
-            && e.contains("vocabulary (a collection)")
-            && e.contains("Types: text, number, date, bool, link (with \"to\"), group"),
+        e.contains("a term field needs \"collection\"")
+            && e.contains("`extend` makes no vocabulary and adds no term to one")
+            && e.contains("Place Kinds (6 terms)"),
+        "{e}"
+    );
+    let e = refused(
+        &mut s,
+        &mem,
+        json!({"into": "npc", "at": "npc", "name": "N", "class": "E55", "property": "P2", "type": "term", "collection": "Moods"}),
+    );
+    assert!(
+        e.contains("\"collection\": no collection 'Moods'. Collections: ")
+            && e.contains("Place Kinds (6 terms)"),
+        "{e}"
+    );
+    let e = refused(
+        &mut s,
+        &mem,
+        json!({"into": "npc", "name": "N", "class": "E41", "property": "P1", "type": "text", "collection": "Place Kinds"}),
+    );
+    assert!(
+        e.contains("\"collection\" names the vocabulary of a term field, and \"type\" is 'text'"),
         "{e}"
     );
     let e = refused(

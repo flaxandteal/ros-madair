@@ -66,10 +66,16 @@ lists them and asks for the full IRI (`is identified by` names both `P1` and `P8
 The journal and the answer carry the full IRIs.
 
 Types and the alizarin datatype each becomes: `text` `string`, `number` `number`, `date` `edtf`,
-`bool` `boolean`, `link` `resource-instance`, `group` `semantic`. These are all datatypes
-`remember` writes (`memory::unwritable`). `term` is not offered: a concept field takes its terms
-from a collection, and `extend` neither makes nor attaches one; the refusal says so and points at
-a branch or at `text` **[run]**. Geometry, `reference` and the list datatypes are not offered.
+`bool` `boolean`, `link` `resource-instance`, `term` `concept`, `terms` `concept-list`, `group`
+`semantic`. These are all datatypes `remember` writes (`memory::unwritable`).
+
+A `term` or `terms` field takes its terms from a collection the head ALREADY has, named with
+`"collection"` (its label, in any case, or its id). The node's config is `{"rdmCollection": id}`
+and the journal line keeps the id (`Extend::collection`), so a replay makes the same node. A
+missing or unknown collection is refused with the head's collections and their sizes; so is a
+head that does not say which terms are in which collection, and `"collection"` beside any other
+type **[run]**. `extend` makes no collection and adds no term to one: a field on a new
+vocabulary, and a new term, are not built. Geometry and `reference` are not offered.
 
 The answer (`"extended"`, or `"would_extend"` on a dry run) says the model, the parent (`at`,
 `at_class`), the property, the new field's alias, label, class and type, `holds` (one or several,
@@ -252,8 +258,11 @@ record counts.
 
 - **The schema carrier.** As for grafts: a reader of the emitted layer that was handed the base's
   graphs does not know the added field. `--cut-memory-to` copies carry no journal.
-- **`term` fields**, geometry, `reference`, and list datatypes (`many` is always the field
-  group's cardinality, never a list datatype).
+- **A new vocabulary, and a new term.** A term field uses a collection the head has; a memory
+  layer carries no vocabulary of its own. Also not said: `overview`'s drift does not report a
+  collection that has since gone from the base.
+- **Geometry and `reference`** fields. `terms` is the one list datatype; for every other type
+  `many` is the field group's cardinality.
 - **Undo, rename, change.** An extension cannot be removed or altered; the tool says so.
 - **Coherence of class and type.** A `link`'s class is not checked against the classes of the
   models in `to`; a `text` field may have a non-literal class (`E41 Appellation`, as Arches models

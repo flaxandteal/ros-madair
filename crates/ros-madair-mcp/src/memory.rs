@@ -419,7 +419,7 @@ pub struct Extend {
     /// The ontology property from the parent node, in full.
     pub property: String,
     /// The alizarin datatype (`string`, `number`, `edtf`, `boolean`,
-    /// `resource-instance`, `semantic`).
+    /// `resource-instance`, `concept`, `concept-list`, `semantic`).
     pub datatype: String,
     /// Whether a record (or an entry of the parent group) holds several.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -427,6 +427,11 @@ pub struct Extend {
     /// A link field: the graph ids of the models it may point at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<String>,
+    /// A term field (`concept`, `concept-list`): the id of the collection of
+    /// the head its terms are taken from (the node's `rdmCollection`).
+    /// Absent in older journals and on every other type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
     /// The ids alizarin gave: the node, and the field group it is in.
     pub node_id: String,
     pub nodegroup_id: String,

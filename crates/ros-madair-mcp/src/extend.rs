@@ -95,9 +95,13 @@ pub struct ExtendRequest {
     pub class: String,
     /// The ontology property from the parent to the new node (likewise).
     pub property: String,
-    /// `text`, `number`, `date`, `bool`, `link` or `group`.
+    /// `text`, `number`, `date`, `bool`, `link`, `term`, `terms` or `group`.
     #[serde(rename = "type")]
     pub kind: String,
+    /// `term` / `terms`: the vocabulary (collection) of the head its terms
+    /// are taken from, by label or id.
+    #[serde(default)]
+    pub collection: Option<String>,
     /// `link`: the model, or the models, it points at.
     #[serde(default)]
     pub to: Option<Value>,
@@ -111,7 +115,8 @@ pub struct ExtendRequest {
 }
 
 /// The types `extend` offers, as a refusal lists them.
-pub const TYPES: &str = "text, number, date, bool, link (with \"to\"), group";
+pub const TYPES: &str =
+    "text, number, date, bool, link (with \"to\"), term or terms (with \"collection\"), group";
 
 /// The alizarin datatype of a `"type"`; the refusal for one not offered.
 fn datatype_of(kind: &str) -> Result<&'static str, String> {
@@ -124,13 +129,16 @@ fn datatype_of(kind: &str) -> Result<&'static str, String> {
         "bool" | "boolean" => "boolean",
         "link" => "resource-instance",
         "group" => "semantic",
-        "term" | "terms" | "concept" | "concept-list" => {
+        // One term of a vocabulary the head has, or several (one value that
+        // is a list). The vocabulary is named with "collection"; `extend`
+        // makes none and adds no term to one.
+        "term" | "concept" => "concept",
+        "terms" | "concept-list" => "concept-list",
+        other => {
             return Err(format!(
-                "\"type\": \"{}\" is not offered: a term field takes its terms from a vocabulary (a collection), and `extend` neither makes one nor attaches one. Use a published branch that has the term field (`graft`), or \"type\": \"text\". Types: {TYPES}",
-                kind.trim()
+                "\"type\": '{other}' is not a type `extend` adds. Types: {TYPES}"
             ))
         }
-        other => return Err(format!("\"type\": '{other}' is not a type `extend` adds. Types: {TYPES}")),
     })
 }
 
@@ -318,6 +326,20 @@ pub struct Definition {
     pub datatype: String,
     pub many: bool,
     pub to: Vec<String>,
+    /// A term field: the id of the collection its terms are taken from.
+    pub collection: Option<String>,
+}
+
+/// The collection a term node's config names (`rdmCollection`).
+fn collection_of(node: &StaticNode) -> Option<&str> {
+    node.config
+        .get("rdmCollection")
+        .and_then(Value::as_str)
+        .filter(|c| !c.is_empty())
+}
+
+fn is_term(datatype: &str) -> bool {
+    matches!(datatype, "concept" | "concept-list")
 }
 
 impl Definition {
@@ -331,6 +353,7 @@ impl Definition {
             datatype: x.datatype.clone(),
             many: x.many,
             to: x.to.clone(),
+            collection: x.collection.clone(),
         }
     }
 }
@@ -399,6 +422,7 @@ pub fn plan(
         let same = have.nodeid == node_id
             && have.datatype == def.datatype
             && classes_of(have) == [def.class.clone()]
+            && (!is_term(&def.datatype) || collection_of(have) == def.collection.as_deref())
             && have.nodegroup_id == group_id
             && into == [(parent.nodeid.as_str(), Some(def.property.as_str()))]
             && (!own_group
@@ -458,6 +482,14 @@ pub fn plan(
         "resource-instance" | "resource-instance-list" => Some(
             json!({"graphs": def.to.iter().map(|g| json!({"graphid": g})).collect::<Vec<_>>()}),
         ),
+        "concept" | "concept-list" => {
+            let Some(collection) = def.collection.as_deref() else {
+                return Err(format!(
+                    "the term field '{alias}' of model {model} names no collection to take its terms from"
+                ));
+            };
+            Some(json!({"rdmCollection": collection}))
+        }
         _ => None,
     };
     let before = host.nodes_slice().len();
@@ -564,6 +596,13 @@ fn differences(graph: &StaticGraph, mine: &Definition, theirs: &Extend) -> Vec<S
             "holding {} (here: {})",
             if theirs.many { "several" } else { "one" },
             if mine.many { "several" } else { "one" }
+        ));
+    }
+    if mine.collection != theirs.collection {
+        out.push(format!(
+            "with terms from collection {} (here: {})",
+            theirs.collection.as_deref().unwrap_or("none"),
+            mine.collection.as_deref().unwrap_or("none")
         ));
     }
     out
@@ -747,6 +786,74 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             )));
         }
 
+        // A term field: the collection of the head its terms are taken from.
+        let mut collection: Option<(String, String)> = None;
+        let named = req
+            .collection
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty());
+        if is_term(datatype) {
+            let vocab = s.vocab().map_err(|e| {
+                refuse(format!(
+                    "the vocabulary could not be read, so the collections a term field may use are not known: {e}"
+                ))
+            })?;
+            if !vocab.has_collections {
+                return Err(refuse(
+                    "this head does not say which terms are in which collection, so a term field's terms could not be checked: no term field is added"
+                        .into(),
+                ));
+            }
+            let listed = || {
+                vocab
+                    .collections
+                    .values()
+                    .map(|(label, n)| format!("{label} ({n} terms)"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let Some(named) = named else {
+                return Err(refuse(format!(
+                    "a term field needs \"collection\": the vocabulary its terms are taken from, by label or id. `extend` makes no vocabulary and adds no term to one. Collections: {}",
+                    listed()
+                )));
+            };
+            let found: Vec<(&String, &String)> = vocab
+                .collections
+                .iter()
+                .filter(|(id, (label, _))| {
+                    id.as_str() == named || label.eq_ignore_ascii_case(named)
+                })
+                .map(|(id, (label, _))| (id, label))
+                .collect();
+            match found[..] {
+                [(id, label)] => collection = Some((id.clone(), label.clone())),
+                [] => {
+                    return Err(refuse(format!(
+                        "\"collection\": no collection '{named}'. Collections: {}",
+                        listed()
+                    )))
+                }
+                _ => {
+                    return Err(refuse(format!(
+                        "\"collection\": '{named}' names {} collections ({}): give the id",
+                        found.len(),
+                        found
+                            .iter()
+                            .map(|(id, label)| format!("{label} = {id}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )))
+                }
+            }
+        } else if named.is_some() {
+            return Err(refuse(format!(
+                "\"collection\" names the vocabulary of a term field, and \"type\" is '{}'",
+                req.kind.trim()
+            )));
+        }
+
         // Class and property, in full.
         let class =
             settle(&req.class, ontology.class_names(), "class", "classes").map_err(&refuse)?;
@@ -843,10 +950,11 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             datatype: datatype.to_string(),
             many: req.many,
             to: to.clone(),
+            collection: collection.as_ref().map(|(id, _)| id.clone()),
         };
         let planned = plan(
             Some(ontology),
-            &Targets::for_models(s, &to),
+            &Targets::for_models(s, &to).with_collection(def.collection.as_deref()),
             &model.graph,
             &model.name,
             &def,
@@ -937,6 +1045,10 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
                 .map(|i| s.models[i].name.clone())
                 .collect::<Vec<_>>());
         }
+        if let Some((id, label)) = &collection {
+            said["collection"] = json!({"id": id, "label": label});
+            said["terms"] = json!("its terms are the collection's, as `browse` lists them for this field; `extend` adds no term");
+        }
         if let Some(c) = chosen {
             said["chosen"] = json!(c);
         }
@@ -969,6 +1081,7 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
                 std::iter::once(model.graph_id.as_str()).chain(to.iter().map(String::as_str)),
             ),
             to,
+            collection: collection.map(|(id, _)| id),
             node_id,
             nodegroup_id,
             at: crate::memory::now(),

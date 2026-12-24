@@ -261,6 +261,18 @@ impl Targets {
         }
     }
 
+    /// And the one collection a term field takes its terms from (its id), so
+    /// that alizarin finds the list the field's config names.
+    pub fn with_collection(mut self, collection: Option<&str>) -> Self {
+        use alizarin_core::rdm_cache::{RdmCache, RdmCollection};
+        if let Some(id) = collection {
+            let mut cache = RdmCache::new();
+            cache.add_collection(RdmCollection::new(id.to_string()));
+            self.concepts = Some(Arc::new(cache));
+        }
+        self
+    }
+
     /// For replaying a journal line: nothing is checked against the ontology (see the type).
     pub fn as_made() -> Self {
         Targets {
