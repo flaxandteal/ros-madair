@@ -1184,7 +1184,14 @@ fn append_resource_rows(
                                 .and_then(|v| ros_madair_handlers::quantize_number(v, decimals))
                                 .map(|q| (Some(q), Some(q), false, false))
                         }
-                        _ => None,
+                        // An extension's ordered datatype (`duration`,
+                        // `relative-time`): its one key IS the sortable integer
+                        // (`quantize::ordered_key`), which the query side reads
+                        // a bound to with `quantize::ordered_bounds`. A value
+                        // with no key (a relative-time on another epoch than
+                        // its node's) has no row.
+                        _ => alizarin_core::quantize::ordered_key(&spec)
+                            .map(|k| (Some(k), Some(k), false, false)),
                     };
                     if let Some((lo, hi, approximate, uncertain)) = q {
                         ordered_rows.push((
@@ -2922,7 +2929,22 @@ fn emit_parquet_staged(
         // Covered by the signed snapshot_id, so a closed layer can't lie about its
         // existence level or grants.
         layer: layer.cloned(),
-        handlers: ros_madair_handlers::describe_registry(registry),
+        // The handlers the head was emitted with; the datetime ones only where a
+        // node the head carries is of their datatype (so no other head's manifest
+        // changes, and a tier names no handler for a field or model it excludes).
+        handlers: ros_madair_handlers::describe_registry_in_use(registry, &|datatype| {
+            models.iter().any(|m| {
+                !tier.is_some_and(|t| t.exclude_models.contains(&m.graph.graphid))
+                    && m.graph.nodes_slice().iter().any(|n| {
+                        n.datatype == datatype
+                            && !tier.is_some_and(|t| {
+                                n.nodegroup_id
+                                    .as_deref()
+                                    .is_some_and(|ng| t.exclude_nodegroups.contains(ng))
+                            })
+                    })
+            })
+        }),
         models: manifest_models,
         artifacts,
         budgets: ros_madair_format::Budgets {

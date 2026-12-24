@@ -57,7 +57,6 @@
 
 use std::collections::HashSet;
 
-use alizarin_core::datatype_index::datatype_index_spec;
 use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
 use ros_madair_handlers::ontology::link_properties;
@@ -645,7 +644,14 @@ pub fn quantize_ordered_bounds(
             .ok()
             .and_then(|v| ros_madair_handlers::quantize_number(v, scale))
             .map(|q| (q, q)),
-        KeySpace::Other(_) => None,
+        // An extension's ordered datatype: the bound is read as the emitter
+        // read the field's values, through the handler (`ordered_bounds`).
+        KeySpace::Other(_) => alizarin_core::quantize::ordered_bounds(
+            registry,
+            &node.datatype,
+            raw.trim(),
+            node_config_value(node).as_ref(),
+        ),
     };
     key.ok_or_else(|| {
         CompileError(format!(
@@ -661,6 +667,8 @@ pub fn quantize_ordered_bounds(
 enum KeySpace {
     Date,
     Number(u32),
+    /// An extension's ordered datatype, with the node config its keys depend
+    /// on (a `duration`'s scale): the datatype, then that config as JSON.
     Other(String),
 }
 
@@ -670,18 +678,25 @@ fn key_space(node: &StaticNode) -> KeySpace {
         "number" => KeySpace::Number(ros_madair_handlers::number_scale(
             node_config_value(node).as_ref(),
         )),
-        other => KeySpace::Other(other.to_string()),
+        // The keys of two such fields compare only on one scale. Which config
+        // keys set it is the handler's business, so the whole config is the
+        // key space, less what plainly is not part of it.
+        other => {
+            let mut config = node_config_value(node).unwrap_or(serde_json::Value::Null);
+            if let Some(o) = config.as_object_mut() {
+                o.retain(|k, v| !v.is_null() && k != "label" && k != "i18n_properties");
+            }
+            KeySpace::Other(format!("{other} {config}"))
+        }
     }
 }
 
 fn index_class(node: &StaticNode, registry: &ExtensionTypeRegistry) -> IndexClass {
-    datatype_index_spec(
+    ros_madair_handlers::node_index_class(
         &node.datatype,
-        &serde_json::Value::Null,
         node_config_value(node).as_ref(),
         Some(registry),
     )
-    .class
 }
 
 /// One facet's contribution to the statement.

@@ -2230,13 +2230,11 @@ fn node_config_value(node: &StaticNode) -> Option<serde_json::Value> {
 
 /// The node's index class, as the emitter classified it.
 fn index_class(node: &StaticNode, registry: &ExtensionTypeRegistry) -> IndexClass {
-    datatype_index_spec(
+    ros_madair_handlers::node_index_class(
         &node.datatype,
-        &serde_json::Value::Null,
         node_config_value(node).as_ref(),
         Some(registry),
     )
-    .class
 }
 
 /// SQL boolean: the tile row (columns prefixed `p`: `""` for a bare `FROM tiles`,
@@ -2256,13 +2254,7 @@ fn expect_class(
     path: &str,
     predicate: &str,
 ) -> Result<(), CompileError> {
-    let class = datatype_index_spec(
-        &node.datatype,
-        &serde_json::Value::Null,
-        node_config_value(node).as_ref(),
-        Some(registry),
-    )
-    .class;
+    let class = index_class(node, registry);
     if ok(&class) {
         Ok(())
     } else {

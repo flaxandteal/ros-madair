@@ -59,6 +59,69 @@ pub const CLM_CORE_VERSION: &str = env!("CLM_CORE_VERSION");
 /// The provider crate of the `reference` handler.
 pub const CLM_CORE_PROVIDER: &str = "alizarin-clm-core";
 
+/// The version of the `alizarin-datetime-core` linked into this build (from
+/// `build.rs`, as [`CLM_CORE_VERSION`]).
+pub const DATETIME_CORE_VERSION: &str = env!("DATETIME_CORE_VERSION");
+
+/// The provider crate of the `duration` and `relative-time` handlers.
+pub const DATETIME_CORE_PROVIDER: &str = "alizarin-datetime-core";
+
+/// The datatypes `alizarin-datetime-core` provides: a length of time, and a
+/// position counted from a named epoch, both whole ticks on the node's scale
+/// and [`IndexClass::Ordered`] by them.
+pub const DATETIME_DATATYPES: [&str; 2] = [
+    alizarin_datetime_core::DURATION,
+    alizarin_datetime_core::RELATIVE_TIME,
+];
+
+/// The handler of one of [`DATETIME_DATATYPES`]: alizarin-datetime-core's own,
+/// registered with alizarin-core over the extension C ABI (once per process),
+/// so its coercion, display, index spec and node-config check are the ones
+/// every other host gets. Nothing of the datatype is re-implemented here.
+///
+/// Panics if alizarin-core refuses the registration: that is an ABI mismatch,
+/// i.e. this build links the two crates at different releases (see the pins in
+/// `Cargo.toml`), and no value of these datatypes could be read correctly.
+fn datetime_handler(datatype: &str) -> Arc<dyn ExtensionTypeHandler> {
+    static REGISTERED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        for info in [
+            alizarin_datetime_core::c_abi::duration_handler_type_info(),
+            alizarin_datetime_core::c_abi::relative_time_handler_type_info(),
+        ] {
+            // SAFETY: `info` is a `TypeHandlerInfo` the linked crate built, with
+            // 'static name and fn-pointers; core checks its ABI fingerprint
+            // before reading any of them.
+            if let Err(e) = unsafe { alizarin_core::extension_abi::register_handler_from_ptr(info) }
+            {
+                panic!("alizarin-datetime-core does not register with this alizarin-core: {e}");
+            }
+        }
+    });
+    Arc::new(alizarin_core::extension_abi::AbiExtensionTypeHandler::new(datatype.to_string()))
+}
+
+/// A node's index class, as the emitter classifies its values.
+///
+/// The class is asked of a datatype with no value in hand (JSON `null`). The
+/// datetime handlers give no spec for `null`, so their class is asked with a
+/// zero value instead; a node whose config they refuse stays `DetailOnly`.
+pub fn node_index_class(
+    datatype: &str,
+    config: Option<&Value>,
+    registry: Option<&ExtensionTypeRegistry>,
+) -> IndexClass {
+    let probe = |value: &Value| {
+        alizarin_core::datatype_index::datatype_index_spec(datatype, value, config, registry).class
+    };
+    match probe(&Value::Null) {
+        IndexClass::DetailOnly if DATETIME_DATATYPES.contains(&datatype) => {
+            probe(&serde_json::json!({"ticks": 0}))
+        }
+        class => class,
+    }
+}
+
 /// The datatype the built-in `number` handler is registered under.
 pub const NUMBER_DATATYPE: &str = "number";
 
@@ -336,6 +399,9 @@ pub fn default_registry() -> ExtensionTypeRegistry {
         alizarin_clm_core::create_reference_handler(),
     );
     registry.register(NUMBER_DATATYPE, create_number_handler());
+    for datatype in DATETIME_DATATYPES {
+        registry.register(datatype, datetime_handler(datatype));
+    }
     registry
 }
 
@@ -355,6 +421,11 @@ pub fn declared_handlers() -> Vec<HandlerDecl> {
             version: RM_HANDLERS_VERSION.to_string(),
         },
     ];
+    decls.extend(DATETIME_DATATYPES.iter().map(|datatype| HandlerDecl {
+        datatype: datatype.to_string(),
+        provider: DATETIME_CORE_PROVIDER.to_string(),
+        version: DATETIME_CORE_VERSION.to_string(),
+    }));
     // Deterministic, and matches `describe_registry`'s sort so the two round-trip.
     decls.sort_by(|a, b| a.datatype.cmp(&b.datatype));
     decls
@@ -390,6 +461,22 @@ pub fn describe_registry(registry: &ExtensionTypeRegistry) -> Vec<HandlerDecl> {
     decls
 }
 
+/// [`describe_registry`], for a head: without the handlers of
+/// [`DATETIME_DATATYPES`] that no node of the head's models uses (`in_use`).
+///
+/// A reader refuses a head that declares a handler it cannot provide
+/// ([`registry_from_declarations`]). Declaring these only where a model has
+/// such a node keeps every other head readable by a build from before them,
+/// and its manifest unchanged.
+pub fn describe_registry_in_use(
+    registry: &ExtensionTypeRegistry,
+    in_use: &dyn Fn(&str) -> bool,
+) -> Vec<HandlerDecl> {
+    let mut decls = describe_registry(registry);
+    decls.retain(|d| !DATETIME_DATATYPES.contains(&d.datatype.as_str()) || in_use(&d.datatype));
+    decls
+}
+
 /// Build a registry covering EXACTLY the declared handlers — the query-side
 /// counterpart of [`declared_handlers`].
 ///
@@ -409,6 +496,9 @@ pub fn registry_from_declarations(decls: &[HandlerDecl]) -> Result<ExtensionType
             d if d == NUMBER_DATATYPE => {
                 registry.register(NUMBER_DATATYPE, create_number_handler());
             }
+            d if DATETIME_DATATYPES.contains(&d) => {
+                registry.register(d, datetime_handler(d));
+            }
             other => {
                 return Err(format!(
                     "snapshot was emitted with handler '{other}' (provider '{}', version '{}') \
@@ -426,7 +516,9 @@ pub fn registry_from_declarations(decls: &[HandlerDecl]) -> Result<ExtensionType
 
 /// The datatypes this build can provide handlers for.
 pub fn known_datatypes() -> Vec<&'static str> {
-    vec![alizarin_clm_core::DATATYPE_NAME, NUMBER_DATATYPE]
+    let mut known = vec![alizarin_clm_core::DATATYPE_NAME, NUMBER_DATATYPE];
+    known.extend(DATETIME_DATATYPES);
+    known
 }
 
 #[cfg(test)]
@@ -436,10 +528,9 @@ mod tests {
     #[test]
     fn declared_handlers_match_the_default_registry() {
         let decls = declared_handlers();
-        assert_eq!(decls.len(), 2);
-        // Sorted: "number" precedes "reference".
-        assert_eq!(decls[0].datatype, "number");
-        assert_eq!(decls[1].datatype, "reference");
+        let names: Vec<&str> = decls.iter().map(|d| d.datatype.as_str()).collect();
+        // Sorted by datatype.
+        assert_eq!(names, ["duration", "number", "reference", "relative-time"]);
         // Every declaration must be reproducible by this build.
         let registry = match registry_from_declarations(&decls) {
             Ok(r) => r,
@@ -450,6 +541,77 @@ mod tests {
         let def = default_registry();
         assert!(def.get("reference").is_some());
         assert!(def.get("number").is_some());
+    }
+
+    #[test]
+    fn a_head_declares_the_datetime_handlers_only_where_a_node_uses_them() {
+        let registry = default_registry();
+        let names = |in_use: &dyn Fn(&str) -> bool| -> Vec<String> {
+            describe_registry_in_use(&registry, in_use)
+                .into_iter()
+                .map(|d| d.datatype)
+                .collect()
+        };
+        assert_eq!(names(&|_| false), ["number", "reference"]);
+        assert_eq!(names(&|d| d == "duration"), ["duration", "number", "reference"]);
+        let decls = describe_registry_in_use(&registry, &|_| true);
+        let duration = decls.iter().find(|d| d.datatype == "duration").unwrap();
+        assert_eq!(duration.provider, DATETIME_CORE_PROVIDER);
+        assert_eq!(duration.version, DATETIME_CORE_VERSION);
+        assert_eq!(
+            DATETIME_CORE_VERSION, CLM_CORE_VERSION,
+            "the extension crates are one alizarin release"
+        );
+    }
+
+    #[test]
+    fn the_datetime_handlers_are_alizarins_own_and_ordered_by_ticks() {
+        use alizarin_core::datatype_index::datatype_index_spec;
+        let registry = default_registry();
+        let days = serde_json::json!({"unit": "day"});
+        // Coercion is the extension's: an ISO 8601 duration to whole ticks.
+        let week = registry
+            .coerce("duration", &serde_json::json!("P7D"), Some(&days))
+            .expect("a handler")
+            .expect("coerces");
+        assert!(week.error.is_none(), "{:?}", week.error);
+        assert_eq!(week.tile_data, serde_json::json!({"ticks": 7}));
+        let spec = datatype_index_spec("duration", &week.tile_data, Some(&days), Some(&registry));
+        assert_eq!(spec.class, IndexClass::Ordered);
+        assert_eq!(alizarin_core::quantize::ordered_key(&spec), Some(7));
+        // A bound is read as the values were.
+        assert_eq!(
+            alizarin_core::quantize::ordered_bounds(&registry, "duration", "P2D", Some(&days)),
+            Some((2, 2))
+        );
+        assert_eq!(
+            alizarin_core::quantize::ordered_bounds(&registry, "duration", "two days", Some(&days)),
+            None
+        );
+        // The class with no value in hand.
+        for datatype in DATETIME_DATATYPES {
+            assert_eq!(
+                node_index_class(datatype, Some(&days), Some(&registry)),
+                IndexClass::Ordered,
+                "{datatype}"
+            );
+        }
+        assert_eq!(
+            node_index_class("duration", Some(&serde_json::json!({"unit": "week"})), Some(&registry)),
+            IndexClass::DetailOnly,
+            "a config the handler refuses"
+        );
+        assert_eq!(node_index_class("number", None, Some(&registry)), IndexClass::Ordered);
+        assert_eq!(node_index_class("string", None, Some(&registry)), IndexClass::DetailOnly);
+        // The config check is the extension's too.
+        assert!(registry
+            .check_node_config("duration", None, &serde_json::json!({"unit": "week"}))
+            .is_err());
+        // A relative-time on another epoch than the node's has no key.
+        let landfall = serde_json::json!({"unit": "day", "epochDefault": "departure"});
+        let elsewhere = serde_json::json!({"ticks": 3, "epoch": "arrival"});
+        let spec = datatype_index_spec("relative-time", &elsewhere, Some(&landfall), Some(&registry));
+        assert_eq!(alizarin_core::quantize::ordered_key(&spec), None);
     }
 
     #[test]

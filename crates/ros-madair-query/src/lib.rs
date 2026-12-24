@@ -26,7 +26,6 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use alizarin_core::datatype_index::datatype_index_spec;
 use alizarin_core::extension_type_registry::{ExtensionTypeRegistry, IndexClass};
 use alizarin_core::graph::{StaticGraph, StaticNode};
 use ros_madair_handlers::ontology;
@@ -1072,14 +1071,11 @@ impl ModelCatalog {
 
 /// Map a node's index class to the IR predicate it answers.
 fn predicate_of(node: &StaticNode, registry: Option<&ExtensionTypeRegistry>) -> NodePredicate {
-    match datatype_index_spec(
+    match ros_madair_handlers::node_index_class(
         &node.datatype,
-        &serde_json::Value::Null,
         node_config_value(node).as_ref(),
         registry,
-    )
-    .class
-    {
+    ) {
         IndexClass::ConceptHierarchical { .. } => NodePredicate::Concept,
         IndexClass::Ordered => NodePredicate::Range,
         IndexClass::SpatialBbox => NodePredicate::Bbox,

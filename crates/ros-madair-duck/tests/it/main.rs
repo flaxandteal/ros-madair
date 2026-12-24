@@ -29,6 +29,7 @@ mod model_scope;
 mod multifeature;
 mod multivalue;
 mod nonspatial_render;
+mod duration_range;
 mod number_range;
 mod offline_slice;
 mod ontology_addressing;
