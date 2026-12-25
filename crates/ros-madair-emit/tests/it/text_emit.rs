@@ -54,7 +54,7 @@ const RESOURCES: usize = 600;
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "3508b18dca7a8805";
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "5b79677bdeffb5d0";
 
 const WORDS: &[&str] = &[
     "abhainn",

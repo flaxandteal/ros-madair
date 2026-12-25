@@ -101,25 +101,14 @@ fn datetime_handler(datatype: &str) -> Arc<dyn ExtensionTypeHandler> {
     Arc::new(alizarin_core::extension_abi::AbiExtensionTypeHandler::new(datatype.to_string()))
 }
 
-/// A node's index class, as the emitter classifies its values.
-///
-/// The class is asked of a datatype with no value in hand (JSON `null`). The
-/// datetime handlers give no spec for `null`, so their class is asked with a
-/// zero value instead; a node whose config they refuse stays `DetailOnly`.
+/// A node's index class, as the emitter classifies its values: the class its
+/// datatype's handler gives with no value in hand (JSON `null`).
 pub fn node_index_class(
     datatype: &str,
     config: Option<&Value>,
     registry: Option<&ExtensionTypeRegistry>,
 ) -> IndexClass {
-    let probe = |value: &Value| {
-        alizarin_core::datatype_index::datatype_index_spec(datatype, value, config, registry).class
-    };
-    match probe(&Value::Null) {
-        IndexClass::DetailOnly if DATETIME_DATATYPES.contains(&datatype) => {
-            probe(&serde_json::json!({"ticks": 0}))
-        }
-        class => class,
-    }
+    alizarin_core::datatype_index::datatype_index_spec(datatype, &Value::Null, config, registry).class
 }
 
 /// The datatype the built-in `number` handler is registered under.
@@ -596,10 +585,16 @@ mod tests {
                 "{datatype}"
             );
         }
+        // The class is the datatype's, whatever the config: a node whose config
+        // the handler refuses is still Ordered, and has no bounds to query by.
+        let refused = serde_json::json!({"unit": "week"});
         assert_eq!(
-            node_index_class("duration", Some(&serde_json::json!({"unit": "week"})), Some(&registry)),
-            IndexClass::DetailOnly,
-            "a config the handler refuses"
+            node_index_class("duration", Some(&refused), Some(&registry)),
+            IndexClass::Ordered
+        );
+        assert_eq!(
+            alizarin_core::quantize::ordered_bounds(&registry, "duration", "P2D", Some(&refused)),
+            None
         );
         assert_eq!(node_index_class("number", None, Some(&registry)), IndexClass::Ordered);
         assert_eq!(node_index_class("string", None, Some(&registry)), IndexClass::DetailOnly);
