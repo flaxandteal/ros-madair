@@ -239,6 +239,127 @@ fn node<'a>(graph: &'a Value, alias: &str) -> &'a Value {
 }
 
 // ---------------------------------------------------------------------------
+// 0a. A duration and a relative-time: alizarin's datetime types.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_duration_and_a_relative_time_are_added_written_ranged_and_replayed() {
+    let (mut s, mem, graphs, ont) = server("time", "warden");
+    let length = json!({"into": "npc", "at": "npc", "name": "Watch length", "class": "E60", "property": "P3", "type": "duration", "unit": "hour"});
+    let arrives = json!({"into": "npc", "at": "npc", "name": "Arrives", "class": "E60", "property": "P3", "type": "relative-time", "unit": "day", "epoch": "setting-out"});
+
+    // What is refused: no unit, a unit the handler does not have, a
+    // relative-time with no epoch, an epoch on a duration, a unit on a number.
+    let mut no_unit = length.clone();
+    no_unit.as_object_mut().unwrap().remove("unit");
+    assert!(refused(&mut s, &mem, no_unit).contains("needs \"unit\""));
+    let mut week = length.clone();
+    week["unit"] = json!("week");
+    let e = refused(&mut s, &mem, week);
+    assert!(e.contains("refused"), "{e}");
+    let mut no_epoch = arrives.clone();
+    no_epoch.as_object_mut().unwrap().remove("epoch");
+    assert!(refused(&mut s, &mem, no_epoch).contains("needs \"epoch\""));
+    let mut epoch_on_length = length.clone();
+    epoch_on_length["epoch"] = json!("setting-out");
+    assert!(refused(&mut s, &mem, epoch_on_length).contains("a duration has none"));
+    let mut unit_on_number = length.clone();
+    unit_on_number["type"] = json!("number");
+    assert!(refused(&mut s, &mem, unit_on_number).contains("belong to a duration"));
+
+    let made = write(&mut s, "extend", length.clone());
+    eprintln!("TIME|extend|{made}");
+    assert_eq!(
+        (&made["extended"]["type"], &made["extended"]["unit"]),
+        (&json!("duration"), &json!("hour"))
+    );
+    let made = write(&mut s, "extend", arrives.clone());
+    assert_eq!(
+        (&made["extended"]["unit"], &made["extended"]["epoch"]),
+        (&json!("day"), &json!("setting-out"))
+    );
+    let graph = npc_graph(&s);
+    assert_eq!(node(&graph, "watch_length")["datatype"], "duration");
+    assert_eq!(node(&graph, "watch_length")["config"]["unit"], "hour");
+    assert_eq!(node(&graph, "arrives")["config"]["epochDefault"], "setting-out");
+    let lines = journal(&mem);
+    assert_eq!(lines[0]["config"], json!({"unit": "hour"}));
+    assert_eq!(
+        lines[1]["config"],
+        json!({"unit": "day", "epochDefault": "setting-out"})
+    );
+    let fields = ok(&s, "overview", json!({}))["memory"]["fields"]["models"]["NPC"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        fields.contains("watch_length duration") && fields.contains("arrives relative-time"),
+        "{fields}"
+    );
+
+    // Values: ISO 8601 durations, kept as whole ticks of the field's unit.
+    for bad in [json!("eight hours"), json!(8), json!("PT30M")] {
+        let e = call_mut(
+            &mut s,
+            "remember",
+            json!({"facts": [{"about": npc(1), "set": {"watch_length": bad}}]}),
+        )
+        .expect_err("refused");
+        eprintln!("TIME|refused|{e}");
+    }
+    let kept = write(
+        &mut s,
+        "remember",
+        json!({"facts": [
+            {"about": npc(1), "set": {"watch_length": "PT8H", "arrives": "P3D"}},
+            {"about": npc(2), "set": {"watch_length": "P1D", "arrives": "P10D"}}]}),
+    );
+    eprintln!("TIME|remember|{kept}");
+    let got = ok(&s, "get", json!({"id": npc(1)}));
+    eprintln!("TIME|get|{got}");
+    // The record shows each value as its handler displays it; the remembered
+    // fact also names the epoch a relative-time is counted from.
+    assert_eq!(got["record"]["watch_length"], "PT8H");
+    assert_eq!(got["record"]["arrives"], "P3D");
+    let text = got["remembered"].to_string();
+    assert!(text.contains("P3D from setting-out"), "{text}");
+
+    // A range condition takes the same form, read by the same handler.
+    let count = |s: &Session, path: &str, from: Option<&str>, to: Option<&str>| {
+        let mut range = json!({"path": path});
+        if let Some(f) = from {
+            range["from"] = json!(f);
+        }
+        if let Some(t) = to {
+            range["to"] = json!(t);
+        }
+        ok(s, "query", json!({"model": "npc", "where": {"range": range}}))["count"].clone()
+    };
+    assert_eq!(count(&s, "watch_length", Some("PT12H"), None), 1);
+    assert_eq!(count(&s, "watch_length", None, Some("PT12H")), 1);
+    assert_eq!(count(&s, "watch_length", Some("PT8H"), Some("P1D")), 2);
+    assert_eq!(count(&s, "arrives", Some("P5D"), None), 1);
+    assert_eq!(count(&s, "arrives", None, Some("P3D")), 1);
+
+    // Replayed from the journal: the same nodes, the same answers.
+    drop(s);
+    let s = open(&Setup {
+        layers: vec![head().0.clone()],
+        graphs: vec![graphs],
+        ontology: Some(&ont),
+        library: None,
+        memory: Some(&mem),
+    })
+    .expect("reopen");
+    assert_eq!(npc_graph(&s), graph);
+    assert_eq!(count(&s, "watch_length", Some("PT8H"), Some("P1D")), 2);
+    assert_eq!(count(&s, "arrives", Some("P5D"), None), 1);
+    let again = ok(&s, "get", json!({"id": npc(1)}));
+    assert_eq!(again["record"]["watch_length"], "PT8H");
+    assert!(again["remembered"].to_string().contains("P3D from setting-out"), "{again}");
+}
+
+// ---------------------------------------------------------------------------
 // 0. A term field: its terms are those of a collection the head has.
 // ---------------------------------------------------------------------------
 

@@ -52,7 +52,9 @@ Arguments (unknown ones are refused **[run]**):
 | `alias` | optional; otherwise made from the name: lower case, each run of other characters one `_` |
 | `class` | the ontology class of the new node |
 | `property` | the ontology property from the parent to the new node |
-| `type` | `text`, `number`, `date`, `bool`, `link` (with `to`), `group` |
+| `type` | `text`, `number`, `date`, `duration` (with `unit`), `relative-time` (with `unit` and `epoch`), `bool`, `link` (with `to`), `group` |
+| `unit` | for a duration or relative-time: `second`, `hour`, `day`, `month` or `year` |
+| `epoch` | for a relative-time: the named moment its values are counted from |
 | `to` | for a link: a model, or a list of models |
 | `many` | optional: a record (or an entry of the parent group) holds several |
 | `because` | one sentence, at most 200 characters, as for `graft` |
@@ -67,7 +69,11 @@ The journal and the answer carry the full IRIs.
 
 Types and the alizarin datatype each becomes: `text` `string`, `number` `number`, `date` `edtf`,
 `bool` `boolean`, `link` `resource-instance`, `term` `concept`, `terms` `concept-list`, `group`
-`semantic`. These are all datatypes `remember` writes (`memory::unwritable`).
+`semantic`, and `duration` and `relative-time` as themselves (alizarin's datetime extension;
+the node config is `{"unit"}` and, for a relative-time, `{"unit", "epochDefault"}`, checked by
+the extension's own handler). Their values are written and queried as ISO 8601 durations and
+stored as whole ticks of the unit. These are all datatypes `remember` writes
+(`memory::unwritable`).
 
 A `term` or `terms` field takes its terms from a collection the head ALREADY has, named with
 `"collection"` (its label, in any case, or its id). The node's config is `{"rdmCollection": id}`
@@ -168,7 +174,8 @@ section.
 ## The journal, and replay
 
 A new line kind, `"op":"extend"` (`memory::Extend`): `graph_id`, `at_node`, `at_alias`, `alias`,
-`name`, `class`, `property`, `datatype`, `many` (when true), `to` (when a link), `node_id`,
+`name`, `class`, `property`, `datatype`, `many` (when true), `to` (when a link), `config` (when a
+duration or relative-time), `node_id`,
 `nodegroup_id`, `at`, `because`. Nothing else is stored: no manifest key, no file in the head,
 `FORMAT_VERSION` unchanged.
 

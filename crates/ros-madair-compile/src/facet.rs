@@ -680,11 +680,14 @@ fn key_space(node: &StaticNode) -> KeySpace {
         )),
         // The keys of two such fields compare only on one scale. Which config
         // keys set it is the handler's business, so the whole config is the
-        // key space, less what plainly is not part of it.
+        // key space, less what plainly is not part of it (`display` is how a
+        // value is shown, and may change with nothing stored changing).
         other => {
             let mut config = node_config_value(node).unwrap_or(serde_json::Value::Null);
             if let Some(o) = config.as_object_mut() {
-                o.retain(|k, v| !v.is_null() && k != "label" && k != "i18n_properties");
+                o.retain(|k, v| {
+                    !v.is_null() && !["label", "i18n_properties", "display"].contains(&k.as_str())
+                });
             }
             KeySpace::Other(format!("{other} {config}"))
         }

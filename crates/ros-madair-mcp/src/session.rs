@@ -455,6 +455,52 @@ fn fields_of(graph: &StaticGraph, registry: &ExtensionTypeRegistry) -> Vec<Field
 }
 
 impl Session {
+    /// The config of the node `node_id`, in whichever model holds it.
+    pub(crate) fn node_config(&self, node_id: &str) -> Option<Value> {
+        let node = self.models.iter().find_map(|m| m.graph.get_node_by_id(node_id))?;
+        (!node.config.is_empty()).then(|| {
+            Value::Object(node.config.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        })
+    }
+
+    /// A `duration` or `relative-time` value as its handler displays it.
+    pub(crate) fn time_text(&self, field: &Field, stored: &Value) -> Option<String> {
+        let lang = self.languages.first().map(String::as_str).unwrap_or("en");
+        let config = self.node_config(&field.node_id);
+        let text = self
+            .registry
+            .render_display_with_config(&field.datatype, stored, lang, config.as_ref())
+            .ok()
+            .flatten()?;
+        let epoch = stored
+            .get("epoch")
+            .and_then(Value::as_str)
+            .or_else(|| config.as_ref()?.get("epochDefault")?.as_str());
+        Some(match epoch.filter(|_| field.datatype == "relative-time") {
+            Some(epoch) => format!("{text} from {epoch}"),
+            None => text,
+        })
+    }
+
+    /// A time field's scale and epoch, for a message: `, in days from arrival`.
+    pub(crate) fn time_scale_said(&self, field: &Field) -> String {
+        let Some(config) = self.node_config(&field.node_id) else {
+            return String::new();
+        };
+        let mut out = String::new();
+        if let Some(unit) = config.get("unit").and_then(Value::as_str) {
+            // Whole units, unless the node keeps decimal places of one.
+            match config.get("precision").and_then(Value::as_i64).unwrap_or(0) {
+                0 => out.push_str(&format!(", in whole {unit}s")),
+                p => out.push_str(&format!(", in {unit}s, precision {p}")),
+            }
+        }
+        if let Some(epoch) = config.get("epochDefault").and_then(Value::as_str) {
+            out.push_str(&format!(" from {epoch}"));
+        }
+        out
+    }
+
     pub fn open(config: &Config) -> Result<Session, String> {
         if config.layers.is_empty() {
             return Err("no layer directory given".into());

@@ -95,7 +95,8 @@ pub struct ExtendRequest {
     pub class: String,
     /// The ontology property from the parent to the new node (likewise).
     pub property: String,
-    /// `text`, `number`, `date`, `bool`, `link`, `term`, `terms` or `group`.
+    /// `text`, `number`, `date`, `duration`, `relative-time`, `bool`, `link`,
+    /// `term`, `terms` or `group`.
     #[serde(rename = "type")]
     pub kind: String,
     /// `term` / `terms`: the vocabulary (collection) of the head its terms
@@ -105,6 +106,13 @@ pub struct ExtendRequest {
     /// `link`: the model, or the models, it points at.
     #[serde(default)]
     pub to: Option<Value>,
+    /// `duration` / `relative-time`: the unit its values are whole numbers
+    /// of (`second`, `hour`, `day`, `month` or `year`).
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// `relative-time`: the named moment its values are counted from.
+    #[serde(default)]
+    pub epoch: Option<String>,
     #[serde(default)]
     pub many: bool,
     /// Why the model needs the field, in a sentence.
@@ -116,7 +124,7 @@ pub struct ExtendRequest {
 
 /// The types `extend` offers, as a refusal lists them.
 pub const TYPES: &str =
-    "text, number, date, bool, link (with \"to\"), term or terms (with \"collection\"), group";
+    "text, number, date, duration (with \"unit\"), relative-time (with \"unit\" and \"epoch\"), bool, link (with \"to\"), term or terms (with \"collection\"), group";
 
 /// The alizarin datatype of a `"type"`; the refusal for one not offered.
 fn datatype_of(kind: &str) -> Result<&'static str, String> {
@@ -127,6 +135,10 @@ fn datatype_of(kind: &str) -> Result<&'static str, String> {
         // and uncertain or approximate dates beside.
         "date" | "edtf" => "edtf",
         "bool" | "boolean" => "boolean",
+        // A length of time, and a position counted from a named moment
+        // (alizarin's datetime extension): whole ticks of the field's unit.
+        "duration" => "duration",
+        "relative-time" | "relative_time" => "relative-time",
         "link" => "resource-instance",
         "group" => "semantic",
         // One term of a vocabulary the head has, or several (one value that
@@ -328,6 +340,8 @@ pub struct Definition {
     pub to: Vec<String>,
     /// A term field: the id of the collection its terms are taken from.
     pub collection: Option<String>,
+    /// A `duration` or `relative-time` field: its node config.
+    pub config: Option<Value>,
 }
 
 /// The collection a term node's config names (`rdmCollection`).
@@ -342,6 +356,22 @@ fn is_term(datatype: &str) -> bool {
     matches!(datatype, "concept" | "concept-list")
 }
 
+fn is_time(datatype: &str) -> bool {
+    matches!(datatype, "duration" | "relative-time")
+}
+
+/// The config a time field was made with, as [`Definition::config`] holds
+/// it: the node's `unit` and `epochDefault`.
+fn time_config_of(node: &StaticNode) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    for key in ["unit", "epochDefault"] {
+        if let Some(v) = node.config.get(key).filter(|v| !v.is_null()) {
+            out.insert(key.to_string(), v.clone());
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 impl Definition {
     fn of(x: &Extend) -> Definition {
         Definition {
@@ -354,6 +384,7 @@ impl Definition {
             many: x.many,
             to: x.to.clone(),
             collection: x.collection.clone(),
+            config: x.config.clone(),
         }
     }
 }
@@ -423,6 +454,7 @@ pub fn plan(
             && have.datatype == def.datatype
             && classes_of(have) == [def.class.clone()]
             && (!is_term(&def.datatype) || collection_of(have) == def.collection.as_deref())
+            && (!is_time(&def.datatype) || time_config_of(have) == def.config)
             && have.nodegroup_id == group_id
             && into == [(parent.nodeid.as_str(), Some(def.property.as_str()))]
             && (!own_group
@@ -489,6 +521,15 @@ pub fn plan(
                 ));
             };
             Some(json!({"rdmCollection": collection}))
+        }
+        "duration" | "relative-time" => {
+            let Some(config) = def.config.clone() else {
+                return Err(format!(
+                    "the {} field '{alias}' of model {model} names no unit",
+                    def.datatype
+                ));
+            };
+            Some(config)
         }
         _ => None,
     };
@@ -596,6 +637,14 @@ fn differences(graph: &StaticGraph, mine: &Definition, theirs: &Extend) -> Vec<S
             "holding {} (here: {})",
             if theirs.many { "several" } else { "one" },
             if mine.many { "several" } else { "one" }
+        ));
+    }
+    if mine.config != theirs.config {
+        let said = |c: &Option<Value>| c.as_ref().map(Value::to_string).unwrap_or_else(|| "none".into());
+        out.push(format!(
+            "counted as {} (here: {})",
+            said(&theirs.config),
+            said(&mine.config)
         ));
     }
     if mine.collection != theirs.collection {
@@ -786,6 +835,44 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             )));
         }
 
+        // A time field: the unit its values are whole numbers of, and for a
+        // relative-time the moment they are counted from. The handler checks
+        // the config; the refusal is its own.
+        let unit = req.unit.as_deref().map(str::trim).filter(|u| !u.is_empty());
+        let epoch = req.epoch.as_deref().map(str::trim).filter(|e| !e.is_empty());
+        let mut time_config: Option<Value> = None;
+        if is_time(datatype) {
+            let Some(unit) = unit else {
+                return Err(refuse(format!(
+                    "a {datatype} needs \"unit\": what its values are whole numbers of (second, hour, day, month or year)"
+                )));
+            };
+            let mut config = json!({"unit": unit.to_lowercase()});
+            match (datatype, epoch) {
+                ("relative-time", Some(epoch)) => config["epochDefault"] = json!(epoch),
+                ("relative-time", None) => {
+                    return Err(refuse(
+                        "a relative-time needs \"epoch\": the named moment its values are counted from (for a length of time with no starting moment, \"type\": \"duration\")".to_string(),
+                    ))
+                }
+                (_, Some(_)) => {
+                    return Err(refuse(
+                        "\"epoch\" names the moment a relative-time is counted from; a duration has none".to_string(),
+                    ))
+                }
+                (_, None) => {}
+            }
+            if let Err(why) = s.registry.check_node_config(datatype, None, &config) {
+                return Err(refuse(format!("the field's unit or epoch is refused: {why}")));
+            }
+            time_config = Some(config);
+        } else if unit.is_some() || epoch.is_some() {
+            return Err(refuse(format!(
+                "\"unit\" and \"epoch\" belong to a duration or a relative-time, and \"type\" is '{}'",
+                req.kind.trim()
+            )));
+        }
+
         // A term field: the collection of the head its terms are taken from.
         let mut collection: Option<(String, String)> = None;
         let named = req
@@ -951,6 +1038,7 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             many: req.many,
             to: to.clone(),
             collection: collection.as_ref().map(|(id, _)| id.clone()),
+            config: time_config.clone(),
         };
         let planned = plan(
             Some(ontology),
@@ -1049,6 +1137,13 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             said["collection"] = json!({"id": id, "label": label});
             said["terms"] = json!("its terms are the collection's, as `browse` lists them for this field; `extend` adds no term");
         }
+        if let Some(config) = &time_config {
+            said["unit"] = config["unit"].clone();
+            if let Some(epoch) = config.get("epochDefault") {
+                said["epoch"] = epoch.clone();
+            }
+            said["values"] = json!("ISO 8601 durations (P3D, PT8H30M, P1Y6M), kept as whole numbers of the unit; a range condition takes the same form");
+        }
         if let Some(c) = chosen {
             said["chosen"] = json!(c);
         }
@@ -1082,6 +1177,7 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
             ),
             to,
             collection: collection.map(|(id, _)| id),
+            config: time_config,
             node_id,
             nodegroup_id,
             at: crate::memory::now(),

@@ -419,7 +419,8 @@ pub struct Extend {
     /// The ontology property from the parent node, in full.
     pub property: String,
     /// The alizarin datatype (`string`, `number`, `edtf`, `boolean`,
-    /// `resource-instance`, `concept`, `concept-list`, `semantic`).
+    /// `resource-instance`, `concept`, `concept-list`, `duration`,
+    /// `relative-time`, `semantic`).
     pub datatype: String,
     /// Whether a record (or an entry of the parent group) holds several.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -432,6 +433,11 @@ pub struct Extend {
     /// Absent in older journals and on every other type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
+    /// A `duration` or `relative-time` field: the node config it was made
+    /// with (`unit`, and a relative-time's `epochDefault`). Absent on every
+    /// other type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<Value>,
     /// The ids alizarin gave: the node, and the field group it is in.
     pub node_id: String,
     pub nodegroup_id: String,
@@ -1579,7 +1585,7 @@ fn value_slot(v: &Value) -> Option<ValueSlot> {
 }
 
 /// The datatypes `remember` writes, as a refusal names them.
-pub const WRITTEN: &str = "string, number, boolean, date, edtf, reference, concept, concept-list, record links (resource-instance, resource-instance-list) and geojson-feature-collection";
+pub const WRITTEN: &str = "string, number, boolean, date, edtf, duration, relative-time, reference, concept, concept-list, record links (resource-instance, resource-instance-list) and geojson-feature-collection";
 
 /// Why `remember` does not write a field of `datatype`; `None` when it does.
 /// The one statement of what is writable: the writer refuses by it and
@@ -1587,7 +1593,7 @@ pub const WRITTEN: &str = "string, number, boolean, date, edtf, reference, conce
 pub fn unwritable(datatype: &str) -> Option<&'static str> {
     match datatype {
         "string" | "number" | "boolean" | "date" | "edtf" | "reference" | "concept" | "concept-list" | "resource-instance"
-        | "resource-instance-list" | "geojson-feature-collection" => None,
+        | "resource-instance-list" | "geojson-feature-collection" | "duration" | "relative-time" => None,
         "semantic" => Some("a grouping node: it holds no value of its own (set the fields beneath it)"),
         "file-list" => Some("files are not kept in a memory layer"),
         "domain-value" | "domain-value-list" => Some("no head the writer was checked against stores a domain value, so its tile form is unverified"),
@@ -2105,6 +2111,8 @@ pub(crate) fn show(s: &Session, field: &crate::session::Field, v: &Value) -> Val
         "geojson-feature-collection" => {
             ros_madair_handlers::geojson::summary(v).unwrap_or_else(|| v.clone())
         }
+        // A length or a position in time, as its handler displays it.
+        "duration" | "relative-time" => s.time_text(field, v).map(Value::String).unwrap_or_else(|| v.clone()),
         _ => v.clone(),
     }
 }
@@ -2359,6 +2367,30 @@ fn stored_value(
                 ));
             }
             (json!(raw), json!(raw))
+        }
+        // A length of time, or a position counted from the field's epoch: an
+        // ISO 8601 duration, read by the field's own handler into whole
+        // ticks of the field's unit.
+        "duration" | "relative-time" => {
+            let Some(raw) = value.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                return Err(refuse("an ISO 8601 duration as a string (P3D, PT8H30M, P1Y6M)"));
+            };
+            let config = s.node_config(&field.node_id);
+            let coerced = match s.registry.coerce(&field.datatype, &json!(raw), config.as_ref()) {
+                Ok(Some(c)) => c,
+                Err(e) => return Err(format!("{path}: '{raw}' cannot be read for '{}' ({}): {e}. Nothing was written", field.reference, field.datatype)),
+                Ok(None) => return Err(format!("{path}: this server has no handler for {} fields, so '{}' cannot be written", field.datatype, field.reference)),
+            };
+            if let Some(e) = &coerced.error {
+                return Err(format!(
+                    "{path}: '{raw}' cannot be read for '{}' ({}{}): {e}. It takes an ISO 8601 duration (P3D, PT8H30M, P1Y6M). Nothing was written",
+                    field.reference,
+                    field.datatype,
+                    s.time_scale_said(field),
+                ));
+            }
+            let shown = s.time_text(field, &coerced.tile_data).unwrap_or_else(|| raw.to_string());
+            (coerced.tile_data, json!(shown))
         }
         "reference" => {
             let items = list(value);

@@ -195,7 +195,9 @@ impl Targets {
     ) -> Result<Self, String> {
         use alizarin_core::rdm_cache::{RdmCache, RdmCollection};
         // Datatypes that never take a term list (alizarin's `node_targets`).
-        const NO_LIST: [&str; 8] = [
+        const NO_LIST: [&str; 10] = [
+            "duration",
+            "relative-time",
             "semantic",
             "string",
             "number",
