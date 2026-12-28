@@ -17,14 +17,10 @@
 //! from the cache in every language. Alternative labels and scope notes are
 //! read from `RdmConcept::alt_labels` / `scope_note`, which alizarin fills from
 //! a `SkosConcept` (2.0.0-alpha.153 on): every alternative label, and the first
-//! scope note per language. `RdmConcept` has no field for hidden labels, so the
-//! emitter writes no `hidden` row today — the kind exists for layers that add
-//! them, and for the day alizarin carries them (see
-//! `docs/alizarin-handoff-edtf-skos.md`, section 9). Everything downstream of
-//! that one missing field is in place: [`hidden_labels_of`] is the single place
-//! a concept's hidden labels are read, it returns none, and what it returns is
-//! written as `hidden` rows attached to the catalogue rows like every other
-//! kind (so a tier's vocabulary cut removes them with their concept).
+//! scope note per language. Hidden labels come from `RdmConcept::hidden_labels`
+//! ([`hidden_labels_of`]) and are written as `hidden` rows attached to the
+//! catalogue rows like every other kind (so a tier's vocabulary cut removes
+//! them with their concept).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -90,24 +86,12 @@ fn real_id(id: &str) -> Option<String> {
 
 /// A concept's hidden labels (`skos:hiddenLabel`: known misspellings and legacy
 /// forms, matched by a resolver and never displayed), as `(language, text)`.
-///
-/// **None today.** alizarin's `RdmConcept` (2.0.0-alpha.153) has no field for
-/// them: `skos_to_rdm_collection` copies a `SkosConcept`'s alternative labels
-/// and drops its hidden ones. The emitter does not go round the cache to fetch
-/// them. When `RdmConcept` gains the field asked for in
-/// `docs/alizarin-handoff-edtf-skos.md` section 9 (`hidden_labels`, shaped as
-/// `alt_labels` is), this body becomes the same flattening the caller does for
-/// `alt_labels`, and nothing else in the workspace has to change.
-///
-/// The tests of this module supply labels here (per concept id) to exercise
-/// everything after this point.
 fn hidden_labels_of(concept: &RdmConcept) -> Vec<(String, String)> {
-    #[cfg(test)]
-    if let Some(injected) = tests::injected_hidden(&concept.id) {
-        return injected;
-    }
-    let _ = concept;
-    Vec::new()
+    concept
+        .hidden_labels
+        .iter()
+        .flat_map(|(lang, texts)| texts.iter().map(move |t| (lang.clone(), t.clone())))
+        .collect()
 }
 
 /// Project the catalogue rows into label rows, sorted and de-duplicated.
@@ -287,17 +271,24 @@ mod tests {
     use std::collections::HashMap;
 
     thread_local! {
-        /// Concept id -> the hidden labels [`hidden_labels_of`] gives for it, on
-        /// this test's thread only.
+        /// Concept id -> the hidden labels [`concept`] builds it with, on this
+        /// test's thread only.
         static HIDDEN: RefCell<HashMap<String, Vec<(String, String)>>> = RefCell::new(HashMap::new());
     }
 
-    pub(super) fn injected_hidden(concept_id: &str) -> Option<Vec<(String, String)>> {
-        HIDDEN.with(|h| h.borrow().get(concept_id).cloned())
+    /// The hidden labels stated for a concept, in the cache's shape.
+    fn stated_hidden(concept_id: &str) -> HashMap<String, Vec<String>> {
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        HIDDEN.with(|h| {
+            for (lang, text) in h.borrow().get(concept_id).into_iter().flatten() {
+                out.entry(lang.clone()).or_default().push(text.clone());
+            }
+        });
+        out
     }
 
-    /// State hidden labels as alizarin's cache would if it carried them, for
-    /// the life of the guard.
+    /// State the hidden labels the test concepts are built with, for the life
+    /// of the guard (set it before building the cache).
     struct Hidden;
     impl Hidden {
         fn set(labels: &[(&str, &str, &str)]) -> Hidden {
@@ -363,7 +354,7 @@ mod tests {
         cache
     }
 
-    /// With nothing supplied (alizarin today) there is no `hidden` row, and the
+    /// With no hidden label in the cache there is no `hidden` row, and the
     /// rows are exactly what they are with the hidden step removed.
     #[test]
     fn no_hidden_label_no_hidden_row() {
@@ -374,6 +365,7 @@ mod tests {
         assert!(rows.iter().all(|r| r.kind != "hidden"));
         // Supplying them changes nothing but the hidden rows themselves.
         let _h = Hidden::set(&[("a", "en", "eh")]);
+        let cache = two_collections();
         let with = build_concept_labels(&cache, &catalog, &BTreeMap::new());
         let without: Vec<LabelRow> = with
             .iter()
@@ -544,10 +536,12 @@ mod tests {
             uri: None,
             pref_label,
             alt_labels: HashMap::new(),
-            hidden_labels: HashMap::new(),
+            hidden_labels: stated_hidden(id),
             broader: broader.iter().map(|s| s.to_string()).collect(),
             narrower: narrower.iter().map(|s| s.to_string()).collect(),
             scope_note: HashMap::new(),
+            scope_notes: HashMap::new(),
+            definitions: HashMap::new(),
             sort_order: None,
         }
     }

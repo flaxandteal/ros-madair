@@ -417,7 +417,7 @@ fn what_a_tiered_head_still_states_about_what_it_excludes() {
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "ea7a8a5e4a81f87c";
+const SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS: &str = "9294ed9afae9f128";
 
 #[test]
 fn untiered_bytes_are_unchanged() {
@@ -429,4 +429,92 @@ fn untiered_bytes_are_unchanged() {
     };
     assert_eq!(id(&full), SNAPSHOT_UNTIERED_BEFORE_TIER_COLUMNS);
     assert_ne!(id(&tiered), id(&full));
+}
+
+/// Rewrite the Building graph of a corpus in place.
+fn edit_building(input: &Path, edit: impl FnOnce(&mut Value)) {
+    let file = input.join("graphs").join("building.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    edit(&mut doc["graph"][0]);
+    std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+}
+
+fn try_emit(input: &Path, tier: Option<&TierFilter>) -> Result<(), String> {
+    let out = scratch("try-out");
+    ros_madair_emit::emit_parquet_with_progress(
+        input.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "http://example.org/",
+        &default_registry(),
+        &HashMap::new(),
+        tier,
+        None,
+        None,
+        &mut |_| std::ops::ControlFlow::Continue(()),
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+fn closed_tier() -> TierFilter {
+    TierFilter {
+        name: "public".into(),
+        exclude_nodegroups: HashSet::from([NG_CLOSED.to_string()]),
+        exclude_models: HashSet::new(),
+        include_resources: None,
+    }
+}
+
+/// A node whose handler refuses its config (a `duration` in weeks) would be in
+/// the head with no index key: the emit refuses it by name. Cut by the tier,
+/// the node is not in the head and is not checked.
+#[test]
+fn a_node_config_its_handler_refuses_is_refused_unless_the_tier_cuts_it() {
+    const N_SPAN: &str = "d2000000-0000-4000-8000-0000000000c9";
+    let input = scratch("badconfig-in");
+    write_corpus(&input);
+    edit_building(&input, |g| {
+        g["nodes"].as_array_mut().unwrap().push(json!({
+            "nodeid": N_SPAN, "nodegroup_id": NG_CLOSED, "name": "span", "alias": "span",
+            "datatype": "duration", "config": {"unit": "week"}, "graph_id": G_BUILDING,
+            "istopnode": false, "is_collector": false, "isrequired": false,
+            "issearchable": true, "exportable": false, "sortorder": 0}));
+        g["edges"].as_array_mut().unwrap().push(json!({
+            "edgeid": "e8", "domainnode_id": NG_CLOSED, "rangenode_id": N_SPAN,
+            "graph_id": G_BUILDING}));
+    });
+    let e = try_emit(&input, None).expect_err("refused");
+    assert!(
+        e.contains(G_BUILDING) && e.contains("span") && e.contains(N_SPAN),
+        "names the model and the node: {e}"
+    );
+    assert!(e.contains("duration config is refused"), "{e}");
+    try_emit(&input, Some(&closed_tier())).expect("the tier cuts the node");
+}
+
+/// linked-text's rendered text, STORED, holds ids and value copies inside a
+/// string the tier's cuts do not look into: a tiered emit refuses the model.
+/// Untiered there is nothing to cut, and `on_render` stores nothing.
+#[test]
+fn stored_rendered_text_is_refused_under_a_tier() {
+    let declare = |mode: &str| {
+        let input = scratch("rendered-in");
+        write_corpus(&input);
+        edit_building(&input, |g| {
+            g["functions_x_graphs"] = json!([{
+                "id": "d5000000-0000-4000-8000-000000000001",
+                "function_id": "d5000000-0000-4000-8000-000000000002",
+                "graph_id": G_BUILDING,
+                "config": {"provider": "linked-text", "mode": mode}}]);
+        });
+        input
+    };
+    let stored = declare("stored");
+    let e = try_emit(&stored, Some(&closed_tier())).expect_err("refused");
+    assert!(
+        e.contains(G_BUILDING) && e.contains("stored mode") && e.contains("'public'"),
+        "{e}"
+    );
+    try_emit(&stored, None).expect("untiered");
+    try_emit(&declare("on_render"), Some(&closed_tier())).expect("on_render");
 }

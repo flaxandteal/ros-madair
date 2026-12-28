@@ -109,7 +109,7 @@ const ADZE: &str = "c3000000-0000-4000-8000-00000000000c";
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "f00ea2c714b96020";
+const SNAPSHOT_BEFORE_CONCEPT_LABELS: &str = "7bb739ff46d1d687";
 
 /// sha256 of `concept_catalog.parquet` in that same pre-feature head: the
 /// catalogue must not change by a byte, with the labels on or off.
@@ -200,10 +200,9 @@ fn materials_xml() -> String {
 /// Up to alizarin 2.0.0-alpha.152 the concepts here also carried `altLabels` /
 /// `hiddenLabels` / `scopeNotes` keys in made-up shapes (`{"en": ["golden"]}`,
 /// `{"en": "…"}`), to pin that an unknown key was dropped. From alpha.153 those
-/// are real fields of `SkosConcept` (`{lang: [{id, value}]}`), and a file
-/// carrying them in another shape is REJECTED WHOLE ("not a valid
-/// SkosCollection"), taking the collection with it. They were removed so the
-/// file is the valid `SkosCollection` it claims to be.
+/// are real fields of `SkosConcept`, read in several shapes (alpha.165 on), so
+/// they would now be labels. They were removed so the file states preferred
+/// labels only.
 fn colours_json() -> serde_json::Value {
     json!({
         "id": C_COLOURS,
@@ -603,25 +602,22 @@ fn pairs(xs: &[(&str, &str)]) -> Vec<(String, String)> {
 ///
 /// | form | pref (all languages) | alt | hidden | scope note | collection label |
 /// |---|---|---|---|---|---|
-/// | SKOS XML `ConceptScheme` | yes | yes | LOST | first per language | `dcterms:title` as `en` only; its `prefLabel`s LOST |
-/// | SKOS XML `Collection` | yes | yes | LOST | first per language | every language |
-/// | `SkosCollection` JSON | yes | yes | LOST | first per language | every language |
+/// | SKOS XML `ConceptScheme` | yes | yes | yes | first per language | `dcterms:title` as `en` only; its `prefLabel`s LOST |
+/// | SKOS XML `Collection` | yes | yes | yes | first per language | every language |
+/// | `SkosCollection` JSON | yes | yes | yes | first per language | every language |
 /// | `RdmCollection` JSON | REFUSED: the emit fails, naming the file and the collection |
 ///
 /// All three forms go through alizarin's SKOS loading: `skos::SkosConcept`
 /// carries `alt_labels`, `hidden_labels` and `scope_notes` (from 2.0.0-alpha.153),
-/// and `rdm_cache::skos_to_rdm_collection` passes the alternative labels and the
-/// FIRST scope note per language on to `RdmConcept`, which is what this crate's
-/// labels emitter writes out. Hidden labels stop there: `RdmConcept` has no
-/// field for them, so they are parsed and then dropped, from every form. (They
-/// never did arrive: the `RdmCollection` JSON form this crate once read with a
-/// loader of its own had no field for them either.)
+/// and `rdm_cache::skos_to_rdm_collection` passes the alternative and hidden
+/// labels and the FIRST scope note per language on to `RdmConcept`, which is
+/// what this crate's labels emitter writes out.
 #[test]
 fn what_each_input_form_delivers() {
     let input = scratch("forms-in");
     write_corpus(&input, true);
     // Finishes again, with a hidden label and a second scope note in one
-    // language on `polished`: what the JSON form can state and the head drops.
+    // language on `polished`: the head takes the first and drops the second note.
     let mut finishes = finishes_json();
     finishes["concepts"][POLISHED]["hiddenLabels"] =
         json!({"en": [{"id": "c4000000-0000-4000-8000-000000000201", "value": "pollished"}]});
@@ -790,15 +786,14 @@ fn what_each_input_form_delivers() {
             .any(|r| r.collection == C_COLOURS && r.kind != "pref" && r.kind != "collection"),
         "the Colours fixture states preferred labels only"
     );
-    // What does NOT arrive, from any form: hidden labels (XML `metl`, JSON
-    // `pollished`) and a second scope note in one language.
-    assert!(
-        !rows.iter().any(|r| r.kind == "hidden"),
-        "no form delivers hidden labels"
-    );
-    assert!(!rows
+    // Hidden labels arrive from XML (`metl`) and JSON (`pollished`).
+    let hidden: BTreeSet<&str> = rows
         .iter()
-        .any(|r| r.text == "metl" || r.text == "pollished"));
+        .filter(|r| r.kind == "hidden")
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(hidden, BTreeSet::from(["metl", "pollished"]));
+    // What does NOT arrive: a second scope note in one language.
     assert!(!rows.iter().any(|r| r.text == "A second note."));
 
     // A concept in several collections has rows under each: membership is a
@@ -1081,7 +1076,7 @@ fn no_catalogue_no_labels_file() {
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "1f20eab5e4062f5a";
+const SNAPSHOT_UNTIERED_BEFORE_TIER_VOCABULARY: &str = "9b3d8615a873d29f";
 
 fn tier(name: &str, ngs: &[&str], models: &[&str], include: Option<&[&str]>) -> TierFilter {
     TierFilter {
@@ -1650,7 +1645,8 @@ fn a_signed_head_covers_the_labels_file() {
 }
 
 // ---------------------------------------------------------------------------
-// A vocabulary file alizarin would skip is an error, not a missing vocabulary
+// A vocabulary file alizarin cannot read whole is an error, not a missing
+// vocabulary or a missing label
 // ---------------------------------------------------------------------------
 
 /// Emit, expecting a refusal; returns the message.
@@ -1676,59 +1672,54 @@ fn emit_err(input: &Path) -> String {
     e
 }
 
-/// alizarin 2.0.0-alpha.153 rejects a `SkosCollection` JSON file WHOLE when a
-/// concept's `altLabels` / `hiddenLabels` / `scopeNotes` are not `{lang: [{id,
-/// value}]}` — it warns on stderr and loads the rest. The emitter refuses
-/// instead, naming the file and the collection, for each shape seen in the wild.
+/// From alizarin 2.0.0-alpha.165 a concept's `altLabels` / `hiddenLabels` /
+/// `scopeNotes` are read in the shapes seen in the wild, so a file carrying
+/// them emits, with the labels in the head.
 #[test]
-fn a_collection_with_a_malformed_optional_label_is_refused_by_name() {
-    for (key, bad) in [
-        ("altLabels", json!({"en": ["golden"]})), // the RdmConcept shape
-        ("altLabels", json!({"en": "golden"})),
-        ("hiddenLabels", json!({"en": ["gowld"]})),
-        ("scopeNotes", json!({"en": "A warm yellow."})),
+fn optional_labels_in_the_shapes_seen_in_the_wild_are_read() {
+    for (key, value, kind, text) in [
+        ("altLabels", json!({"en": ["golden"]}), "alt", "golden"),
+        ("altLabels", json!({"en": "golden"}), "alt", "golden"),
+        ("hiddenLabels", json!({"en": ["gowld"]}), "hidden", "gowld"),
+        ("scopeNotes", json!({"en": "A warm yellow."}), "note", "A warm yellow."),
         (
             "scopeNotes",
             json!({"en": {"id": "x", "value": "A warm yellow."}}),
+            "note",
+            "A warm yellow.",
         ),
     ] {
-        let input = scratch("malformed-in");
+        let input = scratch("lenient-in");
         write_corpus(&input, false);
         let mut colours = colours_json();
-        colours["concepts"][GOLD][key] = bad.clone();
-        let file = input
-            .join("reference_data")
-            .join("collections")
-            .join("colours.json");
-        std::fs::write(&file, serde_json::to_vec_pretty(&colours).unwrap()).unwrap();
-
-        // What alizarin does with it: the collection is simply not there.
-        let loaded = alizarin_core::PrebuildLoader::new(&input)
-            .unwrap()
-            .load_collections("http://example.org/")
-            .unwrap();
-        assert!(
-            !loaded.iter().any(|c| c.id == C_COLOURS),
-            "{key} = {bad}: alizarin skips it"
-        );
-
-        let e = emit_err(&input);
-        assert!(e.contains("colours.json"), "names the file: {e}");
-        assert!(
-            e.contains(C_COLOURS) && e.contains("\"Colours\""),
-            "names the collection: {e}"
-        );
-        assert!(e.contains("not a valid SkosCollection"), "{e}");
-        assert!(
-            e.contains("{lang: [{id, value}]}"),
-            "says what shape is read: {e}"
+        colours["concepts"][GOLD][key] = value.clone();
+        std::fs::write(
+            input
+                .join("reference_data")
+                .join("collections")
+                .join("colours.json"),
+            serde_json::to_vec_pretty(&colours).unwrap(),
+        )
+        .unwrap();
+        let out = scratch("lenient-out");
+        emit(&input, &out, None, None);
+        assert_eq!(
+            of(&rows(&out), C_COLOURS, GOLD, kind),
+            pairs(&[("en", text)]),
+            "{key} = {value}"
         );
     }
-    // The same in a file holding a LIST of collections: the one at fault is named.
-    let input = scratch("malformed-list-in");
+}
+
+/// A label or note in a shape alizarin cannot read is dropped by its loader,
+/// the rest of the collection loading. The emitter refuses instead, naming the
+/// file, the concept and the field.
+#[test]
+fn a_label_alizarin_would_drop_is_refused_by_name() {
+    let input = scratch("dropped-in");
     write_corpus(&input, false);
     let mut colours = colours_json();
-    colours["concepts"][RED]["altLabels"] = json!({"en": ["scarlet"]});
+    colours["concepts"][RED]["altLabels"] = json!(7);
     std::fs::write(
         input
             .join("reference_data")
@@ -1738,12 +1729,17 @@ fn a_collection_with_a_malformed_optional_label_is_refused_by_name() {
     )
     .unwrap();
     let e = emit_err(&input);
-    assert!(e.contains(C_COLOURS) && !e.contains(C_FINISHES), "{e}");
+    assert!(e.contains("colours.json"), "names the file: {e}");
+    assert!(
+        e.contains(&format!("concept {RED}: altLabels")),
+        "names the concept and the field: {e}"
+    );
+    assert!(e.contains("would have been dropped"), "{e}");
 }
 
 /// The `RdmCollection` JSON form (`concepts` as a list) was read by a loader of
-/// the emitter's own, now retired. alizarin's loader skips such a file with a
-/// warning; the emitter refuses it and says what to write instead.
+/// the emitter's own, now retired. alizarin's loader skips such a file; the
+/// emitter refuses it and says what a vocabulary file is.
 #[test]
 fn an_rdm_collection_file_is_refused_with_what_to_write_instead() {
     let input = scratch("rdm-in");
@@ -1759,15 +1755,11 @@ fn an_rdm_collection_file_is_refused_with_what_to_write_instead() {
         .unwrap();
         let e = emit_err(&input);
         assert!(e.contains("finishes.json"), "{dir}: {e}");
+        assert!(e.contains("not a SkosCollection"), "{dir}: {e}");
         assert!(
-            e.contains(C_FINISHES) && e.contains("\"Finishes\""),
+            e.contains("SkosCollection JSON (`concepts` as a map by id"),
             "{dir}: {e}"
         );
-        assert!(
-            e.contains("RdmCollection JSON form") && e.contains("no longer reads"),
-            "{dir}: {e}"
-        );
-        assert!(e.contains("SkosCollection JSON"), "{dir}: {e}");
     }
 }
 
@@ -1780,18 +1772,19 @@ fn an_unreadable_vocabulary_file_is_refused() {
     let cdir = input.join("reference_data").join("collections");
     std::fs::write(cdir.join("broken.xml"), "<rdf:RDF><skos:Concept>").unwrap();
     let e = emit_err(&input);
-    assert!(e.contains("broken.xml") && e.contains("SKOS XML"), "{e}");
+    assert!(e.contains("broken.xml") && e.contains("would have been skipped"), "{e}");
     std::fs::remove_file(cdir.join("broken.xml")).unwrap();
 
-    std::fs::write(cdir.join("notes.json"), r#"{"about": "not a collection"}"#).unwrap();
-    let e = emit_err(&input);
-    assert!(
-        e.contains("notes.json") && e.contains("not a valid SkosCollection"),
-        "{e}"
-    );
-    std::fs::remove_file(cdir.join("notes.json")).unwrap();
-
-    std::fs::write(cdir.join("cut.json"), r#"{"id": "#).unwrap();
-    let e = emit_err(&input);
-    assert!(e.contains("cut.json") && e.contains("not JSON"), "{e}");
+    for (name, content) in [
+        ("notes.json", r#"{"about": "not a collection"}"#),
+        ("cut.json", r#"{"id": "#),
+    ] {
+        std::fs::write(cdir.join(name), content).unwrap();
+        let e = emit_err(&input);
+        assert!(
+            e.contains(name) && e.contains("not a SkosCollection"),
+            "{e}"
+        );
+        std::fs::remove_file(cdir.join(name)).unwrap();
+    }
 }

@@ -4,10 +4,10 @@
 //! closure from parsed collections.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use alizarin_core::skos::{SkosCollection, SkosConcept};
-use alizarin_core::{load_collections_from_dir, PrebuildLoader};
+use alizarin_core::{load_collections_from_dir_reporting, CollectionLoad, PrebuildLoader};
 use serde::Serialize;
 
 use crate::EmitError;
@@ -86,29 +86,68 @@ fn normalize_collections(collections: &mut Vec<SkosCollection>) {
 /// the subdirectory scan and XML-over-JSON dedup. The flat
 /// vocabularies/ dir remains supported for the Clódóir layout.
 ///
-/// A file alizarin would skip (unparseable, or not a `SkosCollection`) is an
-/// error here first — see [`check_collection_files`].
+/// A file alizarin could not read, or a label or note it had to drop, is an
+/// error — see [`whole`].
 pub(crate) fn load_collections(
     data_dir: &Path,
     base_uri: &str,
 ) -> Result<Vec<SkosCollection>, EmitError> {
-    check_collection_files(data_dir, base_uri)?;
     let mut collections: Vec<SkosCollection> = if data_dir.join("reference_data").is_dir() {
-        PrebuildLoader::new(data_dir)
-            .and_then(|loader| loader.load_collections(base_uri))
-            .map_err(|e| format!("loading reference_data SKOS: {e}"))?
+        whole(
+            PrebuildLoader::new(data_dir)
+                .and_then(|loader| loader.load_collections_reporting(base_uri))
+                .map_err(|e| format!("loading reference_data SKOS: {e}"))?,
+        )?
     } else {
         Vec::new()
     };
     let vocab_dir = data_dir.join("vocabularies");
     if vocab_dir.is_dir() {
-        let extra = load_collections_from_dir(vocab_dir.to_str().unwrap_or(""), base_uri)
-            .map_err(|e| format!("loading vocabularies SKOS: {e}"))?;
+        let extra = whole(
+            load_collections_from_dir_reporting(vocab_dir.to_str().unwrap_or(""), base_uri)
+                .map_err(|e| format!("loading vocabularies SKOS: {e}"))?,
+        )?;
         let seen: HashSet<String> = collections.iter().map(|c| c.id.clone()).collect();
         collections.extend(extra.into_iter().filter(|c| !seen.contains(&c.id)));
     }
     normalize_collections(&mut collections);
     Ok(collections)
+}
+
+/// The collections of a load in which nothing went missing.
+///
+/// alizarin's loaders carry on past a vocabulary file they cannot read, and
+/// past a concept's label or note in a shape they cannot read, and report both
+/// (`CollectionLoad`, 2.0.0-alpha.165 on). Either would leave the head short
+/// of a vocabulary, or of a label, with nothing in it to say so; so either is
+/// an error here, naming the file and alizarin's reason.
+fn whole(load: CollectionLoad) -> Result<Vec<SkosCollection>, EmitError> {
+    if let Some((file, reason)) = load.skipped.first() {
+        return Err(format!(
+            "vocabulary file {}: {reason}. It would have been skipped, leaving the head \
+             without its collections; fix or remove it. A vocabulary is SKOS XML, or \
+             SkosCollection JSON (`concepts` as a map by id, nested `children`), or a list \
+             of those.",
+            file.display()
+        )
+        .into());
+    }
+    if let Some((file, _)) = load.dropped.first() {
+        let fields: Vec<&str> = load
+            .dropped
+            .iter()
+            .filter(|(f, _)| f == file)
+            .map(|(_, field)| field.as_str())
+            .collect();
+        return Err(format!(
+            "vocabulary file {}: {} cannot be read as labels or notes, and would have been \
+             dropped; fix the file.",
+            file.display(),
+            fields.join("; ")
+        )
+        .into());
+    }
+    Ok(load.collections)
 }
 
 /// A collection's own label in one language, as the SKOS forms give it.
@@ -142,141 +181,6 @@ pub(crate) fn collection_labels(
             (c.id.clone(), labels)
         })
         .collect()
-}
-
-/// The `*.xml` and `*.json` files of the directories [`load_collections`] reads
-/// (the reference_data subdirectories, then `vocabularies/`; not recursive),
-/// sorted by path within each directory.
-fn collection_files(data_dir: &Path) -> Result<Vec<PathBuf>, EmitError> {
-    let reference_data = data_dir.join("reference_data");
-    let mut dirs: Vec<PathBuf> = ["concepts", "collections", "controlled_lists", "staging"]
-        .iter()
-        .map(|d| reference_data.join(d))
-        .collect();
-    dirs.push(data_dir.join("vocabularies"));
-    let mut files = Vec::new();
-    for dir in dirs {
-        if !dir.is_dir() {
-            continue;
-        }
-        let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "json" || x == "xml"))
-            .collect();
-        found.sort();
-        files.extend(found);
-    }
-    Ok(files)
-}
-
-/// How to name a collection document that failed to load: its `id`, and its
-/// English (else first, by language) preferred label or `name` when it has one.
-fn describe_collection(doc: &serde_json::Value) -> String {
-    let id = doc.get("id").and_then(|v| v.as_str()).unwrap_or("");
-    let label = doc
-        .get("prefLabels")
-        .and_then(|l| l.as_object())
-        .and_then(|l| {
-            l.get("en").or_else(|| {
-                let mut langs: Vec<&String> = l.keys().collect();
-                langs.sort();
-                langs.first().and_then(|k| l.get(*k))
-            })
-        })
-        .and_then(|v| {
-            v.get("value")
-                .and_then(|x| x.as_str())
-                .or_else(|| v.as_str())
-        })
-        .or_else(|| doc.get("name").and_then(|v| v.as_str()));
-    match (id, label) {
-        ("", None) => "a collection with no `id`".to_string(),
-        ("", Some(l)) => format!("collection \"{l}\" (no `id`)"),
-        (id, None) => format!("collection {id}"),
-        (id, Some(l)) => format!("collection {id} (\"{l}\")"),
-    }
-}
-
-/// Refuse a vocabulary file alizarin's loader would SKIP.
-///
-/// `PrebuildLoader::load_collections` / `load_collections_from_dir` print a
-/// warning and carry on when a file does not parse, so the emit succeeds with
-/// that vocabulary missing: its concept fields then index nothing and its labels
-/// are gone, with nothing in the head to say so. From alizarin 2.0.0-alpha.153
-/// that includes a `SkosCollection` JSON file whose concepts carry `altLabels`,
-/// `hiddenLabels` or `scopeNotes` in any shape but `{lang: [{id, value}]}`: one
-/// such value rejects the whole collection. And since the emitter no longer has
-/// a loader of its own for the `RdmCollection` JSON form (`{id, name, concepts:
-/// [{id, prefLabel, altLabels, scopeNote, broader}]}`), a file in that form
-/// would be skipped the same way.
-///
-/// So every file alizarin would be handed is tried here first, with alizarin's
-/// own test, and a failure is an error that names the file, the collection and
-/// the reason.
-pub(crate) fn check_collection_files(data_dir: &Path, base_uri: &str) -> Result<(), EmitError> {
-    for file in collection_files(data_dir)? {
-        let content = std::fs::read_to_string(&file)?;
-        if file.extension().is_some_and(|x| x == "xml") {
-            if let Err(e) = alizarin_core::skos::parse_skos_to_collections(&content, base_uri) {
-                return Err(format!(
-                    "vocabulary file {}: not readable as SKOS XML ({e}). It would have been \
-                     skipped, leaving the head without its collections; fix or remove it.",
-                    file.display()
-                )
-                .into());
-            }
-            continue;
-        }
-        // Exactly alizarin's own test for "this is a SKOS collection file".
-        if serde_json::from_str::<SkosCollection>(&content).is_ok()
-            || serde_json::from_str::<Vec<SkosCollection>>(&content).is_ok()
-        {
-            continue;
-        }
-        let doc: serde_json::Value = serde_json::from_str(&content)
-            .map_err(|e| format!("vocabulary file {}: not JSON ({e})", file.display()))?;
-        // Each collection document in the file, to name the one that fails.
-        let docs: Vec<&serde_json::Value> = match &doc {
-            serde_json::Value::Array(a) => a.iter().collect(),
-            other => vec![other],
-        };
-        for d in docs {
-            let Err(why) = serde_json::from_value::<SkosCollection>(d.clone()) else {
-                continue;
-            };
-            let what = describe_collection(d);
-            // The retired form: `concepts` is a LIST (a SkosCollection's is a map by id).
-            let rdm_form = d.get("concepts").is_some_and(|c| c.is_array())
-                && serde_json::from_value::<alizarin_core::rdm_cache::RdmCollection>(d.clone())
-                    .is_ok();
-            let hint = if rdm_form {
-                "It is in the RdmCollection JSON form (`concepts` as a list, with `prefLabel` / \
-                 `altLabels` / `scopeNote` / `broader`), which the emitter no longer reads: write \
-                 it as SKOS XML or as SkosCollection JSON (`concepts` as a map by id, nested \
-                 `children`, `prefLabels: {lang: {id, value}}`, `altLabels` / `scopeNotes`: \
-                 {lang: [{id, value}]})."
-            } else {
-                "A SkosCollection's concepts take `altLabels`, `hiddenLabels` and `scopeNotes` \
-                 only as {lang: [{id, value}]}; any other shape rejects the whole collection."
-            };
-            return Err(format!(
-                "vocabulary file {}: {what} is not a valid SkosCollection ({why}). {hint} It \
-                 would have been skipped, leaving the head without this vocabulary; fix or \
-                 remove the file.",
-                file.display()
-            )
-            .into());
-        }
-        // Every element parses on its own, yet the file did not: not a
-        // collection, nor a list of them.
-        return Err(format!(
-            "vocabulary file {}: neither a SkosCollection nor a list of them. It would have \
-             been skipped; fix or remove it.",
-            file.display()
-        )
-        .into());
-    }
-    Ok(())
 }
 
 fn walk_concepts(

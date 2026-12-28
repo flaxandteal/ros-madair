@@ -2404,6 +2404,76 @@ pub fn emit_parquet_composing(
 /// a partly written `manifest.json`.
 const MANIFEST_TMP: &str = "manifest.json.tmp";
 
+/// Refuse a node whose config its datatype's handler refuses, in the models
+/// and fields the head carries. Such a node's values would be given no index
+/// key, so the field would be in the head and silently unqueryable.
+fn check_node_configs(
+    models: &[crate::input::LoadedModel],
+    tier: Option<&TierFilter>,
+    registry: &ExtensionTypeRegistry,
+) -> Result<(), EmitError> {
+    for m in models {
+        if tier.is_some_and(|t| t.exclude_models.contains(&m.graph.graphid)) {
+            continue;
+        }
+        for n in m.graph.nodes_slice() {
+            let cut = tier.is_some_and(|t| {
+                n.nodegroup_id
+                    .as_deref()
+                    .is_some_and(|ng| t.exclude_nodegroups.contains(ng))
+            });
+            if cut {
+                continue;
+            }
+            let config = node_config_value(n).unwrap_or(serde_json::Value::Null);
+            if let Err(reason) = registry.check_node_config(&n.datatype, None, &config) {
+                return Err(format!(
+                    "model {}: node {} ({}): its {} config is refused: {reason}",
+                    m.graph.graphid,
+                    n.alias.as_deref().unwrap_or("(no alias)"),
+                    n.nodeid,
+                    n.datatype,
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a tiered emit of a model that STORES linked-text's rendered text
+/// (its Derive function declared in `stored` mode). Rendered text carries the
+/// values it mentions as parts of a string: a linked record's id, a copy of
+/// another field's value. The tier's cuts do not look inside strings, so such
+/// a string in a kept field could carry what the tier excludes. In `on_render`
+/// mode (the mode it is meant for) and `on_load` mode nothing is stored, and
+/// there is nothing to refuse.
+fn check_no_stored_rendered_text(
+    models: &[crate::input::LoadedModel],
+    tier: Option<&TierFilter>,
+) -> Result<(), EmitError> {
+    let Some(tier) = tier else {
+        return Ok(());
+    };
+    for m in models {
+        if tier.exclude_models.contains(&m.graph.graphid) {
+            continue;
+        }
+        for f in m.graph.functions_x_graphs.iter().flatten() {
+            if f.config["provider"] == "linked-text" && f.config["mode"] == "stored" {
+                return Err(format!(
+                    "model {}: its linked-text function ({}) is declared in stored mode, so its \
+                     rendered text holds the ids and values it mentions inside a string, where \
+                     tier '{}' cannot cut them. Declare it on_render, or emit this model untiered",
+                    m.graph.graphid, f.id, tier.name
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// [`emit_parquet_composing`] proper, staging in `scratch`.
 #[allow(clippy::too_many_arguments)]
 fn emit_parquet_staged(
@@ -2469,6 +2539,8 @@ fn emit_parquet_staged(
     // The field cut: nodegroups whose tiles are dropped from every per-node store.
     // Empty when untiered, so `append_resource`'s membership check is a cheap no-op.
     let exclude_ngs = tier.map(|t| &t.exclude_nodegroups).unwrap_or(&empty_ngs);
+    check_node_configs(&models, tier, registry)?;
+    check_no_stored_rendered_text(&models, tier)?;
     // The descriptors each model's resources lose to the field cut (all-false
     // when untiered, and for a model whose templates draw on kept fields only).
     let descriptor_cuts: Vec<crate::tiercut::DescriptorCut> = models
@@ -3113,6 +3185,8 @@ mod tests {
                 broader: broader.iter().map(|s| s.to_string()).collect(),
                 narrower: narrower.iter().map(|s| s.to_string()).collect(),
                 scope_note: HashMap::new(),
+                scope_notes: HashMap::new(),
+                definitions: HashMap::new(),
             }
         }
         let mut coll = RdmCollection::new("c1".to_string());

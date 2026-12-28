@@ -221,13 +221,20 @@ Not a format change, but re-emitting brings it:
   (`vocabulary file …: collection <id> ("<label>") is not a valid SkosCollection (…)`), where
   it used to finish with that collection missing from the head and only a warning on stderr.
   The same goes for SKOS XML that does not parse and for JSON that is not a collection.
+  *Since alizarin 2.0.0-alpha.167:* those shapes are read as labels (`{"en": ["…"]}`,
+  `{"en": "…"}`, `{"en": {"id", "value"}}`). The emit still fails on a file alizarin cannot
+  read, and on a label or note in a shape it would drop (`vocabulary file …: concept <id>:
+  <field> cannot be read as labels or notes`); the message gives the file and alizarin's
+  reason, and no longer the collection's label.
 - The **`RdmCollection` JSON** form (`{"id", "name", "concepts": [{"id", "prefLabel",
   "altLabels", "scopeNote", "broader"}]}`) is **no longer read**: the emit fails and says to
   write SKOS XML or `SkosCollection` JSON instead. It was the way to get alternative labels
   and scope notes into a head before alizarin 153; the SKOS forms now carry them. Converted,
   a head is byte-identical except that a collection's own label row in
   `concept_labels.parquet` has `lang = 'en'` where the bare `name` gave `''`.
-- **Hidden labels** (`skos:hiddenLabel`) are **not yet carried** from any input form, pending
+- **Hidden labels** (`skos:hiddenLabel`): *since alizarin 2.0.0-alpha.167 they are carried*,
+  from SKOS XML and `SkosCollection` JSON, with the effect described here. As written for
+  format 8: they are **not yet carried** from any input form, pending
   alizarin: 153 parses them (SKOS XML and `SkosCollection` JSON) but its concept cache, which
   the emitter writes labels from, has no field for them
   (`docs/alizarin-handoff-edtf-skos.md`, section 9). When an alizarin release carries them, a

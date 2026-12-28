@@ -869,10 +869,10 @@ fixed"), so a synonym or correction layer should carry no catalogue.
 
 | input form | pref, all languages | alt | hidden | scope note | collection label |
 |---|---|---|---|---|---|
-| SKOS XML `ConceptScheme` | yes | yes | lost | first per language | `dcterms:title` as `en`; its `prefLabel`s lost |
-| SKOS XML `Collection` | yes | yes | lost | first per language | every language |
-| `SkosCollection` JSON | yes | yes | lost | first per language | every language |
-| `RdmCollection` JSON | refused: the emit fails, naming the file and the collection |
+| SKOS XML `ConceptScheme` | yes | yes | yes | first per language | `dcterms:title` as `en`; its `prefLabel`s lost |
+| SKOS XML `Collection` | yes | yes | yes | first per language | every language |
+| `SkosCollection` JSON | yes | yes | yes | first per language | every language |
+| `RdmCollection` JSON | refused: the emit fails, naming the file |
 
 As first built (alizarin-core 2.0.0-alpha.152) the three SKOS forms delivered
 preferred labels only, and a vocabulary that needed synonyms or scope notes in
@@ -881,16 +881,15 @@ prefLabel, altLabels, scopeNote, broader}]}`), through a loader of the
 emitter's own. From alpha.153 `SkosConcept` carries alternative labels, hidden
 labels and scope notes and `skos_to_rdm_collection` passes the first and the
 last on, so that loader is **retired**: there is one path, alizarin's SKOS
-loading. What it still loses is in the table. Hidden labels are parsed and then
-dropped, because `RdmConcept` (which the labels are written from) has no field
-for them; they never arrived through the `RdmCollection` form either. A second
-scope note in one language is dropped the same way. Both are asked of alizarin
-in `docs/alizarin-handoff-edtf-skos.md`, section 9. The emitter does not read
-them off `SkosConcept` instead: carrying them is alizarin's change. RM is ready
-for it — the emitter has one place a concept's hidden labels are read
-(`hidden_labels_of`, `ros-madair-emit/src/labels.rs`, which returns none
-today), and the rows it would produce are already handled by the tier cut, the
-layer composition and the resolver.
+loading. Hidden labels arrive too (alizarin's `RdmConcept` carries them; the
+emitter reads them in `hidden_labels_of`, `ros-madair-emit/src/labels.rs`), as
+`hidden` rows handled by the tier cut, the layer composition and the resolver.
+What is still lost is a second scope note in one language, and every
+`skos:definition`: alizarin 2.0.0-alpha.165 carries both (`scope_notes`,
+`definitions`) and the emitter does not write them yet. From the same release
+a label or note in any of the shapes seen in the wild is read, and the emitter
+refuses a file alizarin skipped or a field it dropped, from alizarin's own
+report (`load_collections_reporting`).
 `bench/terms/aat_to_head_input.py` writes the AAT extract as `SkosCollection`
 JSON. Collection-level alternative labels and scope notes do arrive and are not
 emitted (no kind for them).

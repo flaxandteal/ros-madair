@@ -103,11 +103,10 @@ reaches `concept_labels.parquet`:
   instead. Converted to `SkosCollection` JSON, the head is byte-identical except
   that a collection's own label has a language (`en`) where the bare `name` had
   none.
-- A vocabulary file alizarin would skip with a warning **fails the emit**,
-  naming the file and the collection: unparseable SKOS XML, JSON that is not a
-  `SkosCollection`, and a `SkosCollection` whose concepts carry `altLabels`,
-  `hiddenLabels` or `scopeNotes` in any shape but `{lang: [{id, value}]}`
-  (one such value rejects the whole collection in alizarin).
+- A vocabulary file alizarin would skip **fails the emit**, naming the file
+  and alizarin's reason: unparseable SKOS XML, or JSON that is not a
+  `SkosCollection`. So does a concept's label or note in a shape alizarin
+  would drop, naming the concept and the field.
 
 Output (`<out_dir>`, per-model files named by graph id):
 `tiles_<graphid>.parquet`, `concepts_<graphid>.parquet`,

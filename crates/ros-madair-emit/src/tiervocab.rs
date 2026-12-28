@@ -240,6 +240,8 @@ mod tests {
             broader: broader.iter().map(|s| s.to_string()).collect(),
             narrower: narrower.iter().map(|s| s.to_string()).collect(),
             scope_note: HashMap::new(),
+            scope_notes: HashMap::new(),
+            definitions: HashMap::new(),
             sort_order: None,
         }
     }
