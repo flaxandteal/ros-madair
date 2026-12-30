@@ -54,7 +54,7 @@ const RESOURCES: usize = 600;
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "c367deb46cf0d87d";
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "ff3f3643bdc6e4f7";
 
 const WORDS: &[&str] = &[
     "abhainn",
@@ -501,4 +501,153 @@ fn a_text_field_that_is_not_a_string_node_is_refused() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("only string nodes"), "{err}");
+}
+
+/// The corpus with `title` made a `linked-text` field: its node config maps
+/// the slug `doc` to this model, the first record's title links to a record
+/// by key and embeds a field, and the graph has the transient rendered node
+/// alizarin's model rows bring with such a field (`@title`, never a value).
+fn write_linked_corpus(dir: &Path) -> String {
+    const NG_RENDERED: &str = "7e000000-0000-4000-8000-0000000000d0";
+    write_corpus(dir);
+    let file = dir.join("graphs").join("doc.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let graph = &mut doc["graph"][0];
+    for node in graph["nodes"].as_array_mut().unwrap() {
+        if node["nodeid"] == N_TITLE {
+            node["datatype"] = json!("linked-text");
+            node["config"] = json!({"models": {"doc": GRAPH}});
+        }
+    }
+    graph["nodes"].as_array_mut().unwrap().push(json!({
+        "nodeid": NG_RENDERED, "nodegroup_id": NG_RENDERED, "name": "title (rendered)",
+        "alias": "@title", "datatype": "string", "graph_id": GRAPH, "istopnode": false,
+        "is_collector": true, "isrequired": false, "issearchable": false, "exportable": false,
+        "sortorder": 0}));
+    graph["nodegroups"].as_array_mut().unwrap().push(json!(
+        {"nodegroupid": NG_RENDERED, "cardinality": "1", "parentnodegroup_id": NG_TITLE}));
+    graph["edges"].as_array_mut().unwrap().push(json!(
+        {"edgeid": "e3", "domainnode_id": N_TITLE, "rangenode_id": NG_RENDERED, "graph_id": GRAPH}));
+    std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+
+    let text = "See [[doc/zzkey|the mill ledger]] of {{#.zzyear}} and [[Bare Name]]";
+    let file = dir.join("resources").join("doc").join("docs.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let first = &mut data["business_data"]["resources"][0];
+    for tile in first["tiles"].as_array_mut().unwrap() {
+        if tile["nodegroup_id"] == NG_TITLE {
+            tile["data"][N_TITLE] = json!({"en": {"value": text, "direction": "ltr"}});
+        }
+    }
+    std::fs::write(&file, serde_json::to_vec(&data).unwrap()).unwrap();
+
+    // The link's target, as the field's own handler gives it.
+    let spec = alizarin_core::datatype_index::datatype_index_spec(
+        "linked-text",
+        &json!({"en": {"value": text, "direction": "ltr"}}),
+        Some(&json!({"models": {"doc": GRAPH}})),
+        Some(&default_registry()),
+    );
+    assert_eq!(spec.keys.len(), 1, "one link with a model; the bare name is not a link");
+    spec.keys[0].clone()
+}
+
+/// A `linked-text` field in a head: its links are edges to their targets, its
+/// words are indexed as alizarin's search form reads them (a link as its
+/// label, embeds and keys left out), the head declares the handler, and the
+/// transient rendered node is not a field of the index.
+#[test]
+fn a_linked_text_field_gives_edges_and_is_indexed_by_its_words() {
+    let input = scratch("linked-in");
+    let target = write_linked_corpus(&input);
+    let out = scratch("linked-out");
+    emit(&input, &out, all_strings());
+    let conn = Connection::open_in_memory().unwrap();
+    let count = |sql: String| -> i64 { conn.query_row(&sql, [], |r| r.get(0)).unwrap() };
+
+    let edges = out.join(format!("edges_{GRAPH}.parquet")).display().to_string();
+    let linked = count(format!(
+        "SELECT count(*) FROM read_parquet('{edges}') t \
+         WHERE contains(CAST(t AS VARCHAR), '{target}') AND contains(CAST(t AS VARCHAR), '{}')",
+        rid(0)
+    ));
+    assert_eq!(linked, 1, "the link is an edge from the record to its target");
+
+    let text = out.join(format!("text_{GRAPH}.parquet")).display().to_string();
+    let term = |t: &str| {
+        count(format!(
+            "SELECT count(*) FROM read_parquet('{text}') \
+             WHERE node_id = '{N_TITLE}' AND resource_id = '{}' AND term = '{t}'",
+            rid(0)
+        ))
+    };
+    for word in ["ledger", "mill", "bare", "name"] {
+        assert_eq!(term(word), 1, "'{word}' is a word of the field");
+    }
+    for not_a_word in ["zzkey", "doc", "zzyear"] {
+        assert_eq!(term(not_a_word), 0, "'{not_a_word}' is markup, not a word of the field");
+    }
+
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    let handler = manifest["handlers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["datatype"] == "linked-text")
+        .expect("the head declares the handler it was indexed with");
+    assert_eq!(handler["provider"], "alizarin-linked-text-core");
+
+    let fields: String = conn
+        .query_row(
+            &format!(
+                "SELECT CAST(value AS VARCHAR) FROM parquet_kv_metadata('{text}') \
+                 WHERE CAST(key AS VARCHAR) = 'rm.text.fields'"
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(fields.contains(N_TITLE), "{fields}");
+    assert!(!fields.contains("0000000000d0"), "the transient node is not a field: {fields}");
+}
+
+/// A tier that leaves records out cannot keep a `linked-text` field: its text
+/// names its targets and the tier does not cut inside text. Cutting the
+/// field's nodegroup, or a tier that only cuts fields, is accepted.
+#[test]
+fn a_linked_text_field_is_refused_by_a_tier_that_leaves_records_out() {
+    use ros_madair_emit::TierFilter;
+    use std::collections::HashSet;
+    let input = scratch("linked-tier-in");
+    write_linked_corpus(&input);
+    let try_emit = |tier: &TierFilter| {
+        let out = scratch("linked-tier-out");
+        ros_madair_emit::emit_parquet_with_progress(
+            input.to_str().unwrap(),
+            out.to_str().unwrap(),
+            "https://example.org/",
+            &default_registry(),
+            &HashMap::new(),
+            Some(tier),
+            None,
+            None,
+            &mut |_| std::ops::ControlFlow::Continue(()),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    };
+    let tier = |ngs: &[&str], some: bool| TierFilter {
+        name: "window".into(),
+        exclude_nodegroups: ngs.iter().map(|s| s.to_string()).collect::<HashSet<_>>(),
+        exclude_models: HashSet::new(),
+        include_resources: some.then(|| HashSet::from([rid(0)])),
+    };
+    let e = try_emit(&tier(&[], true)).expect_err("refused");
+    assert!(
+        e.contains(GRAPH) && e.contains("title") && e.contains("'window'") && e.contains(NG_TITLE),
+        "names the model, the field, the tier and the nodegroup to cut: {e}"
+    );
+    try_emit(&tier(&[NG_TITLE], true)).expect("the field is cut");
+    try_emit(&tier(&[NG_BODY], false)).expect("a tier that leaves no record out");
 }

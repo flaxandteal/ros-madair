@@ -74,7 +74,31 @@ pub const DATETIME_DATATYPES: [&str; 2] = [
     alizarin_datetime_core::RELATIVE_TIME,
 ];
 
-/// The handler of one of [`DATETIME_DATATYPES`]: alizarin-datetime-core's own,
+/// The version of the `alizarin-linked-text-core` linked into this build (from
+/// `build.rs`, as [`CLM_CORE_VERSION`]).
+pub const LINKED_TEXT_CORE_VERSION: &str = env!("LINKED_TEXT_CORE_VERSION");
+
+/// The provider crate of the `linked-text` handler.
+pub const LINKED_TEXT_CORE_PROVIDER: &str = "alizarin-linked-text-core";
+
+/// Text holding links to records (`[[model/key|label]]`, [`IndexClass::Link`]
+/// by their targets) and embeds of the record's own fields.
+pub const LINKED_TEXT_DATATYPE: &str = alizarin_linked_text_core::DATATYPE_NAME;
+
+/// The datatypes whose handlers are alizarin extensions registered over the C
+/// ABI, with the crate that provides each. A head declares one only where a
+/// node of its models uses it ([`describe_registry_in_use`]).
+const ABI_DATATYPES: [(&str, &str, &str); 3] = [
+    (alizarin_datetime_core::DURATION, DATETIME_CORE_PROVIDER, DATETIME_CORE_VERSION),
+    (alizarin_datetime_core::RELATIVE_TIME, DATETIME_CORE_PROVIDER, DATETIME_CORE_VERSION),
+    (LINKED_TEXT_DATATYPE, LINKED_TEXT_CORE_PROVIDER, LINKED_TEXT_CORE_VERSION),
+];
+
+fn is_abi_datatype(datatype: &str) -> bool {
+    ABI_DATATYPES.iter().any(|(d, _, _)| *d == datatype)
+}
+
+/// The handler of one of [`ABI_DATATYPES`]: the extension crate's own,
 /// registered with alizarin-core over the extension C ABI (once per process),
 /// so its coercion, display, index spec and node-config check are the ones
 /// every other host gets. Nothing of the datatype is re-implemented here.
@@ -82,19 +106,20 @@ pub const DATETIME_DATATYPES: [&str; 2] = [
 /// Panics if alizarin-core refuses the registration: that is an ABI mismatch,
 /// i.e. this build links the two crates at different releases (see the pins in
 /// `Cargo.toml`), and no value of these datatypes could be read correctly.
-fn datetime_handler(datatype: &str) -> Arc<dyn ExtensionTypeHandler> {
+fn abi_handler(datatype: &str) -> Arc<dyn ExtensionTypeHandler> {
     static REGISTERED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     REGISTERED.get_or_init(|| {
         for info in [
             alizarin_datetime_core::c_abi::duration_handler_type_info(),
             alizarin_datetime_core::c_abi::relative_time_handler_type_info(),
+            alizarin_linked_text_core::c_abi::linked_text_handler_type_info(),
         ] {
             // SAFETY: `info` is a `TypeHandlerInfo` the linked crate built, with
             // 'static name and fn-pointers; core checks its ABI fingerprint
             // before reading any of them.
             if let Err(e) = unsafe { alizarin_core::extension_abi::register_handler_from_ptr(info) }
             {
-                panic!("alizarin-datetime-core does not register with this alizarin-core: {e}");
+                panic!("an alizarin extension does not register with this alizarin-core: {e}");
             }
         }
     });
@@ -388,8 +413,8 @@ pub fn default_registry() -> ExtensionTypeRegistry {
         alizarin_clm_core::create_reference_handler(),
     );
     registry.register(NUMBER_DATATYPE, create_number_handler());
-    for datatype in DATETIME_DATATYPES {
-        registry.register(datatype, datetime_handler(datatype));
+    for (datatype, _, _) in ABI_DATATYPES {
+        registry.register(datatype, abi_handler(datatype));
     }
     registry
 }
@@ -410,10 +435,10 @@ pub fn declared_handlers() -> Vec<HandlerDecl> {
             version: RM_HANDLERS_VERSION.to_string(),
         },
     ];
-    decls.extend(DATETIME_DATATYPES.iter().map(|datatype| HandlerDecl {
+    decls.extend(ABI_DATATYPES.iter().map(|(datatype, provider, version)| HandlerDecl {
         datatype: datatype.to_string(),
-        provider: DATETIME_CORE_PROVIDER.to_string(),
-        version: DATETIME_CORE_VERSION.to_string(),
+        provider: provider.to_string(),
+        version: version.to_string(),
     }));
     // Deterministic, and matches `describe_registry`'s sort so the two round-trip.
     decls.sort_by(|a, b| a.datatype.cmp(&b.datatype));
@@ -450,8 +475,9 @@ pub fn describe_registry(registry: &ExtensionTypeRegistry) -> Vec<HandlerDecl> {
     decls
 }
 
-/// [`describe_registry`], for a head: without the handlers of
-/// [`DATETIME_DATATYPES`] that no node of the head's models uses (`in_use`).
+/// [`describe_registry`], for a head: without the extension handlers
+/// (`duration`, `relative-time`, `linked-text`) that no node of the head's
+/// models uses (`in_use`).
 ///
 /// A reader refuses a head that declares a handler it cannot provide
 /// ([`registry_from_declarations`]). Declaring these only where a model has
@@ -462,7 +488,7 @@ pub fn describe_registry_in_use(
     in_use: &dyn Fn(&str) -> bool,
 ) -> Vec<HandlerDecl> {
     let mut decls = describe_registry(registry);
-    decls.retain(|d| !DATETIME_DATATYPES.contains(&d.datatype.as_str()) || in_use(&d.datatype));
+    decls.retain(|d| !is_abi_datatype(&d.datatype) || in_use(&d.datatype));
     decls
 }
 
@@ -485,8 +511,8 @@ pub fn registry_from_declarations(decls: &[HandlerDecl]) -> Result<ExtensionType
             d if d == NUMBER_DATATYPE => {
                 registry.register(NUMBER_DATATYPE, create_number_handler());
             }
-            d if DATETIME_DATATYPES.contains(&d) => {
-                registry.register(d, datetime_handler(d));
+            d if is_abi_datatype(d) => {
+                registry.register(d, abi_handler(d));
             }
             other => {
                 return Err(format!(
@@ -506,7 +532,7 @@ pub fn registry_from_declarations(decls: &[HandlerDecl]) -> Result<ExtensionType
 /// The datatypes this build can provide handlers for.
 pub fn known_datatypes() -> Vec<&'static str> {
     let mut known = vec![alizarin_clm_core::DATATYPE_NAME, NUMBER_DATATYPE];
-    known.extend(DATETIME_DATATYPES);
+    known.extend(ABI_DATATYPES.iter().map(|(d, _, _)| *d));
     known
 }
 
@@ -519,7 +545,10 @@ mod tests {
         let decls = declared_handlers();
         let names: Vec<&str> = decls.iter().map(|d| d.datatype.as_str()).collect();
         // Sorted by datatype.
-        assert_eq!(names, ["duration", "number", "reference", "relative-time"]);
+        assert_eq!(
+            names,
+            ["duration", "linked-text", "number", "reference", "relative-time"]
+        );
         // Every declaration must be reproducible by this build.
         let registry = match registry_from_declarations(&decls) {
             Ok(r) => r,
@@ -533,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn a_head_declares_the_datetime_handlers_only_where_a_node_uses_them() {
+    fn a_head_declares_the_extension_handlers_only_where_a_node_uses_them() {
         let registry = default_registry();
         let names = |in_use: &dyn Fn(&str) -> bool| -> Vec<String> {
             describe_registry_in_use(&registry, in_use)
@@ -547,10 +576,10 @@ mod tests {
         let duration = decls.iter().find(|d| d.datatype == "duration").unwrap();
         assert_eq!(duration.provider, DATETIME_CORE_PROVIDER);
         assert_eq!(duration.version, DATETIME_CORE_VERSION);
-        assert_eq!(
-            DATETIME_CORE_VERSION, CLM_CORE_VERSION,
-            "the extension crates are one alizarin release"
-        );
+        assert_eq!(names(&|d| d == "linked-text"), ["linked-text", "number", "reference"]);
+        for version in [DATETIME_CORE_VERSION, LINKED_TEXT_CORE_VERSION] {
+            assert_eq!(version, CLM_CORE_VERSION, "the extension crates are one alizarin release");
+        }
     }
 
     #[test]

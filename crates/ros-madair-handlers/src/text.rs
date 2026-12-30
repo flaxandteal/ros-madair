@@ -79,11 +79,32 @@ pub const FIELD_NAME: &str = "__name";
 pub const FIELD_DESCRIPTION: &str = "__description";
 
 /// The node datatypes whose values the text index can cover: Arches' localised
-/// `string` (`{"<lang>": {"value": …}}`, every language indexed) and the plain
-/// `non-localized-string`. The emitter indexes only these; the compiler refuses a
-/// `Text` field restriction naming a node of any other datatype.
+/// `string` (`{"<lang>": {"value": …}}`, every language indexed), the plain
+/// `non-localized-string`, and `linked-text` (stored as a `string` is, indexed as
+/// [`indexed_text`] reads it). The emitter indexes only these; the compiler
+/// refuses a `Text` field restriction naming a node of any other datatype.
 pub fn is_text_datatype(datatype: &str) -> bool {
-    matches!(datatype, "string" | "non-localized-string")
+    matches!(datatype, "string" | "non-localized-string" | "linked-text")
+}
+
+/// Whether the text index can cover `node`: a node of a text datatype
+/// ([`is_text_datatype`]) that holds data. A transient node (alizarin's `@`
+/// alias, e.g. a linked-text's rendered form) is a `string` in the graph and
+/// never has a value, so it is not a field.
+pub fn is_text_node(node: &alizarin_core::StaticNode) -> bool {
+    is_text_datatype(&node.datatype) && !node.is_transient()
+}
+
+/// One stored string of a text node, as the index reads it. A `linked-text`
+/// is read as alizarin's own search form: each link as its label (else its
+/// key), embeds dropped, so a link's `model/key` and an embed's path are not
+/// words of the field. Any other text is read as written.
+pub fn indexed_text<'a>(datatype: &str, stored: &'a str) -> std::borrow::Cow<'a, str> {
+    if datatype == alizarin_linked_text_core::DATATYPE_NAME {
+        std::borrow::Cow::Owned(alizarin_linked_text_core::plain_text(stored))
+    } else {
+        std::borrow::Cow::Borrowed(stored)
+    }
 }
 
 /// Parquet key-value metadata key: the tokeniser id ([`TOKENIZER_ID`]).

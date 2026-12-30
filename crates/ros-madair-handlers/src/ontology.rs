@@ -153,21 +153,32 @@ pub fn link_target_entries(node: &StaticNode) -> Vec<(String, String, String)> {
         .unwrap_or_default()
 }
 
-/// The target models a link node declares (`config.graphs[].graphid`, non-empty);
-/// empty if it declares none (then it may point anywhere).
+/// The target models a link node declares, non-empty: `config.graphs[].graphid`
+/// for a `resource-instance` field, the graph ids of `config.models` for a
+/// `linked-text` one. Empty if it declares none (a `resource-instance` field
+/// may then point anywhere; a `linked-text` field then has no links).
 pub fn link_declared_targets(node: &StaticNode) -> Vec<&str> {
-    node.config
+    let graphs = node
+        .config
         .get("graphs")
         .and_then(|g| g.as_array())
-        .map(|graphs| {
-            graphs
-                .iter()
-                .filter_map(|entry| entry.get("graphid").and_then(|id| id.as_str()))
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("graphid").and_then(|id| id.as_str()));
+    let models = node
+        .config
+        .get("models")
+        .and_then(|m| m.as_object())
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(|id| id.as_str());
+    let mut out: Vec<&str> = Vec::new();
+    for id in graphs.chain(models).map(str::trim).filter(|id| !id.is_empty()) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// Can this link field point at model `toward`? True when it declares no target

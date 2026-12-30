@@ -445,6 +445,39 @@ or model raises `ValueError` naming it), a list of directories is a stack (base 
 `Reader.layer_trust()` reports what was opened. A `bbox` is answered as before (exactly where
 DuckDB's `spatial` extension loads, by bounding-box overlap where it does not).
 
+## Added inside format 8 with alizarin 2.0.0-alpha.168: `linked-text` fields
+
+*Unreleased: on the branch `feat/extend-term-field`, not in 0.1.0-alpha.35.*
+
+A `linked-text` field (alizarin's extension: text holding links to records,
+`[[model/key|label]]`, and embeds of the record's own fields, `{{#.field}}`) is read as follows.
+
+- **Its links are edges.** Each `[[model/key]]` whose model the field's config maps
+  (`config.models`, slug to graph id) is an edge from the record to that target, in
+  `edges_<graphid>.parquet` and its reverse, exactly as a `resource-instance` field's value is.
+  The emitter's test checks the edge row. The readers that work from edges (a filter on the
+  field by a target record, a `cited_by` walk, the relationship summary) were not each tested
+  on such a field. The target's id is alizarin's: UUIDv5 of the key under the namespace for
+  `resource/<graph id>`.
+- **A bare `[[Name]]` is words, not a link.** Alizarin resolves no names (decided 30 Dec 2026).
+  It makes no edge. A consumer that wants the link writes `[[model/key|Name]]` before emitting.
+- **Its words are indexed as its search form.** With the text index on, a link contributes its
+  label (else its key) and an embed contributes nothing. The link's `model/key` and an embed's
+  path are not terms of the field. A text filter on the field works as on a `string` field.
+- **The head declares the handler** (`handlers[]`: `linked-text`, provider
+  `alizarin-linked-text-core`) only when a model has such a field. A reader built before this
+  refuses such a head by name; every other head's manifest is unchanged.
+- **The rendered node is not a field.** A model CSV row of `linked-text` brings a transient node,
+  alias `@<alias>`, that only alizarin's display fills. It never has a value: it is left out of
+  the model catalogue, the text index's field list and the MCP server's field lists.
+- **Under a tier that leaves records out, the field is refused** (excluded models, or a list of
+  included records). Its text names its targets and a tier does not cut inside text, so a kept
+  text could name a record the tier leaves out. Exclude the field's nodegroup, or emit the model
+  untiered. A tier that only cuts fields accepts it. Rendered text declared in `stored` mode is
+  refused under any tier, as before.
+- **The MCP server does not write it.** `remember` refuses a `linked-text` field as a datatype
+  whose tile form it has not been checked against. Reading one through the server is untested.
+
 ## Checklist
 
 1. Re-emit with the format 8 binary; read its stderr for unindexed values. Compare

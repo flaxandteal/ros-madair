@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use alizarin_core::graph::StaticGraph;
 use ros_madair_handlers::text::{
-    is_text_datatype, tokenize, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION, FIELD_NAME,
+    is_text_node, tokenize, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION, FIELD_NAME,
     KV_FIELDS, KV_STATS, KV_TOKENIZER, TEXT_FILE_PREFIX, TOKENIZER_ID,
 };
 use ros_madair_query::{Descriptor, Expr, ModelRef, OntologyExpansion, Query, TextField};
@@ -449,7 +449,7 @@ pub fn named_fields(
                 let Some(node) = graph.find_node_by_alias(path) else {
                     continue;
                 };
-                if !is_text_datatype(&node.datatype) {
+                if !is_text_node(node) {
                     continue;
                 }
                 if node
@@ -777,7 +777,7 @@ pub fn search_sql(spec: &SearchSpec<'_>) -> Result<Option<String>, CompileError>
                 let node = graph
                     .find_node_by_alias(path)
                     .ok_or_else(|| CompileError(format!("search: unknown field alias '{path}'")))?;
-                if !is_text_datatype(&node.datatype) {
+                if !is_text_node(node) {
                     return Err(CompileError(format!(
                         "search: '{path}' is a '{}' node, not a string field",
                         node.datatype

@@ -23,6 +23,7 @@ fn main() {
     for (krate, var) in [
         ("alizarin-clm-core", "CLM_CORE_VERSION"),
         ("alizarin-datetime-core", "DATETIME_CORE_VERSION"),
+        ("alizarin-linked-text-core", "LINKED_TEXT_CORE_VERSION"),
     ] {
         let version = version_from_lock(&manifest_dir, krate)
             .or_else(|| requirement_from_own_manifest(&manifest_dir, krate))

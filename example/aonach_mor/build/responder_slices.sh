@@ -28,7 +28,18 @@
 #
 # Usage:
 #   cargo build -p ros-madair-emit --bin ros-madair-emit
-#   example/aonach_mor/build/responder_slices.sh [COUNT] [OUT_DIR]
+#   example/aonach_mor/build/responder_slices.sh [COUNT] [OUT_DIR] [REPLICAS]
+#
+# Environment, all optional:
+#   EMIT                      the emitter binary (default: this repo's debug build)
+#   KEY                       the signing key file; created if absent. The default is inside
+#                             OUT_DIR, which is emptied first, so every run then signs with a
+#                             new key. Give a path outside OUT_DIR to keep one signer.
+#   AFTER_GENERATE            a shell command run once the world is generated and before any
+#                             head is emitted, with the data directory as "$1": the place to
+#                             swap real geometry or names into the generated records (ids kept).
+#   BUILDING_OWNER            the building head's owner name
+#   ROS_MADAIR_RENDER_FIELDS  the fields promoted onto the grid edge
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,13 +62,17 @@ rm -rf "$OUT"; mkdir -p "$DATA"
 
 # Promote the responder's card/pin fields onto the grid edge (RM render_fields config — the
 # DOMAIN names them; RM reads the list). The building graph carries these; other graphs skip them.
-export ROS_MADAIR_RENDER_FIELDS="service_roles,capacity,height_m,cluster_type"
+export ROS_MADAIR_RENDER_FIELDS="${ROS_MADAIR_RENDER_FIELDS:-service_roles,capacity,height_m,cluster_type}"
 
 echo "== 1. generate the coherent world (buildings → keyholders → orgs → coverage) =="
 python3 "$HERE/emit_buildings.py"      --count           "$COUNT" --replicas "$REPLICAS" --out "$DATA" >/dev/null
 python3 "$HERE/emit_organisations.py"  --footprints-count "$COUNT" --replicas "$REPLICAS" --seed "$SEED" --out "$DATA" >/dev/null
 python3 "$HERE/emit_persons.py"        --footprints-count "$COUNT" --replicas "$REPLICAS" --seed "$SEED" --out "$DATA" >/dev/null
 python3 "$HERE/emit_insurance.py"      --footprints-count "$COUNT" --replicas "$REPLICAS" --seed "$SEED" --out "$DATA" >/dev/null
+if [ -n "${AFTER_GENERATE:-}" ]; then
+  echo "== 1b. AFTER_GENERATE =="
+  bash -c "$AFTER_GENERATE" after-generate "$DATA"
+fi
 
 echo "== 2. covered-building ids + the model graph ids =="
 python3 - "$DATA" <<'PY'
@@ -187,7 +202,7 @@ ASOF="${ASOF:-2026-10-22T00:00:00Z}"
 echo "== 3. building_head (OWNER 1 — buildings + sites, no contacts) =="
 "$EMIT" "$DATA" "$OUT/building_head" --base-uri "$BASE" \
   --tier council-buildings \
-  --owner-name "City Council · Asset Register" --owner-colour "#2F7F7A" \
+  --owner-name "${BUILDING_OWNER:-City Council · Asset Register}" --owner-colour "#2F7F7A" \
   --as-of "$ASOF" --freshness-window-secs 2592000 \
   --exclude-model "$PERSON" --exclude-model "$ORG" \
   --exclude-model "$POLICY" --exclude-model "$COVERAGE" >/dev/null
@@ -290,7 +305,7 @@ PY
 done
 
 echo "== 7. sign + verify all three (one owner key each would be ideal; one key here) =="
-KEY="$OUT/aonach_signing.key"
+KEY="${KEY:-$OUT/aonach_signing.key}"
 for head in building_head contact_open_head contact_head welfare_open_head welfare_head insurer_head; do
   "$EMIT" sign "$OUT/$head" "$KEY" --actor https://flaxandteal.co.uk --actor-name "Flax & Teal" --role endorsed >/dev/null
   printf "   %-15s " "$head:"; "$EMIT" verify "$OUT/$head"

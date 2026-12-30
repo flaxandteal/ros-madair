@@ -2441,23 +2441,52 @@ fn check_node_configs(
     Ok(())
 }
 
-/// Refuse a tiered emit of a model that STORES linked-text's rendered text
-/// (its Derive function declared in `stored` mode). Rendered text carries the
-/// values it mentions as parts of a string: a linked record's id, a copy of
-/// another field's value. The tier's cuts do not look inside strings, so such
-/// a string in a kept field could carry what the tier excludes. In `on_render`
-/// mode (the mode it is meant for) and `on_load` mode nothing is stored, and
-/// there is nothing to refuse.
-fn check_no_stored_rendered_text(
+/// Refuse a tiered emit that would carry, inside a string, what the tier cuts.
+/// The tier's cuts work on fields, records and link values; they do not look
+/// inside text. Two cases:
+///
+/// - **A `linked-text` field under a tier that leaves records out** (excluded
+///   models, or a list of included records). Its text names its targets,
+///   `[[model/key|label]]`, so a kept text could name a record the tier
+///   leaves out. Cut the field's nodegroup, or emit the model untiered.
+/// - **linked-text's rendered text STORED** (its Derive function declared in
+///   `stored` mode into an ordinary `string` node). Rendered text holds copies
+///   of the values it embeds, which may be of fields the tier cuts. In
+///   `on_render` mode, the mode alizarin's own model rows declare and the only
+///   one a transient `@` node takes, nothing is stored.
+fn check_linked_text_under_tier(
     models: &[crate::input::LoadedModel],
     tier: Option<&TierFilter>,
 ) -> Result<(), EmitError> {
     let Some(tier) = tier else {
         return Ok(());
     };
+    let leaves_records_out = !tier.exclude_models.is_empty() || tier.include_resources.is_some();
     for m in models {
         if tier.exclude_models.contains(&m.graph.graphid) {
             continue;
+        }
+        if leaves_records_out {
+            let kept = m.graph.nodes_slice().iter().find(|n| {
+                n.datatype == ros_madair_handlers::LINKED_TEXT_DATATYPE
+                    && !n
+                        .nodegroup_id
+                        .as_deref()
+                        .is_some_and(|ng| tier.exclude_nodegroups.contains(ng))
+            });
+            if let Some(n) = kept {
+                return Err(format!(
+                    "model {}: field {} is linked-text, whose text names the records it links \
+                     to, and tier '{}' leaves records out: a kept text could name one of them, \
+                     and the tier does not cut inside text. Exclude the field's nodegroup ({}), \
+                     or emit this model untiered",
+                    m.graph.graphid,
+                    n.alias.as_deref().unwrap_or(&n.nodeid),
+                    tier.name,
+                    n.nodegroup_id.as_deref().unwrap_or("none"),
+                )
+                .into());
+            }
         }
         for f in m.graph.functions_x_graphs.iter().flatten() {
             if f.config["provider"] == "linked-text" && f.config["mode"] == "stored" {
@@ -2540,7 +2569,7 @@ fn emit_parquet_staged(
     // Empty when untiered, so `append_resource`'s membership check is a cheap no-op.
     let exclude_ngs = tier.map(|t| &t.exclude_nodegroups).unwrap_or(&empty_ngs);
     check_node_configs(&models, tier, registry)?;
-    check_no_stored_rendered_text(&models, tier)?;
+    check_linked_text_under_tier(&models, tier)?;
     // The descriptors each model's resources lose to the field cut (all-false
     // when untiered, and for a model whose templates draw on kept fields only).
     let descriptor_cuts: Vec<crate::tiercut::DescriptorCut> = models

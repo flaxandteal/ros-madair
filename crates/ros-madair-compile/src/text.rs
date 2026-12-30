@@ -35,7 +35,7 @@ use std::collections::HashSet;
 
 use alizarin_core::graph::StaticGraph;
 use ros_madair_handlers::text::{
-    is_text_datatype, prefix_upper, tokenize, FIELD_DESCRIPTION, FIELD_NAME,
+    is_text_node, prefix_upper, tokenize, FIELD_DESCRIPTION, FIELD_NAME,
 };
 use ros_madair_query::{Descriptor, TextField, TextMode};
 
@@ -51,7 +51,7 @@ fn field_node_ids(graph: &StaticGraph, fields: &[TextField]) -> Result<Vec<Strin
             TextField::Descriptor(Descriptor::Description) => FIELD_DESCRIPTION.to_string(),
             TextField::Path(path) => {
                 let (node, _) = resolve(graph, path)?;
-                if !is_text_datatype(&node.datatype) {
+                if !is_text_node(node) {
                     return Err(CompileError(format!(
                         "text filter: '{path}' is a '{}' node, not a string field — the text \
                          index covers string nodes and the resource descriptors \

@@ -25,7 +25,7 @@ use std::path::Path;
 use alizarin_core::graph::{StaticGraph, StaticResource};
 use duckdb::{params, Connection};
 use ros_madair_format::text::{
-    is_text_datatype, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION,
+    indexed_text, is_text_node, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION,
     FIELD_NAME, KV_FIELDS, KV_STATS, KV_TOKENIZER, TOKENIZER_ID,
 };
 
@@ -109,7 +109,7 @@ impl TextIndexConfig {
     pub(crate) fn validate(&self, graph: &StaticGraph) -> Result<(), EmitError> {
         for alias in &self.fields {
             if let Some(node) = graph.get_node_by_alias(alias) {
-                if !is_text_datatype(&node.datatype) {
+                if !is_text_node(node) {
                     return Err(format!(
                         "text index: field '{alias}' of graph {} is a '{}' node — only string \
                          nodes can be text-indexed",
@@ -234,7 +234,7 @@ pub(crate) fn append_resource_postings(
                 let Some(node) = graph.get_node_by_id(node_id) else {
                     continue;
                 };
-                if !is_text_datatype(&node.datatype) {
+                if !is_text_node(node) {
                     continue;
                 }
                 let wanted = cfg.all_string_nodes
@@ -249,6 +249,7 @@ pub(crate) fn append_resource_postings(
                     .entry((tile.nodegroup_id.clone(), node_id.clone()))
                     .or_default();
                 for s in value_strings(value) {
+                    let s = &*indexed_text(&node.datatype, s);
                     let by_tile = *keyed
                         .entry(tile.nodegroup_id.as_str())
                         .or_insert_with(|| keyed_by_tile(graph, &tile.nodegroup_id));
@@ -344,7 +345,7 @@ pub(crate) fn indexed_fields(
         out.insert(FIELD_DESCRIPTION.to_string());
     }
     for node in graph.nodes_slice() {
-        if !is_text_datatype(&node.datatype) {
+        if !is_text_node(node) {
             continue;
         }
         let Some(ng) = node.nodegroup_id.as_deref() else {

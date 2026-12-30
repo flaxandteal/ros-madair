@@ -978,6 +978,12 @@ impl ModelCatalog {
         // transparent — it contributes no path component and is not emitted.
         let mut stack: Vec<(&StaticNode, String)> = vec![(root, String::new())];
         while let Some((node, path)) = stack.pop() {
+            // A transient node (alizarin's `@` alias: a display artifact such as
+            // a linked-text's rendered form) never holds data, so it is not a
+            // field of the model.
+            if node.is_transient() {
+                continue;
+            }
             if node.alias.is_some() && !path.is_empty() {
                 let predicate = predicate_of(node, registry);
                 let is_link = predicate == NodePredicate::Link;
