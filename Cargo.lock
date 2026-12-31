@@ -34,14 +34,13 @@ dependencies = [
 
 [[package]]
 name = "alizarin-clm-core"
-version = "2.0.0-alpha.168"
+version = "2.0.0-alpha.169"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d076ec3d99666e6e25191c96a525aa379e8affbf4c784ae9e3f050636330d2b"
+checksum = "0d8c5129783b5ab97a869354f79e22900eb736be1abb39371e7d51b909bef5b7"
 dependencies = [
  "alizarin-core",
  "alizarin-extension-api",
  "lazy_static",
- "regex",
  "serde",
  "serde_json",
  "uuid",
@@ -49,9 +48,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-core"
-version = "2.0.0-alpha.168"
+version = "2.0.0-alpha.169"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6c5de78d3bd2c65d8a6e15e04608a4df628a4b4de77611b2b1ac345791c255b"
+checksum = "54bc3824c7db736f89648144e510b1e857cd0fca59580a386e0435846340ea80"
 dependencies = [
  "alizarin-extension-api",
  "chrono",
@@ -73,9 +72,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-datetime-core"
-version = "2.0.0-alpha.168"
+version = "2.0.0-alpha.169"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0916636b465816ae977e76e4e78d7b3dc5f21f61a3c7684ddb9e1c53d5f8570b"
+checksum = "7552744ee40c5b22e4bc35f5a7f067e226082468ce874e75ddd7a99b2e4b8441"
 dependencies = [
  "alizarin-extension-api",
  "jiff",
@@ -84,9 +83,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-extension-api"
-version = "2.0.0-alpha.168"
+version = "2.0.0-alpha.169"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e46315942dc81a21cfda4d857103dd0ce92a3431a76a7d81ec4d23a03419c9f7"
+checksum = "54d8a9ca353b38af9c30e11ebf98a0b919a47e4ea382b9625bf0a7a49eca1258"
 dependencies = [
  "serde",
  "serde_json",
@@ -94,9 +93,9 @@ dependencies = [
 
 [[package]]
 name = "alizarin-linked-text-core"
-version = "2.0.0-alpha.168"
+version = "2.0.0-alpha.169"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d1f762ac6f25f3560a8d4292f7a52a7eaf4a93e3908e1791cd9c86ea5c0d5a1"
+checksum = "d36eabdce35f19b97589a0d3547180434dfe391581ae78094361d12c356acb1c"
 dependencies = [
  "alizarin-extension-api",
  "regex-lite",
@@ -2100,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-compile"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",
@@ -2111,7 +2110,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-duck"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "duckdb",
@@ -2126,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-embed"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "ort",
  "ros-madair-format",
@@ -2138,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-emit"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "arrow",
@@ -2159,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-format"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "base64 0.22.1",
  "bs58",
@@ -2173,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-handlers"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-clm-core",
  "alizarin-core",
@@ -2187,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-mcp"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "duckdb",
@@ -2210,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-python"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "pyo3",
@@ -2222,7 +2221,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-query"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",
@@ -2233,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-resolve"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "flate2",
  "getrandom 0.2.17",
@@ -2243,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "ros-madair-wasm"
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 dependencies = [
  "alizarin-core",
  "getrandom 0.2.17",

@@ -30,7 +30,7 @@ default-members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-alpha.35"
+version = "0.1.0-alpha.36"
 authors = ["Phil Weir <phil.weir@flaxandteal.co.uk>"]
 edition = "2021"
 license = "AGPL-3.0-or-later"
@@ -61,12 +61,13 @@ debug = "line-tables-only"
 # version to move alizarin. alizarin-clm-core (handlers) is the same version from crates.io.
 # (No [patch] blocks: one registry source already unifies every alizarin-core in the graph.)
 # EXACT pin: a caret would resolve back to the semver-HIGHER 2.0.0-beta.9, so `=` forces the
-# alpha. alpha.168 is the pinned line. What each step since 150 changed for RM:
+# alpha. alpha.169 is the pinned line. What each step since 150 changed for RM:
 #   153 quantize_edtf; 154 answers docs/alizarin-handoff-branch-graft.md and CHANGES every
 #   grafted id (docs/design/branch-graft.md); 155 and 156 answer docs/alizarin-handoff-realign.md
 #   and CHANGE every built model's publication id once; 163 the datetime extension (duration,
 #   relative-time); 165 to 167 vocabulary loading that reports what it skips, hidden labels;
 #   168 extension ABI 14, transient `@` nodes, and what docs/alizarin-handoff-linked-text.md
-#   asked for (the linked-text handler is registered here from 168).
+#   asked for (the linked-text handler is registered here from 168); 169 nothing for RM to
+#   adopt (a refused CSV cell fails the load; clm drops `regex`).
 # Every bump moves every snapshot id: the manifest records the handler providers' versions.
-alizarin-core = "=2.0.0-alpha.168"
+alizarin-core = "=2.0.0-alpha.169"

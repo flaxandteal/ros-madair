@@ -1183,7 +1183,7 @@ fn the_cut_graph_loads_and_the_reader_answers_on_it() {
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_UNTIERED_BEFORE: &str = "6f8d82308d1c6e8c";
+const SNAPSHOT_UNTIERED_BEFORE: &str = "11fe1ef78899cc9f";
 
 #[test]
 fn untiered_bytes_are_unchanged() {

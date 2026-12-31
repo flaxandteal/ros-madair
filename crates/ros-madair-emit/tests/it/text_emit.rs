@@ -54,7 +54,7 @@ const RESOURCES: usize = 600;
 // workspace's own handler crate version, so the id moves at every release. Same check, same corpus: the Cairn
 // world emitted by the alpha.34-numbered 157 build and by this one differs in `manifest.json` only (the two
 // handler versions and the `snapshot_id`).
-const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "ff3f3643bdc6e4f7";
+const SNAPSHOT_BEFORE_TEXT_INDEX: &str = "b71e0b61273e9b58";
 
 const WORDS: &[&str] = &[
     "abhainn",
@@ -511,7 +511,8 @@ fn write_linked_corpus(dir: &Path) -> String {
     const NG_RENDERED: &str = "7e000000-0000-4000-8000-0000000000d0";
     write_corpus(dir);
     let file = dir.join("graphs").join("doc.json");
-    let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let graph = &mut doc["graph"][0];
     for node in graph["nodes"].as_array_mut().unwrap() {
         if node["nodeid"] == N_TITLE {
@@ -532,7 +533,8 @@ fn write_linked_corpus(dir: &Path) -> String {
 
     let text = "See [[doc/zzkey|the mill ledger]] of {{#.zzyear}} and [[Bare Name]]";
     let file = dir.join("resources").join("doc").join("docs.json");
-    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let first = &mut data["business_data"]["resources"][0];
     for tile in first["tiles"].as_array_mut().unwrap() {
         if tile["nodegroup_id"] == NG_TITLE {
@@ -548,7 +550,11 @@ fn write_linked_corpus(dir: &Path) -> String {
         Some(&json!({"models": {"doc": GRAPH}})),
         Some(&default_registry()),
     );
-    assert_eq!(spec.keys.len(), 1, "one link with a model; the bare name is not a link");
+    assert_eq!(
+        spec.keys.len(),
+        1,
+        "one link with a model; the bare name is not a link"
+    );
     spec.keys[0].clone()
 }
 
@@ -565,15 +571,24 @@ fn a_linked_text_field_gives_edges_and_is_indexed_by_its_words() {
     let conn = Connection::open_in_memory().unwrap();
     let count = |sql: String| -> i64 { conn.query_row(&sql, [], |r| r.get(0)).unwrap() };
 
-    let edges = out.join(format!("edges_{GRAPH}.parquet")).display().to_string();
+    let edges = out
+        .join(format!("edges_{GRAPH}.parquet"))
+        .display()
+        .to_string();
     let linked = count(format!(
         "SELECT count(*) FROM read_parquet('{edges}') t \
          WHERE contains(CAST(t AS VARCHAR), '{target}') AND contains(CAST(t AS VARCHAR), '{}')",
         rid(0)
     ));
-    assert_eq!(linked, 1, "the link is an edge from the record to its target");
+    assert_eq!(
+        linked, 1,
+        "the link is an edge from the record to its target"
+    );
 
-    let text = out.join(format!("text_{GRAPH}.parquet")).display().to_string();
+    let text = out
+        .join(format!("text_{GRAPH}.parquet"))
+        .display()
+        .to_string();
     let term = |t: &str| {
         count(format!(
             "SELECT count(*) FROM read_parquet('{text}') \
@@ -585,7 +600,11 @@ fn a_linked_text_field_gives_edges_and_is_indexed_by_its_words() {
         assert_eq!(term(word), 1, "'{word}' is a word of the field");
     }
     for not_a_word in ["zzkey", "doc", "zzyear"] {
-        assert_eq!(term(not_a_word), 0, "'{not_a_word}' is markup, not a word of the field");
+        assert_eq!(
+            term(not_a_word),
+            0,
+            "'{not_a_word}' is markup, not a word of the field"
+        );
     }
 
     let manifest: serde_json::Value =
@@ -609,7 +628,10 @@ fn a_linked_text_field_gives_edges_and_is_indexed_by_its_words() {
         )
         .unwrap();
     assert!(fields.contains(N_TITLE), "{fields}");
-    assert!(!fields.contains("0000000000d0"), "the transient node is not a field: {fields}");
+    assert!(
+        !fields.contains("0000000000d0"),
+        "the transient node is not a field: {fields}"
+    );
 }
 
 /// A tier that leaves records out cannot keep a `linked-text` field: its text
