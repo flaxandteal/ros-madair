@@ -640,7 +640,11 @@ fn differences(graph: &StaticGraph, mine: &Definition, theirs: &Extend) -> Vec<S
         ));
     }
     if mine.config != theirs.config {
-        let said = |c: &Option<Value>| c.as_ref().map(Value::to_string).unwrap_or_else(|| "none".into());
+        let said = |c: &Option<Value>| {
+            c.as_ref()
+                .map(Value::to_string)
+                .unwrap_or_else(|| "none".into())
+        };
         out.push(format!(
             "counted as {} (here: {})",
             said(&theirs.config),
@@ -839,7 +843,11 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
         // relative-time the moment they are counted from. The handler checks
         // the config; the refusal is its own.
         let unit = req.unit.as_deref().map(str::trim).filter(|u| !u.is_empty());
-        let epoch = req.epoch.as_deref().map(str::trim).filter(|e| !e.is_empty());
+        let epoch = req
+            .epoch
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty());
         let mut time_config: Option<Value> = None;
         if is_time(datatype) {
             let Some(unit) = unit else {
@@ -863,7 +871,9 @@ pub fn extend(s: &mut Session, req: &ExtendRequest) -> Result<Value, String> {
                 (_, None) => {}
             }
             if let Err(why) = s.registry.check_node_config(datatype, None, &config) {
-                return Err(refuse(format!("the field's unit or epoch is refused: {why}")));
+                return Err(refuse(format!(
+                    "the field's unit or epoch is refused: {why}"
+                )));
             }
             time_config = Some(config);
         } else if unit.is_some() || epoch.is_some() {

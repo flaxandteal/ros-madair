@@ -173,7 +173,11 @@ pub fn link_declared_targets(node: &StaticNode) -> Vec<&str> {
         .flat_map(|m| m.values())
         .filter_map(|id| id.as_str());
     let mut out: Vec<&str> = Vec::new();
-    for id in graphs.chain(models).map(str::trim).filter(|id| !id.is_empty()) {
+    for id in graphs
+        .chain(models)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
         if !out.contains(&id) {
             out.push(id);
         }

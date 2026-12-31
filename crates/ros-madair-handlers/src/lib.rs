@@ -89,9 +89,21 @@ pub const LINKED_TEXT_DATATYPE: &str = alizarin_linked_text_core::DATATYPE_NAME;
 /// ABI, with the crate that provides each. A head declares one only where a
 /// node of its models uses it ([`describe_registry_in_use`]).
 const ABI_DATATYPES: [(&str, &str, &str); 3] = [
-    (alizarin_datetime_core::DURATION, DATETIME_CORE_PROVIDER, DATETIME_CORE_VERSION),
-    (alizarin_datetime_core::RELATIVE_TIME, DATETIME_CORE_PROVIDER, DATETIME_CORE_VERSION),
-    (LINKED_TEXT_DATATYPE, LINKED_TEXT_CORE_PROVIDER, LINKED_TEXT_CORE_VERSION),
+    (
+        alizarin_datetime_core::DURATION,
+        DATETIME_CORE_PROVIDER,
+        DATETIME_CORE_VERSION,
+    ),
+    (
+        alizarin_datetime_core::RELATIVE_TIME,
+        DATETIME_CORE_PROVIDER,
+        DATETIME_CORE_VERSION,
+    ),
+    (
+        LINKED_TEXT_DATATYPE,
+        LINKED_TEXT_CORE_PROVIDER,
+        LINKED_TEXT_CORE_VERSION,
+    ),
 ];
 
 fn is_abi_datatype(datatype: &str) -> bool {
@@ -123,7 +135,9 @@ fn abi_handler(datatype: &str) -> Arc<dyn ExtensionTypeHandler> {
             }
         }
     });
-    Arc::new(alizarin_core::extension_abi::AbiExtensionTypeHandler::new(datatype.to_string()))
+    Arc::new(alizarin_core::extension_abi::AbiExtensionTypeHandler::new(
+        datatype.to_string(),
+    ))
 }
 
 /// A node's index class, as the emitter classifies its values: the class its
@@ -133,7 +147,8 @@ pub fn node_index_class(
     config: Option<&Value>,
     registry: Option<&ExtensionTypeRegistry>,
 ) -> IndexClass {
-    alizarin_core::datatype_index::datatype_index_spec(datatype, &Value::Null, config, registry).class
+    alizarin_core::datatype_index::datatype_index_spec(datatype, &Value::Null, config, registry)
+        .class
 }
 
 /// The datatype the built-in `number` handler is registered under.
@@ -435,11 +450,15 @@ pub fn declared_handlers() -> Vec<HandlerDecl> {
             version: RM_HANDLERS_VERSION.to_string(),
         },
     ];
-    decls.extend(ABI_DATATYPES.iter().map(|(datatype, provider, version)| HandlerDecl {
-        datatype: datatype.to_string(),
-        provider: provider.to_string(),
-        version: version.to_string(),
-    }));
+    decls.extend(
+        ABI_DATATYPES
+            .iter()
+            .map(|(datatype, provider, version)| HandlerDecl {
+                datatype: datatype.to_string(),
+                provider: provider.to_string(),
+                version: version.to_string(),
+            }),
+    );
     // Deterministic, and matches `describe_registry`'s sort so the two round-trip.
     decls.sort_by(|a, b| a.datatype.cmp(&b.datatype));
     decls
@@ -547,7 +566,13 @@ mod tests {
         // Sorted by datatype.
         assert_eq!(
             names,
-            ["duration", "linked-text", "number", "reference", "relative-time"]
+            [
+                "duration",
+                "linked-text",
+                "number",
+                "reference",
+                "relative-time"
+            ]
         );
         // Every declaration must be reproducible by this build.
         let registry = match registry_from_declarations(&decls) {
@@ -571,14 +596,23 @@ mod tests {
                 .collect()
         };
         assert_eq!(names(&|_| false), ["number", "reference"]);
-        assert_eq!(names(&|d| d == "duration"), ["duration", "number", "reference"]);
+        assert_eq!(
+            names(&|d| d == "duration"),
+            ["duration", "number", "reference"]
+        );
         let decls = describe_registry_in_use(&registry, &|_| true);
         let duration = decls.iter().find(|d| d.datatype == "duration").unwrap();
         assert_eq!(duration.provider, DATETIME_CORE_PROVIDER);
         assert_eq!(duration.version, DATETIME_CORE_VERSION);
-        assert_eq!(names(&|d| d == "linked-text"), ["linked-text", "number", "reference"]);
+        assert_eq!(
+            names(&|d| d == "linked-text"),
+            ["linked-text", "number", "reference"]
+        );
         for version in [DATETIME_CORE_VERSION, LINKED_TEXT_CORE_VERSION] {
-            assert_eq!(version, CLM_CORE_VERSION, "the extension crates are one alizarin release");
+            assert_eq!(
+                version, CLM_CORE_VERSION,
+                "the extension crates are one alizarin release"
+            );
         }
     }
 
@@ -625,8 +659,14 @@ mod tests {
             alizarin_core::quantize::ordered_bounds(&registry, "duration", "P2D", Some(&refused)),
             None
         );
-        assert_eq!(node_index_class("number", None, Some(&registry)), IndexClass::Ordered);
-        assert_eq!(node_index_class("string", None, Some(&registry)), IndexClass::DetailOnly);
+        assert_eq!(
+            node_index_class("number", None, Some(&registry)),
+            IndexClass::Ordered
+        );
+        assert_eq!(
+            node_index_class("string", None, Some(&registry)),
+            IndexClass::DetailOnly
+        );
         // The config check is the extension's too.
         assert!(registry
             .check_node_config("duration", None, &serde_json::json!({"unit": "week"}))
@@ -634,7 +674,12 @@ mod tests {
         // A relative-time on another epoch than the node's has no key.
         let landfall = serde_json::json!({"unit": "day", "epochDefault": "departure"});
         let elsewhere = serde_json::json!({"ticks": 3, "epoch": "arrival"});
-        let spec = datatype_index_spec("relative-time", &elsewhere, Some(&landfall), Some(&registry));
+        let spec = datatype_index_spec(
+            "relative-time",
+            &elsewhere,
+            Some(&landfall),
+            Some(&registry),
+        );
         assert_eq!(alizarin_core::quantize::ordered_key(&spec), None);
     }
 

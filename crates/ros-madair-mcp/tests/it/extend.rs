@@ -281,7 +281,10 @@ fn a_duration_and_a_relative_time_are_added_written_ranged_and_replayed() {
     let graph = npc_graph(&s);
     assert_eq!(node(&graph, "watch_length")["datatype"], "duration");
     assert_eq!(node(&graph, "watch_length")["config"]["unit"], "hour");
-    assert_eq!(node(&graph, "arrives")["config"]["epochDefault"], "setting-out");
+    assert_eq!(
+        node(&graph, "arrives")["config"]["epochDefault"],
+        "setting-out"
+    );
     let lines = journal(&mem);
     assert_eq!(lines[0]["config"], json!({"unit": "hour"}));
     assert_eq!(
@@ -333,7 +336,12 @@ fn a_duration_and_a_relative_time_are_added_written_ranged_and_replayed() {
         if let Some(t) = to {
             range["to"] = json!(t);
         }
-        ok(s, "query", json!({"model": "npc", "where": {"range": range}}))["count"].clone()
+        ok(
+            s,
+            "query",
+            json!({"model": "npc", "where": {"range": range}}),
+        )["count"]
+            .clone()
     };
     assert_eq!(count(&s, "watch_length", Some("PT12H"), None), 1);
     assert_eq!(count(&s, "watch_length", None, Some("PT12H")), 1);
@@ -356,7 +364,12 @@ fn a_duration_and_a_relative_time_are_added_written_ranged_and_replayed() {
     assert_eq!(count(&s, "arrives", Some("P5D"), None), 1);
     let again = ok(&s, "get", json!({"id": npc(1)}));
     assert_eq!(again["record"]["watch_length"], "PT8H");
-    assert!(again["remembered"].to_string().contains("P3D from setting-out"), "{again}");
+    assert!(
+        again["remembered"]
+            .to_string()
+            .contains("P3D from setting-out"),
+        "{again}"
+    );
 }
 
 // ---------------------------------------------------------------------------

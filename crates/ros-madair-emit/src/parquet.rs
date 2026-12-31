@@ -775,7 +775,9 @@ fn push_related(e: &serde_json::Value, acc: &mut Vec<serde_json::Value>) {
 
 /// The related-resource table of a resource's cache (`r.cache`, alizarin's value
 /// cache: `{"resources": {target id: entry}, …}`), if it has one.
-fn related_table(cache: Option<&serde_json::Value>) -> Option<&serde_json::Map<String, serde_json::Value>> {
+fn related_table(
+    cache: Option<&serde_json::Value>,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
     cache?
         .get(ros_madair_handlers::linkcut::CACHE_RESOURCES)?
         .as_object()
@@ -985,7 +987,11 @@ fn append_resource_rows(
     // nonspatial-render-row.md.)
     // The gloss (description) — carried on the entry table alongside the name, so an install-time
     // reader (a dictionary's FTS) can index English/definition without geometry (handoff 1.3).
-    let description = r.resourceinstance.descriptors.description().map(str::to_string);
+    let description = r
+        .resourceinstance
+        .descriptors
+        .description()
+        .map(str::to_string);
     // The tier's field cut applies to these per-resource columns as it does to the
     // per-tile stores below: nothing is read from a tile in an excluded nodegroup.
     let summary = build_render_summary(r, graph, exclude_nodegroups);

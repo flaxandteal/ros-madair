@@ -25,8 +25,8 @@ use std::path::Path;
 use alizarin_core::graph::{StaticGraph, StaticResource};
 use duckdb::{params, Connection};
 use ros_madair_format::text::{
-    indexed_text, is_text_node, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP, FIELD_DESCRIPTION,
-    FIELD_NAME, KV_FIELDS, KV_STATS, KV_TOKENIZER, TOKENIZER_ID,
+    indexed_text, is_text_node, tokenize, FieldStats, TextStats, DESCRIPTOR_NODEGROUP,
+    FIELD_DESCRIPTION, FIELD_NAME, KV_FIELDS, KV_STATS, KV_TOKENIZER, TOKENIZER_ID,
 };
 
 use crate::parquet::StageAppenders;

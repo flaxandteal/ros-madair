@@ -2112,7 +2112,10 @@ pub(crate) fn show(s: &Session, field: &crate::session::Field, v: &Value) -> Val
             ros_madair_handlers::geojson::summary(v).unwrap_or_else(|| v.clone())
         }
         // A length or a position in time, as its handler displays it.
-        "duration" | "relative-time" => s.time_text(field, v).map(Value::String).unwrap_or_else(|| v.clone()),
+        "duration" | "relative-time" => s
+            .time_text(field, v)
+            .map(Value::String)
+            .unwrap_or_else(|| v.clone()),
         _ => v.clone(),
     }
 }

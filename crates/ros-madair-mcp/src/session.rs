@@ -457,9 +457,17 @@ fn fields_of(graph: &StaticGraph, registry: &ExtensionTypeRegistry) -> Vec<Field
 impl Session {
     /// The config of the node `node_id`, in whichever model holds it.
     pub(crate) fn node_config(&self, node_id: &str) -> Option<Value> {
-        let node = self.models.iter().find_map(|m| m.graph.get_node_by_id(node_id))?;
+        let node = self
+            .models
+            .iter()
+            .find_map(|m| m.graph.get_node_by_id(node_id))?;
         (!node.config.is_empty()).then(|| {
-            Value::Object(node.config.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            Value::Object(
+                node.config
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
         })
     }
 

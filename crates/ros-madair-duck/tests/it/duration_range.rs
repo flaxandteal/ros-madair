@@ -65,7 +65,12 @@ fn write_graph(gp: &Path, timed: bool) {
     let mut nodes = vec![root.clone(), node(NG, "closure", "semantic", json!(null))];
     let mut edges = vec![edge("e1110000-0000-4000-8000-0000000000d1", ROOT, NG)];
     if timed {
-        nodes.push(node(LEN, "length", "duration", json!({"unit": "day", "precision": 2})));
+        nodes.push(node(
+            LEN,
+            "length",
+            "duration",
+            json!({"unit": "day", "precision": 2}),
+        ));
         nodes.push(node(
             OPENS,
             "opens",
@@ -112,17 +117,33 @@ fn corpus(timed: bool) -> (PathBuf, StaticGraph) {
     // scale (hundredths of a day for `length`, days for `opens`).
     let resources = if timed {
         vec![
-            resource(R_HOUR, "a1110000-0000-4000-8000-0000000000d0",
-                json!({ LEN: {"ticks": 25}, OPENS: {"ticks": 1} })),
-            resource(R_DAYS, "a2220000-0000-4000-8000-0000000000d0",
-                json!({ LEN: {"ticks": 200}, OPENS: {"ticks": 3} })),
-            resource(R_WEEK, "a3330000-0000-4000-8000-0000000000d0",
-                json!({ LEN: {"ticks": 700}, OPENS: {"ticks": 8} })),
-            resource(R_OTHER, "a4440000-0000-4000-8000-0000000000d0",
-                json!({ LEN: {"ticks": 3000}, OPENS: {"ticks": 2, "epoch": "the-flood"} })),
+            resource(
+                R_HOUR,
+                "a1110000-0000-4000-8000-0000000000d0",
+                json!({ LEN: {"ticks": 25}, OPENS: {"ticks": 1} }),
+            ),
+            resource(
+                R_DAYS,
+                "a2220000-0000-4000-8000-0000000000d0",
+                json!({ LEN: {"ticks": 200}, OPENS: {"ticks": 3} }),
+            ),
+            resource(
+                R_WEEK,
+                "a3330000-0000-4000-8000-0000000000d0",
+                json!({ LEN: {"ticks": 700}, OPENS: {"ticks": 8} }),
+            ),
+            resource(
+                R_OTHER,
+                "a4440000-0000-4000-8000-0000000000d0",
+                json!({ LEN: {"ticks": 3000}, OPENS: {"ticks": 2, "epoch": "the-flood"} }),
+            ),
         ]
     } else {
-        vec![resource(R_HOUR, "a1110000-0000-4000-8000-0000000000d0", json!({ LEN: 6 }))]
+        vec![resource(
+            R_HOUR,
+            "a1110000-0000-4000-8000-0000000000d0",
+            json!({ LEN: 6 }),
+        )]
     };
     std::fs::write(
         rdir.join("places.json"),
@@ -169,13 +190,21 @@ fn q(w: Expr) -> Query {
 fn a_duration_and_a_relative_time_are_range_queryable_by_iso_bounds() {
     let (head, graph) = corpus(true);
     let registry = default_registry();
-    let duck = DuckReader::open(head.join(format!("tiles_{GRAPH}.parquet")).to_str().unwrap())
-        .expect("open duck");
+    let duck = DuckReader::open(
+        head.join(format!("tiles_{GRAPH}.parquet"))
+            .to_str()
+            .unwrap(),
+    )
+    .expect("open duck");
     // A bound as a person writes it, read on the node's scale by the handler.
     let between = |path: &str, lo: &str, hi: &str| Expr::Range {
         path: path.into(),
-        lo: quantize_ordered_bounds(&graph, path, &registry, lo).unwrap().0,
-        hi: quantize_ordered_bounds(&graph, path, &registry, hi).unwrap().1,
+        lo: quantize_ordered_bounds(&graph, path, &registry, lo)
+            .unwrap()
+            .0,
+        hi: quantize_ordered_bounds(&graph, path, &registry, hi)
+            .unwrap()
+            .1,
     };
     let ids = |w: Expr| {
         let mut v = duck.resolve_ids(&q(w), &graph, &registry).unwrap();
@@ -189,16 +218,28 @@ fn a_duration_and_a_relative_time_are_range_queryable_by_iso_bounds() {
     };
 
     // The bound is on the node's scale: two days are 200 hundredths of a day.
-    assert_eq!(quantize_ordered_bounds(&graph, "length", &registry, "P2D").unwrap(), (200, 200));
-    assert_eq!(quantize_ordered_bounds(&graph, "length", &registry, "PT6H").unwrap(), (25, 25));
-    assert_eq!(quantize_ordered_bounds(&graph, "opens", &registry, "P8D").unwrap(), (8, 8));
+    assert_eq!(
+        quantize_ordered_bounds(&graph, "length", &registry, "P2D").unwrap(),
+        (200, 200)
+    );
+    assert_eq!(
+        quantize_ordered_bounds(&graph, "length", &registry, "PT6H").unwrap(),
+        (25, 25)
+    );
+    assert_eq!(
+        quantize_ordered_bounds(&graph, "opens", &registry, "P8D").unwrap(),
+        (8, 8)
+    );
     // What the handler refuses is not a bound: no unit, and a calendar unit
     // on a node counted in days.
     assert!(quantize_ordered_bounds(&graph, "length", &registry, "2").is_err());
     assert!(quantize_ordered_bounds(&graph, "length", &registry, "P1M").is_err());
 
     // "Shut for two days or less": the six hours and the two days (ON the bound).
-    assert_eq!(ids(between("length", "PT0S", "P2D")), set(&[R_HOUR, R_DAYS]));
+    assert_eq!(
+        ids(between("length", "PT0S", "P2D")),
+        set(&[R_HOUR, R_DAYS])
+    );
     // "More than two days, up to a week".
     assert_eq!(ids(between("length", "P2DT6H", "P7D")), set(&[R_WEEK]));
     assert_eq!(ids(between("length", "P8D", "P60D")), set(&[R_OTHER]));
@@ -206,10 +247,16 @@ fn a_duration_and_a_relative_time_are_range_queryable_by_iso_bounds() {
     // "Opens by day 3": day 1 and day 3. The record counted from another epoch
     // (its day 2) is not on this node's count, so it has no key and no match.
     assert_eq!(ids(between("opens", "P0D", "P3D")), set(&[R_HOUR, R_DAYS]));
-    assert_eq!(ids(between("opens", "P0D", "P100D")), set(&[R_HOUR, R_DAYS, R_WEEK]));
+    assert_eq!(
+        ids(between("opens", "P0D", "P100D")),
+        set(&[R_HOUR, R_DAYS, R_WEEK])
+    );
 
     // The head says which handlers indexed it.
-    assert_eq!(declared(&head), ["duration", "number", "reference", "relative-time"]);
+    assert_eq!(
+        declared(&head),
+        ["duration", "number", "reference", "relative-time"]
+    );
 }
 
 #[test]
